@@ -15,7 +15,8 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use eframe::egui::vec2;
+use eframe::egui::epaint::{ClippedShape, TessellationOptions, Tessellator};
+use eframe::egui::{Pos2, Rect, Shape, TextureId, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use photogen_app::app::{App, Startup};
@@ -23,8 +24,11 @@ use photogen_app::crop::Handle;
 use photogen_app::host::{Event, ExportRequest, FileKind, Host, Job};
 use photogen_app::native::Native;
 use photogen_app::pictures::Picture;
+use photogen_app::solid::{Camera, Orbit, Solid};
 use photogen_app::view::View;
+use photogen_core::export::{EMPTY, PrintVolume, VolumeLayer};
 use photogen_core::job::{Mode, Settings};
+use photogen_core::raster::LinearImage;
 use photogen_core::printer::SNAPMAKER_U1;
 use photogen_core::watch::Stage;
 
@@ -221,6 +225,21 @@ fn screenshots() {
             println!("{line}");
         }
 
+        // The textured print as a solid, from the first view and from the
+        // back right with its heights stretched; and how long the solid
+        // takes to build and to draw.
+        harness.state_mut().show_pictures(Picture::Predicted, Picture::Solid);
+        harness.run_steps(2);
+        save(&mut harness, "textured-3d");
+        harness.state_mut().set_orbit(Orbit { camera: Camera { turn: 3.6, tilt: 0.6, ..Camera::START }, exaggeration: 5.0 });
+        harness.run_steps(2);
+        save(&mut harness, "textured-3d-turned");
+        harness.state_mut().set_orbit(Orbit { camera: Camera { turn: 0.3, tilt: 0.5, zoom: 6.0, ..Camera::START }, exaggeration: 3.0 });
+        harness.run_steps(2);
+        save(&mut harness, "textured-3d-close");
+        time_solid(&mut harness);
+        harness.state_mut().set_orbit(Orbit::default());
+
         harness.state_mut().show_pictures(Picture::Height, Picture::Layer);
         harness.state_mut().show_layer(8);
         harness.state_mut().set_statistics_open(true);
@@ -253,6 +272,11 @@ fn screenshots() {
         for line in harness.state().report().unwrap().lines() {
             println!("{line}");
         }
+        harness.state_mut().show_pictures(Picture::Predicted, Picture::Solid);
+        harness.state_mut().set_orbit(Orbit { camera: Camera { turn: 5.6, tilt: 0.55, ..Camera::START }, exaggeration: 3.0 });
+        harness.run_steps(2);
+        save(&mut harness, "cutout-3d");
+        harness.state_mut().set_orbit(Orbit::default());
         harness.state_mut().settings_mut().cutout = false;
         harness.state_mut().settings_mut().border_mm = 0.0;
     }
@@ -264,4 +288,81 @@ fn screenshots() {
     harness.state_mut().show_pictures(Picture::Ramps, Picture::Shaded);
     harness.run_steps(2);
     save(&mut harness, "relief-ramps");
+    harness.state_mut().show_pictures(Picture::Predicted, Picture::Solid);
+    harness.state_mut().set_orbit(Orbit { camera: Camera { turn: 0.6, tilt: 0.6, ..Camera::START }, exaggeration: 2.0 });
+    harness.run_steps(2);
+    save(&mut harness, "relief-3d");
+    time_solid(&mut harness);
+    time_worst_solid();
+}
+
+/// How long a solid takes to build and to project for one frame.
+fn time_building_and_projecting(what: &str, volume: &PrintVolume, predicted: &LinearImage, colors: &[[u8; 3]]) -> Solid {
+    let started = Instant::now();
+    let solid = Solid::of(volume, predicted, colors);
+    let built = started.elapsed();
+    let pane = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
+    let frames = 60;
+    let (mut triangles, mut tessellating, started) = (0, Duration::ZERO, Instant::now());
+    for frame in 0..frames {
+        let camera = Camera { turn: frame as f32 * 0.1, ..Camera::START };
+        let mesh = solid.mesh(&Orbit { camera, exaggeration: 3.0 }, pane, TextureId::default());
+        triangles = triangles.max(mesh.indices.len() / 3);
+        // What egui does with the triangles before the graphics card.
+        let tessellated = Instant::now();
+        let mut tessellator = Tessellator::new(1.0, TessellationOptions::default(), [1, 1], Vec::new());
+        tessellator.tessellate_shapes(vec![ClippedShape { clip_rect: pane, shape: Shape::mesh(mesh), transform_after_tessellation: Default::default() }]);
+        tessellating += tessellated.elapsed();
+    }
+    let projected = (started.elapsed() - tessellating) / frames;
+    println!(
+        "{what}, {} x {} columns: {} faces, built in {:.1} ms; at most {triangles} triangles a frame, \
+         projected in {:.2} ms and handed on by egui in {:.2} ms a frame",
+        volume.width,
+        volume.height,
+        solid.faces(),
+        built.as_secs_f64() * 1e3,
+        projected.as_secs_f64() * 1e3,
+        (tessellating / frames).as_secs_f64() * 1e3
+    );
+    solid
+}
+
+/// The worst a print could be for the 3D view: every column a different
+/// height and filament from its neighbours, so that nothing merges.
+fn time_worst_solid() {
+    let (width, height) = (450, 350);
+    let mut seed = 12345u64;
+    let mut next = move || {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (seed >> 33) as usize
+    };
+    let tops: Vec<usize> = (0..width * height).map(|_| 2 + next() % 20).collect();
+    let layers = (0..22)
+        .map(|l| VolumeLayer {
+            thickness_mm: if l == 0 { 1.0 } else { 0.08 },
+            cells: tops.iter().map(|&t| if l < t { (next() % 4) as u8 } else { EMPTY }).collect(),
+        })
+        .collect();
+    let volume = PrintVolume { width, height, pixel_mm: 0.4, layers };
+    let predicted = LinearImage { width, height, pixels: (0..width * height).map(|i| [(i % 7) as f32 / 7.0, 0.5, 0.5]).collect() };
+    time_building_and_projecting("worst case", &volume, &predicted, &[[30, 30, 30], [230, 230, 230], [240, 220, 40], [20, 160, 230]]);
+}
+
+/// Prints how long the plan on screen takes to become a solid, and to be
+/// projected for one frame while it is turned.
+fn time_solid(harness: &mut Harness<'_, App>) {
+    let outcome = harness.state().outcome().unwrap();
+    let colors: Vec<[u8; 3]> = outcome.set.iter().map(|f| f.color).collect();
+    let (volume, predicted) = (outcome.planned.volume(), outcome.planned.predicted());
+    let what = if outcome.planned.texture.is_some() { "textured frog" } else { "frog in relief" };
+    time_building_and_projecting(what, &volume, &predicted, &colors);
+    let frames = 60;
+    let started = Instant::now();
+    for frame in 0..frames {
+        let camera = Camera { turn: frame as f32 * 0.1, ..Camera::START };
+        harness.state_mut().set_orbit(Orbit { camera, exaggeration: 3.0 });
+        harness.step();
+    }
+    println!("screen with the solid turning: {:.2} ms a frame, drawing to the graphics card left out", (started.elapsed() / frames).as_secs_f64() * 1e3);
 }

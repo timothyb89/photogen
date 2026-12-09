@@ -4,7 +4,7 @@ The state of each area in one line. Details, task lists and open questions
 are in the linked plan. The order of work is in
 [docs/roadmap.md](docs/roadmap.md).
 
-Last updated: 2026-12-09. Overall: 97 of 160 tasks done.
+Last updated: 2026-12-09. Overall: 98 of 160 tasks done.
 
 ## Areas
 
@@ -20,13 +20,14 @@ Last updated: 2026-12-09. Overall: 97 of 160 tasks done.
 | Export and printers | Hand the slicer a file that prints as planned. | 7 / 9 | 2 charts, 1 photo and a four-panel test sheet printed; 1 printer profile | [plan](docs/features/export.md) |
 | Manual swaps | Use more filaments than toolheads through planned swaps. | 0 / 3 | Not started | [plan](docs/features/manual-swaps.md) |
 | Depth and texture | Shape prints by the scene's depth and objects: texture, objects on planes, cutouts. | 20 / 36 | Texture from depth works in flat mode and its sheet is printing; cutouts work from a model's mask, sized by the subject, with an optional border and a smooth printed outline; neither is printed yet | [plan](docs/features/depth-and-texture.md) |
-| User interface | Offer the tool on desktop and in the browser. | 15 / 32 | A desktop planning screen plans, shows and exports what `simulate` does, with the same numbers; the user tried it, and four of their six layout points are built; nothing for the browser | [plan](docs/features/ui.md) |
-| Infrastructure | Keep the repository checked, licensed and documented. | 3 / 5 | 186 tests pass; committed; no license files | [plan](docs/features/infrastructure.md) |
+| User interface | Offer the tool on desktop and in the browser. | 16 / 32 | A desktop planning screen plans, shows and exports what `simulate` does, with the same numbers, and shows the print in 3D; the user tried it, and five of their six layout points are built; nothing for the browser | [plan](docs/features/ui.md) |
+| Infrastructure | Keep the repository checked, licensed and documented. | 3 / 5 | 194 tests pass; committed; no license files | [plan](docs/features/infrastructure.md) |
 
 ## Now
 
 - The depth texture sheet, `out/third-print/frog-texture-plate.3mf`, is printing (sent 2026-12-09); photograph it and read it with `compare`. ([depth and texture](docs/features/depth-and-texture.md))
-- A 3D view of the print's mesh in the desktop screen, the user's remaining layout point. ([UI](docs/features/ui.md))
+- The filament screen: suggestions for what is on screen, and library management with HueForge as an import. ([UI](docs/features/ui.md))
+- Depth maps and subject masks made by the tool itself, then from buttons in the screen. ([depth and texture](docs/features/depth-and-texture.md))
 
 ## Next
 
