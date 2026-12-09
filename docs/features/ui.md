@@ -5,13 +5,14 @@ A graphical front end for desktop and the browser.
 **Status:** a desktop planning screen works: it plans, shows and exports
 what `simulate` does, with the same numbers, and shows the print in 3D.
 It suggests filament sets for what is on screen and manages the user's
-own filament library, with HueForge's as an import. The user has tried it
+own filament library, with HueForge's as an import. It makes depth maps
+and subject masks with the image models on this machine. The user has tried it
 and found it useful for experimenting; all six of their layout points are
 built, the crop being the one setting with a tool of its own. Nothing is
 built for the browser.
 **Code:** the `photogen-app` crate (egui); `job.rs` (`Settings`, `run`,
 `Planned`, `Exported`) and `watch.rs` (`Stage`) in the core; the
-`photogen-io` crate for files.
+`photogen-io` crate for files; `photogen-models` for the maps.
 
 ## How it works
 
@@ -34,6 +35,26 @@ or `--settings FILE` to start ready-loaded.
   if there is one). The owned filaments with swatch, TD and a mark for
   measured ones: up to one per tool is chosen, one of them as the base,
   and in flat mode any of them as never on top.
+- **Maps made here.** "Make" on the depth map row runs Depth Anything V2
+  Small on the whole image; "Find" on the subject mask row runs BiRefNet
+  lite within the crop in force, and the mask it returns is placed back in
+  the whole image's frame, nothing kept outside the crop. The row's hover
+  says that cropping to the subject first gives a better mask. Each runs
+  through `Host` on a thread of its own, one model at a time, beside
+  planning; the row shows the step from the model (checking, fetching
+  with megabytes and a bar, loading, running with a bar, finishing) and a
+  Stop button. Before a model is first fetched the screen asks, naming the
+  model, its size and licence, the Hugging Face address and the folder it
+  will be kept in; once the file is there it does not ask again. A
+  failure shows the models crate's message, which names the address and
+  where to put the file by hand. A made map is used at once as an opened
+  file would be (a depth map brings texture, a mask turns the cutout on),
+  rounded as its PNG would store it, so the plan is the one its saved file
+  gives. The row says "made here", with "Save…" to write a PNG. When the
+  crop changes after the subject was found, the row says the mask was
+  found within a different crop and offers "Find again"; it does not run
+  on its own. The subject model stays loaded after its first run, so a
+  second mask is quicker.
 - **Suggested filaments** ("Suggest…" in the Filaments section) rank sets
   through the core's own ranking, as `photogen suggest` does: the image,
   the crop in force and, for a cutout, its subject, judged as a flat print
@@ -120,8 +141,8 @@ or `--settings FILE` to start ready-loaded.
   screen says why.
 - **Between runs** it remembers the library, calibration, filaments,
   settings, whether the statistics are open and the left column's sizes.
-- **Room for what comes next.** Making a depth map or finding the subject
-  in the app belong on the depth map and subject mask rows.
+- **Room for what comes next.** Corrections to a map (touching up the
+  subject, choosing among objects) belong on its row.
 
 Inside, everything that touches the machine (files, dialogs, the planning
 thread) is behind one interface, `Host`, with one implementation,
@@ -150,6 +171,11 @@ From [findings](../findings.md), 2026-12-09:
 - Suggestions for the whole frog from 22 owned filaments, sets of four,
   are ranked in 0.4 to 0.5 s, and list the same eight sets and scores as
   `photogen suggest`.
+- For the frog, a depth map is made in the screen in 2.4 s and the subject
+  found in 24 to 25 s; the plan from them, cut out with texture, matches
+  line for line and layer for layer the plan from the PNGs saved from
+  them. A second mask with the subject model kept takes 14.6 s instead of
+  23.3 s, for about 0.3 GB held.
 
 ## Idea
 
@@ -226,8 +252,9 @@ hybrid. The UI is built so that none of that reaches it:
    loaded, measured filaments marked, sets suggested for what is on
    screen, and the library managed in the app. Suggestions do not yet say
    why.
-6. **Objects and depth.** Views and corrections for the maps, once the core
-   takes them ([depth and texture](depth-and-texture.md)).
+6. **Objects and depth.** Maps made in the app are done; views and
+   corrections for them are to come
+   ([depth and texture](depth-and-texture.md)).
 7. **Calibration and validation.** Chart, photo, corners, check images.
    This waits on corner finding and raw reading moving out of the Python
    helper ([calibration](calibration.md)).
@@ -290,8 +317,9 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - **Untried by hand.** The user has driven the live window, its dialogs
   and the basic workflow. Remembering between runs and stopping a long
   plan were exercised only through tests that stand in for them, and the
-  crop tool, checkerboard, new layout, suggestions, library window and
-  first run only in rendered pictures and those tests. The screenshot test
+  crop tool, checkerboard, new layout, suggestions, library window, first
+  run and maps made by the models only in rendered pictures and those
+  tests. The screenshot test
   never writes a library, so saving from the window has been checked
   against a stand-in and, for the files themselves, a test of the import
   in a temporary folder.
@@ -316,9 +344,17 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
   are written twice, in the CLI and in the app, and have begun to differ:
   the app shows unprinted cells over a checkerboard where the CLI's
   `layer_*.png` and `cutout.png` hatch them.
-- Making depth maps and subject masks in the app waits on the models
-  running in Rust ([depth and texture](depth-and-texture.md)); today they
-  come from the Python helpers.
+- **Maps made in the app.** A model run cannot be stopped while the
+  subject model is first prepared (about 10 s); a stop is answered once
+  that is done. The subject model, once used, stays loaded (about 0.3 GB)
+  until the app closes. A run's peak memory is the model's own: about
+  4.7 GB for the subject. A mask found within one crop is marked, not
+  found again, when the crop changes. Making maps has been tried only in
+  rendered pictures and the stand-in tests, not by hand; nothing was
+  fetched in those runs (the models were already in the cache), so the
+  download's progress has been seen only in tests of the step words.
+- The app's program grew from 18.7 MB to 46.5 MB with the models'
+  runtime.
 - **The 3D view** is a parallel projection, not a perspective one. Sides
   show each filament's library color, not the light that a translucent
   layer lets through. Columns stand on the pixel lattice, so a cutout's
@@ -355,8 +391,8 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - [ ] A depth map or subject mask dropped on its own row of the window
 - [ ] Dedicated controls for settings that want more than a slider
 - [x] Library management in the app, with a HueForge library as one thing to import
-- [ ] Depth maps made in the app
-- [ ] Subject masks made in the app
+- [x] Depth maps made in the app
+- [x] Subject masks made in the app
 - [ ] Fast preview while a control moves, with reuse of palette, ramps and pieces between runs
 - [ ] The planning screen running in a browser, with planning in a worker
 - [ ] Measure planning time in the browser for the default print

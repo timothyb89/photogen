@@ -4,7 +4,7 @@ The state of each area in one line. Details, task lists and open questions
 are in the linked plan. The order of work is in
 [docs/roadmap.md](docs/roadmap.md).
 
-Last updated: 2026-12-09. Overall: 101 of 162 tasks done.
+Last updated: 2026-12-09. Overall: 104 of 162 tasks done.
 
 ## Areas
 
@@ -19,14 +19,13 @@ Last updated: 2026-12-09. Overall: 101 of 162 tasks done.
 | Filament library | Hold filament data and suggest sets for an image. | 7 / 10 | The tool keeps its own library, managed from the CLI or the desktop screen, with HueForge as an import; suggestions cover flat mode only, rank the frog's sets in 0.5 s in the screen, and predict the charted four turn skin green | [plan](docs/features/filament-library.md) |
 | Export and printers | Hand the slicer a file that prints as planned. | 7 / 9 | 2 charts, 1 photo and a four-panel test sheet printed; 1 printer profile | [plan](docs/features/export.md) |
 | Manual swaps | Use more filaments than toolheads through planned swaps. | 0 / 3 | Not started | [plan](docs/features/manual-swaps.md) |
-| Depth and texture | Shape prints by the scene's depth and objects: texture, objects on planes, cutouts. | 21 / 37 | Texture from depth works in flat mode and its sheet is printing; cutouts work from a mask, sized by the subject, with a border and a smooth printed outline; the tool makes both maps itself on the desktop (a mask in 24 s); nothing cut out is printed yet | [plan](docs/features/depth-and-texture.md) |
-| User interface | Offer the tool on desktop and in the browser. | 18 / 33 | A desktop planning screen plans, shows and exports what `simulate` does, with the same numbers, shows the print in 3D, suggests filament sets and manages the library; the user tried it, and all six of their layout points are built; nothing for the browser | [plan](docs/features/ui.md) |
-| Infrastructure | Keep the repository checked, licensed and documented. | 3 / 5 | 227 tests pass; committed; no license files | [plan](docs/features/infrastructure.md) |
+| Depth and texture | Shape prints by the scene's depth and objects: texture, objects on planes, cutouts. | 22 / 37 | Texture from depth works in flat mode and its sheet is printing; cutouts work from a mask, sized by the subject, with a border and a smooth printed outline; the tool makes both maps itself on the desktop, from the CLI or the screen (a mask in 24 s); nothing cut out is printed yet | [plan](docs/features/depth-and-texture.md) |
+| User interface | Offer the tool on desktop and in the browser. | 20 / 33 | A desktop planning screen plans, shows and exports what `simulate` does, with the same numbers, shows the print in 3D, suggests filament sets, manages the library and makes depth maps and subject masks; the user tried it, and all six of their layout points are built; nothing for the browser | [plan](docs/features/ui.md) |
+| Infrastructure | Keep the repository checked, licensed and documented. | 3 / 5 | 233 tests pass; committed; no license files | [plan](docs/features/infrastructure.md) |
 
 ## Now
 
 - The depth texture sheet, `out/third-print/frog-texture-plate.3mf`, is printing (sent 2026-12-09); photograph it and read it with `compare`. ([depth and texture](docs/features/depth-and-texture.md))
-- Depth maps and subject masks made by the tool itself, then from buttons in the screen. ([depth and texture](docs/features/depth-and-texture.md))
 
 ## Next
 
@@ -40,7 +39,7 @@ Last updated: 2026-12-09. Overall: 101 of 162 tasks done.
 
 ## Waiting on the user
 
-- A look at the reworked desktop screen: the toolbar, the statistics panel that starts closed, the crop tool, the checkerboard behind cutouts, the 3D view, and the filament screen ("Suggest…" and "Manage…"; your first change there makes your own library from HueForge's). ([UI](docs/features/ui.md))
+- A look at the reworked desktop screen: the toolbar, the statistics panel that starts closed, the crop tool, the checkerboard behind cutouts, the 3D view, the filament screen ("Suggest…" and "Manage…"; your first change there makes your own library from HueForge's), and "Make" and "Find" on the depth map and subject mask rows (try "Find" after cropping to the subject). ([UI](docs/features/ui.md))
 - A photo of the depth texture sheet on the tripod with the ring light once it is off the printer, and how its three heights look beside the level panel. ([depth and texture](docs/features/depth-and-texture.md))
 - Which owned filaments to chart next; suggested, from what your own photos call for: Army Dark Green, Panchroma Orange, Panchroma Purple and Translucent Magenta, then Panchroma Yellow. No new filament is recommended. ([filament library](docs/features/filament-library.md))
 - Optional: a photo of the first print with the new setup, to tell how much of its larger error was the old photo. ([validation](docs/features/validation.md))

@@ -4,20 +4,22 @@
 
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use eframe::egui;
-use photogen_core::filament::{Imported, Library};
+use photogen_core::filament::Library;
 use photogen_core::job::Settings;
 use photogen_core::printer::Printer;
 use photogen_core::watch::Stage;
+use photogen_models::Step;
 
 use crate::host::{Event, ExportReport, ExportRequest, FileKind, Host, Job, LibraryFile, Outcome, ended};
-use crate::suggestions::SuggestJob;
+use crate::maps::{self, Made, MapJob, MapKind, ModelState};
 use crate::pictures::printed_extent;
+use crate::suggestions::SuggestJob;
 
 const PICTURES: &[&str] = &["jpg", "jpeg", "png", "webp"];
 
@@ -29,12 +31,15 @@ pub struct Native {
     receive: Receiver<Event>,
     /// The plan last started, and the flag that stops it.
     planning: Option<(u64, Arc<AtomicBool>)>,
+    /// The model run last started, and the flag that stops it.
+    making: Option<(u64, Arc<AtomicBool>)>,
+    subject: Arc<KeptSubject>,
 }
 
 impl Native {
     pub fn new(ctx: egui::Context, printer: Printer) -> Self {
         let (send, receive) = channel();
-        Self { printer, ctx, send, receive, planning: None }
+        Self { printer, ctx, send, receive, planning: None, making: None, subject: Arc::default() }
     }
 
     /// Runs `work` on its own thread and delivers its answer.
@@ -68,22 +73,39 @@ pub fn export(request: &ExportRequest, path: PathBuf) -> anyhow::Result<ExportRe
     })
 }
 
-/// Whether the library at `path` is one of photogen's own, which the screen
-/// may change, or another (HueForge's), which it only reads.
-pub fn library_file(path: &Path) -> LibraryFile {
-    let own = std::fs::read_to_string(path).is_ok_and(|json| Library::is_own_json(&json));
-    if own { LibraryFile::Own(path.to_path_buf()) } else { LibraryFile::Other(path.to_path_buf()) }
-}
+/// The subject model, once read, kept for the next mask: finding the
+/// subject again (after a new crop, say) then takes 15 s instead of 23 for
+/// about 0.3 GB held (docs/findings.md, 2026-12-09). The depth model is read
+/// for each map; it takes seconds, and is prepared for each photo's shape.
+pub type KeptSubject = Mutex<Option<Arc<photogen_models::Subject>>>;
 
-/// Brings the filaments of the library at `from` that the one at `into`
-/// lacks into it, as `photogen library import` does, making `into` if it
-/// is not there yet. A file at `into` that is not photogen's is refused.
-pub fn import(from: &Path, into: &Path, owned_only: bool) -> anyhow::Result<Imported> {
-    let theirs = photogen_io::read_library(from)?;
-    let mut mine = if into.exists() { photogen_io::read_library(into)? } else { Library::default() };
-    let done = mine.import(&theirs, owned_only);
-    photogen_io::save_library(&mine, into)?;
-    Ok(done)
+/// Makes the map `job` asks for: fetches the model if it is not on this
+/// machine, and runs it. The subject is looked for within the crop and
+/// placed back in the whole image. The map comes back as its PNG would
+/// read, so that planning with it gives the plan its saved file gives.
+pub fn make(job: &MapJob, kept: &KeptSubject, watch: photogen_models::Watch) -> Result<Made, photogen_models::Error> {
+    let path = photogen_models::fetch::ensure(job.kind.model(), &photogen_models::fetch::models_dir()?, watch)?;
+    let image = &*job.image;
+    Ok(match job.kind {
+        MapKind::Depth => Made::Depth(photogen_io::depth_as_saved(&photogen_models::depth(image, &path, watch)?)),
+        MapKind::Subject => {
+            let loaded = kept.lock().expect("a run panicked").clone();
+            let model = match loaded {
+                Some(model) => model,
+                None => {
+                    let model = Arc::new(photogen_models::Subject::load(&path, watch)?);
+                    *kept.lock().expect("a run panicked") = Some(model.clone());
+                    model
+                }
+            };
+            let rect = maps::subject_rect(image, job.crop).map_err(photogen_models::Error::Model)?;
+            let mask = match rect {
+                Some(rect) => maps::placed(&model.find(&image.crop(rect), watch)?, rect, image.width, image.height),
+                None => model.find(image, watch)?,
+            };
+            Made::Mask(photogen_io::mask_as_saved(&mask))
+        }
+    })
 }
 
 /// Reads a settings file. Fields it leaves out take their defaults.
@@ -134,8 +156,12 @@ impl Host for Native {
                 Ok(path) => path,
                 Err(_) => return Event::NoLibrary,
             };
-            match photogen_io::load_library(Some(&path), calibration.as_deref()) {
-                Ok((library, unmatched)) => Event::Library { library, unmatched, file: library_file(&path) },
+            match photogen_io::load_library_file(Some(&path), calibration.as_deref()) {
+                Ok(loaded) => Event::Library {
+                    library: loaded.library,
+                    unmatched: loaded.unmatched,
+                    file: if loaded.own { LibraryFile::Own(loaded.path) } else { LibraryFile::Other(loaded.path) },
+                },
                 Err(e) => Event::LibraryFailed(format!("{e:#}")),
             }
         });
@@ -157,7 +183,73 @@ impl Host for Native {
 
     fn import_library(&mut self, from: PathBuf, into: PathBuf, owned_only: bool) {
         self.spawn(move || {
-            Event::LibraryImported(import(&from, &into, owned_only).map(|done| (done, into)).map_err(|e| format!("{e:#}")))
+            Event::LibraryImported(
+                photogen_io::import_library(&from, &into, owned_only).map(|done| (done, into)).map_err(|e| format!("{e:#}")),
+            )
+        });
+    }
+
+    fn model_state(&self, kind: MapKind) -> ModelState {
+        let model = kind.model();
+        let path = photogen_models::fetch::models_dir().ok().map(|dir| photogen_models::fetch::model_path(model, &dir));
+        // Its size is checked here, its digest when it is used.
+        let cached = path.as_ref().is_some_and(|p| std::fs::metadata(p).is_ok_and(|m| m.len() == model.size));
+        ModelState { model, path, cached }
+    }
+
+    fn make_map(&mut self, job: MapJob) {
+        let stop = Arc::new(AtomicBool::new(false));
+        self.making = Some((job.ticket, stop.clone()));
+        let (send, ctx, kept) = (self.send.clone(), self.ctx.clone(), self.subject.clone());
+        self.spawn(move || {
+            let started = Instant::now();
+            // A model reports after every one of its operations; the screen
+            // hears of a step only when what it shows would change.
+            let last = Mutex::new(None::<Step>);
+            let watch = |step: Step| {
+                let mut last = last.lock().expect("a step was reported mid-panic");
+                if !last.is_some_and(|seen| maps::same_on_screen(seen, step)) {
+                    *last = Some(step);
+                    let _ = send.send(Event::MapStep { ticket: job.ticket, step });
+                    ctx.request_repaint();
+                }
+                !stop.load(Ordering::Relaxed)
+            };
+            match make(&job, &kept, &watch) {
+                Ok(made) => Event::MapMade { ticket: job.ticket, result: Ok((made, started.elapsed().as_secs_f64())) },
+                Err(photogen_models::Error::Stopped) => Event::MapStopped { ticket: job.ticket },
+                Err(e) => Event::MapMade { ticket: job.ticket, result: Err(e.to_string()) },
+            }
+        });
+    }
+
+    fn stop_map(&mut self, ticket: u64) {
+        if let Some((running, stop)) = &self.making
+            && *running == ticket
+        {
+            stop.store(true, Ordering::Relaxed);
+        }
+    }
+
+    fn save_map(&mut self, map: Made, name: String) {
+        let kind = match map {
+            Made::Depth(_) => MapKind::Depth,
+            Made::Mask(_) => MapKind::Subject,
+        };
+        let Some(path) = rfd::FileDialog::new()
+            .set_title(format!("Save the {}", kind.noun()))
+            .add_filter("PNG", &["png"])
+            .set_file_name(name)
+            .save_file()
+        else {
+            return;
+        };
+        self.spawn(move || {
+            let saved = match &map {
+                Made::Depth(depth) => photogen_io::save_depth(depth, &path),
+                Made::Mask(mask) => photogen_io::save_mask(mask, &path),
+            };
+            Event::MapSaved { kind, result: saved.map(|()| path).map_err(|e| format!("{e:#}")) }
         });
     }
 
@@ -255,42 +347,5 @@ impl Host for Native {
 
     fn poll(&mut self) -> Vec<Event> {
         self.receive.try_iter().collect()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const HUEFORGE: &str = r##"{"Filaments": [
-        {"Brand": "Test", "Name": "Black", "Color": "#1c1c1c", "Transmissivity": 0.3, "Type": "PLA", "Owned": true},
-        {"Brand": "Test", "Name": "Cyan", "Color": "#08abfb", "Transmissivity": 5.3, "Type": "PLA", "Owned": false}
-    ]}"##;
-
-    #[test]
-    fn a_hueforge_library_is_brought_in_and_never_written_over() {
-        let dir = std::env::temp_dir().join(format!("photogen-app-library-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let hueforge = dir.join("personal_library.json");
-        std::fs::write(&hueforge, HUEFORGE).unwrap();
-        let mine = dir.join("mine/library.json");
-
-        assert_eq!(library_file(&hueforge), LibraryFile::Other(hueforge.clone()));
-        // Into a library not made yet: it is made, with the owned only.
-        let done = import(&hueforge, &mine, true).unwrap();
-        assert_eq!((done.added, done.already_there), (1, 0));
-        assert_eq!(library_file(&mine), LibraryFile::Own(mine.clone()));
-        // Again, all of it: what is there already keeps its values.
-        let done = import(&hueforge, &mine, false).unwrap();
-        assert_eq!((done.added, done.already_there), (1, 1));
-        let read = photogen_io::read_library(&mine).unwrap();
-        assert_eq!(read.filaments.len(), 2);
-
-        // HueForge's file is never written: not by an import, not by a save.
-        assert!(import(&mine, &hueforge, false).is_err());
-        assert!(photogen_io::save_library(&read, &hueforge).is_err());
-        assert_eq!(std::fs::read_to_string(&hueforge).unwrap(), HUEFORGE);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

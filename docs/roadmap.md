@@ -140,8 +140,8 @@ In order, cheapest and least dependent first
   judge it (laid out, not yet printed).
 - Cutouts: prints with the subject's outline, from a mask a model makes
   (done; none printed yet).
-- Models run by the tool itself (done on the desktop; the app's button and
-  the browser to come), then object maps.
+- Models run by the tool itself (done on the desktop, from the command
+  line and the app's buttons; the browser to come), then object maps.
 - Objects on planes with a hiding slab, then a printed panel; a filament
   set per plane once [manual swaps](features/manual-swaps.md) exist.
 

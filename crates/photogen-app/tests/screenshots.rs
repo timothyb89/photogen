@@ -22,6 +22,7 @@ use egui_kittest::kittest::Queryable;
 use photogen_app::app::{App, Startup};
 use photogen_app::crop::Handle;
 use photogen_app::host::{Event, ExportRequest, FileKind, Host, Job};
+use photogen_app::maps::{Made, MapJob, MapKind, ModelState};
 use photogen_app::native::Native;
 use photogen_app::pictures::Picture;
 use photogen_app::solid::{Camera, Orbit, Solid};
@@ -33,6 +34,7 @@ use photogen_core::job::{Mode, Settings};
 use photogen_core::raster::LinearImage;
 use photogen_core::printer::SNAPMAKER_U1;
 use photogen_core::watch::Stage;
+use photogen_models::Step;
 
 const FILAMENTS: &str = "charcoal black,cotton white,translucent yellow,translucent cyan";
 
@@ -47,6 +49,9 @@ struct Holding {
     hold: Rc<Cell<bool>>,
     held: Rc<RefCell<Option<Job>>>,
     told: Rc<RefCell<Vec<Event>>>,
+    /// Says the models are not on this machine, to show the question asked
+    /// before fetching one.
+    fresh: Rc<Cell<bool>>,
 }
 
 impl Host for Holding {
@@ -102,6 +107,19 @@ impl Host for Holding {
     fn suggest(&mut self, job: SuggestJob) {
         self.native.suggest(job);
     }
+    fn model_state(&self, kind: MapKind) -> ModelState {
+        let state = self.native.model_state(kind);
+        ModelState { cached: state.cached && !self.fresh.get(), ..state }
+    }
+    fn make_map(&mut self, job: MapJob) {
+        self.native.make_map(job);
+    }
+    fn stop_map(&mut self, ticket: u64) {
+        self.native.stop_map(ticket);
+    }
+    fn save_map(&mut self, map: Made, name: String) {
+        self.native.save_map(map, name);
+    }
     fn poll(&mut self) -> Vec<Event> {
         let mut events = self.native.poll();
         events.append(&mut self.told.borrow_mut());
@@ -115,17 +133,19 @@ struct Screen {
     hold: Rc<Cell<bool>>,
     held: Rc<RefCell<Option<Job>>>,
     told: Rc<RefCell<Vec<Event>>>,
+    fresh: Rc<Cell<bool>>,
 }
 
 fn screen(startup: Startup) -> Screen {
     let (hold, held, told) = (Rc::new(Cell::new(false)), Rc::new(RefCell::new(None)), Rc::new(RefCell::new(Vec::new())));
-    let host = (hold.clone(), held.clone(), told.clone());
+    let fresh = Rc::new(Cell::new(false));
+    let host = (hold.clone(), held.clone(), told.clone(), fresh.clone());
     let harness = Harness::builder().with_size(vec2(1600.0, 1000.0)).wgpu().build_eframe(move |cc| {
         let native = Native::new(cc.egui_ctx.clone(), SNAPMAKER_U1);
-        let host = Holding { native, hold: host.0, held: host.1, told: host.2 };
+        let host = Holding { native, hold: host.0, held: host.1, told: host.2, fresh: host.3 };
         App::new(Box::new(host), SNAPMAKER_U1, None, startup)
     });
-    Screen { harness, hold, held, told }
+    Screen { harness, hold, held, told, fresh }
 }
 
 /// Steps the screen until `done`, for at most `limit`.
@@ -171,7 +191,7 @@ fn screenshots() {
         filaments: FILAMENTS.split(',').map(String::from).collect(),
         ..Startup::default()
     };
-    let Screen { mut harness, hold, held, told } = screen(startup);
+    let Screen { mut harness, hold, held, told, fresh } = screen(startup);
 
     // The default flat plan, as `simulate` makes it with no maps.
     wait_for_plan(&mut harness);
@@ -326,6 +346,8 @@ fn screenshots() {
         harness.state_mut().settings_mut().border_mm = 0.0;
     }
 
+    make_maps_here(&mut harness, &fresh);
+
     harness.state_mut().settings_mut().mode = Mode::Relief;
     harness.state_mut().show_pictures(Picture::Source, Picture::Predicted);
     wait_for_plan(&mut harness);
@@ -344,6 +366,71 @@ fn screenshots() {
     told.borrow_mut().push(Event::NoLibrary);
     harness.run_steps(4);
     save(&mut harness, "first-run");
+}
+
+/// A depth map and the subject mask made in the screen by the models, if
+/// they are on this machine: the question asked before a first fetch, a run
+/// caught part way, the frog with both maps made here in 3D, and the plan
+/// from them checked against the plan from the PNGs saved from them.
+fn make_maps_here(harness: &mut Harness<'_, App>, fresh: &Cell<bool>) {
+    // As it would be on a machine without the model.
+    fresh.set(true);
+    harness.state_mut().make_map(MapKind::Subject);
+    harness.run_steps(3);
+    assert_eq!(harness.state().asking_fetch(), Some(MapKind::Subject));
+    save(harness, "model-fetch-ask");
+    harness.state_mut().answer_fetch(false);
+    fresh.set(false);
+
+    harness.state_mut().make_map(MapKind::Depth);
+    harness.run_steps(2);
+    if harness.state().asking_fetch().is_some() {
+        println!("the models are not on this machine; `photogen depth` and `photogen mask` fetch them");
+        harness.state_mut().answer_fetch(false);
+        return;
+    }
+    let started = Instant::now();
+    step_until(harness, Duration::from_secs(120), |app| {
+        matches!(app.making_step(), Some(Step::Running { done, total }) if done * 4 > total)
+    });
+    save(harness, "model-running");
+    step_until(harness, Duration::from_secs(300), |app| app.making().is_none());
+    println!("depth map made in {:.1} s: {:?}", started.elapsed().as_secs_f64(), harness.state().map_said(MapKind::Depth));
+
+    harness.state_mut().make_map(MapKind::Subject);
+    let started = Instant::now();
+    step_until(harness, Duration::from_secs(300), |app| app.making().is_none());
+    println!("subject found in {:.1} s: {:?}", started.elapsed().as_secs_f64(), harness.state().map_said(MapKind::Subject));
+    assert_eq!(harness.state().maps_made_here(), (true, true));
+    assert!(harness.state_mut().settings_mut().cutout, "a mask made here turns the cutout on");
+
+    wait_for_plan(harness);
+    harness.state_mut().show_pictures(Picture::Cutout, Picture::Solid);
+    harness.state_mut().set_orbit(Orbit { camera: Camera { turn: 0.5, tilt: 0.7, ..Camera::START }, exaggeration: 3.0 });
+    harness.run_steps(3);
+    save(harness, "made-maps-3d");
+    let made = harness.state().report().unwrap().lines();
+    let made_volume = harness.state().outcome().unwrap().planned.volume();
+    for line in made.iter().take(8) {
+        println!("{line}");
+    }
+
+    // The same maps, saved as PNGs and opened as files, plan the same print.
+    let dir = repository().join("out/app");
+    let (depth, mask) = harness.state().maps_on_screen();
+    let (depth_png, mask_png) = (dir.join("made-depth.png"), dir.join("made-mask.png"));
+    photogen_io::save_depth(depth.unwrap(), &depth_png).unwrap();
+    photogen_io::save_mask(mask.unwrap(), &mask_png).unwrap();
+    harness.state_mut().open_depth(depth_png);
+    harness.state_mut().open_mask(mask_png);
+    step_until(harness, Duration::from_secs(60), |app| app.maps_made_here() == (false, false));
+    wait_for_plan(harness);
+    assert_eq!(harness.state().report().unwrap().lines(), made, "the saved maps plan the same print");
+    assert!(harness.state().outcome().unwrap().planned.volume() == made_volume, "and the same volume");
+    println!("the plan from the saved PNGs matches the plan from the maps made here");
+    harness.state_mut().show_pictures(Picture::Source, Picture::Predicted);
+    harness.state_mut().settings_mut().cutout = false;
+    harness.state_mut().settings_mut().texture_mm = 0.0;
 }
 
 /// How long a solid takes to build and to project for one frame.

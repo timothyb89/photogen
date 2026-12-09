@@ -30,8 +30,11 @@ use crate::host::{Event, ExportReport, ExportRequest, FileKind, Host, Job, Libra
 use crate::suggestions::Suggesting;
 
 mod filaments;
+mod models;
 
+use crate::maps::MapKind;
 use filaments::{Manage, Saving, SuggestKey};
+use models::{MapSource, Making};
 use crate::pictures::{self, Picture};
 use crate::report::{self, Report};
 use crate::schedule::{Schedule, stage_words};
@@ -127,8 +130,16 @@ pub struct App {
 
     image: Option<(PathBuf, Arc<LinearImage>)>,
     image_preview: Option<TextureHandle>,
-    depth: Option<(PathBuf, DepthMap)>,
-    mask: Option<(PathBuf, SubjectMask)>,
+    depth: Option<(MapSource, DepthMap)>,
+    mask: Option<(MapSource, SubjectMask)>,
+    /// A model making a depth map or finding the subject.
+    making: Option<Making>,
+    /// Counts model runs, to tell their answers apart.
+    map_tickets: u64,
+    /// The map whose model the screen is asking leave to fetch.
+    asking_fetch: Option<MapKind>,
+    /// What each map's row last said of a run, and whether it failed.
+    map_said: HashMap<MapKind, (bool, String)>,
     /// The depth map and mask as the core takes them.
     maps: Arc<Maps>,
     library_path: Option<PathBuf>,
@@ -228,6 +239,10 @@ impl App {
             image_preview: None,
             depth: None,
             mask: None,
+            making: None,
+            map_tickets: 0,
+            asking_fetch: None,
+            map_said: HashMap::new(),
             maps: Arc::new(Maps::default()),
             library_path,
             calibration_path,
@@ -397,8 +412,17 @@ impl App {
                 self.loads[0] += 1;
                 self.view = View::FIT;
             }
-            Event::Depth { path, depth } => self.set_depth(Some((path, depth))),
-            Event::Mask { path, mask } => self.set_mask(Some((path, mask))),
+            Event::Depth { path, depth } => {
+                self.map_said.remove(&MapKind::Depth);
+                self.set_depth(Some((MapSource::File(path), depth)));
+            }
+            Event::Mask { path, mask } => {
+                self.map_said.remove(&MapKind::Subject);
+                self.set_mask(Some((MapSource::File(path), mask)));
+            }
+            event @ (Event::MapStep { .. } | Event::MapMade { .. } | Event::MapStopped { .. } | Event::MapSaved { .. }) => {
+                self.handle_maps(event);
+            }
             event @ (Event::Library { .. }
             | Event::NoLibrary
             | Event::LibrarySaved(_)
@@ -457,7 +481,7 @@ impl App {
     /// Takes a depth map, or none. A depth map brings the texture height
     /// the command line starts from when none is set; without one there is
     /// no texture.
-    fn set_depth(&mut self, depth: Option<(PathBuf, DepthMap)>) {
+    fn set_depth(&mut self, depth: Option<(MapSource, DepthMap)>) {
         if depth.is_none() {
             self.settings.texture_mm = 0.0;
         } else if self.settings.texture_mm == 0.0 {
@@ -469,7 +493,7 @@ impl App {
 
     /// Takes a subject mask, or none: a print with a mask is cut to it, one
     /// without is whole.
-    fn set_mask(&mut self, mask: Option<(PathBuf, SubjectMask)>) {
+    fn set_mask(&mut self, mask: Option<(MapSource, SubjectMask)>) {
         self.settings.cutout = mask.is_some();
         self.mask = mask;
         self.rebuild_maps();
@@ -624,24 +648,7 @@ impl App {
                 }
             }
         });
-        egui::Grid::new("maps").num_columns(2).show(ui, |ui| {
-            let depth_help = "A grayscale picture of the image in which lighter is nearer; flat prints then rise to follow the scene";
-            if let Some(clear) = map_row(ui, "Depth map", depth_help, self.depth.as_ref().map(|(p, _)| p.as_path())) {
-                match clear {
-                    true => self.set_depth(None),
-                    false => self.host.pick(FileKind::Depth),
-                }
-            }
-            ui.end_row();
-            let mask_help = "A grayscale picture of the image, white where the subject is and black elsewhere; the print is then cut to the subject's outline";
-            if let Some(clear) = map_row(ui, "Subject mask", mask_help, self.mask.as_ref().map(|(p, _)| p.as_path())) {
-                match clear {
-                    true => self.set_mask(None),
-                    false => self.host.pick(FileKind::Mask),
-                }
-            }
-            ui.end_row();
-        });
+        self.map_rows(ui);
         if self.mask.is_some() {
             ui.indent("cutout", |ui| self.cutout_controls(ui));
         }
@@ -1349,6 +1356,7 @@ impl App {
         self.export_report(&ctx);
         self.suggestions_window(&ctx);
         self.library_window(&ctx);
+        self.fetch_window(&ctx);
 
         if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
             let screen = ctx.content_rect();
@@ -1367,32 +1375,6 @@ impl eframe::App for App {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         eframe::set_value(storage, eframe::APP_KEY, &self.remembered());
     }
-}
-
-/// A row for a map of the image (`what`) loaded from `path`, if one is:
-/// its name, and buttons to open another or clear it. Returns `Some(true)`
-/// when it is to be cleared, `Some(false)` when another is to be opened.
-fn map_row(ui: &mut Ui, what: &str, help: &str, path: Option<&Path>) -> Option<bool> {
-    ui.label(format!("{what}:")).on_hover_text(help);
-    ui.horizontal(|ui| {
-        let mut asked = None;
-        if ui.button("Open…").on_hover_text(help).accessible_name(format!("Open a {}", what.to_lowercase())).clicked() {
-            asked = Some(false);
-        }
-        match path {
-            Some(path) => {
-                if ui.button("Clear").accessible_name(format!("Clear the {}", what.to_lowercase())).clicked() {
-                    asked = Some(true);
-                }
-                ui.add(egui::Label::new(file_name(path)).truncate()).on_hover_text(path.display().to_string());
-            }
-            None => {
-                ui.weak("none");
-            }
-        }
-        asked
-    })
-    .inner
 }
 
 /// One control per setting, each showing the value the core will use.
@@ -1622,6 +1604,8 @@ mod tests {
 
     use super::*;
     use crate::library::{Change, Target};
+    use crate::maps::{Made, MapJob, ModelState};
+    use photogen_models::Step;
     use crate::pictures::tests::{filaments, image, middle};
     use crate::suggestions::{Member, SuggestJob, Suggested};
     use photogen_core::filament::{Filament, Imported};
@@ -1643,6 +1627,11 @@ mod tests {
         suggestions: Vec<SuggestJob>,
         /// HueForge's own library, when it is installed.
         hueforge: Option<PathBuf>,
+        /// The models on this machine.
+        cached: Vec<MapKind>,
+        map_jobs: Vec<MapJob>,
+        map_stops: Vec<u64>,
+        map_saves: Vec<(Made, String)>,
         answers: Vec<Event>,
     }
 
@@ -1669,6 +1658,19 @@ mod tests {
         }
         fn suggest(&mut self, job: SuggestJob) {
             self.0.borrow_mut().suggestions.push(job);
+        }
+        fn model_state(&self, kind: MapKind) -> ModelState {
+            let cached = self.0.borrow().cached.contains(&kind);
+            ModelState { model: kind.model(), path: Some(format!("models/{}", kind.model().file_name).into()), cached }
+        }
+        fn make_map(&mut self, job: MapJob) {
+            self.0.borrow_mut().map_jobs.push(job);
+        }
+        fn stop_map(&mut self, ticket: u64) {
+            self.0.borrow_mut().map_stops.push(ticket);
+        }
+        fn save_map(&mut self, map: Made, name: String) {
+            self.0.borrow_mut().map_saves.push((map, name));
         }
         fn load_image(&mut self, path: PathBuf) {
             self.0.borrow_mut().images.push(path);
@@ -2103,5 +2105,133 @@ mod tests {
         app.saving = None;
         app.import_library("hueforge.json".into(), false);
         assert_eq!(calls.borrow().imports, [("hueforge.json".into(), MINE.into(), false)]);
+    }
+
+    /// The models on this machine already, so nothing is asked.
+    fn with_models(calls: &Rc<RefCell<Calls>>) {
+        calls.borrow_mut().cached = vec![MapKind::Depth, MapKind::Subject];
+    }
+
+    #[test]
+    fn a_made_depth_map_brings_texture_and_is_planned_with() {
+        let (ctx, mut app, calls) = started();
+        with_models(&calls);
+        frame(&ctx, &mut app, 0.0);
+        app.make_map(MapKind::Depth);
+        let job = calls.borrow().map_jobs[0].clone();
+        // A depth map is of the whole image, whatever the crop.
+        assert_eq!((job.kind, job.crop, job.image.width), (MapKind::Depth, None, 60));
+        assert_eq!(app.making(), Some(MapKind::Depth));
+        answer(&calls, Event::MapStep { ticket: job.ticket, step: Step::Running { done: 5, total: 10 } });
+        frame(&ctx, &mut app, 0.1);
+        assert_eq!(app.making.as_ref().unwrap().step, Some(Step::Running { done: 5, total: 10 }));
+
+        let depth = DepthMap::new(60, 45, vec![0.5; 60 * 45]).unwrap();
+        answer(&calls, Event::MapMade { ticket: job.ticket, result: Ok((Made::Depth(depth.clone()), 2.0)) });
+        frame(&ctx, &mut app, 0.2);
+        assert!(app.making().is_none());
+        assert_eq!(app.settings.texture_mm, TEXTURE_WITH_DEPTH_MM);
+        frame(&ctx, &mut app, 1.0);
+        let planned = calls.borrow().jobs.last().unwrap().clone();
+        assert_eq!(planned.maps.depth.as_ref(), Some(&depth));
+        assert_eq!(planned.settings.texture_mm, TEXTURE_WITH_DEPTH_MM);
+
+        // Saved as a PNG under the photo's name, and then said to be.
+        app.save_made(MapKind::Depth);
+        assert_eq!(calls.borrow().map_saves[0], (Made::Depth(depth), "frog-depth.png".into()));
+        answer(&calls, Event::MapSaved { kind: MapKind::Depth, result: Ok("out/frog-depth.png".into()) });
+        frame(&ctx, &mut app, 1.1);
+        assert!(matches!(&app.depth, Some((MapSource::Made { saved: Some(_), .. }, _))));
+    }
+
+    #[test]
+    fn the_subject_is_found_within_the_crop_and_a_new_crop_marks_it_without_rerunning() {
+        let (ctx, mut app, calls) = started();
+        with_models(&calls);
+        app.settings_mut().crop = Some([0.25, 0.0, 0.75, 1.0]);
+        frame(&ctx, &mut app, 0.0);
+        app.make_map(MapKind::Subject);
+        let job = calls.borrow().map_jobs[0].clone();
+        assert_eq!((job.kind, job.crop), (MapKind::Subject, Some([0.25, 0.0, 0.75, 1.0])));
+
+        // The host answers with the mask placed back in the whole frame.
+        let rect = crate::maps::subject_rect(&job.image, job.crop).unwrap().unwrap();
+        let found = SubjectMask::new(rect[2] - rect[0], rect[3] - rect[1], vec![1.0; (rect[2] - rect[0]) * (rect[3] - rect[1])]).unwrap();
+        let whole = crate::maps::placed(&found, rect, 60, 45);
+        answer(&calls, Event::MapMade { ticket: job.ticket, result: Ok((Made::Mask(whole.clone()), 20.0)) });
+        frame(&ctx, &mut app, 0.1);
+        // Used as an opened mask would be: the cutout comes on.
+        assert!(app.settings.cutout && app.is_cutout());
+        assert!(!app.mask_stale());
+        frame(&ctx, &mut app, 1.0);
+        let planned = calls.borrow().jobs.last().unwrap().clone();
+        assert_eq!(planned.maps.keep.as_ref(), Some(&whole));
+        assert!(planned.settings.cutout);
+
+        // A new crop marks the mask, and nothing is run again on its own.
+        app.settings_mut().crop = Some([0.2, 0.0, 0.8, 1.0]);
+        frame(&ctx, &mut app, 1.1);
+        frame(&ctx, &mut app, 5.0);
+        assert!(app.mask_stale());
+        assert_eq!(calls.borrow().map_jobs.len(), 1);
+        // Found again when asked, within the new crop.
+        app.make_map(MapKind::Subject);
+        assert_eq!(calls.borrow().map_jobs[1].crop, Some([0.2, 0.0, 0.8, 1.0]));
+        // An opened mask is never stale.
+        answer(&calls, Event::Mask { path: "mask.png".into(), mask: whole });
+        frame(&ctx, &mut app, 5.1);
+        assert!(!app.mask_stale());
+    }
+
+    #[test]
+    fn a_model_is_fetched_only_with_leave_and_one_runs_at_a_time() {
+        let (ctx, mut app, calls) = started();
+        frame(&ctx, &mut app, 0.0);
+        // Not on this machine: asked first, and nothing runs on a no.
+        app.make_map(MapKind::Subject);
+        assert_eq!(app.asking_fetch(), Some(MapKind::Subject));
+        assert!(calls.borrow().map_jobs.is_empty());
+        frame(&ctx, &mut app, 0.1);
+        app.answer_fetch(false);
+        assert!(app.asking_fetch().is_none() && calls.borrow().map_jobs.is_empty());
+        // On a yes it runs, fetching on the way.
+        app.make_map(MapKind::Subject);
+        app.answer_fetch(true);
+        let first = calls.borrow().map_jobs[0].clone();
+        // One at a time: the other model waits.
+        app.make_map(MapKind::Depth);
+        assert_eq!(calls.borrow().map_jobs.len(), 1);
+        assert!(app.asking_fetch().is_none());
+
+        // Stopped when asked, and said so.
+        app.stop_making();
+        assert_eq!(calls.borrow().map_stops, [first.ticket]);
+        answer(&calls, Event::MapStopped { ticket: first.ticket });
+        frame(&ctx, &mut app, 0.2);
+        assert!(app.making().is_none());
+        assert_eq!(app.map_said(MapKind::Subject), Some(&(false, "Stopped".into())));
+
+        // Once the file is here, no more asking.
+        with_models(&calls);
+        app.make_map(MapKind::Depth);
+        assert!(app.asking_fetch().is_none());
+        let second = calls.borrow().map_jobs[1].clone();
+        // A failure is shown in the crate's words, not a panic.
+        let offline = "could not fetch Depth Anything V2 Small (offline). Download https://huggingface.co/x by hand and save it as models/d.onnx";
+        answer(&calls, Event::MapMade { ticket: second.ticket, result: Err(offline.into()) });
+        frame(&ctx, &mut app, 0.3);
+        let (failed, said) = app.map_said(MapKind::Depth).unwrap();
+        assert!(*failed && said.contains("https://huggingface.co/x") && said.contains("models/d.onnx"));
+        assert!(app.depth.is_none());
+        frame(&ctx, &mut app, 1.0);
+
+        // A map of an image no longer on screen is let go.
+        app.make_map(MapKind::Depth);
+        let third = calls.borrow().map_jobs[2].clone();
+        let other = image(30, 20);
+        answer(&calls, Event::Image { path: "other.jpg".into(), preview: pictures::color_image(&other), image: Arc::new(other) });
+        answer(&calls, Event::MapMade { ticket: third.ticket, result: Ok((Made::Depth(DepthMap::new(60, 45, vec![0.1; 2700]).unwrap()), 1.0)) });
+        frame(&ctx, &mut app, 1.1);
+        assert!(app.depth.is_none());
     }
 }
