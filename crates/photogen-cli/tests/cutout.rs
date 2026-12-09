@@ -61,6 +61,15 @@ fn simulate_prints_only_the_subject_with_a_border() {
     assert!(!absent(13, 20) && !absent(30, 20) && !absent(30, 8));
     assert_eq!(print.column(13, 20), [1; 5]);
 
+    // The outline is printed as a smooth curve unless asked for the pixels'
+    // steps; what is planned and described is the same either way.
+    let stepped = [&cut[..], &["--stepped-outline"]].concat();
+    let stepped: Vec<&str> = stepped.iter().map(|a| if *a == "cut.3mf" { "stepped.3mf" } else if *a == "cut" { "stepped" } else { a }).collect();
+    assert!(photogen(&stepped, &dir).status.success());
+    let read = |name: &str| std::fs::read(dir.join(name)).unwrap();
+    assert_eq!(read("stepped.print.json"), read("cut.print.json"));
+    assert_ne!(read("stepped.3mf"), read("cut.3mf"));
+
     // A border of another filament.
     let black = [&common[..], &["--keep", "mask.png", "--border", "0.8", "--border-filament", "black", "--out", "black"]].concat();
     let output = photogen(&black, &dir);

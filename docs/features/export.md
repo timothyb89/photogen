@@ -14,7 +14,10 @@ printers are planned.
   layers, each cell holding a filament index or empty.
 - **Meshes.** Each filament gets one mesh of boxes. Runs of cells along a
   row are merged, then identical runs down rows and up layers, to keep the
-  file small.
+  file small. A cutout's outline can move the corners of the pixel grid
+  (`CornerShift`, see [depth and texture](depth-and-texture.md)); pixels
+  with a moved corner are then built one at a time on their bent
+  footprints, still merged up the layers, and everything else as before.
 - **3MF.** One object per filament, grouped as parts of a single assembly,
   with each part's extruder set in `Metadata/model_settings.config` (the
   Bambu and Orca convention). Part N uses extruder N, in the order filaments

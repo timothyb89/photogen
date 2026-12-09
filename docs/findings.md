@@ -876,3 +876,50 @@ bumps and pits within the subject alone:
   and 17%.
 
 Prints that are not cut out are unchanged: 76 files byte for byte.
+
+## 2026-12-09: a smooth printed outline for cutouts
+
+**The user's judgment** of a cutout from the model's mask, in the slicer:
+"Cutout extraction seems to work well with the model - what are the
+chances we can blur/smooth/antialias/etc the edges slightly? The resulting
+model prints only 90 degree pixel-shaped edges."
+
+The kept pixels were already smoothed as a set; the steps were in the
+geometry, which built every pixel as an upright box. The corners of the
+pixel grid along the cut and along the subject's line with its border are
+now moved before the meshes are made, the same for every part and height.
+
+**Choosing the smoothing** (model geometry on test shapes, run by the
+subagent that built it). Area kept against the pixels' for discs of
+radius 2.5, 4, 8 and 30 pixels, and the worst jag left on staircases of
+steps 1, 3 and 7 pixels long, in pixels from the best straight line
+(unsmoothed: 0.35, about 0.4 and about 0.45):
+
+| Smoothing | Disc 2.5 / 4 / 8 / 30 | Jag 1:1 / 1:3 / 1:7 |
+|---|---|---|
+| Half way to the neighbours' middle, 1 pass | -4.8 / -1.9 / -0.5 / 0.0% | 0.00 / 0.16 / 0.36 |
+| The same, 10 passes | -28.1 / -14.5 / -4.6 / -0.4% | 0.12 / 0.00 / 0.07 |
+| HC (half back, half the neighbours' back), 10 passes | -1.3 / -0.2 / 0.0 / 0.0% | 0.04 / 0.02 / 0.29 |
+| HC, 30 passes (chosen) | -3.6 / -0.8 / 0.0 / 0.0% | 0.04 / 0.00 / 0.18 |
+| HC, 60 passes | -7.0 / -1.4 / -0.1 / 0.0% | 0.08 / 0.01 / 0.09 |
+
+Plain smoothing straightens long staircases best but eats small pieces,
+and would thin toes and stalks below the minimum width; HC keeps their
+area.
+
+**The frog** (`simulate --keep out/cutouts/frog-mask.png --fit-subject
+--border 1.5 --width-mm 100`, the four charted filaments, the calibration,
+a 1 mm base), stepped and smoothed, as Snapmaker Orca reads the export:
+
+| Outline | Size | Volume | Facets | Parts | 3MF |
+|---|---|---|---|---|---|
+| Stepped | 100.0 x 49.2 x 1.4 mm | 4,651.4 mm³ | 92,424 | 7,702 | 0.69 MB |
+| Smoothed | 100.0 x 49.2 x 1.4 mm | 4,651.9 mm³ | 154,824 | 12,902 | 1.16 MB |
+
+Both are manifold. Seen from above at 40 pixels per mm, the smoothed
+outline and the subject's line with its border are curves, color
+boundaries inside the subject keep their steps, and where the piece meets
+the cropped rectangle's edge a small flat remains.
+
+`--stepped-outline` writes the earlier 3MF byte for byte, and prints that
+are not cut out are unchanged: 76 files byte for byte.
