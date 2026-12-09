@@ -3,12 +3,12 @@
 A graphical front end for desktop and the browser. Today photogen is a
 command-line tool only.
 
-**Status:** planned, with work started alongside calibration by the user's
-decision of 2026-12-09. The core has no I/O and compiles for
-`wasm32-unknown-unknown` with the `parallel` feature off. The UI will be
-all-Rust, in egui, desktop first.
-**Code:** none yet. `simulate` in `photogen-cli` holds the pipeline the UI
-needs.
+**Status:** no UI yet. The planning job every front end will call is in
+the core, and `simulate` runs through it. The core has no I/O and compiles
+for `wasm32-unknown-unknown` with the `parallel` feature off. The UI will
+be all-Rust, in egui, desktop first.
+**Code:** `job.rs` (`Settings`, `run`, `Planned`); CLI `simulate` is its
+first caller.
 
 ## Idea
 
@@ -43,12 +43,12 @@ Calibration and the look of prints are still moving: defaults, the detail
 control, how flat stacks treat translucent filaments, relief against a
 hybrid. The UI is built so that none of that reaches it:
 
-- **One job in the core.** The steps `simulate` runs today (crop, size,
-  palette or ramps, plan, statistics, preview images, print volume) become
-  one function in the core that takes a settings value and the image and
-  returns a result value. The CLI and every front end call it. A new planner
-  option is then one new field with a default, not a change to each front
-  end.
+- **One job in the core.** `job::run` takes an image, a filament set, a
+  printer and a `Settings` value, and returns the plan with its statistics,
+  the pictures that preview it and its print volume: crop, size, palette or
+  ramps, plan. The CLI calls it and every front end will. A new planner
+  option is one new field with a default, not a change to each front end.
+  Settings read and write as JSON, and fields left out take their defaults.
 - **Settings and defaults live in the core.** The UI draws its controls from
   the settings value and never holds a default of its own, so retuning after
   a print changes no UI code.
@@ -60,9 +60,10 @@ hybrid. The UI is built so that none of that reaches it:
 
 ### Stages
 
-1. **The job in the core.** Move the pipeline out of `photogen-cli` behind
-   settings and result types that serialize, with progress reporting and a
-   way to stop a run. The CLI's output must not change.
+1. **The job in the core.** Done for planning itself: the pipeline is out
+   of `photogen-cli`, behind settings that serialize, and `simulate` writes
+   the same files as before. Still to come: progress reporting, a way to
+   stop a run, and a result that can cross a worker boundary as plain data.
 2. **A planning screen on desktop.** Image in, filament set, mode, the
    controls that exist, source beside predicted print, statistics, 3MF out.
    Planning runs off the UI thread. Enough to replace `simulate` for
@@ -129,15 +130,19 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
   takes in a browser, without threads, has not been measured.
 - Raw photo development and corner finding are in a Python helper today,
   which a browser cannot run ([calibration](calibration.md)).
-- About 250 lines of pipeline are in `photogen-cli`'s `simulate`, out of
-  reach of any other front end.
+- A planning job cannot report progress or be stopped, and its result
+  holds the stack model, which is not plain data.
+- The frame, the 3MF's slicing instructions and the print's description
+  file are still put together in `photogen-cli`.
 
 ## Tasks
 
 - [x] Core free of I/O and building for the browser target
 - [x] Choose the UI approach for desktop and browser (all-Rust, egui, desktop first)
-- [ ] One planning job in the core, with settings and result types that serialize, used by `simulate` with unchanged output
+- [x] One planning job in the core, with settings that serialize, used by `simulate` with unchanged output
 - [ ] Progress reporting and stopping for a planning job
+- [ ] A planning result that crosses a worker boundary as plain data: summary, pictures and 3MF
+- [ ] Framed export and the print's description through the job, not the CLI
 - [ ] Desktop planning screen: image, filaments, mode, controls, source beside prediction, statistics, 3MF out
 - [ ] Fast preview while a control moves, with reuse of palette, ramps and pieces between runs
 - [ ] The planning screen running in a browser, with planning in a worker

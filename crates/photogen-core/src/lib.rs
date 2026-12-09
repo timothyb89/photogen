@@ -9,6 +9,7 @@ pub mod color;
 pub mod export;
 pub mod filament;
 pub mod frame;
+pub mod job;
 pub mod optics;
 mod par;
 pub mod plan;

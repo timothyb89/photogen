@@ -12,13 +12,12 @@ use photogen_core::color::{as_viewed, delta_e, linear_to_oklab, linear_to_srgb8,
 use photogen_core::export::{PrintVolume, write_3mf};
 use photogen_core::filament::{Filament, Library, calibration_json};
 use photogen_core::frame::{FrameConfig, FrameFilaments, Panel, PrintFile, frame, sheet};
+use photogen_core::job::{self, Detail, Planned, SMALL_REGION_MM2, Settings};
 use photogen_core::optics::{EstimateParams, Optics};
-use photogen_core::plan::{self, PlanOptions};
 use photogen_core::printer::SNAPMAKER_U1;
 use photogen_core::proof::{ColumnReading, black_level, expected, read_columns, reading_layout};
 use photogen_core::raster::LinearImage;
-use photogen_core::recipe::{EMPTY, Palette, StackConfig};
-use photogen_core::relief::{ReliefOptions, plan_relief};
+use photogen_core::recipe::{EMPTY, StackConfig};
 use photogen_core::suggest::{SuggestOptions, suggest};
 use photogen_core::validation::{
     self, ChartFile, ReadingFile, Validation, ValidationConfig, anchor, misplaced_tools, validate,
@@ -411,9 +410,6 @@ fn heat(error: f32, full_scale: f32) -> [u8; 3] {
 /// Color error shown as full scale in the error image.
 const ERROR_FULL_SCALE: f32 = 30.0;
 
-/// Regions below this area are reported as small, in mm².
-const SMALL_ISLAND_MM2: f64 = 1.0;
-
 /// Colors for the map of which ramp each pixel uses.
 const RAMP_COLORS: [[u8; 3]; 8] = [
     [230, 159, 0], [86, 180, 233], [0, 158, 115], [240, 228, 66],
@@ -429,9 +425,6 @@ const OUTLINE: [u8; 3] = [255, 0, 255];
 /// How much one unit of Oklab chroma counts against a filament when picking
 /// the calibration chart's black and white backings by lightness.
 const NEUTRALITY_WEIGHT: f32 = 2.0;
-
-/// Pixels sampled from the image when choosing a slab order.
-const ORDER_SEARCH_SAMPLES: usize = 4000;
 
 /// Resolves filament queries against the library, in the order given.
 fn select_filaments(library: &Library, queries: &[String]) -> Result<Vec<Filament>> {
@@ -507,68 +500,75 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
         None => 0,
     };
 
-    let mut source = load_image(&args.image)?;
-    if let Some(crop) = &args.crop {
-        let usage = "--crop takes left,top,right,bottom as fractions of the image, such as 0.2,0.2,0.7,0.7";
-        let edges: Vec<f64> = crop.split(',').map(|v| v.trim().parse()).collect::<Result<_, _>>().context(usage)?;
-        let &[left, top, right, bottom] = edges.as_slice() else { bail!(usage) };
-        if !(0.0 <= left && left < right && right <= 1.0 && 0.0 <= top && top < bottom && bottom <= 1.0) {
-            bail!(usage);
+    let source = load_image(&args.image)?;
+    let crop = match &args.crop {
+        Some(crop) => {
+            let usage = "--crop takes left,top,right,bottom as fractions of the image, such as 0.2,0.2,0.7,0.7";
+            let edges: Vec<f64> = crop.split(',').map(|v| v.trim().parse()).collect::<Result<_, _>>().context(usage)?;
+            let &[left, top, right, bottom] = edges.as_slice() else { bail!(usage) };
+            if !(0.0 <= left && left < right && right <= 1.0 && 0.0 <= top && top < bottom && bottom <= 1.0) {
+                bail!(usage);
+            }
+            Some([left, top, right, bottom])
         }
-        let (width, height) = (source.width as f64, source.height as f64);
-        let px = |fraction: f64, size: f64| (fraction * size).round() as usize;
-        let rect = [px(left, width), px(top, height), px(right, width).max(px(left, width) + 1), px(bottom, height).max(px(top, height) + 1)];
-        source = source.crop(rect);
-    }
+        None => None,
+    };
     let covered = args.cover.iter().map(|query| position_in(&library, &set, query, "--cover")).collect::<Result<Vec<_>>>()?;
     if !covered.is_empty() && matches!(args.mode, Mode::Relief) {
         bail!("--cover applies to flat prints; a relief's columns stop at every height, so any layer can be on top");
     }
-    let pixel_mm = args.pixel_mm.unwrap_or(printer.nozzle_mm);
-    let size = printer.print_size(source.width, source.height, args.width_mm, pixel_mm)?;
-    let scaled = source.resize(size.width_px, size.height_px);
-    let source_lab: Vec<_> = scaled.pixels.iter().map(|&p| linear_to_oklab(p)).collect();
-
-    let params = EstimateParams::default();
-    let area_px = |mm2: f64| (mm2 / (pixel_mm * pixel_mm)).ceil() as usize;
-    let describe_print = |config: &StackConfig, layers: &str| {
-        println!(
-            "Print: {:.0} x {:.0} mm, {} x {} px at {} mm, {layers} of {} mm on a {} mm base",
-            size.width_mm(),
-            size.height_mm(),
-            size.width_px,
-            size.height_px,
-            pixel_mm,
-            config.layer_height_mm,
-            config.base_thickness_mm
-        );
-        println!("Filaments:");
-        for (i, f) in set.iter().enumerate() {
-            println!("  {}{}", describe(f), if i == base { "  (base)" } else { "" });
-        }
+    let settings = Settings {
+        mode: match args.mode {
+            Mode::Flat => job::Mode::Flat,
+            Mode::Relief => job::Mode::Relief,
+        },
+        crop,
+        width_mm: args.width_mm,
+        pixel_mm: args.pixel_mm,
+        base,
+        cover: covered.clone(),
+        order: match args.order {
+            Order::Free => job::Order::Free,
+            Order::Slabs => job::Order::Slabs,
+        },
+        layers: args.stack.layers,
+        layer_height_mm: args.stack.layer_height,
+        base_thickness_mm: args.stack.base_thickness,
+        fit_lightness: !args.no_fit_lightness,
+        dither: args.dither,
+        smoothness: args.smoothness,
+        min_region_mm2: args.min_region,
+        ramps: args.ramps,
+        height_smoothness: args.height_smoothness,
     };
+    let planned = job::run(&source, &set, &printer, &settings)?;
+    let Planned { size, config, plan, model, stats, .. } = &planned;
+    let scaled = &planned.source;
+    let pixel_mm = size.pixel_mm;
 
-    let (plan, model, config, extra_images) = match args.mode {
-        Mode::Flat => {
-            let config = args.stack.config(5);
-            let (palette, order) = match args.order {
-                Order::Free => (Palette::build_limited(&set, base, &config, &params, None, &covered)?, None),
-                Order::Slabs => {
-                    let stride = (source_lab.len() / ORDER_SEARCH_SAMPLES).max(1);
-                    let sample: Vec<_> = source_lab.iter().step_by(stride).copied().collect();
-                    let (palette, order) = Palette::build_best_ordered(&set, base, &config, &params, &sample, &covered)?;
-                    (palette, Some(order))
-                }
-            };
-            let options = PlanOptions {
-                fit_lightness: !args.no_fit_lightness,
-                dither: args.dither,
-                smoothness: args.smoothness.unwrap_or(1.0),
-                min_region_px: area_px(args.min_region.unwrap_or(1.0)),
-            };
-            let plan = plan::plan(&scaled, &palette, &options);
-            describe_print(&config, &format!("{} color layers", config.color_layers));
-            if let Some(order) = &order {
+    let layers = match &planned.detail {
+        Detail::Flat { .. } => format!("{} color layers", config.color_layers),
+        Detail::Relief { .. } => format!("relief of up to {} layers", config.color_layers),
+    };
+    println!(
+        "Print: {:.0} x {:.0} mm, {} x {} px at {} mm, {layers} of {} mm on a {} mm base",
+        size.width_mm(),
+        size.height_mm(),
+        size.width_px,
+        size.height_px,
+        pixel_mm,
+        config.layer_height_mm,
+        config.base_thickness_mm
+    );
+    println!("Filaments:");
+    for (i, f) in set.iter().enumerate() {
+        println!("  {}{}", describe(f), if i == base { "  (base)" } else { "" });
+    }
+
+    let mut extra_images = Vec::new();
+    match &planned.detail {
+        Detail::Flat { colors, lightness: [dark, light], slab_order } => {
+            if let Some(order) = slab_order {
                 let names: Vec<&str> = order.iter().map(|&f| set[f].name.as_str()).collect();
                 println!("Slab order, bottom to top: {}", names.join(", "));
             }
@@ -576,35 +576,19 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
                 let names: Vec<&str> = covered.iter().map(|&f| set[f].name.as_str()).collect();
                 println!("Never on top: {}", names.join(", "));
             }
-            let [dark, light] = palette.lightness_range();
             println!(
-                "Printable colors: {} distinct, lightness {:.0}-{:.0} of 100 as seen",
-                palette.len(),
+                "Printable colors: {colors} distinct, lightness {:.0}-{:.0} of 100 as seen",
                 dark * 100.0,
                 light * 100.0
             );
-            (plan, palette.model, config, Vec::new())
         }
-        Mode::Relief => {
-            let config = args.stack.config(20);
-            let options = ReliefOptions {
-                ramps: args.ramps,
-                region_smoothness: args.smoothness.unwrap_or(ReliefOptions::default().region_smoothness),
-                height_smoothness: args.height_smoothness,
-                min_region_px: area_px(args.min_region.unwrap_or(4.0)),
-                min_island_px: area_px(SMALL_ISLAND_MM2),
-                fit_lightness: !args.no_fit_lightness,
-                ..ReliefOptions::default()
-            };
-            let (relief, model) = plan_relief(&scaled, &set, base, &config, &params, &options)?;
-            describe_print(&config, &format!("relief of up to {} layers", config.color_layers));
+        Detail::Relief { ramps, ramp_of, heights } => {
             println!("Ramps, bottom to top, up to the tallest column that uses each:");
-            for (r, ramp) in relief.ramps.iter().enumerate() {
-                let members = relief.ramp_of.iter().filter(|&&k| k as usize == r).count();
-                let tallest = relief
-                    .ramp_of
+            for (r, ramp) in ramps.iter().enumerate() {
+                let members = ramp_of.iter().filter(|&&k| k as usize == r).count();
+                let tallest = ramp_of
                     .iter()
-                    .zip(&relief.heights)
+                    .zip(heights)
                     .filter(|&(&k, _)| k as usize == r)
                     .map(|(_, &h)| h as usize)
                     .max()
@@ -620,29 +604,25 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
                 println!(
                     "  {}: {:.0}% of the image; {}",
                     r + 1,
-                    100.0 * members as f64 / relief.ramp_of.len() as f64,
+                    100.0 * members as f64 / ramp_of.len() as f64,
                     if text.is_empty() { "bare base".to_string() } else { text.join(", ") }
                 );
             }
-            let mean_height = relief.heights.iter().map(|&h| f64::from(h)).sum::<f64>() / relief.heights.len() as f64;
+            let mean_height = heights.iter().map(|&h| f64::from(h)).sum::<f64>() / heights.len() as f64;
             println!(
                 "Relief height: mean {:.2} mm, tallest {:.2} mm above the base",
                 mean_height * config.layer_height_mm,
-                f64::from(relief.heights.iter().copied().max().unwrap_or(0)) * config.layer_height_mm
+                f64::from(heights.iter().copied().max().unwrap_or(0)) * config.layer_height_mm
             );
-            let dims = (relief.plan.width as u32, relief.plan.height as u32);
-            let height_map: Vec<u8> =
-                relief.heights.iter().map(|&h| (255 * usize::from(h) / config.color_layers) as u8).collect();
-            let ramp_map: Vec<u8> =
-                relief.ramp_of.iter().flat_map(|&k| RAMP_COLORS[k as usize % RAMP_COLORS.len()]).collect();
-            let images = vec![
+            let dims = (plan.width as u32, plan.height as u32);
+            let height_map: Vec<u8> = heights.iter().map(|&h| (255 * usize::from(h) / config.color_layers) as u8).collect();
+            let ramp_map: Vec<u8> = ramp_of.iter().flat_map(|&k| RAMP_COLORS[k as usize % RAMP_COLORS.len()]).collect();
+            extra_images = vec![
                 ("height.png", image::DynamicImage::ImageLuma8(image::GrayImage::from_raw(dims.0, dims.1, height_map).expect("buffer matches dimensions"))),
                 ("ramps.png", image::DynamicImage::ImageRgb8(RgbImage::from_raw(dims.0, dims.1, ramp_map).expect("buffer matches dimensions"))),
             ];
-            (relief.plan, model, config, images)
         }
-    };
-    let stats = plan::stats(&plan, &model, &scaled, area_px(SMALL_ISLAND_MM2));
+    }
     println!(
         "Colors are judged as the print is seen: the {:.1}% that its darkest tone reflects is taken for black",
         100.0 * model.black_level()
@@ -654,7 +634,7 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
             e.mean, e.median, e.p95, e.max
         );
     }
-    println!("Layers, bottom to top (regions under {SMALL_ISLAND_MM2} mm² count as small):");
+    println!("Layers, bottom to top (regions under {SMALL_REGION_MM2} mm² count as small):");
     for (i, layer) in stats.layers.iter().enumerate() {
         let total = plan.width * plan.height;
         let printed: usize = layer.pixels.iter().sum();
@@ -688,17 +668,17 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
     };
     std::fs::create_dir_all(&out).with_context(|| format!("creating {}", out.display()))?;
 
-    let predicted = plan.predicted(&model);
+    let predicted = planned.predicted();
     to_rgb_image(&predicted).save(out.join("predicted.png"))?;
 
     let mut compare = RgbImage::new(2 * scaled.width as u32, scaled.height as u32);
-    image::imageops::replace(&mut compare, &to_rgb_image(&scaled), 0, 0);
+    image::imageops::replace(&mut compare, &to_rgb_image(scaled), 0, 0);
     image::imageops::replace(&mut compare, &to_rgb_image(&predicted), scaled.width as i64, 0);
     compare.save(out.join("compare.png"))?;
     // What a calibrated photo of the print should show, for setting beside one.
-    to_rgb_image(&plan.measured(&model)).save(out.join("measured.png"))?;
+    to_rgb_image(&planned.measured()).save(out.join("measured.png"))?;
 
-    let errors = plan::pixel_errors(&plan.predicted_lab(&model), &source_lab);
+    let errors = planned.errors();
     let error_rgb: Vec<u8> = errors.iter().flat_map(|&e| heat(e, ERROR_FULL_SCALE)).collect();
     RgbImage::from_raw(plan.width as u32, plan.height as u32, error_rgb)
         .expect("buffer matches dimensions")
@@ -733,7 +713,7 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
 
     if let Some(path) = &args.export {
         let title = args.image.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        let mut volume = PrintVolume::from_plan(&plan, base, &config, pixel_mm);
+        let mut volume = planned.volume();
         let base_layers = usize::from(config.base_thickness_mm > 0.0);
         let mut image_px = [0, 0, volume.width, volume.height];
         let mut swatches_px = Vec::new();
@@ -747,7 +727,7 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
 
         let labels = set.iter().map(Filament::label).collect();
         let file = PrintFile::new(labels, &volume, base_layers, base, image_px, swatches_px);
-        let optics: Vec<Optics> = set.iter().map(|f| f.optics(&params)).collect();
+        let optics: Vec<Optics> = set.iter().map(|f| f.optics(&EstimateParams::default())).collect();
         write_description(&file, &optics, path)?;
     }
     Ok(())

@@ -616,3 +616,13 @@ includes it, for each of the four test images.
   entries above), so this ranks candidates loosely at best. What it does
   support is that the library is not short of colors; it is short of
   measurements, with 4 of 22 charted.
+
+## 2026-12-09: the planning job gives the same prints
+
+`simulate` now plans through `job::run` in the core. Run five ways before
+and after the change (the frog flat, in relief, and as a framed crop with
+slab order and covered white; the Panixersee flat from library values with
+dithering, four layers and 0.6 mm pixels, and in relief with two ramps
+over twelve layers), it wrote the same 81 files byte for byte: what it
+prints, every preview and layer picture, both 3MFs and both print
+descriptions.

@@ -4,7 +4,7 @@ The state of each area in one line. Details, task lists and open questions
 are in the linked plan. The order of work is in
 [docs/roadmap.md](docs/roadmap.md).
 
-Last updated: 2026-12-09. Overall: 61 of 122 tasks done.
+Last updated: 2026-12-09. Overall: 62 of 124 tasks done.
 
 ## Areas
 
@@ -20,17 +20,16 @@ Last updated: 2026-12-09. Overall: 61 of 122 tasks done.
 | Export and printers | Hand the slicer a file that prints as planned. | 7 / 9 | 2 charts, 1 photo and a four-panel test sheet printed; 1 printer profile | [plan](docs/features/export.md) |
 | Manual swaps | Use more filaments than toolheads through planned swaps. | 0 / 3 | Not started | [plan](docs/features/manual-swaps.md) |
 | Depth and texture | Shape prints by the scene's depth and objects: texture, objects on planes, cutouts. | 0 / 20 | Planned in stages, nothing built; where the user sees relief becoming worthwhile | [plan](docs/features/depth-and-texture.md) |
-| User interface | Offer the tool on desktop and in the browser. | 2 / 13 | Core builds for the browser; approach chosen (all-Rust, egui); no UI | [plan](docs/features/ui.md) |
-| Infrastructure | Keep the repository checked, licensed and documented. | 3 / 5 | 101 tests pass; committed; no license files | [plan](docs/features/infrastructure.md) |
+| User interface | Offer the tool on desktop and in the browser. | 3 / 15 | Core builds for the browser; the planning job is in the core; approach chosen (all-Rust, egui); no UI | [plan](docs/features/ui.md) |
+| Infrastructure | Keep the repository checked, licensed and documented. | 3 / 5 | 107 tests pass; committed; no license files | [plan](docs/features/infrastructure.md) |
 
 ## Now
 
-- Move the pipeline `simulate` runs into the core as one planning job, which the UI and the depth work both build on. ([UI](docs/features/ui.md))
+- Maps beside the image as planner inputs, then depth texture under flat color, for a panel on the next sheet. ([depth and texture](docs/features/depth-and-texture.md))
+- A desktop planning screen in egui over the planning job, which is now in the core. ([UI](docs/features/ui.md))
 
 ## Next
 
-- Maps beside the image as planner inputs, then depth texture under flat color, for a panel on the next sheet. ([depth and texture](docs/features/depth-and-texture.md))
-- A desktop planning screen in egui over the planning job. ([UI](docs/features/ui.md))
 - Cutouts, which no print result can change. ([depth and texture](docs/features/depth-and-texture.md))
 - Prepare a 0.2 mm nozzle trial of the frog crop, with and without extra detail, if the user wants it: size the frame in mm and check the photo's resolution first. ([tone and detail](docs/features/tone-and-detail.md), [export](docs/features/export.md))
 - A second image at 0.4 mm, to check that the frog's lessons hold; it can be the next sheet's image, and likely needs more filaments charted. ([calibration](docs/features/calibration.md))
