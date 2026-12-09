@@ -24,6 +24,7 @@ use crate::host::{Event, ExportReport, ExportRequest, FileKind, Host, Job, Outco
 use crate::pictures::{self, Picture};
 use crate::report::{self, Report};
 use crate::schedule::{Schedule, stage_words};
+use crate::solid::{self, Orbit};
 use crate::view::{self, View};
 
 /// Why a cutout has no frame, for the disabled frame box.
@@ -124,6 +125,8 @@ pub struct App {
     left: Picture,
     right: Picture,
     layer: usize,
+    /// Where the 3D view looks from, and how much it stretches heights.
+    orbit: Orbit,
     framed: bool,
     /// The plan being exported, as the slicer needs to know it.
     exporting: Option<Slicing>,
@@ -183,6 +186,7 @@ impl App {
             left: Picture::Source,
             right: Picture::Predicted,
             layer: 0,
+            orbit: Orbit::default(),
             framed: false,
             exporting: None,
             exported: None,
@@ -224,6 +228,16 @@ impl App {
     /// Which part of the pictures shows, and how magnified.
     pub fn set_view(&mut self, view: View) {
         self.view = view;
+    }
+
+    /// Where the 3D view looks from, and how much it stretches heights.
+    pub fn set_orbit(&mut self, orbit: Orbit) {
+        self.orbit = orbit;
+    }
+
+    /// The plan on screen, with its pictures.
+    pub fn outcome(&self) -> Option<&Outcome> {
+        self.shown.as_ref().map(|s| &s.outcome)
     }
 
     pub fn settings_mut(&mut self) -> &mut Settings {
@@ -902,6 +916,9 @@ impl App {
                 self.layer = number - 1;
             });
         }
+        if self.left == Picture::Solid || self.right == Picture::Solid {
+            ui.horizontal(|ui| solid::controls(ui, &mut self.orbit));
+        }
 
         let textures = [self.texture(ui.ctx(), self.left), self.texture(ui.ctx(), self.right)];
         let area = ui.available_rect_before_wrap();
@@ -916,6 +933,12 @@ impl App {
             let painter = ui.painter_at(pane);
             painter.rect_filled(pane, 0.0, ui.visuals().extreme_bg_color);
             match &texture {
+                Some(texture) if picture == Picture::Solid => {
+                    if let Some(shown) = &self.shown {
+                        solid::show(ui, &response, &painter, &shown.outcome.pictures.solid, texture.id(), &mut self.orbit);
+                    }
+                    caption_at(&painter, pane, &format!("3D, {}", self.orbit.scale_words()));
+                }
                 Some(texture) => {
                     let size = texture.resolution();
                     if response.double_clicked() {

@@ -12,6 +12,7 @@ pub mod host;
 pub mod pictures;
 pub mod report;
 pub mod schedule;
+pub mod solid;
 pub mod view;
 
 #[cfg(not(target_arch = "wasm32"))]
