@@ -3,16 +3,31 @@
 Where filament data comes from, and choosing a set of filaments for an
 image.
 
-**Status:** HueForge import and flat-mode suggestions work, for a whole
-image, a crop or a cutout's subject; own-library management, suggestions
-in the desktop screen and TD1S support are planned.
-**Code:** `filament.rs`, `suggest.rs`, CLI `filaments` and `suggest`.
+**Status:** the tool keeps a library of its own, built by hand or brought
+in from HueForge's, and flat-mode suggestions work for a whole image, a
+crop or a cutout's subject. Library management and suggestions in the
+desktop screen, a library to start from and TD1S support are planned.
+**Code:** `filament.rs`, `suggest.rs`; library files in `photogen-io`; CLI
+`filaments`, `library` and `suggest`.
 
 ## How it works
 
-- **Import.** A HueForge library file (`personal_library.json` or a vendor
-  file) is read as is: brand, name, material, color, TD, owned flag. By
-  default the CLI reads HueForge's own personal library from `%APPDATA%`.
+- **The user's own library.** A JSON file of photogen's own: brand, name,
+  material, color, TD and owned flag for each filament, kept as
+  `library.json` in photogen's settings folder (`%APPDATA%\photogen` on
+  Windows) or wherever `PHOTOGEN_LIBRARY` names. `photogen library add`,
+  `set` and `remove` change it and `photogen library path` says where it
+  is. Two filaments of one brand and name are refused.
+- **HueForge as an import.** `photogen library import [FILE]` brings in
+  the filaments of a HueForge library (`personal_library.json`, HueForge's
+  own by default, or a vendor file) that the user's library lacks, all of
+  them or only the owned ones. Filaments already there keep their values.
+  HueForge's files are only read: a file that is not photogen's own is
+  never written over.
+- **Which library is read.** Every command and the desktop screen read
+  either form, from `--library` if given, else the user's own library,
+  else HueForge's personal library if there is one. With none of those
+  the tool says how to start one.
 - **Lookup.** Filaments are named on the command line by any unambiguous
   part of "Brand Name".
 - **Calibration overlay.** Measured optics from `calibration.json` attach to
@@ -45,11 +60,16 @@ in the desktop screen and TD1S support are planned.
 ## Known limits
 
 - Suggestions score flat mode only, and mostly from unmeasured filaments.
-- There is no way to add or edit filaments except through HueForge, and
-  the tool assumes a HueForge library exists. The user expects most
-  people to have neither a license nor a library prepared, and asked on
-  2026-12-09 for library management in the tool with HueForge as one
-  thing to import from.
+- The library is managed from the command line only; the desktop screen
+  reads it but cannot change it. The user asked on 2026-12-09 for library
+  management in the tool with HueForge as one thing to import from,
+  expecting most people to have neither a HueForge license nor a library
+  prepared.
+- Someone starting with no library must type in each filament's color and
+  TD. Nothing ships with the tool to start from; whether a maker's
+  published values may be shipped is the user's decision.
+- An import never updates a filament that is already there, and a
+  filament's measured optics still live apart, in `calibration.json`.
 - Suggestions do not explain themselves (why this set, what it gives up).
 - Suggestions are reached only from the command line; the user asked for
   them in the desktop screen (2026-12-09).
@@ -81,8 +101,10 @@ thick-sample color.
 - [x] Rank filament sets for an image (flat mode)
 - [x] Overlay measured optics by brand and name
 - [x] Judge suggestions by a crop or by a cutout's subject
-- [ ] photogen's own library file, so filaments can be added without HueForge
-- [ ] A starting library for someone with no HueForge files, and HueForge offered as an import
+- [x] photogen's own library file, so filaments can be added, changed and removed without HueForge
+- [x] HueForge's library as something to import from, never written to
+- [ ] A library to start from for someone with no files, if makers' published values may be shipped
+- [ ] Library management in the desktop screen: add, change, remove, import
 - [ ] Suggestions in the desktop screen, for the image, crop and mask in use
 - [ ] Import TD1S readings and record them per spool
 - [ ] Have suggestions explain trade-offs (for example CMY with a black or white key against a set picked for the image)

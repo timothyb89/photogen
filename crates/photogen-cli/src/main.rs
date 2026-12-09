@@ -25,6 +25,8 @@ use photogen_core::validation::{
     self, ChartFile, ReadingFile, Validation, ValidationConfig, anchor, misplaced_tools, validate,
 };
 
+mod library;
+
 #[derive(Parser)]
 #[command(name = "photogen", version, about = "Plan multi-filament photo prints")]
 struct Cli {
@@ -36,6 +38,9 @@ struct Cli {
 enum Command {
     /// List the filaments in a library
     Filaments(LibraryArgs),
+    /// Keep your own list of filaments: add, change, remove, or bring them
+    /// in from a HueForge library
+    Library(library::LibraryCommand),
     /// Predict how an image prints with a chosen filament set
     Simulate(SimulateArgs),
     /// Rank filament sets from the library for an image
@@ -59,7 +64,8 @@ enum Command {
 
 #[derive(Args)]
 struct LibraryArgs {
-    /// HueForge filament library JSON [default: HueForge's personal library]
+    /// Filament library, photogen's own or a HueForge library JSON
+    /// [default: your own library, or HueForge's personal one if you have not made one]
     #[arg(long)]
     library: Option<PathBuf>,
     /// Measured filament optics to use in place of estimates from color and TD
@@ -336,7 +342,8 @@ struct FitArgs {
     /// brightness scale, so list the best-lit photo first
     #[arg(required = true, num_args = 1.., value_name = "READING")]
     readings: Vec<PathBuf>,
-    /// HueForge filament library JSON [default: HueForge's personal library]
+    /// Filament library, photogen's own or a HueForge library JSON
+    /// [default: your own library, or HueForge's personal one if you have not made one]
     #[arg(long)]
     library: Option<PathBuf>,
     /// Calibration file to write; measurements already in it for other
@@ -1781,6 +1788,7 @@ fn suggest_sets(args: &SuggestArgs) -> Result<()> {
 fn main() -> Result<()> {
     match &Cli::parse().command {
         Command::Filaments(args) => filaments(args),
+        Command::Library(command) => library::run(command),
         Command::Simulate(args) => simulate(args),
         Command::Suggest(args) => suggest_sets(args),
         Command::Calibration(args) => calibration(args),

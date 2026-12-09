@@ -36,14 +36,16 @@ measurements.
 
 ```
 filament library ──► optics per filament ──► stack model ──► planner ──► preview
- (HueForge JSON)     (estimated from color    (color of any    (flat or      │
+ (own or HueForge)   (estimated from color    (color of any    (flat or      │
                       and TD, or measured      stack of         relief)      ▼
                       from a printed chart)    layers)                    3MF for
                                                                          the slicer
 ```
 
-1. **Filaments** come from a HueForge library file. Each has a color, a TD
-   and, once calibrated, measured optics.
+1. **Filaments** come from the user's own library file, which can be
+   built by hand or brought in from a HueForge library, or straight from a
+   HueForge library file. Each has a color, a TD and, once calibrated,
+   measured optics.
    See [features/filament-library.md](features/filament-library.md).
 2. **Optics** are an absorption and a scattering coefficient per color
    channel. They are estimated from color and TD, or fitted to a photo of a

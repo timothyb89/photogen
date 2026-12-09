@@ -931,3 +931,12 @@ dog, ball included, in 5.4 s. For the stroller photo it marked the whole
 stroller with the child; run on a crop to the child and blanket it marked
 those, with a sliver of the stroller's side. A cutout of one thing among
 several needs the mask made from the crop, and a way to correct it.
+
+## 2026-12-09: a library of the tool's own
+
+`photogen library import`, pointed at a scratch file rather than the
+user's settings, brought all 22 filaments in from the user's HueForge
+personal library, and `photogen filaments` with `calibration.json` then
+listed the same 22 lines from either file. HueForge's file was only read.
+The user's real library has not been made: until `photogen library
+import` is run without `--file`, every command still reads HueForge's.

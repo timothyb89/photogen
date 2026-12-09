@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::Error;
-use crate::color::{parse_hex, srgb8_to_linear};
+use crate::color::{parse_hex, srgb8_to_linear, to_hex};
 use crate::optics::{EstimateParams, Optics, estimate_optics};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -23,7 +23,23 @@ pub struct Filament {
 
 impl Filament {
     pub fn label(&self) -> String {
-        format!("{} {}", self.brand, self.name)
+        format!("{} {}", self.brand, self.name).trim().to_string()
+    }
+
+    /// Refuses a filament no print could be planned with: one without a
+    /// name, or whose transmission distance is not a positive length.
+    pub fn check(&self) -> Result<(), Error> {
+        if self.name.trim().is_empty() {
+            return Err(Error::InvalidLibrary("a filament needs a name".into()));
+        }
+        if !(self.td_mm.is_finite() && self.td_mm > 0.0) {
+            return Err(Error::InvalidLibrary(format!(
+                "{}: transmission distance must be positive, got {}",
+                self.label(),
+                self.td_mm
+            )));
+        }
+        Ok(())
     }
 
     /// Optics estimated from color and TD alone.
@@ -62,6 +78,40 @@ struct HueForgeFilament {
     material: String,
     #[serde(default)]
     owned: bool,
+}
+
+/// The version written into photogen's own library files.
+pub const LIBRARY_VERSION: u32 = 1;
+
+/// photogen's own library file: what a filament maker or a meter says of
+/// each filament, and whether the user has it.
+#[derive(Serialize, Deserialize)]
+struct OwnFile {
+    photogen_library: u32,
+    filaments: Vec<OwnFilament>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct OwnFilament {
+    #[serde(default)]
+    brand: String,
+    name: String,
+    #[serde(default)]
+    material: String,
+    /// sRGB color of a thick sample, as `#rrggbb`.
+    color: String,
+    td_mm: f64,
+    #[serde(default)]
+    owned: bool,
+}
+
+/// What bringing one library into another did.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Imported {
+    pub added: usize,
+    /// Left as they were, because the library already had a filament of
+    /// that brand and name.
+    pub already_there: usize,
 }
 
 /// Measured optics for filaments, kept apart from the library they refine
@@ -130,13 +180,7 @@ impl Library {
             .map_err(|e| Error::InvalidLibrary(e.to_string()))?;
         let mut filaments = Vec::with_capacity(file.filaments.len());
         for f in file.filaments {
-            if !(f.transmissivity.is_finite() && f.transmissivity > 0.0) {
-                return Err(Error::InvalidLibrary(format!(
-                    "{} {}: transmission distance must be positive, got {}",
-                    f.brand, f.name, f.transmissivity
-                )));
-            }
-            filaments.push(Filament {
+            let filament = Filament {
                 color: parse_hex(&f.color)?,
                 brand: f.brand,
                 name: f.name,
@@ -144,9 +188,106 @@ impl Library {
                 td_mm: f.transmissivity,
                 owned: f.owned,
                 measured: None,
-            });
+            };
+            filament.check()?;
+            filaments.push(filament);
         }
         Ok(Self { filaments })
+    }
+
+    /// Reads one of photogen's own library files.
+    pub fn from_json(json: &str) -> Result<Self, Error> {
+        let file: OwnFile = serde_json::from_str(json.trim_start_matches('\u{feff}'))
+            .map_err(|e| Error::InvalidLibrary(e.to_string()))?;
+        if file.photogen_library > LIBRARY_VERSION {
+            return Err(Error::InvalidLibrary(format!(
+                "the library is version {}, newer than this photogen reads ({LIBRARY_VERSION})",
+                file.photogen_library
+            )));
+        }
+        let mut library = Self::default();
+        for f in file.filaments {
+            library.add(Filament {
+                color: parse_hex(&f.color)?,
+                brand: f.brand,
+                name: f.name,
+                material: f.material,
+                td_mm: f.td_mm,
+                owned: f.owned,
+                measured: None,
+            })?;
+        }
+        Ok(library)
+    }
+
+    /// Whether this text is one of photogen's own library files, as
+    /// opposed to a HueForge library or anything else.
+    pub fn is_own_json(json: &str) -> bool {
+        #[derive(Deserialize)]
+        struct Marker {
+            #[serde(rename = "photogen_library")]
+            _version: u32,
+        }
+        serde_json::from_str::<Marker>(json.trim_start_matches('\u{feff}')).is_ok()
+    }
+
+    /// Reads a library in either form: photogen's own, or HueForge's.
+    pub fn read(json: &str) -> Result<Self, Error> {
+        if Self::is_own_json(json) { Self::from_json(json) } else { Self::from_hueforge_json(json) }
+    }
+
+    /// The library as one of photogen's own files. Measured optics are not
+    /// part of it; they stay in the calibration file.
+    pub fn to_json(&self) -> String {
+        let file = OwnFile {
+            photogen_library: LIBRARY_VERSION,
+            filaments: self
+                .filaments
+                .iter()
+                .map(|f| OwnFilament {
+                    brand: f.brand.clone(),
+                    name: f.name.clone(),
+                    material: f.material.clone(),
+                    color: to_hex(f.color),
+                    td_mm: f.td_mm,
+                    owned: f.owned,
+                })
+                .collect(),
+        };
+        serde_json::to_string_pretty(&file).expect("plain data always serializes")
+    }
+
+    /// Where the filament of this brand and name is, letter case aside.
+    pub fn position(&self, brand: &str, name: &str) -> Option<usize> {
+        let same = |a: &str, b: &str| a.trim().to_lowercase() == b.trim().to_lowercase();
+        self.filaments.iter().position(|f| same(&f.brand, brand) && same(&f.name, name))
+    }
+
+    /// Adds a filament. Two of one brand and name are refused, since
+    /// calibration and every command tell filaments apart by those.
+    pub fn add(&mut self, filament: Filament) -> Result<(), Error> {
+        filament.check()?;
+        if self.position(&filament.brand, &filament.name).is_some() {
+            return Err(Error::InvalidLibrary(format!("the library already has {}", filament.label())));
+        }
+        self.filaments.push(filament);
+        Ok(())
+    }
+
+    /// Brings in the filaments of another library that this one lacks,
+    /// all of them or only those marked as owned. Filaments already here
+    /// keep their values.
+    pub fn import(&mut self, other: &Library, owned_only: bool) -> Imported {
+        let mut done = Imported::default();
+        for f in other.filaments.iter().filter(|f| f.owned || !owned_only) {
+            if self.position(&f.brand, &f.name).is_some() {
+                done.already_there += 1;
+            } else {
+                self.filaments.push(f.clone());
+                done.added += 1;
+            }
+        }
+        done
     }
 
     /// Finds one filament by a case-insensitive query against "Brand Name".
@@ -238,6 +379,56 @@ mod tests {
         assert!(lib.apply_calibration(negative).is_err());
         assert!(lib.apply_calibration("not json").is_err());
         assert!(lib.filaments.iter().all(|f| f.measured.is_none()));
+    }
+
+    #[test]
+    fn own_library_round_trips_and_is_told_from_hueforges() {
+        let lib = Library::from_hueforge_json(SAMPLE).unwrap();
+        let json = lib.to_json();
+        assert!(Library::is_own_json(&json));
+        assert!(!Library::is_own_json(SAMPLE));
+        assert!(!Library::is_own_json("not json"));
+        assert_eq!(Library::from_json(&json).unwrap(), lib);
+        // Either form is read without being told which it is.
+        assert_eq!(Library::read(&json).unwrap(), lib);
+        assert_eq!(Library::read(SAMPLE).unwrap(), lib);
+        assert!(Library::from_json(SAMPLE).is_err());
+
+        let newer = json.replacen("\"photogen_library\": 1", "\"photogen_library\": 2", 1);
+        assert!(Library::from_json(&newer).is_err());
+    }
+
+    #[test]
+    fn adding_refuses_duplicates_and_unusable_filaments() {
+        let mut lib = Library::from_hueforge_json(SAMPLE).unwrap();
+        let teal = Filament {
+            brand: "Acme".into(),
+            name: "Teal".into(),
+            material: "PLA".into(),
+            color: [0, 128, 128],
+            td_mm: 2.0,
+            owned: true,
+            measured: None,
+        };
+        lib.add(teal.clone()).unwrap();
+        assert_eq!(lib.find("teal").unwrap(), 3);
+        assert!(lib.add(Filament { brand: "ACME".into(), name: " teal ".into(), ..teal.clone() }).is_err());
+        assert!(lib.add(Filament { name: "Opaque".into(), td_mm: 0.0, ..teal.clone() }).is_err());
+        assert!(lib.add(Filament { name: "  ".into(), ..teal }).is_err());
+        assert_eq!(lib.filaments.len(), 4);
+    }
+
+    #[test]
+    fn import_adds_what_is_missing_and_keeps_what_is_there() {
+        let theirs = Library::from_hueforge_json(SAMPLE).unwrap();
+        let mut mine = Library::default();
+        assert_eq!(mine.import(&theirs, true), Imported { added: 2, already_there: 0 });
+        assert!(mine.filaments.iter().all(|f| f.owned));
+        // A value of my own survives a second import, which brings the rest.
+        mine.filaments[0].td_mm = 4.2;
+        assert_eq!(mine.import(&theirs, false), Imported { added: 1, already_there: 2 });
+        assert_eq!(mine.filaments.len(), 3);
+        assert_eq!(mine.filaments[0].td_mm, 4.2);
     }
 
     #[test]

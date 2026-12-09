@@ -216,6 +216,9 @@ Open, waiting on the user:
   Recommended: yes, as an optional feature of the front ends and never of
   the core, so that the core and a default build stay MIT OR Apache-2.0
   ([calibration](features/calibration.md)).
+- Whether a library to start from may ship makers' published colors and
+  TDs, such as Polymaker's sheet, for people with no HueForge library
+  ([filament library](features/filament-library.md)).
 - Which owned filaments to chart next. Suggested, from what the user's own
   photos call for (skin, a white dog): Army Dark Green, Panchroma Orange,
   Panchroma Purple and Translucent Magenta, then Panchroma Yellow. No new

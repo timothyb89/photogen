@@ -20,17 +20,85 @@ pub fn hueforge_library_path() -> Result<PathBuf> {
     Ok(PathBuf::from(appdata).join("HueForge/Filaments/personal_library.json"))
 }
 
-/// Reads a HueForge filament library, HueForge's own personal library when
-/// no path is given, and lays measured optics from a calibration file over
-/// it. Also returns the calibrated filaments the library does not hold.
+/// The variable that names the user's own filament library, in place of
+/// the usual file in their settings folder.
+pub const LIBRARY_VARIABLE: &str = "PHOTOGEN_LIBRARY";
+
+/// The folder for photogen's own files among the user's settings.
+fn settings_folder() -> Result<PathBuf> {
+    let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let base = if cfg!(windows) {
+        var("APPDATA")
+    } else if cfg!(target_os = "macos") {
+        var("HOME").map(|home| home.join("Library/Application Support"))
+    } else {
+        var("XDG_CONFIG_HOME").or_else(|| var("HOME").map(|home| home.join(".config")))
+    };
+    Ok(base.context("the user's settings folder cannot be located")?.join("photogen"))
+}
+
+/// Where the user's own filament library is kept: the file `PHOTOGEN_LIBRARY`
+/// names, or `library.json` among photogen's settings. It need not exist yet.
+pub fn own_library_path() -> Result<PathBuf> {
+    match std::env::var_os(LIBRARY_VARIABLE).filter(|v| !v.is_empty()) {
+        Some(path) => Ok(PathBuf::from(path)),
+        None => Ok(settings_folder()?.join("library.json")),
+    }
+}
+
+/// The library read when none is named: the user's own if they have made
+/// one, otherwise HueForge's personal library if HueForge is installed.
+pub fn default_library_path() -> Result<PathBuf> {
+    let own = own_library_path()?;
+    if own.is_file() {
+        return Ok(own);
+    }
+    match hueforge_library_path() {
+        Ok(hueforge) if hueforge.is_file() => Ok(hueforge),
+        _ => anyhow::bail!(
+            "there is no filament library yet. Add filaments with `photogen library add`, or bring in a \
+             HueForge library with `photogen library import FILE`; it is kept at {}",
+            own.display()
+        ),
+    }
+}
+
+/// Reads a filament library file, photogen's own or HueForge's.
+pub fn read_library(path: &Path) -> Result<Library> {
+    let json = std::fs::read_to_string(path).with_context(|| format!("reading filament library {}", path.display()))?;
+    Library::read(&json).with_context(|| format!("reading filament library {}", path.display()))
+}
+
+/// Writes a library as one of photogen's own files, making its folder if
+/// need be. A file that is there already and is not one of photogen's own
+/// is left alone: HueForge's libraries are only ever read.
+pub fn save_library(library: &Library, path: &Path) -> Result<()> {
+    if let Ok(existing) = std::fs::read_to_string(path)
+        && !Library::is_own_json(&existing)
+    {
+        anyhow::bail!("{} is not a photogen library, so it will not be written over", path.display());
+    }
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    }
+    // Written beside the file and moved into place, so a failure part way
+    // leaves the old library whole.
+    let partial = path.with_extension("json.part");
+    std::fs::write(&partial, library.to_json()).with_context(|| format!("writing {}", partial.display()))?;
+    std::fs::rename(&partial, path).with_context(|| format!("writing {}", path.display()))
+}
+
+/// Reads a filament library, photogen's own or HueForge's, and lays
+/// measured optics from a calibration file over it. With no path given it
+/// reads the user's own library, or HueForge's personal one if they have
+/// not made their own. Also returns the calibrated filaments the library
+/// does not hold.
 pub fn load_library(library: Option<&Path>, calibration: Option<&Path>) -> Result<(Library, Vec<String>)> {
     let path = match library {
         Some(path) => path.to_path_buf(),
-        None => hueforge_library_path()?,
+        None => default_library_path()?,
     };
-    let json =
-        std::fs::read_to_string(&path).with_context(|| format!("reading filament library {}", path.display()))?;
-    let mut library = Library::from_hueforge_json(&json)?;
+    let mut library = read_library(&path)?;
     let mut unmatched = Vec::new();
     if let Some(path) = calibration {
         let json = std::fs::read_to_string(path).with_context(|| format!("reading calibration {}", path.display()))?;
@@ -101,4 +169,51 @@ pub fn write_description(file: &PrintFile, preview: &LinearImage, path: &Path) -
 pub fn write_export(exported: &Exported, path: &Path) -> Result<(PathBuf, PathBuf)> {
     write_3mf_file(&exported.threemf, path)?;
     write_description(&exported.description, &exported.preview, path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An empty folder of this test's own under the system's temporary one.
+    fn folder(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("photogen-io-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    const HUEFORGE: &str = r##"{"Filaments": [
+        {"Brand": "Acme", "Color": "#ffffff", "Name": "White", "Owned": true, "Transmissivity": 5, "Type": "PLA"},
+        {"Brand": "Acme", "Color": "#101010", "Name": "Black", "Owned": false, "Transmissivity": 0.3, "Type": "PLA"}
+    ]}"##;
+
+    #[test]
+    fn a_saved_library_reads_back_and_either_form_is_read() {
+        let dir = folder("round-trip");
+        let theirs = dir.join("personal_library.json");
+        std::fs::write(&theirs, HUEFORGE).unwrap();
+        let library = read_library(&theirs).unwrap();
+        assert_eq!(library.filaments.len(), 2);
+
+        // Saved into a folder that does not exist yet, and over itself.
+        let mine = dir.join("settings/library.json");
+        save_library(&library, &mine).unwrap();
+        save_library(&library, &mine).unwrap();
+        assert_eq!(read_library(&mine).unwrap(), library);
+        assert_eq!(load_library(Some(&mine), None).unwrap().0, library);
+        assert!(!mine.with_extension("json.part").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_hueforge_library_is_never_written_over() {
+        let dir = folder("read-only");
+        let theirs = dir.join("personal_library.json");
+        std::fs::write(&theirs, HUEFORGE).unwrap();
+        let library = read_library(&theirs).unwrap();
+        assert!(save_library(&library, &theirs).is_err());
+        assert_eq!(std::fs::read_to_string(&theirs).unwrap(), HUEFORGE);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
