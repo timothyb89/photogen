@@ -10,9 +10,11 @@ pub mod app;
 pub mod choice;
 pub mod crop;
 pub mod host;
+pub mod library;
 pub mod pictures;
 pub mod report;
 pub mod schedule;
+pub mod suggestions;
 pub mod view;
 
 #[cfg(not(target_arch = "wasm32"))]

@@ -23,7 +23,9 @@ use photogen_app::crop::Handle;
 use photogen_app::host::{Event, ExportRequest, FileKind, Host, Job};
 use photogen_app::native::Native;
 use photogen_app::pictures::Picture;
+use photogen_app::suggestions::SuggestJob;
 use photogen_app::view::View;
+use photogen_core::filament::Library;
 use photogen_core::job::{Mode, Settings};
 use photogen_core::printer::SNAPMAKER_U1;
 use photogen_core::watch::Stage;
@@ -79,6 +81,22 @@ impl Host for Holding {
     }
     fn export(&mut self, request: ExportRequest, path: Option<PathBuf>) {
         self.native.export(request, path);
+    }
+    fn own_library_path(&self) -> Option<PathBuf> {
+        self.native.own_library_path()
+    }
+    fn hueforge_library_path(&self) -> Option<PathBuf> {
+        self.native.hueforge_library_path()
+    }
+    // The user's own library is never written by taking pictures.
+    fn save_library(&mut self, _: Library, _: PathBuf) {
+        self.told.borrow_mut().push(Event::LibrarySaved(Err("not written while taking screenshots".into())));
+    }
+    fn import_library(&mut self, _: PathBuf, _: PathBuf, _: bool) {
+        self.told.borrow_mut().push(Event::LibraryImported(Err("not written while taking screenshots".into())));
+    }
+    fn suggest(&mut self, job: SuggestJob) {
+        self.native.suggest(job);
     }
     fn poll(&mut self) -> Vec<Event> {
         let mut events = self.native.poll();
@@ -193,6 +211,33 @@ fn screenshots() {
     save(&mut harness, "flat-exported");
     harness.state_mut().close_export_report();
 
+    // Filament sets suggested for the whole frog, from the owned filaments.
+    harness.state_mut().open_suggestions();
+    step_until(&mut harness, Duration::from_secs(300), |app| app.suggestion_seconds().is_some());
+    println!("suggestions ranked in {:.1} s", harness.state().suggestion_seconds().unwrap());
+    for s in harness.state().suggestions().unwrap_or_default() {
+        let names: Vec<&str> = s.set.iter().map(|m| m.label.as_str()).collect();
+        println!("  {:5.1}  {} (base {})", s.score, names.join(", "), s.base);
+    }
+    save(&mut harness, "suggestions");
+    harness.state_mut().close_windows();
+
+    // The library: HueForge's here, read as the fallback, with the offer to
+    // make one's own; then the form to change a filament.
+    harness.state_mut().open_library_window(false);
+    harness.run_steps(4);
+    save(&mut harness, "library");
+    let black = harness.state().library().unwrap().filaments.iter().find(|f| f.name == "Charcoal Black").unwrap().label();
+    harness.state_mut().edit_filament(&black);
+    harness.run_steps(4);
+    save(&mut harness, "library-edit");
+    harness.state_mut().close_windows();
+    harness.state_mut().open_library_window(true);
+    harness.run_steps(4);
+    save(&mut harness, "library-add");
+    harness.state_mut().close_windows();
+    harness.run_steps(2);
+
     // A plan held mid-run, with the stage it has reached in the status line.
     hold.set(true);
     harness.state_mut().settings_mut().dither = 0.25;
@@ -264,4 +309,9 @@ fn screenshots() {
     harness.state_mut().show_pictures(Picture::Ramps, Picture::Shaded);
     harness.run_steps(2);
     save(&mut harness, "relief-ramps");
+
+    // The first run, with no library at all: told so, as the host would.
+    told.borrow_mut().push(Event::NoLibrary);
+    harness.run_steps(4);
+    save(&mut harness, "first-run");
 }
