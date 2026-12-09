@@ -156,7 +156,7 @@ struct SimulateArgs {
     depth: Option<PathBuf>,
     /// Flat, with --depth: how far the nearest point of the scene stands
     /// above the farthest, in mm
-    #[arg(long, value_name = "MM", default_value_t = 0.8, requires = "depth")]
+    #[arg(long, value_name = "MM", default_value_t = job::TEXTURE_WITH_DEPTH_MM, requires = "depth")]
     texture: f64,
     /// Print only the subject, cut to its outline: a grayscale picture of
     /// the same view as the image, white where the subject is and black

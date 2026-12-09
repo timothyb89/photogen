@@ -26,6 +26,11 @@ use crate::watch::{Stage, Watch, reached, unwatched};
 /// specks under it: each is a separate dot for the printer to place.
 pub const SMALL_REGION_MM2: f64 = 1.0;
 
+/// The texture height, in mm, a front end starts from when it is given a
+/// depth map and no height: enough to see on a print the size of a hand,
+/// for about half as many layers again as a level one.
+pub const TEXTURE_WITH_DEPTH_MM: f64 = 0.8;
+
 /// The most color error, per pixel, that absorbing a sliver left by texture
 /// may add. Beside a step in height a sliver's only neighbour in its layer
 /// can be the base under the taller column, and taking that filament would
