@@ -4,7 +4,7 @@ The state of each area in one line. Details, task lists and open questions
 are in the linked plan. The order of work is in
 [docs/roadmap.md](docs/roadmap.md).
 
-Last updated: 2026-12-09. Overall: 98 of 160 tasks done.
+Last updated: 2026-12-09. Overall: 100 of 161 tasks done.
 
 ## Areas
 
@@ -16,17 +16,16 @@ Last updated: 2026-12-09. Overall: 98 of 160 tasks done.
 | Flat mode | Plan a level-topped print with color mixed through thin layers. | 8 / 12 | 1 photo and 3 test panels printed and judged; the defaults stand | [plan](docs/features/flat-mode.md) |
 | Relief mode | Plan a print whose height carries the tones, with color by region. | 6 / 10 | 1 panel printed: matches its prediction to 2.0, but judged odd and worse at blending color; not the default | [plan](docs/features/relief-mode.md) |
 | Tone and detail | Fit tones to the printable range while keeping contrast and texture. | 8 / 11 | Planning in as-viewed color looks about the same to the user; less smoothing looks worse at 0.4 mm | [plan](docs/features/tone-and-detail.md) |
-| Filament library | Hold filament data and suggest sets for an image. | 7 / 10 | The tool keeps its own library, with HueForge as an import; suggestions cover flat mode only and predict the charted four turn skin green | [plan](docs/features/filament-library.md) |
+| Filament library | Hold filament data and suggest sets for an image. | 7 / 10 | The tool keeps its own library, managed from the CLI or the desktop screen, with HueForge as an import; suggestions cover flat mode only, rank the frog's sets in 0.5 s in the screen, and predict the charted four turn skin green | [plan](docs/features/filament-library.md) |
 | Export and printers | Hand the slicer a file that prints as planned. | 7 / 9 | 2 charts, 1 photo and a four-panel test sheet printed; 1 printer profile | [plan](docs/features/export.md) |
 | Manual swaps | Use more filaments than toolheads through planned swaps. | 0 / 3 | Not started | [plan](docs/features/manual-swaps.md) |
 | Depth and texture | Shape prints by the scene's depth and objects: texture, objects on planes, cutouts. | 20 / 36 | Texture from depth works in flat mode and its sheet is printing; cutouts work from a model's mask, sized by the subject, with an optional border and a smooth printed outline; neither is printed yet | [plan](docs/features/depth-and-texture.md) |
-| User interface | Offer the tool on desktop and in the browser. | 16 / 32 | A desktop planning screen plans, shows and exports what `simulate` does, with the same numbers, and shows the print in 3D; the user tried it, and five of their six layout points are built; nothing for the browser | [plan](docs/features/ui.md) |
-| Infrastructure | Keep the repository checked, licensed and documented. | 3 / 5 | 194 tests pass; committed; no license files | [plan](docs/features/infrastructure.md) |
+| User interface | Offer the tool on desktop and in the browser. | 18 / 33 | A desktop planning screen plans, shows and exports what `simulate` does, with the same numbers, shows the print in 3D, suggests filament sets and manages the library; the user tried it, and all six of their layout points are built; nothing for the browser | [plan](docs/features/ui.md) |
+| Infrastructure | Keep the repository checked, licensed and documented. | 3 / 5 | 206 tests pass; committed; no license files | [plan](docs/features/infrastructure.md) |
 
 ## Now
 
 - The depth texture sheet, `out/third-print/frog-texture-plate.3mf`, is printing (sent 2026-12-09); photograph it and read it with `compare`. ([depth and texture](docs/features/depth-and-texture.md))
-- The filament screen: suggestions for what is on screen, and library management with HueForge as an import. ([UI](docs/features/ui.md))
 - Depth maps and subject masks made by the tool itself, then from buttons in the screen. ([depth and texture](docs/features/depth-and-texture.md))
 
 ## Next
@@ -41,7 +40,7 @@ Last updated: 2026-12-09. Overall: 98 of 160 tasks done.
 
 ## Waiting on the user
 
-- A look at the reworked desktop screen: the toolbar, the statistics panel that starts closed, the crop tool and the checkerboard behind cutouts. ([UI](docs/features/ui.md))
+- A look at the reworked desktop screen: the toolbar, the statistics panel that starts closed, the crop tool, the checkerboard behind cutouts, the 3D view, and the filament screen ("Suggest…" and "Manage…"; your first change there makes your own library from HueForge's). ([UI](docs/features/ui.md))
 - A photo of the depth texture sheet on the tripod with the ring light once it is off the printer, and how its three heights look beside the level panel. ([depth and texture](docs/features/depth-and-texture.md))
 - Which owned filaments to chart next; suggested, from what your own photos call for: Army Dark Green, Panchroma Orange, Panchroma Purple and Translucent Magenta, then Panchroma Yellow. No new filament is recommended. ([filament library](docs/features/filament-library.md))
 - Optional: a photo of the first print with the new setup, to tell how much of its larger error was the old photo. ([validation](docs/features/validation.md))

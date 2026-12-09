@@ -1052,3 +1052,17 @@ relief. The pictures it took, looked at by the agent that built the view
 holes or columns out of order; before each face was drawn half a point
 larger, the background showed through in dots where one long top met
 several short ones.
+
+## 2026-12-09: filament suggestions in the desktop screen
+
+The frog, whole, with HueForge's personal library (22 owned filaments)
+and the calibration, ranked for sets of four (7,315 sets, each tried with
+every member as the base) in flat mode at the default five layers.
+Release build on this desktop, off the screen's thread, from the ignored
+screenshot test: ranked in 0.4 and 0.5 s on two runs, the photo already
+read. The eight sets listed and their scores (1.9 to 2.2) are the same
+as `photogen suggest` gives for the same image, library and calibration;
+the best is Translucent Cyan as the base with Translucent Yellow, Army
+Dark Green and Cotton White. The scores come from a 32-pixel sample, so
+they run below a plan's color error (3.5 for the charted four on the same
+photo).

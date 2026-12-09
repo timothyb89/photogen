@@ -81,7 +81,7 @@ See [features/validation.md](features/validation.md).
 | `crates/photogen-core` | The library: model, planners, charts, photo reading, export. No I/O. |
 | `crates/photogen-io` | The files the front ends share: reading libraries, images and depth maps, writing exported prints. |
 | `crates/photogen-cli` | The `photogen` command-line tool. |
-| `crates/photogen-app` | The desktop planning screen, in egui: `cargo run --release -p photogen-app`. |
+| `crates/photogen-app` | The desktop planning screen, in egui, with filament suggestions and library management: `cargo run --release -p photogen-app`. |
 | `tools/develop_raw.py` | Develops a camera raw file to linear data and finds a chart's corners. Run with `uv run`. |
 | `tools/depth_map.py` | Estimates a depth map for a photo with a model run on this machine. Run with `uv run`. |
 | `tools/subject_mask.py` | Finds a photo's subject with a model run on this machine, as a mask for cutting it out. Run with `uv run`. |

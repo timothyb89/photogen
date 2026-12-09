@@ -313,7 +313,8 @@ impl App {
         let mut used = None;
         egui::Window::new("Suggested filaments")
             .open(&mut open)
-            .default_width(620.0)
+            .default_width(900.0)
+            .max_height(ctx.content_rect().height() - 140.0)
             .default_pos(ctx.content_rect().left_top() + vec2(self.left_width + 30.0, 70.0))
             .show(ctx, |ui| used = self.suggestions_contents(ui));
         if let Some(at) = used {
@@ -387,9 +388,7 @@ impl App {
                 ui.label("Ranking every set…");
             });
         }
-        let Some(ranked) = self.suggesting.shown() else {
-            return None;
-        };
+        let ranked = self.suggesting.shown()?;
         let stale = self.suggesting.stale();
         let mut used = None;
         match &ranked.result {
@@ -403,46 +402,49 @@ impl App {
                 if !stale {
                     ui.weak(format!("Ranked in {:.1} s.", ranked.seconds));
                 }
+                ui.add(egui::Label::new(RichText::new(SCORE_CAVEAT).weak()).wrap());
+                ui.add_space(4.0);
                 ui.add_enabled_ui(!stale, |ui| {
-                    egui::Grid::new("suggested").num_columns(4).striped(true).spacing([12.0, 6.0]).show(ui, |ui| {
-                        ui.weak("Score").on_hover_text("Mean color error over the sample; lower is better");
-                        ui.weak("Filaments");
-                        ui.weak("Measured");
-                        ui.label("");
-                        ui.end_row();
-                        for (at, s) in list.iter().enumerate() {
-                            ui.label(format!("{:.1}", s.score));
-                            ui.horizontal_wrapped(|ui| {
-                                for m in &s.set {
-                                    swatch(ui, m.color);
-                                    let name = if m.label == s.base { format!("{} (base)", m.name) } else { m.name.clone() };
-                                    ui.label(name).on_hover_text(&m.label);
-                                }
-                            });
-                            let measured = s.measured();
-                            ui.label(format!("{measured} of {}", s.set.len())).on_hover_text(if measured < s.set.len() {
-                                "Unmeasured filaments are estimated from the library's color and TD, so this set's score is less certain"
-                            } else {
-                                "Every filament in this set is measured"
-                            });
-                            let in_use = self.choice.chosen.len() == s.set.len()
-                                && s.set.iter().all(|m| self.choice.is_chosen(&m.label))
-                                && self.choice.is_base(&s.base);
-                            let button = ui
-                                .add_enabled(!in_use, egui::Button::new(if in_use { "In use" } else { "Use" }))
-                                .on_hover_text("Print with these filaments and this base")
-                                .accessible_name(format!("Use set {}", at + 1));
-                            if button.clicked() {
-                                used = Some(at);
-                            }
+                    egui::ScrollArea::both().id_salt("suggested").auto_shrink([false, true]).show(ui, |ui| {
+                        egui::Grid::new("suggested").num_columns(4).striped(true).spacing([12.0, 6.0]).show(ui, |ui| {
+                            ui.label("");
+                            ui.weak("Score").on_hover_text("Mean color error over the sample; lower is better");
+                            ui.weak("Measured");
+                            ui.weak("Filaments, the base marked");
                             ui.end_row();
-                        }
+                            for (at, s) in list.iter().enumerate() {
+                                let in_use = self.choice.chosen.len() == s.set.len()
+                                    && s.set.iter().all(|m| self.choice.is_chosen(&m.label))
+                                    && self.choice.is_base(&s.base);
+                                let button = ui
+                                    .add_enabled(!in_use, egui::Button::new(if in_use { "In use" } else { "Use" }))
+                                    .on_hover_text("Print with these filaments and this base")
+                                    .accessible_name(format!("Use set {}", at + 1));
+                                if button.clicked() {
+                                    used = Some(at);
+                                }
+                                ui.label(format!("{:.1}", s.score));
+                                let measured = s.measured();
+                                ui.label(format!("{measured} of {}", s.set.len())).on_hover_text(if measured < s.set.len() {
+                                    "Unmeasured filaments are estimated from the library's color and TD, so this set's score is less certain"
+                                } else {
+                                    "Every filament in this set is measured"
+                                });
+                                ui.horizontal(|ui| {
+                                    for m in &s.set {
+                                        swatch(ui, m.color);
+                                        let name = if m.label == s.base { format!("{} (base)", m.name) } else { m.name.clone() };
+                                        ui.add(egui::Label::new(name).extend()).on_hover_text(&m.label);
+                                        ui.add_space(6.0);
+                                    }
+                                });
+                                ui.end_row();
+                            }
+                        });
                     });
                 });
             }
         }
-        ui.add_space(6.0);
-        ui.add(egui::Label::new(RichText::new(SCORE_CAVEAT).weak().small()).wrap());
         used
     }
 
@@ -488,7 +490,11 @@ impl App {
     fn library_contents(&mut self, ui: &mut Ui) {
         let target = self.library_target();
         let busy = self.saving.is_some();
-        let hueforge = self.host.hueforge_library_path();
+        // HueForge's own, unless it is what is on screen, which has its own offer.
+        let hueforge = self.host.hueforge_library_path().filter(|path| match &target {
+            Target::MakeOwn { from, .. } | Target::ReadOnly { from, .. } => from != path,
+            _ => true,
+        });
         let shown_path = |p: &Path| p.display().to_string();
         match &target {
             Target::Edit(path) => {
@@ -668,6 +674,16 @@ impl App {
         let mut open = true;
         let mut save = false;
         let busy = self.saving.is_some();
+        let measured = form.editing.as_ref().is_some_and(|(brand, name)| {
+            self.library.as_ref().and_then(|l| l.position(brand, name).map(|at| l.filaments[at].measured.is_some())) == Some(true)
+        });
+        let mut notes = Vec::new();
+        if measured {
+            notes.push("Its measured optics are kept in the calibration file by brand and name: renaming it leaves them behind.");
+        }
+        if matches!(self.library_target(), Target::MakeOwn { .. }) {
+            notes.push("Saving makes your own library from HueForge's; HueForge's file is not changed.");
+        }
         egui::Window::new(title)
             .id(egui::Id::unique("filament form"))
             .open(&mut open)
@@ -720,6 +736,9 @@ impl App {
                         .on_hover_text("Only filaments you have are offered for printing and suggested");
                     ui.end_row();
                 });
+                for note in &notes {
+                    ui.add(egui::Label::new(RichText::new(*note).weak()).wrap());
+                }
                 if let Some(e) = &form.error {
                     ui.colored_label(ui.visuals().error_fg_color, e);
                 }
