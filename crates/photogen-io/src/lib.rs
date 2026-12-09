@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use image::{DynamicImage, GrayImage, ImageBuffer, ImageDecoder, ImageFormat, ImageReader, Luma, RgbImage};
 use photogen_core::cutout::SubjectMask;
-use photogen_core::filament::Library;
+use photogen_core::filament::{Imported, Library};
 use photogen_core::frame::PrintFile;
 use photogen_core::job::Exported;
 use photogen_core::raster::LinearImage;
@@ -88,23 +88,58 @@ pub fn save_library(library: &Library, path: &Path) -> Result<()> {
     std::fs::rename(&partial, path).with_context(|| format!("writing {}", path.display()))
 }
 
+/// Brings the filaments of the library at `from` (HueForge's or another of
+/// photogen's) that the one at `into` lacks into it, all of them or only
+/// those marked as owned, and saves it, making it if it is not there yet.
+/// Filaments already there keep their values; a file at `into` that is not
+/// one of photogen's own is refused, as [`save_library`] refuses it.
+pub fn import_library(from: &Path, into: &Path, owned_only: bool) -> Result<Imported> {
+    let theirs = read_library(from)?;
+    let mut mine = if into.exists() { read_library(into)? } else { Library::default() };
+    let done = mine.import(&theirs, owned_only);
+    save_library(&mine, into)?;
+    Ok(done)
+}
+
+/// A library as read, with where it came from.
+pub struct LoadedLibrary {
+    pub library: Library,
+    /// Calibrated filaments the library does not hold.
+    pub unmatched: Vec<String>,
+    /// The file read.
+    pub path: PathBuf,
+    /// Whether that file is one of photogen's own, which may be changed, as
+    /// opposed to HueForge's, which is only read.
+    pub own: bool,
+}
+
+/// [`load_library`], saying also which file was read and whether it is one
+/// of photogen's own.
+pub fn load_library_file(library: Option<&Path>, calibration: Option<&Path>) -> Result<LoadedLibrary> {
+    let path = match library {
+        Some(path) => path.to_path_buf(),
+        None => default_library_path()?,
+    };
+    let json = std::fs::read_to_string(&path).with_context(|| format!("reading filament library {}", path.display()))?;
+    let own = Library::is_own_json(&json);
+    let mut library = Library::read(&json).with_context(|| format!("reading filament library {}", path.display()))?;
+    let mut unmatched = Vec::new();
+    if let Some(calibration) = calibration {
+        let json = std::fs::read_to_string(calibration)
+            .with_context(|| format!("reading calibration {}", calibration.display()))?;
+        unmatched = library.apply_calibration(&json)?;
+    }
+    Ok(LoadedLibrary { library, unmatched, path, own })
+}
+
 /// Reads a filament library, photogen's own or HueForge's, and lays
 /// measured optics from a calibration file over it. With no path given it
 /// reads the user's own library, or HueForge's personal one if they have
 /// not made their own. Also returns the calibrated filaments the library
 /// does not hold.
 pub fn load_library(library: Option<&Path>, calibration: Option<&Path>) -> Result<(Library, Vec<String>)> {
-    let path = match library {
-        Some(path) => path.to_path_buf(),
-        None => default_library_path()?,
-    };
-    let mut library = read_library(&path)?;
-    let mut unmatched = Vec::new();
-    if let Some(path) = calibration {
-        let json = std::fs::read_to_string(path).with_context(|| format!("reading calibration {}", path.display()))?;
-        unmatched = library.apply_calibration(&json)?;
-    }
-    Ok((library, unmatched))
+    let loaded = load_library_file(library, calibration)?;
+    Ok((loaded.library, loaded.unmatched))
 }
 
 fn decode(path: &Path, what: &str) -> Result<DynamicImage> {
@@ -171,6 +206,21 @@ pub fn save_mask(mask: &SubjectMask, path: &Path) -> Result<()> {
     gray.save_with_format(path, ImageFormat::Png).with_context(|| format!("writing {}", path.display()))
 }
 
+/// A depth map as [`save_depth`] stores it and [`load_depth`] reads it
+/// back, value for value: a map made in memory and then planned with gives
+/// the same plan as the file saved from it.
+pub fn depth_as_saved(map: &DepthMap) -> DepthMap {
+    let nearness = map.nearness.iter().map(|&v| quantise(v, 65535.0) / 65535.0).collect();
+    DepthMap::new(map.width, map.height, nearness).expect("values held to 0..1")
+}
+
+/// A subject mask as [`save_mask`] stores it and [`load_mask`] reads it
+/// back, value for value.
+pub fn mask_as_saved(mask: &SubjectMask) -> SubjectMask {
+    let coverage = mask.coverage.iter().map(|&v| quantise(v, 255.0) / 255.0).collect();
+    SubjectMask::new(mask.width, mask.height, coverage).expect("values held to 0..1")
+}
+
 /// A linear-light picture as 8-bit sRGB, ready to save or show.
 pub fn to_rgb_image(image: &LinearImage) -> RgbImage {
     RgbImage::from_raw(image.width as u32, image.height as u32, image.to_srgb8()).expect("buffer matches dimensions")
@@ -233,6 +283,38 @@ mod tests {
         assert_eq!(read_library(&mine).unwrap(), library);
         assert_eq!(load_library(Some(&mine), None).unwrap().0, library);
         assert!(!mine.with_extension("json.part").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_import_makes_or_adds_to_ones_own_library_and_says_what_it_read() {
+        let dir = folder("import");
+        let theirs = dir.join("personal_library.json");
+        std::fs::write(&theirs, HUEFORGE).unwrap();
+        let mine = dir.join("mine/library.json");
+        let done = import_library(&theirs, &mine, true).unwrap();
+        assert_eq!((done.added, done.already_there), (1, 0));
+        let done = import_library(&theirs, &mine, false).unwrap();
+        assert_eq!((done.added, done.already_there), (1, 1));
+        // Into HueForge's file: refused, and it is left as it was.
+        assert!(import_library(&mine, &theirs, false).is_err());
+        assert_eq!(std::fs::read_to_string(&theirs).unwrap(), HUEFORGE);
+
+        let loaded = load_library_file(Some(&mine), None).unwrap();
+        assert!(loaded.own && loaded.path == mine && loaded.library.filaments.len() == 2);
+        assert!(!load_library_file(Some(&theirs), None).unwrap().own);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_map_made_in_memory_is_planned_as_its_saved_file_reads() {
+        let dir = folder("as-saved");
+        let depth = DepthMap::new(4, 1, vec![0.0, 0.123_456_7, 0.5, 0.999_99]).unwrap();
+        save_depth(&depth, &dir.join("depth.png")).unwrap();
+        assert_eq!(load_depth(&dir.join("depth.png")).unwrap(), depth_as_saved(&depth));
+        let mask = SubjectMask::new(4, 1, vec![0.0, 0.123_456_7, 0.5, 1.0]).unwrap();
+        save_mask(&mask, &dir.join("mask.png")).unwrap();
+        assert_eq!(load_mask(&dir.join("mask.png")).unwrap(), mask_as_saved(&mask));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

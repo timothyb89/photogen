@@ -8,7 +8,7 @@ use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand};
 use photogen_core::color::{parse_hex, to_hex};
 use photogen_core::filament::{Filament, Library};
-use photogen_io::{hueforge_library_path, own_library_path, read_library, save_library};
+use photogen_io::{hueforge_library_path, import_library, own_library_path, read_library, save_library};
 
 #[derive(Args)]
 pub struct LibraryCommand {
@@ -101,17 +101,14 @@ pub fn run(command: &LibraryCommand) -> Result<()> {
                 Some(from) => from.clone(),
                 None => hueforge_library_path()?,
             };
-            let theirs = read_library(&from)?;
-            let mut mine = open(&path)?;
-            let done = mine.import(&theirs, *owned_only);
-            save_library(&mine, &path)?;
+            let done = import_library(&from, &path, *owned_only)?;
             println!(
                 "Brought in {} filaments from {}; {} were already there and kept their values",
                 done.added,
                 from.display(),
                 done.already_there
             );
-            println!("{} now holds {} filaments", path.display(), mine.filaments.len());
+            println!("{} now holds {} filaments", path.display(), read_library(&path)?.filaments.len());
         }
         Action::Add { brand, name, color, td, material, not_owned } => {
             let mut mine = open(&path)?;

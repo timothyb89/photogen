@@ -11,6 +11,7 @@ pub mod choice;
 pub mod crop;
 pub mod host;
 pub mod library;
+pub mod maps;
 pub mod pictures;
 pub mod report;
 pub mod schedule;

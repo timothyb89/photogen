@@ -466,7 +466,10 @@ fn same_view(what: &str, width: usize, height: usize, image: &LinearImage) -> Re
     Ok(())
 }
 
-pub(crate) fn crop_px(image: &LinearImage, [left, top, right, bottom]: [f64; 4]) -> Result<[usize; 4], Error> {
+/// The pixels a crop keeps of `image`: its left, top, right and bottom
+/// edges, from the fractions a [`Settings::crop`] gives, rounded as
+/// planning rounds them, and never empty.
+pub fn crop_px(image: &LinearImage, [left, top, right, bottom]: [f64; 4]) -> Result<[usize; 4], Error> {
     if !(0.0 <= left && left < right && right <= 1.0 && 0.0 <= top && top < bottom && bottom <= 1.0) {
         return Err(Error::InvalidPrint(
             "a crop is the image's left, top, right and bottom edges as fractions, such as 0.2, 0.2, 0.7, 0.7".into(),

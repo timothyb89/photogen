@@ -6,8 +6,9 @@ to a subject's outline.
 
 **Status:** texture from depth works in flat mode and its sheet of four
 panels is printing; cutouts work from a subject mask and none is printed
-yet. The tool makes both maps itself on the desktop; the app's button and
-the browser are to come. Objects on planes are planned. After the first
+yet. The tool makes both maps itself on the desktop, from the command line
+or with a button in the desktop screen; the browser is to come. Objects
+on planes are planned. After the first
 relief print, this is where the user sees relief becoming worthwhile.
 **Code:** `texture.rs`, `cutout.rs`, `job.rs` (`Maps`, `Settings`),
 `export.rs` (`CornerShift`), the `photogen-models` crate, CLI `depth`,
@@ -38,8 +39,13 @@ flat color, and a subject mask beside the image with cutouts from it.
   this machine and writes an 8-bit grayscale PNG that is white where the
   photo's subject is and black elsewhere, soft at the edges. The model
   sees the photo squeezed to 1024 x 1024.
+- **In the desktop screen.** "Make" on the depth map row and "Find" on
+  the subject mask row run the same models off the screen's thread, one
+  at a time, with progress and a stop, after asking before a model is
+  first fetched. The subject is looked for within the crop in force and
+  placed back in the whole image ([UI](ui.md)).
 - **The models.** Both run in the `photogen-models` crate, which the
-  command line uses and the desktop app is to use, through
+  command line and the desktop app use, through
   [tract](https://github.com/sonos/tract), an ONNX runtime written in
   Rust. Its calls take a decoded photo and a model file, report each step
   (checking, fetching, loading, running, finishing) and stop between
@@ -171,6 +177,11 @@ the frog crop; nothing is printed yet.
   from the model file to the written map, and a mask about 24 s, of which
   about 10 s prepares the model; a second photo with the model kept takes
   14 s. The mask peaks at 4.7 GB of memory.
+- In the desktop screen, for the frog, a depth map is made in 2.4 s and
+  the subject found in 24 to 25 s, and the plan from them is the plan from
+  the PNGs saved from them. Keeping the subject model loaded holds about
+  0.3 GB and makes a second mask 14.6 s instead of 23.3 s, so the screen
+  keeps it ([findings](../findings.md), 2026-12-09).
 
 ## Idea
 
@@ -352,7 +363,7 @@ Maps:
 - [ ] CLI reads an object map from an image file
 - [x] Depth map from a local model through a helper script (`tools/depth_map.py`)
 - [x] Depth map and subject mask from local models run by the tool itself on the desktop (`photogen depth`, `photogen mask`), with model files fetched on first use and checked
-- [ ] A button in the desktop app that makes the depth map and the subject mask for the open photo
+- [x] A button in the desktop app that makes the depth map and the subject mask for the open photo
 - [ ] Depth map read from phone photos that carry one
 - [x] Subject mask from a local model through a helper script (`tools/subject_mask.py`)
 - [x] A subject model whose weights can be shipped, settled with the user (BiRefNet lite)

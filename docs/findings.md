@@ -1121,3 +1121,27 @@ helper's mask by 0.0005 on average, with 0.04% of pixels on the other side
 of one half. `photogen depth` on the 4032 x 3024 photo of two faces took
 1.8 s and differs from the helper's map by 0.0003 on average, 0.018 at
 most. Both agree with what the frog showed.
+
+## 2026-12-09: maps made in the desktop screen
+
+The frog (5221 x 3480), the four charted filaments with the calibration,
+flat at the defaults, release build on this desktop, the model files
+already in the cache; from the ignored screenshot test and
+`crates/photogen-app/tests/models.rs`.
+
+- **Time in the screen**, from the button to the map on screen: depth map
+  2.4 s on two runs; subject, whole image, 24.1 and 24.8 s.
+- **The same plan as the saved files.** With both maps made in the
+  screen, cut out with texture at 0.8 mm (a piece 123.6 x 58.4 mm, the
+  subject 22.2% of the image), every statistics line and the print volume
+  match the plan made after saving the maps as PNGs and opening them.
+- **Keeping the subject model loaded.** In one process: the first mask
+  24.8 s (reading and preparing the model included); a second with the
+  model kept 14.6 s; a second with the model read again 23.3 s; the masks
+  identical. Memory, as the process's working set sampled every 250 ms
+  from outside: about 0.37 GB with the photo read and nothing held, 0.66
+  GB holding the model, so it holds about 0.3 GB; the highest samples
+  during the three runs were 3.6 to 4.7 GB of private memory, kept or not
+  (a 250 ms sample can miss the true peak). The screen keeps it: 9 s saved on finding
+  the subject again after a new crop, for 0.3 GB.
+- The app's program grew from 18.7 MB to 46.5 MB with the models' runtime.

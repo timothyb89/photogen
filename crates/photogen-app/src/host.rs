@@ -18,6 +18,8 @@ use photogen_core::texture::DepthMap;
 use photogen_core::watch::{Stage, Watch};
 
 pub use crate::library::LibraryFile;
+use crate::maps::{Made, MapJob, MapKind, ModelState};
+use photogen_models::Step;
 use crate::pictures::Pictures;
 use crate::report::Report;
 use crate::suggestions::{SuggestJob, Suggested};
@@ -127,6 +129,15 @@ pub enum Event {
     LibraryImported(Result<(Imported, PathBuf), String>),
     /// The ranking started with `ticket`, and how long it took in seconds.
     Suggested { ticket: u64, result: Result<Vec<Suggested>, String>, seconds: f64 },
+    /// The model run started with `ticket` has reached `step`.
+    MapStep { ticket: u64, step: Step },
+    /// The model run started with `ticket` made its map, with how long it
+    /// took in seconds, or could not.
+    MapMade { ticket: u64, result: Result<(Made, f64), String> },
+    /// The model run started with `ticket` was stopped, as asked.
+    MapStopped { ticket: u64 },
+    /// A made map was written to this file, or why it was not.
+    MapSaved { kind: MapKind, result: Result<PathBuf, String> },
     Settings(Box<Settings>),
     /// The plan started with `ticket` has reached `stage`.
     Stage { ticket: u64, stage: Stage },
@@ -178,6 +189,18 @@ pub trait Host {
     /// Ranks filament sets off the screen's thread; answered with
     /// [`Event::Suggested`].
     fn suggest(&mut self, job: SuggestJob);
+    /// Whether the model that makes `kind` is on this machine, and where it
+    /// is kept.
+    fn model_state(&self, kind: MapKind) -> ModelState;
+    /// Makes a map with a model off the screen's thread, fetching the model
+    /// first if it is not on this machine: answered with
+    /// [`Event::MapStep`]s, then [`Event::MapMade`] or [`Event::MapStopped`].
+    fn make_map(&mut self, job: MapJob);
+    /// Asks the model run started with `ticket` to stop.
+    fn stop_map(&mut self, ticket: u64);
+    /// Asks where to save a made map, as `name` by default, and saves it
+    /// there as a PNG; answered with [`Event::MapSaved`].
+    fn save_map(&mut self, map: Made, name: String);
     /// Answers that have arrived since the last call.
     fn poll(&mut self) -> Vec<Event>;
 }

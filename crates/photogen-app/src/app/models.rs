@@ -1,0 +1,376 @@
+//! Depth maps and subject masks made in the screen by the image models:
+//! the buttons on the map rows, a run's progress and its stop, asking
+//! before a model is first fetched, and saving what was made.
+
+use photogen_models::Step;
+
+use super::*;
+use crate::maps::{Made, MapJob, MapKind, step_words};
+
+/// Where a depth map or subject mask on screen came from.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum MapSource {
+    /// Opened from this file.
+    File(PathBuf),
+    /// Made here by a model: a subject mask within the crop then in force.
+    /// Saved to a file, once it has been.
+    Made { crop: Option<[f64; 4]>, saved: Option<PathBuf> },
+}
+
+/// A model run going on.
+pub(super) struct Making {
+    ticket: u64,
+    kind: MapKind,
+    /// The step it last reported.
+    pub(super) step: Option<Step>,
+    /// The crop the subject is looked for within.
+    crop: Option<[f64; 4]>,
+    /// Which image it was made of, by count of images opened.
+    image: u64,
+    stopping: bool,
+}
+
+/// What each row says it is doing when the subject model runs within a crop.
+const FIND_HELP: &str = "Find the photo's subject with BiRefNet lite, run on this machine; it takes about half a minute. \
+    It looks within the crop if one is set: cropping to the subject first gives a better mask, \
+    since on a wider view the model may take in what the subject sits on or in";
+
+const MAKE_HELP: &str = "Estimate how near each part of the photo is with Depth Anything V2 Small, run on this machine; \
+    it takes a few seconds. The whole photo is used, whatever the crop";
+
+impl App {
+    /// Makes a depth map or finds the subject with a model, once the user
+    /// has agreed to fetching the model if it is not on this machine yet.
+    pub fn make_map(&mut self, kind: MapKind) {
+        if self.making.is_some() || self.image.is_none() {
+            return;
+        }
+        if self.host.model_state(kind).cached {
+            self.start_map(kind);
+        } else {
+            self.asking_fetch = Some(kind);
+        }
+    }
+
+    /// The user's answer to fetching a model: fetch it and run, or not.
+    pub fn answer_fetch(&mut self, yes: bool) {
+        if let Some(kind) = self.asking_fetch.take()
+            && yes
+        {
+            self.start_map(kind);
+        }
+    }
+
+    /// Whether the screen is asking before fetching a model, and for which map.
+    pub fn asking_fetch(&self) -> Option<MapKind> {
+        self.asking_fetch
+    }
+
+    fn start_map(&mut self, kind: MapKind) {
+        let Some((_, image)) = &self.image else {
+            return;
+        };
+        self.map_tickets += 1;
+        let crop = match kind {
+            MapKind::Subject => self.settings.crop,
+            MapKind::Depth => None,
+        };
+        let job = MapJob { ticket: self.map_tickets, kind, image: image.clone(), crop };
+        self.making = Some(Making { ticket: job.ticket, kind, step: None, crop, image: self.loads[0], stopping: false });
+        self.map_said.remove(&kind);
+        self.host.make_map(job);
+    }
+
+    /// Stops the model run going on.
+    pub fn stop_making(&mut self) {
+        if let Some(making) = &mut self.making {
+            making.stopping = true;
+            self.host.stop_map(making.ticket);
+        }
+    }
+
+    /// Which map a model is making now.
+    pub fn making(&self) -> Option<MapKind> {
+        self.making.as_ref().map(|m| m.kind)
+    }
+
+    /// The step the model running now last reported.
+    pub fn making_step(&self) -> Option<Step> {
+        self.making.as_ref().and_then(|m| m.step)
+    }
+
+    /// The depth map and subject mask on screen, opened or made.
+    pub fn maps_on_screen(&self) -> (Option<&DepthMap>, Option<&SubjectMask>) {
+        (self.depth.as_ref().map(|(_, d)| d), self.mask.as_ref().map(|(_, m)| m))
+    }
+
+    /// Whether the depth map and subject mask on screen were made here.
+    pub fn maps_made_here(&self) -> (bool, bool) {
+        let made = |source: Option<&MapSource>| matches!(source, Some(MapSource::Made { .. }));
+        (made(self.depth.as_ref().map(|(s, _)| s)), made(self.mask.as_ref().map(|(s, _)| s)))
+    }
+
+    /// Asks where to save a map made here, and saves it.
+    pub fn save_made(&mut self, kind: MapKind) {
+        let stem = self.image.as_ref().map_or("photo".into(), |(p, _)| file_stem(p));
+        let made = match kind {
+            MapKind::Depth => self.depth.as_ref().map(|(_, d)| (Made::Depth(d.clone()), format!("{stem}-depth.png"))),
+            MapKind::Subject => self.mask.as_ref().map(|(_, m)| (Made::Mask(m.clone()), format!("{stem}-mask.png"))),
+        };
+        if let Some((made, name)) = made {
+            self.host.save_map(made, name);
+        }
+    }
+
+    /// Whether the subject mask was found here within a crop other than the
+    /// one now set, so that it may no longer fit the subject as cropped.
+    pub fn mask_stale(&self) -> bool {
+        matches!(&self.mask, Some((MapSource::Made { crop, .. }, _)) if *crop != self.settings.crop)
+    }
+
+    /// What the row of `kind` last said of a run, and whether it was a failure.
+    pub fn map_said(&self, kind: MapKind) -> Option<&(bool, String)> {
+        self.map_said.get(&kind)
+    }
+
+    /// Answers about model runs.
+    pub(super) fn handle_maps(&mut self, event: Event) {
+        match event {
+            Event::MapStep { ticket, step } => {
+                if let Some(making) = self.making.as_mut().filter(|m| m.ticket == ticket) {
+                    making.step = Some(step);
+                }
+            }
+            Event::MapStopped { ticket } => {
+                if let Some(making) = self.making.take_if(|m| m.ticket == ticket) {
+                    self.map_said.insert(making.kind, (false, "Stopped".into()));
+                }
+            }
+            Event::MapMade { ticket, result } => {
+                let Some(making) = self.making.take_if(|m| m.ticket == ticket) else {
+                    return;
+                };
+                let kind = making.kind;
+                match result {
+                    // Made of an image no longer on screen: of no use.
+                    Ok(_) if making.image != self.loads[0] => {
+                        self.map_said.insert(kind, (false, format!("The {} was made of another image, so was let go", kind.noun())));
+                    }
+                    Ok((made, seconds)) => {
+                        self.map_said.insert(kind, (false, format!("Made in {seconds:.0} s")));
+                        match made {
+                            Made::Depth(depth) => self.set_depth(Some((MapSource::Made { crop: None, saved: None }, depth))),
+                            Made::Mask(mask) => {
+                                self.set_mask(Some((MapSource::Made { crop: making.crop, saved: None }, mask)));
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        self.map_said.insert(kind, (true, capitalize(&e)));
+                    }
+                }
+            }
+            Event::MapSaved { kind, result } => match result {
+                Ok(path) => {
+                    let source = match kind {
+                        MapKind::Depth => self.depth.as_mut().map(|(s, _)| s),
+                        MapKind::Subject => self.mask.as_mut().map(|(s, _)| s),
+                    };
+                    if let Some(MapSource::Made { saved, .. }) = source {
+                        *saved = Some(path.clone());
+                    }
+                    self.note(false, format!("Saved the {} to {}", kind.noun(), path.display()));
+                }
+                Err(e) => {
+                    self.map_said.insert(kind, (true, capitalize(&e)));
+                }
+            },
+            _ => {}
+        }
+    }
+
+    /// The rows for the depth map and the subject mask, each with what it
+    /// is, ways to open, make, clear and save it, and a run's progress.
+    pub(super) fn map_rows(&mut self, ui: &mut Ui) {
+        egui::Grid::new("maps").num_columns(2).show(ui, |ui| {
+            let depth_help = "A grayscale picture of the image in which lighter is nearer; flat prints then rise to follow the scene";
+            self.map_row(ui, MapKind::Depth, "Depth map", depth_help);
+            ui.end_row();
+            let mask_help = "A grayscale picture of the image, white where the subject is and black elsewhere; the print is then cut to the subject's outline";
+            self.map_row(ui, MapKind::Subject, "Subject mask", mask_help);
+            ui.end_row();
+        });
+    }
+
+    fn map_row(&mut self, ui: &mut Ui, kind: MapKind, what: &str, help: &str) {
+        ui.label(format!("{what}:")).on_hover_text(help);
+        let noun = kind.noun();
+        let source = match kind {
+            MapKind::Depth => self.depth.as_ref().map(|(s, _)| s.clone()),
+            MapKind::Subject => self.mask.as_ref().map(|(s, _)| s.clone()),
+        };
+        ui.vertical(|ui| {
+            ui.horizontal(|ui| {
+                if ui.button("Open…").on_hover_text(help).accessible_name(format!("Open a {noun}")).clicked() {
+                    self.host.pick(match kind {
+                        MapKind::Depth => FileKind::Depth,
+                        MapKind::Subject => FileKind::Mask,
+                    });
+                }
+                let (words, make_help) = match kind {
+                    MapKind::Depth => ("Make", MAKE_HELP),
+                    MapKind::Subject => ("Find", FIND_HELP),
+                };
+                let free = self.making.is_none() && self.image.is_some();
+                let why_not = match (&self.making, &self.image) {
+                    (_, None) => "Open an image first".to_string(),
+                    (Some(m), _) => format!("One model runs at a time: wait for the {} or stop it", m.kind.noun()),
+                    _ => String::new(),
+                };
+                let make = ui
+                    .add_enabled(free, egui::Button::new(words))
+                    .on_hover_text(make_help)
+                    .on_disabled_hover_text(why_not)
+                    .accessible_name(match kind {
+                        MapKind::Depth => "Make a depth map",
+                        MapKind::Subject => "Find the subject",
+                    });
+                if make.clicked() {
+                    self.make_map(kind);
+                }
+                if source.is_some() && ui.button("Clear").accessible_name(format!("Clear the {noun}")).clicked() {
+                    match kind {
+                        MapKind::Depth => self.set_depth(None),
+                        MapKind::Subject => self.set_mask(None),
+                    }
+                }
+                match &source {
+                    None => {
+                        ui.weak("none");
+                    }
+                    Some(MapSource::File(path)) => {
+                        ui.add(egui::Label::new(file_name(path)).truncate()).on_hover_text(path.display().to_string());
+                    }
+                    Some(MapSource::Made { saved, crop }) => {
+                        if ui.button("Save…").on_hover_text(format!("Write the {noun} as a PNG, to use again or touch up elsewhere")).accessible_name(format!("Save the {noun}")).clicked() {
+                            self.save_made(kind);
+                        }
+                        let made = match (kind, crop) {
+                            (MapKind::Subject, Some(_)) => "made here, within the crop",
+                            _ => "made here",
+                        };
+                        let shown = match saved {
+                            Some(path) => format!("{made}; saved as {}", file_name(path)),
+                            None => made.to_string(),
+                        };
+                        let hover = saved.as_ref().map_or_else(|| "Not saved: Save… writes it as a PNG".to_string(), |p| p.display().to_string());
+                        ui.add(egui::Label::new(shown).truncate()).on_hover_text(hover);
+                    }
+                }
+            });
+            if let Some(making) = self.making.as_ref().filter(|m| m.kind == kind) {
+                let stopping = making.stopping;
+                let (words, share) = match making.step {
+                    Some(step) => step_words(kind.model(), step),
+                    None => ("Starting…".to_string(), None),
+                };
+                ui.horizontal(|ui| {
+                    if ui.add_enabled(!stopping, egui::Button::new("Stop")).accessible_name(format!("Stop making the {noun}")).clicked() {
+                        self.stop_making();
+                    }
+                    let words = if stopping { "Stopping…".to_string() } else { words };
+                    match share {
+                        Some(share) if !stopping => {
+                            let text = format!("{words}, {:.0}%", share * 100.0);
+                            ui.add(egui::ProgressBar::new(share).text(text.clone()).desired_width(ui.available_width()))
+                                .on_hover_text(text);
+                        }
+                        _ => {
+                            ui.spinner();
+                            ui.add(egui::Label::new(words.clone()).truncate()).on_hover_text(words);
+                        }
+                    }
+                });
+            } else if let Some((error, said)) = self.map_said.get(&kind) {
+                match error {
+                    true => ui.add(egui::Label::new(RichText::new(said).color(ui.visuals().error_fg_color)).wrap()),
+                    false => ui.weak(said),
+                };
+            }
+            if kind == MapKind::Subject && self.mask_stale() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("Found within a different crop").color(ui.visuals().warn_fg_color))
+                        .on_hover_text("The crop has changed since the subject was found; finding it again within the new crop may fit it better");
+                    if ui.add_enabled(self.making.is_none(), egui::Button::new("Find again")).on_hover_text(FIND_HELP).clicked() {
+                        self.make_map(MapKind::Subject);
+                    }
+                });
+            }
+        });
+    }
+
+    /// Asks before a model is first fetched: what, how big, from where and
+    /// where it will be kept.
+    pub(super) fn fetch_window(&mut self, ctx: &egui::Context) {
+        let Some(kind) = self.asking_fetch else {
+            return;
+        };
+        let state = self.host.model_state(kind);
+        let model = state.model;
+        let mut answer = None;
+        let mut open = true;
+        egui::Window::new("Fetch a model?")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .default_width(560.0)
+            .default_pos(ctx.content_rect().center() - vec2(280.0, 150.0))
+            .show(ctx, |ui| {
+                let what = match kind {
+                    MapKind::Depth => "Making a depth map",
+                    MapKind::Subject => "Finding the subject",
+                };
+                ui.add(
+                    egui::Label::new(format!(
+                        "{what} needs {}, a model file of {:.0} MB published under the {} licence. \
+                         It is fetched once from Hugging Face and kept on this machine for next time. \
+                         The photo never leaves this machine.",
+                        model.name,
+                        model.size as f64 / 1e6,
+                        model.licence
+                    ))
+                    .wrap(),
+                );
+                ui.add_space(4.0);
+                egui::Grid::new("fetch").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
+                    ui.weak("From");
+                    ui.add(egui::Label::new(model.url()).wrap());
+                    ui.end_row();
+                    ui.weak("Kept at");
+                    match &state.path {
+                        Some(path) => ui.add(egui::Label::new(path.display().to_string()).wrap()),
+                        None => ui.colored_label(
+                            ui.visuals().error_fg_color,
+                            "No folder can be found to keep it in; set PHOTOGEN_MODELS to one",
+                        ),
+                    };
+                    ui.end_row();
+                });
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if ui.button(format!("Fetch {:.0} MB and run", model.size as f64 / 1e6)).clicked() {
+                        answer = Some(true);
+                    }
+                    if ui.button("Not now").clicked() {
+                        answer = Some(false);
+                    }
+                });
+            });
+        if !open {
+            answer = Some(false);
+        }
+        if let Some(yes) = answer {
+            self.answer_fetch(yes);
+        }
+    }
+}
