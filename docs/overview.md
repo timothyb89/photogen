@@ -62,7 +62,8 @@ filament library ──► optics per filament ──► stack model ──► p
    seen, with its darkest tone taken for black, not as a photo measures
    them. See [features/tone-and-detail.md](features/tone-and-detail.md).
 6. **Texture**, optionally, raises the base under a flat print's colors by
-   the scene's depth, so the surface follows the scene. See
+   the scene's depth, so the surface follows the scene, and a **cutout**
+   prints only the image's subject, with its outline. See
    [features/depth-and-texture.md](features/depth-and-texture.md).
 7. **Output** is a set of preview images and a 3MF file with one part per
    filament. See [features/export.md](features/export.md).
@@ -101,6 +102,7 @@ See [features/validation.md](features/validation.md).
 | `relief` | Relief planner. |
 | `segment` | Edge-following pieces and graph-cut labelling, used by relief. |
 | `texture` | Depth maps, the height field made from one, and raising a plan's stacks on it. |
+| `cutout` | Subject masks, the outline and border made from one, and cutting a plan to it. |
 | `suggest` | Ranks filament sets from the library for an image. |
 | `calibration` | Chart types, the calibration chart, and the optics fit for one chart or several together. |
 | `validation` | The validation chart, the comparison of photo with model, and saved chart readings. |
@@ -115,7 +117,7 @@ See [features/validation.md](features/validation.md).
 | Command | What it does |
 |---|---|
 | `filaments` | Lists a library, marking measured filaments. |
-| `simulate` | Plans an image with a filament set, level or with texture from a depth map; writes previews and optionally a 3MF with a frame and a description. |
+| `simulate` | Plans an image with a filament set, level or with texture from a depth map, whole or cut to its subject by a mask; writes previews and optionally a 3MF with a frame and a description. |
 | `suggest` | Ranks filament sets from the library for an image (flat mode only). |
 | `calibration` | Writes a printable calibration chart. |
 | `calibrate` | Fits optics from a photo of a printed calibration chart. |

@@ -4,7 +4,7 @@ The state of each area in one line. Details, task lists and open questions
 are in the linked plan. The order of work is in
 [docs/roadmap.md](docs/roadmap.md).
 
-Last updated: 2026-12-09. Overall: 75 of 140 tasks done.
+Last updated: 2026-12-09. Overall: 81 of 147 tasks done.
 
 ## Areas
 
@@ -19,9 +19,9 @@ Last updated: 2026-12-09. Overall: 75 of 140 tasks done.
 | Filament library | Hold filament data and suggest sets for an image. | 4 / 7 | Suggestions cover flat mode only | [plan](docs/features/filament-library.md) |
 | Export and printers | Hand the slicer a file that prints as planned. | 7 / 9 | 2 charts, 1 photo and a four-panel test sheet printed; 1 printer profile | [plan](docs/features/export.md) |
 | Manual swaps | Use more filaments than toolheads through planned swaps. | 0 / 3 | Not started | [plan](docs/features/manual-swaps.md) |
-| Depth and texture | Shape prints by the scene's depth and objects: texture, objects on planes, cutouts. | 9 / 28 | Texture from depth works in flat mode, predicted within 0.3 of the level print's color; a sheet of three heights is ready to print | [plan](docs/features/depth-and-texture.md) |
+| Depth and texture | Shape prints by the scene's depth and objects: texture, objects on planes, cutouts. | 15 / 35 | Texture from depth works in flat mode and its sheet is printing; cutouts work from a model's mask, with an optional border; neither is printed yet | [plan](docs/features/depth-and-texture.md) |
 | User interface | Offer the tool on desktop and in the browser. | 7 / 23 | A desktop planning screen plans, shows and exports what `simulate` does, with the same numbers; untried by the user; nothing for the browser | [plan](docs/features/ui.md) |
-| Infrastructure | Keep the repository checked, licensed and documented. | 3 / 5 | 145 tests pass; committed; no license files | [plan](docs/features/infrastructure.md) |
+| Infrastructure | Keep the repository checked, licensed and documented. | 3 / 5 | 157 tests pass; committed; no license files | [plan](docs/features/infrastructure.md) |
 
 ## Now
 
@@ -30,7 +30,7 @@ Last updated: 2026-12-09. Overall: 75 of 140 tasks done.
 
 ## Next
 
-- Cutouts, which no print result can change. ([depth and texture](docs/features/depth-and-texture.md))
+- Size a cutout by its subject, and print one. ([depth and texture](docs/features/depth-and-texture.md))
 - Reshape depth so a subject stands out and has form of its own, if the printed sheet bears out what the frog's depth map suggests. ([depth and texture](docs/features/depth-and-texture.md))
 - A 0.2 mm nozzle trial of the frog crop, later: the user expects it to lengthen prints substantially. ([tone and detail](docs/features/tone-and-detail.md), [export](docs/features/export.md))
 - A second image at 0.4 mm, to check that the frog's lessons hold; by prediction the other test images need filaments not yet charted. ([calibration](docs/features/calibration.md))

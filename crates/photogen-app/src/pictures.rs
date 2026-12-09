@@ -276,7 +276,7 @@ pub(crate) mod tests {
         assert!(relief.ramps.unwrap().pixels().iter().all(|p| RAMP_COLORS[..2].iter().any(|&[r, g, b]| *p == Color32::from_rgb(r, g, b))));
 
         let nearness = (0..60 * 45).map(|i| (i % 60) as f32).collect();
-        let maps = Maps { depth: Some(DepthMap::new(60, 45, nearness).unwrap()) };
+        let maps = Maps { depth: Some(DepthMap::new(60, 45, nearness).unwrap()), ..Maps::default() };
         let textured = Settings { texture_mm: 0.48, ..small };
         let textured = Pictures::of(&run(&image, &maps, &set, &SNAPMAKER_U1, &textured).unwrap());
         let height = textured.height.as_ref().unwrap();

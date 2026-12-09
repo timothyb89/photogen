@@ -4,13 +4,13 @@ Using the scene's depth and its objects to shape a print: a surface that
 follows the scene, objects that sit on planes of their own, and prints cut
 to a subject's outline.
 
-**Status:** texture from depth works in flat mode and a sheet of four
-panels is ready to print; nothing printed yet. Objects on planes and
-cutouts are planned. After the first relief print, this is where the user
+**Status:** texture from depth works in flat mode and its sheet of four
+panels is printing; cutouts work from a subject mask and none is printed
+yet. Objects on planes are planned. After the first relief print, this is where the user
 sees relief becoming worthwhile.
-**Code:** `texture.rs`, `job.rs` (`Maps`, `Settings::texture_mm`),
+**Code:** `texture.rs`, `cutout.rs`, `job.rs` (`Maps`, `Settings`),
 `tools/depth_map.py`, `tools/subject_mask.py`, CLI `simulate --depth
---texture`.
+--texture` and `--keep --border`.
 
 ## Why
 
@@ -22,8 +22,8 @@ interesting ([findings](../findings.md)).
 
 ## How it works
 
-What is built: a depth map beside the image, and texture from it under
-flat color.
+What is built: a depth map beside the image with texture from it under
+flat color, and a subject mask beside the image with cutouts from it.
 
 - **Depth map.** `uv run tools/depth_map.py PHOTO OUT.png` runs Depth
   Anything V2 Small on this machine and writes a grayscale picture in which
@@ -32,7 +32,7 @@ flat color.
 - **Subject mask.** `uv run tools/subject_mask.py PHOTO OUT.png` runs
   BiRefNet lite on this machine and writes a grayscale picture that is
   white where the photo's subject is and black elsewhere, soft at the
-  edges. Nothing in the tool reads it yet; cutouts will.
+  edges.
 - **Into the job.** `simulate --depth FILE` hands the map to the planning
   job with the image. The job crops and resizes it with the image, so a
   crop has its own farthest and nearest points.
@@ -58,6 +58,32 @@ flat color.
 Texture applies to flat prints. A textured print exports, frames, joins a
 sheet and is described for `compare` like any other.
 
+Cutouts, with `simulate --keep MASK`:
+
+- **Outline.** The mask is cropped and resized with the image, blurred by a
+  pixel and cut at one half, so the outline is smooth. Parts thinner than
+  `--min-width` (1.2 mm) are dropped, since they would not print or would
+  snap off; so are kept islands under 4 mm², and holes that small are
+  filled. More than one piece may remain.
+- **Border.** With `--border MM`, a ring that wide around the outline is
+  printed in one filament (`--border-filament`; the lightest neutral one
+  unless named), over the same base and as tall as the column beside it,
+  so it also follows texture and relief.
+- **Planning.** What is cut away must not steer the plan, so those pixels
+  are given the subject's mean color before planning and the slab-order
+  search looks only at the subject. A depth map is treated the same way:
+  the subject's own nearest and farthest points set the texture's range.
+- **Cutting.** Cut-away pixels are empty in every layer and have no base
+  under them. Slivers are absorbed once, after the cut.
+- **Pictures and numbers.** Previews show what is cut away as white, the
+  paper the piece would lie on, and `cutout.png` shows subject, border and
+  cut-away. Color error counts the subject's pixels only; regions and tool
+  changes count everything printed.
+- **Export.** The 3MF holds only what is printed, and the saved description
+  marks pixels where nothing is, base included. A cutout cannot take a
+  frame, join a sheet or be read by `compare`; each refuses it and says
+  why.
+
 ## Results
 
 From [findings](../findings.md), 2026-12-09. Predictions from the model on
@@ -73,6 +99,13 @@ the frog crop; nothing is printed yet.
   1,035 cm² at 0.48, 0.8 and 1.2 mm.
 - In the frog's depth map the frog is two near-level plateaus above the
   leaf: the model sees little depth within it.
+- Cut out with BiRefNet lite's own mask and a 1.5 mm white border, the
+  frog is 22% of the image in one piece, 127 x 62 mm of a 180 mm wide
+  print, predicted at 3.4 from the source in 923 regions (22 small). The
+  slicer reads the export as a manifold solid.
+- A cutout with 0.8 mm of texture is predicted a little worse at its
+  outline (95% under 9.5 against 8.3) and keeps more small regions (91
+  against 16); a relief cutout keeps 38.
 - Of three subject models tried on the four test images, BiRefNet lite
   gave the cleanest masks: the frog without its leaf, the bird with legs
   and beak, the flower whole, and nothing at all for the stream, which has
@@ -139,14 +172,9 @@ before any texture is added.
 ### Cutouts
 
 Keep the subject and discard the rest, for a print with the subject's
-outline: a magnet, an ornament, a sticker-like piece.
-
-- Discarded pixels are empty through every layer, base included.
-- The outline is smoothed and thin parts are thickened or dropped, so that
-  the piece prints and survives handling.
-- An optional border of one filament around the subject, as stickers have.
-- This is geometry only. It does not touch the color model, and it shortens
-  prints.
+outline: a magnet, an ornament, a sticker-like piece. Built; see "How it
+works". Still to come: sizing the print by its subject, and a way to
+compare a printed cutout with its plan.
 
 ## Where the models run
 
@@ -223,6 +251,16 @@ called from the page.
   step shows the filaments in it.
 - The shaded picture is a guide to where the steps are, not a rendering of
   the print.
+- **A cutout is sized by the whole image.** The printed width is still the
+  image's, so the frog comes out 127 mm wide of a 180 mm image; the image
+  has to be cropped by hand to size the subject.
+- **Textured and relief cutouts are rougher at the outline** than level
+  ones: the cut leaves slivers that are too costly in color to absorb.
+- In relief, the ramps' shares of the image and the mean height still
+  count what was cut away.
+- Narrow slits in an outline are not closed, and a border stops at the
+  image's edge where the subject touches it.
+- No cutout has been printed.
 - A cutout cannot be read by `compare`, which relies on the rectangular
   frame.
 - Depth from a single photo is relative and can be wrong about thin and
@@ -233,9 +271,11 @@ called from the page.
 Maps:
 
 - [x] The planning job takes a depth map beside the image, at any resolution, and crops it with the image
-- [ ] The planning job takes an object map and a keep mask
+- [x] The planning job takes a subject mask beside the image
+- [ ] The planning job takes an object map
 - [x] CLI reads a depth map from an image file (`--depth`)
-- [ ] CLI reads an object map and a keep mask from image files
+- [x] CLI reads a subject mask from an image file (`--keep`)
+- [ ] CLI reads an object map from an image file
 - [x] Depth map from a local model through a helper script (`tools/depth_map.py`)
 - [ ] Depth map from a local model in the CLI itself, from a model file shipped with it
 - [ ] Depth map read from phone photos that carry one
@@ -246,10 +286,15 @@ Maps:
 
 Cutouts:
 
-- [ ] Discarded pixels are empty through the base, in flat and relief
-- [ ] Smoothed outline with a minimum width for thin parts
-- [ ] Optional border around the subject
+- [x] Discarded pixels are empty through the base, in flat and relief
+- [x] Smoothed outline with a minimum width for thin parts
+- [x] Optional border around the subject
+- [x] A cutout's export checked in the slicer
 - [ ] Print a cutout
+- [ ] A cutout sized by its subject: cropped to the mask, with the subject's printed width given
+- [ ] Clean outlines on textured and relief cutouts
+- [ ] Relief details that describe only what is printed
+- [ ] Cutouts in the desktop screen: mask, border and the cut shown
 
 Texture from depth:
 

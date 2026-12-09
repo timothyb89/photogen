@@ -238,7 +238,7 @@ impl App {
                 self.view = View::FIT;
             }
             Event::Depth { path, depth } => {
-                self.depth = Some((path, Arc::new(Maps { depth: Some(depth) })));
+                self.depth = Some((path, Arc::new(Maps { depth: Some(depth), ..Maps::default() })));
                 self.loads[1] += 1;
             }
             Event::Library { library, unmatched } => {

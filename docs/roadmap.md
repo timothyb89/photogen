@@ -138,7 +138,8 @@ In order, cheapest and least dependent first
   a helper (done).
 - Texture from depth under flat color (done), then a printed sheet to
   judge it (laid out, not yet printed).
-- Cutouts: prints with the subject's outline. Geometry only.
+- Cutouts: prints with the subject's outline, from a mask a model makes
+  (done; none printed yet).
 - Object maps, and models run by the tool itself.
 - Objects on planes with a hiding slab, then a printed panel; a filament
   set per plane once [manual swaps](features/manual-swaps.md) exist.

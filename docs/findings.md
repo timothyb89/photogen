@@ -786,3 +786,43 @@ reading the photo: 0.3 s for the default flat frog, 0.5 to 0.7 s with
 0.8 mm of texture, 3.4 to 5.6 s in relief. These were measured by the
 subagent that built the screen; the three screenshots checked afterwards
 show 0.3 s, 0.5 s and 3.4 s in their status lines.
+
+## 2026-12-09: cutting the frog out
+
+Predictions from the model; nothing printed. The whole frog image at
+180 mm wide with the four charted filaments and the calibration, cut to
+its subject with `simulate --keep`.
+
+**With the model's mask** (`tools/subject_mask.py`, BiRefNet lite), a
+1.5 mm border and a 0.6 mm base:
+
+- The subject is 22.2% of the image, in one piece. Parts under 1.2 mm
+  wide are dropped. The border is Cotton White, the lightest neutral
+  filament of the four.
+- Color error over the subject: mean 3.4, median 2.9, 95% under 8.2,
+  worst 30.3. 923 regions, 22 small; 20 tool changes.
+- The exported piece is 127 x 62 x 1.0 mm and 5.3 cm³, and Snapmaker Orca
+  reads it as a manifold solid.
+- Looked at, the outline is smooth and the border even all the way round.
+
+**With a rough mask made from the depth map** (17.7% of the image; the
+subagent that built cutouts ran these, on a 1 mm base):
+
+| Cutout | Error, mean / 95% under / worst | Regions (small) | Tool changes |
+|---|---|---|---|
+| Level, no border | 3.5 / 8.3 / 30.3 | 816 (16) | 20 |
+| Level, 1.5 mm border | 3.5 / 8.3 / 30.3 | 786 (16) | 20 |
+| 0.8 mm texture, border | 3.7 / 9.5 / 45.2 | 1,109 (91) | 59 |
+| Relief, border | 3.5 / 8.0 / 27.6 | 486 (38) | 45 |
+
+- The level cutout is 5.4 cm³ against 30.2 cm³ for the whole rectangle.
+- A test mask with extras added showed the cleaning at work: a 0.8 mm
+  spur, a 1 mm² speck and a 1 mm² pinhole went, and a 2.4 mm stalk stayed.
+- With texture, absorbing slivers before the cut let edge pixels take
+  filaments from what was cut away (black specks, one pixel wrong by 70);
+  slivers are now absorbed once, after the cut.
+- The error counts the subject only, so it is not to be set beside the
+  whole image's 3.5.
+
+**Prints that are not cut out are unchanged**: four `simulate` runs wrote
+the same 76 files byte for byte before and after.
