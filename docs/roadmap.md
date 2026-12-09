@@ -18,9 +18,15 @@ oil-painting look, and jarring opaque-white highlights. It also showed that
 the preview, not the print, was what looked washed out. Plans and previews
 now use as-viewed color, which the user judges substantially closer to the
 print. A sheet of four small prints of one crop, each changing one thing,
-has been printed and read: all four match their predictions to 2 to 3, and
-the one planned as the first print was, but in as-viewed color, measures
-far closer to the source. The user's judgment of the four is awaited.
+has been printed, read and judged: all four match their predictions to 2
+to 3. Flat mode with its current smoothing stays the default; covering
+white helps a little; more detail looks worse at 0.4 mm; relief as it
+stands looks odd and blends color worse.
+
+Both charts were re-photographed on a tripod under a ring light. Read that
+way, optics from the step chart alone predict the 68 mixes to 1.9 on
+average with 95% under 3.8, and `calibration.json` is now one fit of both
+charts and the sheet.
 
 ## Phases
 
@@ -46,7 +52,7 @@ miss on the tail (2.6, 7.7), where clear filament sits on top of black and
 glare in the photo is the likely cause. The recommendation is to move on:
 a printed photo now tells more than another chart would.
 
-### 2. A first real photo print (current)
+### 2. A first real photo print (done)
 
 Print one photo in flat mode and one in relief, photograph them, and compare
 with the predictions.
@@ -66,16 +72,21 @@ print, the next run is a sheet of four 90 x 60 mm prints of the frog's head:
 flat as now planned (the control), flat with white covered, flat with more
 detail, and relief. It checks as-viewed planning and starts phase 3's
 questions in one run of about the same length. It printed and reads well
-([findings](findings.md)); what it means for the look is the user's call.
+([findings](findings.md)), and the user has judged it: phase 2 is done.
 
-### 3. Look and control
+### 3. Look and control (current)
 
 Make the output look the way the user wants, with controls to match.
 
-- A single detail control, tuned on real prints, so texture survives
+- Try a 0.2 mm nozzle on the same crop, with and without extra detail: the
+  user expects it to move the look from oil painting toward photograph
   ([tone and detail](features/tone-and-detail.md)).
-- Relief against the flat-plus-texture hybrid, decided by prints
-  ([relief mode](features/relief-mode.md)).
+- A single detail control whose range depends on the nozzle
+  ([tone and detail](features/tone-and-detail.md)).
+- Relief is parked as a mode of its own until depth and segmentation can
+  drive it ([relief mode](features/relief-mode.md),
+  [depth and texture](features/depth-and-texture.md)).
+- A second image, to check that what was learned on the frog holds.
 - Flat stacks that suit translucent filaments ([flat mode](features/flat-mode.md)).
 - Suggestions that score relief and explain themselves
   ([filament library](features/filament-library.md)).
@@ -138,11 +149,14 @@ Made by the user:
 | 2026-12-08 | The as-viewed rendering is substantially closer to the print than measured color; surface sheen is the remaining, minor difference. |
 | 2026-12-08 | Start committing. No preference about worktrees; one session changes the repository at a time. |
 | 2026-12-08 | Photos are now taken on a tripod with a ring light. |
+| 2026-12-08 | Flat mode stays the default. Relief as it stands degrades color blending; it becomes worth pursuing with segmentation, depth and deliberate texture. |
+| 2026-12-08 | Extra detail looks worse at 0.4 mm and is best kept for a 0.2 mm nozzle. |
+| 2026-12-08 | Covered highlights are a bit less jarring on the frog; covering stays an option. |
 
 Open, waiting on the user:
 
-- How the four panels look: the control against the first print, the
-  covered highlights, the extra detail, and relief against flat.
+- What the next print is: a 0.2 mm nozzle trial (recommended) or a second
+  image at 0.4 mm.
 - Whether to commit the test images (36 MB).
 - Copyright holder for the license files.
 - Whether an LGPL raw-decoding dependency is acceptable in the main tool.

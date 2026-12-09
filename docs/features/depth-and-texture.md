@@ -4,6 +4,8 @@ Giving prints a physical texture that follows the scene, and using the
 scene's structure to organize color.
 
 **Status:** planned; relief mode's color segmentation is the starting point.
+After the first relief print, this is where the user sees relief becoming
+worthwhile.
 
 ## Ideas
 
@@ -18,6 +20,14 @@ scene's structure to organize color.
   height, the stack beneath it can start again from a known color. That
   frees its colors from what lies under neighboring objects, and gives
   [manual swaps](manual-swaps.md) natural boundaries.
+
+## Why
+
+The printed relief panel (2026-12-08), whose height follows tone alone,
+looked interesting but odd, and blended color worse than flat mode. The
+user's view: with segmentation and depth mapping, and texture added
+deliberately where it makes sense, relief could be consistently
+interesting.
 
 ## What exists
 
@@ -36,6 +46,7 @@ optimizer in `segment.rs` are the base for object- and depth-aware regions.
 - [ ] Depth map input: from a local model and from phone photos that carry one
 - [ ] Use depth in relief heights and in forming regions
 - [ ] Z-ordered segments with color reset planes
+- [ ] Flat-mode color with texture added where the scene's structure calls for it
 
 ## Open questions
 

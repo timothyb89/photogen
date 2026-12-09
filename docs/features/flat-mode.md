@@ -3,9 +3,8 @@
 Plans a print with a level top, where color comes from mixing filaments
 through a few thin layers over a base. The default mode of `simulate`.
 
-**Status:** working; one photo printed (the frog, 2026-12-08) and judged a
-worthwhile first result, then three variants of a crop on the test sheet,
-which await the user's judgment.
+**Status:** working and the default mode. One photo and three variants of a
+crop have been printed and judged (2026-12-08): the defaults stand.
 **Code:** `recipe.rs` (palette), `plan.rs`, CLI `simulate`.
 
 ## How it works
@@ -59,6 +58,11 @@ From [findings](../findings.md), 2026-12-07, on the frog:
   nearly all of it from being darker.
 - On the sheet the covered panel's highlights are plainly light blue, and
   the detailed panel printed lighter and less colorful than predicted.
+- The user's judgment of the three: the control looks about the same as
+  the first print, perhaps with a little more detail; covered highlights
+  are a bit less jarring on this image, and the layer over the white also
+  filled gaps in it; the more detailed panel largely looks worse and is
+  best kept for a 0.2 mm nozzle.
 - Flat-style mixes on the printed validation chart match their predictions
   to 2.1 on average (95% under 4.7), in-sample.
 - The printed frog (2026-12-08) matches its prediction to 4.7 on average
@@ -72,8 +76,13 @@ From [findings](../findings.md), 2026-12-07, on the frog:
   with Cotton White as the top layer are flat and matte beside the depth of
   the translucent stacks around them, though their color is as predicted.
   The color model has no notion of this. The user's library has no
-  translucent white. `--cover` is the candidate remedy; whether covered
-  highlights look better is for a print to show.
+  translucent white. `--cover` helps a little on the one image tried, at
+  the price of a tint, and stays an option.
+- **Gaps in a white top layer.** The printed white shows gaps between its
+  lines, which the user puts down to the extrusion multiplier. A
+  translucent layer over it hides them.
+- **Less smoothing does not print better at 0.4 mm.** Regions under about
+  1 mm² print lighter and duller than planned and look worse to the user.
 - **Single thin top layers show the print lines**, with the layer beneath
   visible between them.
 - **Small regions are not what the model predicts.** Four fifths of the
@@ -100,7 +109,8 @@ From [findings](../findings.md), 2026-12-07, on the frog:
 - [x] Slab-ordered stacks
 - [x] Print a flat photo and compare it with the prediction
 - [x] An option that keeps chosen filaments out of the top layer (`--cover`)
-- [ ] Judge covered highlights on a print, and decide whether covering should be automatic
+- [x] Judge covered highlights on a print (a bit less jarring on the frog; stays an option, not the default)
+- [ ] Try covering on an image with large neutral highlights before making it automatic
 - [ ] Account for light bleeding between neighbouring stacks when predicting small regions
 - [ ] Rework stack depth and base choice for translucent filaments, using measured optics
 - [ ] Replace local smoothing with the graph-cut optimizer from relief mode
