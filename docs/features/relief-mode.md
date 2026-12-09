@@ -7,8 +7,10 @@ image from different filament sequences. `simulate --mode relief`.
 This is the "luminance first" mode: it aims to keep the tonal fidelity of a
 single-ramp print and add color without degrading it.
 
-**Status:** working; one 90 x 60 mm panel printed (2026-12-08) and it
-matches its prediction. The user has not yet judged its look.
+**Status:** working, and not the default. One 90 x 60 mm panel printed
+(2026-12-08): it matches its prediction, but the user finds it odd-looking
+and worse at blending color than flat mode. Its future is with depth and
+segmentation (see [depth and texture](depth-and-texture.md)).
 **Code:** `relief.rs`, `segment.rs`, CLI `simulate --mode relief`.
 
 ## How it works
@@ -54,12 +56,21 @@ filaments:
   3.4 as seen, level with the flat control (2.0, 2.8 and 3.5). A quarter of
   it is far enough from an edge to measure stack by stack, twice the flat
   control's share.
+- The user's judgment of that panel: interesting but a bit odd on this
+  photo; it degrades the color blending as it is and should not be the
+  default. With segmentation and depth, and texture added deliberately
+  where it makes sense, it could be consistently interesting.
 - With measured optics the ramps are long: for example 10 layers of yellow
   then 3 of white, which is what makes the mode viable. With library values
   filaments went opaque in two or three layers and relief had too few tones.
 
 ## Known limits
 
+- **Height that follows tone alone looks odd.** On the printed panel the
+  relief does not read as the scene. A full-size relief print of the frog
+  was dropped for that reason.
+- **Color blends worse than in flat mode**, since each region has one ramp
+  of a few filaments.
 - **Segmentation removes texture.** The user finds the edges on the strong
   side, with organic detail and skin texture lost. Strength is adjustable
   today (`--smoothness`, `--height-smoothness`, `--min-region`) and needs to
@@ -80,7 +91,7 @@ filaments:
 - [x] Height assignment, smoothing and speck removal
 - [x] 3MF export of relief plans
 - [x] Print a relief photo and compare it with the prediction (a panel of the test sheet)
-- [ ] Have the user judge the relief panel against the flat ones
+- [x] Have the user judge the relief panel against the flat ones (not the default; needs depth and deliberate texture)
 - [ ] Retune defaults so texture survives, guided by the user's feedback and a real print
 - [ ] Make `suggest` score filament sets for relief
 - [ ] Use objects or depth, not only color, to form regions (see [depth and texture](depth-and-texture.md))

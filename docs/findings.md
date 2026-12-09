@@ -499,3 +499,88 @@ other photo):
   print is the real test.
 - In the camera's JPEG the covered panel's highlights are plainly light
   blue, as its preview showed.
+
+## 2026-12-08: both charts re-photographed, a new calibration, and the panels judged
+
+Photos `out/IMG_0824.CR3` (the step chart, upside down in the frame, so its
+corners were given in the chart's order) and `out/IMG_0826.CR3` (the
+validation chart), both on the tripod with the ring light. Paper sits at
+34.5% and 26.7% of the sensor's range; lighting evenness is 93% and 92%;
+identical patches vary by 1.2% and 1.5% of paper white.
+
+**The two charts agree far better under one light.** Color difference over
+the validation chart's 68 mixes, mean and 95% under:
+
+| Optics from | Old photos (0809, 0816) | New photos (0824, 0826) |
+|---|---|---|
+| The step chart alone (a true hold-out) | 3.0 / 9.7 | 1.9 / 3.8 |
+| ... its flat-style / relief-style mixes, mean | 2.4 / 3.8 | 1.8 / 2.0 |
+| Both charts together | 2.3 / 6.2 | 1.5 / 3.1 |
+| Refitted to the mixes alone (the model's floor) | 2.3 / 5.2 | 1.5 / 2.9 |
+
+- The step chart fits to 1.1% reflectance (1.9% from the old photo).
+- The tail of clear filament over black is gone, so it belonged to the old
+  photos, as suspected, and not to the model or the filament.
+- The step chart alone now meets the bar proposed for phase 1 (mean under
+  3, 95% under 6) on mixes it has not seen.
+- The old calibration predicts the new validation photo to 1.9 / 4.1.
+
+**Choosing a calibration.** Three candidates, tested on the sheet's photo
+(same light) and on the first print's photo (old light):
+
+| Calibration | Sheet, measured stacks | Sheet panels, smoothed (control / covered / detail / relief) | First print's photo, smoothed |
+|---|---|---|---|
+| Old: two charts, side light | 1.7 | 2.0 / 2.3 / 3.0 / 2.3 | 4.7 |
+| Two charts, ring light | 2.5 | 2.0 / 2.3 / 3.7 / 2.5 | 3.9 |
+| Two charts and the sheet, ring light | 1.8 | 1.6 / 2.0 / 3.1 / 2.0 | 4.0 |
+
+- The third is adopted as `calibration.json`. One set of optics fits all
+  three photos: step chart 1.4 on average, validation chart 1.3, the
+  sheet's frame and stacks 1.0, with exposures within 2.2% of each other.
+- Only the first print's photo lies outside its data, and it predicts that
+  better than the old calibration did (4.0 against 4.7 smoothed; 6.3
+  against 8.1 as seen).
+- Adopted values, thick-sample color and how much one layer hides: Charcoal
+  Black #3f3d40, 100%; Cotton White #eeebe5, 31%; Translucent Yellow
+  #e3b744, 7%; Translucent Cyan #3d84c0, 19%. The whole scale is lower than
+  the old calibration's because the paper under the charts differs; paper
+  is assumed to reflect 85% in both.
+- With it the black level is 4.7% (6.2% before), printable lightness is 11
+  to 86 as seen, and the frog is predicted at 3.5 from the source in flat
+  mode (3,019 regions) and 4.2 in relief (769).
+- The sheet's panels match it to 2.2, 2.6, 4.1 and 2.8 as seen.
+
+**The same stack does not read the same everywhere.** Four black layers
+under one of yellow fills the dark background of three panels. In the sheet
+photo it reads 0.082 / 0.091 / 0.070 and 0.080 / 0.089 / 0.067 in the two
+top panels and 0.105 / 0.114 / 0.093 in the bottom left one. The frame's
+black outline reads from 5.6% to 8.2% around its length. That is a color
+difference of about 4 between identical dark stacks. Whether it is glare
+that varies with position or something in the print is not known. It is
+the limit of what one photo says about dark tones, and it is larger than
+the differences between the calibrations above.
+
+**The user's judgment of the four panels**, print in hand:
+
+- Control: about the same as the first print, perhaps with a little better
+  detail in the smaller print.
+- Covered: a bit less jarring, at least on this image. The translucent
+  layer also filled gaps in the white (the extrusion multiplier may need
+  work), an incidental improvement.
+- Detail: largely looks worse, perhaps in part from the extrusion
+  multiplier. Best kept for a 0.2 mm nozzle.
+- Relief: interesting but a bit odd on this photo. With segmentation and
+  depth mapping, and texture added deliberately where it makes sense, it
+  could be consistently interesting. As it is, it degrades the color
+  blending and should not be the default.
+
+**A correction to the entry above.** It measured the control panel at 3.5
+from the source and the first print's matching crop at 12.5, and read that
+as planning in as-viewed color bringing the print much closer. The user
+sees the two as about the same. With the new calibration the figures are
+4.8 and 12.7, with the first print 12.6 darker in lightness. Most of that
+gap is between the two photos, not the two prints: the background stack
+named above read 0.076 (green) in the first photo and 0.091 to 0.114 in
+the second, which alone is about 8 in lightness once the black level is
+taken out. Comparisons "as seen" across photos taken differently are not
+to be trusted in the dark tones.

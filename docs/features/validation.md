@@ -48,16 +48,20 @@ the whole image).
 
 ## Results
 
-From [findings](../findings.md), 2026-12-07. Color difference between
-predicted and printed, over the 68 mixes:
+From [findings](../findings.md). Color difference between predicted and
+printed, over the 68 mixes, from the photos taken on a tripod under a ring
+light (2026-12-08):
 
 | Optics from | Mean | 95% under | Flat-style | Relief-style |
 |---|---|---|---|---|
-| Library color and TD | 14.0 | 24.7 | | |
-| The step chart alone | 3.0 | 9.7 | 2.4 | 3.8 |
-| Both charts together (in-sample) | 2.3 | 6.2 | 2.1 | 2.6 |
-| Both charts, held-out estimate | 2.5 | 6.4 | 2.3 | 2.9 |
-| Refitted to this chart only (the model's floor) | 2.3 | 5.2 | | |
+| Library color and TD | 15.5 | 27.4 | | |
+| The step chart alone (not fitted to the mixes) | 1.9 | 3.8 | 1.8 | 2.0 |
+| Both charts together (in-sample) | 1.5 | 3.1 | 1.5 | 1.5 |
+| Both charts and the sheet, as in `calibration.json` | 1.5 | 3.2 | | |
+| Refitted to this chart only (the model's floor) | 1.5 | 2.9 | | |
+
+From the first photos, hand-held with side light (2026-12-07), the same
+rows were 14.0, 3.0 (95% under 9.7), 2.3 and 2.3.
 
 - In a simulated print, predictions match to 0.1 and swapped tools are
   detected.
@@ -65,9 +69,12 @@ predicted and printed, over the 68 mixes:
   5.1 on average (16.3 from library values); the whole image by 4.7 when
   both are smoothed over 1 mm.
 - The four-panel sheet (2026-12-08, tripod and ring light): 33 measurable
-  stacks differ from their predictions by 1.7 on average (15.2 from library
-  values, 1.3 refitted); the panels by 2.0 to 3.0 smoothed over 1 mm, and
-  2.8 to 4.2 as seen. The most detailed panel is predicted least well.
+  stacks differ from their predictions by 1.8 on average (15.2 from library
+  values, 1.2 refitted); the panels by 1.6 to 3.1 smoothed over 1 mm, and
+  2.2 to 4.1 as seen. The sheet is part of the calibration's data. The most
+  detailed panel is predicted least well.
+- The first print's photo, which the calibration has not seen: 4.0 smoothed
+  over 1 mm.
 - The first real read was wrong (6.1) because the developed photo was
   clipped at white; see [calibration](calibration.md).
 
@@ -81,19 +88,25 @@ predicted and printed, over the 68 mixes:
   fixes most of it. `calibration.json` now comes from both.
 - **Glare is the rest.** The black references read 6.8 to 10.2% depending
   on position, and the worst remaining mixes are clear filament on top of
-  black. That is a property of the photo, not of the print.
+  black. That is a property of the photo, not of the print. Confirmed on
+  2026-12-08: under even light the same chart's tail is gone.
 
 ## Known limits
 
 - One photo of one print. How much of the remaining error is glare in that
   photo is inferred, not measured; a second photo under different light
   would measure it.
-- **Readings depend on how the photo is lit.** The charts and the first
-  print were photographed hand-held with light from the side, the sheet on
-  a tripod with a ring light. One stack common to both prints read a third
-  darker in the first photo, and glossy translucent filament shows more
-  glare under the ring light. The two prints were not photographed both
-  ways, so print and photo cannot yet be told apart.
+- **Readings depend on how the photo is lit.** One stack common to both
+  prints read a third darker in the first print's photo (hand-held, side
+  light) than in the sheet's (tripod, ring light), while the user sees the
+  prints as about the same. Comparisons across photos taken differently
+  are not to be trusted in the dark tones, least of all "as seen".
+- **Dark tones vary within a photo too.** Identical dark stacks in
+  different panels of the sheet differ by about 4, and its black outline
+  reads from 5.6 to 8.2%. That is the limit on judging dark tones from one
+  photo, and it is larger than the model's remaining error.
+- No chart tests the calibration independently any more; the next print
+  will.
 - The chart has now been used for fitting, so it no longer tests the optics
   independently. The held-out figure above is an estimate from splitting its
   patches.
@@ -105,8 +118,8 @@ predicted and printed, over the 68 mixes:
 - [x] End-to-end test on a simulated print
 - [x] Print and photograph the chart
 - [x] Analyze the real results and decide the optical model changes
-- [ ] Photograph the chart again under different, more diffuse light to measure how much of the remaining error is glare
-- [ ] Map surface glare across a photo from the black references and remove it when reading
+- [x] Photograph the chart again under different, more even light to measure how much of the remaining error is glare (most of the tail: 95% under 9.7 became 3.8)
+- [ ] Find why identical dark stacks read differently across a photo, and remove it (mapped glare, polarized light or a scanner)
 - [x] Compare a photo of a framed print with its plan (`photogen compare`)
 - [x] Compare a sheet of prints print by print
 - [ ] Photograph the first print with the tripod and ring light, to tell the print's part of its larger error from the photo's

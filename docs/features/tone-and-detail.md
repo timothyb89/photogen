@@ -6,8 +6,8 @@ much fine detail survives smoothing.
 
 **Status:** plans are made and judged in as-viewed color, which the user
 found substantially closer to the first print than measured color. A print
-planned that way measures far closer to the source; the user's eye on it is
-awaited. Detail control is open.
+planned that way looks about the same to them as one planned the old way.
+The smoothing defaults stand for a 0.4 mm nozzle.
 **Code:** `color.rs` (`as_viewed`), `recipe.rs` (`StackModel`), `plan.rs`
 (`fit_lightness`), smoothing options in `plan.rs` and `relief.rs`.
 
@@ -21,7 +21,7 @@ awaited. Detail control is open.
   `(R − black) / (1 − black)` in every channel.
 - **Black level.** The least that any stack the filaments can print
   reflects in any channel, since surface reflection is common to all of
-  them. With the four charted filaments it is 6.2%. It is never taken as
+  them. With the four charted filaments it is 4.7%. It is never taken as
   more than 12%, so a set with no dark filament does not have its mid-gray
   shown as black.
 - **Planning and judging** both use the color, not the reflectance: the
@@ -52,25 +52,29 @@ From [findings](../findings.md), on the frog with measured filaments:
   right as measurements and wrong as a picture.
 - The user judged the as-viewed rendering substantially closer to the print
   in the hand; what remains is surface sheen, which they call minor.
-- As viewed, the printable lightness range is 10 to 90 (40 to 83 as
-  measured); the source runs from 22 to 85, so shadows are no longer
-  compressed.
-- The first print's plan, judged as viewed, is predicted to differ from the
-  source by 6.9 on average. Planned as viewed, the same image is predicted
-  at 4.0 (flat) and 4.8 (relief). These are model predictions, not prints.
-- Printed (the test sheet, 2026-12-08), the control panel is 3.5 from the
-  source as seen, where the same crop of the first print is 12.5 and 12
-  darker in lightness. The two were photographed under different light.
-- Less smoothing (`--smoothness 0.25 --min-region 0.32`) printed 2.6
-  lighter than the source and was predicted least well (3.0 against 2.0
-  for the control).
+- As viewed, the printable lightness range is 11 to 86; the source runs
+  from 22 to 85, so shadows are no longer compressed.
+- The first print's plan, judged as viewed, was predicted to differ from
+  the source by 6.9 on average. Planned as viewed, the same image is
+  predicted at 3.5 (flat) and 4.2 (relief) with the current calibration.
+  These are model predictions, not prints.
+- Printed (the test sheet, 2026-12-08), the control panel measures 4.8 from
+  the source as seen and the same crop of the first print 12.7. **The user
+  sees the two as about the same**, the control perhaps a little more
+  detailed. Most of the measured gap is between the two photos, which were
+  lit differently, not between the prints.
+- Less smoothing (`--smoothness 0.25 --min-region 0.32`) printed lighter
+  than predicted, was predicted least well (3.1 against 1.6 for the
+  control), and largely looks worse to the user, who would keep it for a
+  0.2 mm nozzle.
 
 ## Known limits
 
-- **Not yet judged by eye.** By measurement the print planned in as-viewed
-  color is much closer to the source, but the measure itself assumes the
-  as-viewed rendering, and the user liked the first print's contrast. The
-  control panel beside the first print is the check.
+- **Planning in as-viewed color made no difference the user can see** on
+  the frog, though it changed the plan's shadows. It is kept because the
+  previews are right in it and nothing got worse.
+- **"As seen" comparisons magnify the dark tones**, where photos are least
+  reliable. Two photos of one stack differed by 8 in lightness that way.
 - **Surface sheen is not rendered.** The preview shows a matte print; the
   user notes the difference and finds it minor.
 - **White is left alone.** The rendering assumes paper white is still the
@@ -79,9 +83,9 @@ From [findings](../findings.md), on the frog with measured filaments:
   small errors in dark reflectances count for more, and clear filament over
   black is where the two photos so far disagree
   (see [optical model](optical-model.md)).
-- **Detail.** Smoothing and segmentation remove organic texture. There is no
-  single control for it and the defaults were tuned for few regions, not for
-  look.
+- **Detail.** Smoothing and segmentation remove organic texture, but at
+  0.4 mm less smoothing prints worse, so the defaults stand. How much
+  detail is worth keeping depends on the nozzle; 0.2 mm is untried.
 - A hue-preserving gamut compression was tried and removed; it made results
   worse.
 
@@ -93,8 +97,10 @@ From [findings](../findings.md), on the frog with measured filaments:
 - [x] Have the user judge the as-viewed preview against the print (2026-12-08: substantially closer)
 - [x] Plan and judge error in as-viewed color, so shadows are not compressed for a gray that nobody sees
 - [x] Measure a print planned in as-viewed color against the source (3.5, against 12.5 for the first print's crop)
-- [ ] Have the user judge the control panel against the first print
-- [ ] One "detail" control from smooth to detailed that sets the smoothing options together, for the UI slider
+- [x] Have the user judge the control panel against the first print (about the same, perhaps a little more detail)
+- [x] Try less smoothing on a print at 0.4 mm (looks worse; the defaults stand)
+- [ ] One "detail" control from smooth to detailed that sets the smoothing options together, with its range set by the nozzle
+- [ ] Try the same crop with a 0.2 mm nozzle, with and without the extra detail
 - [ ] Light-touch simplification before planning (edge-preserving smoothing, shadow reduction) as an option
 
 ## Open questions

@@ -3,8 +3,9 @@
 Predicts the color of any stack of thin filament layers. Everything else
 (planning, previews, chart design) depends on it.
 
-**Status:** working and checked against a printed chart of mixes; its form
-is kept as built.
+**Status:** working and checked against a printed chart of mixes (1.9 on
+average from optics that had not seen them) and two printed photos; its
+form is kept as built.
 **Code:** `optics.rs`, `recipe.rs` (`StackModel`), `filament.rs`.
 
 ## How it works

@@ -74,7 +74,11 @@ printers are planned.
 - Geometry only: no filament colors, counts or print settings in the file.
   The slicer treats a file as a full project only when it claims to have
   been written by the slicer itself.
-- One printer, one nozzle size.
+- One printer, one nozzle size. The frame is sized in pixels, so at a
+  0.2 mm nozzle it would be half as wide; it and the photo's resolution
+  need checking before a 0.2 mm print is compared.
+- A full-size relief print of the frog was planned and dropped: the user
+  judged the relief panel not worth it as the mode stands.
 
 ## Tasks
 
@@ -85,7 +89,6 @@ printers are planned.
 - [x] Print the first photo in flat (2026-12-08)
 - [x] Print part of an image (`--crop`) and lay several prints out as one framed sheet (`sheet`)
 - [x] Print the four-panel frog sheet and photograph it (2026-12-08), relief panel included
-- [ ] Print a full-size photo in relief, if the relief panel earns it
 - [ ] Embed filament count, colors and key print settings so the slicer opens ready to print
 - [ ] Printer profiles beyond the U1, and 0.2 and 0.6 mm nozzles
 

@@ -5,8 +5,8 @@ command-line tool only.
 
 **Status:** planned, with work started alongside calibration by the user's
 decision of 2026-12-09. The core has no I/O and compiles for
-`wasm32-unknown-unknown` with the `parallel` feature off. The UI approach is
-the user's choice and is open.
+`wasm32-unknown-unknown` with the `parallel` feature off. The UI will be
+all-Rust, in egui, desktop first.
 **Code:** none yet. `simulate` in `photogen-cli` holds the pipeline the UI
 needs.
 
@@ -63,15 +63,16 @@ hybrid. The UI is built so that none of that reaches it:
 1. **The job in the core.** Move the pipeline out of `photogen-cli` behind
    settings and result types that serialize, with progress reporting and a
    way to stop a run. The CLI's output must not change.
-2. **Browser bindings.** A crate that exposes the job to JavaScript, run in
-   a worker so the page stays responsive, and a measurement of how long the
-   default print takes to plan there.
-3. **A planning screen.** Image in, filament set, mode, the controls that
-   exist, source beside predicted print, statistics, 3MF out. Enough to
-   replace `simulate` for everyday use.
-4. **A fast preview.** Plan a reduced image while a control moves and the
+2. **A planning screen on desktop.** Image in, filament set, mode, the
+   controls that exist, source beside predicted print, statistics, 3MF out.
+   Planning runs off the UI thread. Enough to replace `simulate` for
+   everyday use.
+3. **A fast preview.** Plan a reduced image while a control moves and the
    full one when it stops; keep what does not depend on the control
    (palette, ramps, pieces) between runs.
+4. **The same screen in a browser.** The UI built for the browser target,
+   with planning in a worker so the page stays responsive, and a measurement
+   of how long the default print takes to plan there.
 5. **Filaments.** Load a library and calibration, show which filaments are
    measured, offer suggestions with their reasons.
 6. **Objects and depth.** Views and corrections for the maps, once the core
@@ -81,29 +82,37 @@ hybrid. The UI is built so that none of that reaches it:
    helper ([calibration](calibration.md)).
 8. **Desktop packaging.**
 
-Stage 1 is useful with no UI at all and is the same whatever approach is
-chosen.
+Stage 1 is useful with no UI at all.
 
-### Approach (a recommendation; the choice is open)
+### Approach
 
-Recommended: a web front end over the core compiled for the browser, wrapped
-for desktop, with the desktop build free to call the native core for speed.
+An all-Rust UI in egui, desktop first, with the browser build made from the
+same code. The user prefers all-Rust, especially on desktop, and left the
+choice to the agent (2026-12-09).
 
-- The browser is the more constrained target. A UI that works there works
-  on desktop almost unchanged; the reverse is not true.
-- Depth and object models already run in browsers through a web inference
-  library, so the model work in [depth and texture](depth-and-texture.md)
-  gets its browser half for little effort.
-- Image views, drag and drop, file pickers and corner placement are what
-  browsers are best at.
-- The cost is a JavaScript toolchain beside Cargo, and a boundary between
-  two languages to keep narrow. Stage 1's single job is that boundary.
+- The tool is used at a desk, beside a slicer and a printer, with local
+  files. Desktop is where it has to be good.
+- It is a tool of sliders, lists and image panes, with some drawing over an
+  image (corners, object choice). That is what an immediate-mode toolkit is
+  good at, and the screens call the core directly with nothing in between.
+- One language, one build tool and one set of checks.
+- egui draws the same UI to a canvas in a browser, which covers the
+  browser target without a second front end.
 
-The alternative is an all-Rust UI (an immediate-mode toolkit that draws to a
-canvas on both targets). It keeps one language and calls the core directly.
-It still needs a worker and JavaScript glue in the browser for planning and
-for the models, and its text, layout and accessibility on the web are
-weaker.
+What this gives up, and how the plan guards against it:
+
+- **A browser page drawn on a canvas** has weaker text handling,
+  accessibility and phone support than one built from web elements. That is
+  accepted for a tool used at a desk.
+- **A browser has no threads by default**, so planning there needs a worker
+  and a message boundary. Stage 1's job, with settings and results that
+  serialize, is that boundary.
+- **Models in a browser** need an inference library that builds for it, or
+  a call out to a web one ([depth and texture](depth-and-texture.md)).
+- **If the browser build disappoints**, a web front end can replace it over
+  the same job without touching the core or the desktop UI.
+
+Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 
 ## Dependencies
 
@@ -126,23 +135,21 @@ weaker.
 ## Tasks
 
 - [x] Core free of I/O and building for the browser target
-- [ ] Choose the UI approach for desktop and browser
+- [x] Choose the UI approach for desktop and browser (all-Rust, egui, desktop first)
 - [ ] One planning job in the core, with settings and result types that serialize, used by `simulate` with unchanged output
 - [ ] Progress reporting and stopping for a planning job
-- [ ] Browser bindings for the planning job, running in a worker
-- [ ] Measure planning time in the browser for the default print
-- [ ] Planning screen: image, filaments, mode, controls, source beside prediction, statistics, 3MF download
+- [ ] Desktop planning screen: image, filaments, mode, controls, source beside prediction, statistics, 3MF out
 - [ ] Fast preview while a control moves, with reuse of palette, ramps and pieces between runs
+- [ ] The planning screen running in a browser, with planning in a worker
+- [ ] Measure planning time in the browser for the default print
 - [ ] Detail slider wired to the core's detail control
 - [ ] Filament screen: library and calibration loading, measured marks, suggestions with reasons
 - [ ] Object and depth views with correction, subject choice and front-to-back order
 - [ ] Calibration and validation workflow with corner placement
-- [ ] Desktop build
+- [ ] Desktop packaging: an installable build for Windows
 
 ## Open questions
 
-- One UI codebase for both targets, or a web UI wrapped for desktop? See the
-  recommendation above.
 - How fast must a preview be to feel interactive, and how small an image
   still shows what a control does?
 - Where do a browser user's library and calibration live between visits?

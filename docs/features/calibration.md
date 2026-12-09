@@ -2,8 +2,8 @@
 
 Measures a filament's real optics from a photo of a printed chart.
 
-**Status:** working end to end; four filaments measured from two charts
-fitted together.
+**Status:** working end to end; four filaments measured from two charts and
+a printed sheet, all photographed under one light and fitted together.
 **Code:** `calibration.rs` (chart and fit), `capture.rs` (photo reading),
 `validation.rs` (reading files), `tools/develop_raw.py`, CLI `calibration`,
 `calibrate` and `fit`.
@@ -49,14 +49,18 @@ show how a photo was read.
 
 ## Results
 
-From [findings](../findings.md), 2026-12-07:
+From [findings](../findings.md), 2026-12-08, with both charts photographed
+on a tripod under a ring light:
 
-- The step chart alone fits to 1.9% reflectance, against 18% from library
-  values. Those optics predict the validation chart's mixes to 3.0 on
-  average, with a tail (95% under 9.7) from clear filaments over black.
-- Fitted together with the validation chart, the step chart fits to 2.4%
-  and the mixes to 2.3 on average (about 2.5 held out). `calibration.json`
-  holds this fit.
+- The step chart alone fits to 1.1% reflectance, against 18% from library
+  values. Those optics predict the validation chart's mixes, which they
+  have not seen, to 1.9 on average and 95% under 3.8.
+- Photographed hand-held with side light (2026-12-07) the same charts gave
+  1.9%, then 3.0 and 9.7. The tail was the photos'.
+- `calibration.json` holds one fit of the step chart, the validation chart
+  and the four-panel sheet, which it matches to 1.4, 1.3 and 1.0 on
+  average. It predicts the first print's photo, which it has not seen and
+  which was lit the old way, to 4.0 (the old calibration: 4.7).
 - Measured filaments: Charcoal Black, Cotton White, Translucent Yellow,
   Translucent Cyan.
 
@@ -72,11 +76,12 @@ From [findings](../findings.md), 2026-12-07:
   costs noise, not accuracy. Keep the camera's shadow off the chart.
 - Glare matters most on clear filaments over black. Light from the sides at
   a low angle showed 7 to 10% on black patches.
-- A tripod with a ring light (first used 2026-12-08) lights far more evenly
-  (82% against 42%) and reads black at its calibrated 6.2%, but shows a
-  little more glare on glossy translucent filament. Both charts were
-  photographed the old way; charts and prints should be read under one
-  light.
+- A tripod with a ring light (from 2026-12-08) is the method to use. It
+  lights far more evenly (82 to 93% against 42%), and charts photographed
+  that way agree with each other much better. Photograph charts and prints
+  the same way.
+- Give the paper a third of the sensor's range or a little more; the
+  photos at 27% and 35% read cleanly.
 - Paper visible on all four sides, at least 12 mm of it.
 - Filling the frame is fine now that lens distortion is corrected, but a
   longer focal length from further away distorts less to begin with.
@@ -92,9 +97,10 @@ From [findings](../findings.md), 2026-12-07:
   automatically if a patch would otherwise exceed 0.98. Two photos on the
   same paper differed by 5%, so the scale of a calibration is only that
   good; when charts are fitted together the first one sets it.
-- **The calibration and the latest print were photographed differently.**
-  How much that matters is not measured; re-photographing both charts the
-  new way and refitting would remove the question.
+- **Dark tones read differently from place to place.** Identical dark
+  stacks on one sheet differ by about 4 in one photo, and the black outline
+  reads from 5.6 to 8.2%. Cause unknown; see
+  [validation](validation.md).
 - A step chart alone does not pin down how clear filaments look over black
   or in mixes. A second chart of mixes is needed for relief-style stacks.
 
@@ -113,12 +119,13 @@ From [findings](../findings.md), 2026-12-07:
 - [x] Fit one set of optics from several charts and photos together (`photogen fit`)
 - [x] Keep highlights within range when developing, and report clipped patches when reading
 - [x] Straighten lens distortion and find corners reliably when the print fills the frame
-- [ ] Re-photograph both charts with the tripod and ring light and refit, so charts and prints are read under one light
+- [x] Re-photograph both charts with the tripod and ring light and refit, so charts and prints are read under one light
 - [ ] Design one chart that carries both steps and mixes, so a single print calibrates a filament set well
 
 ## Open questions
 
-- With both charts used for fitting, what tests the optics independently?
-  The first photo print, or a second validation chart with different mixes.
+- With both charts and the sheet used for fitting, what tests the optics
+  independently? Today only the first print's old photo; the next print
+  will.
 - Should a later reading get a glare offset as well as an exposure? It fits
   the step chart better and the mixes worse; one photo cannot decide.

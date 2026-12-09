@@ -18,27 +18,34 @@ oil-painting look, and jarring opaque-white highlights. It also showed that
 the preview, not the print, was what looked washed out. Plans and previews
 now use as-viewed color, which the user judges substantially closer to the
 print. A sheet of four small prints of one crop, each changing one thing,
-has been printed and read: all four match their predictions to 2 to 3, and
-the one planned as the first print was, but in as-viewed color, measures
-far closer to the source. The user's judgment of the four is awaited.
+has been printed, read and judged: all four match their predictions to 2
+to 3. Flat mode with its current smoothing stays the default; covering
+white helps a little; more detail looks worse at 0.4 mm; relief as it
+stands looks odd and blends color worse.
+
+Both charts were re-photographed on a tripod under a ring light. Read that
+way, optics from the step chart alone predict the 68 mixes to 1.9 on
+average with 95% under 3.8, and `calibration.json` is now one fit of both
+charts and the sheet.
 
 ## Two tracks
 
 From 2026-12-09, by the user's decision, work runs on two tracks so that
 feature development does not wait on an open-ended series of test prints.
 
-- **Print-gated:** phases 2 to 4. Each step needs a print, a photo or the
+- **Print-gated:** phases 3 and 4. Each step needs a print, a photo or the
   user's eye before the next.
 - **Not print-gated:** phases 5 and 6, begun now. They are built on the
   parts of the pipeline that prints have stopped moving: a stack's predicted
   color, the plan as a filament for every pixel of every layer, the print
-  volume and the 3MF. The four panels match their predictions to 2 to 3, and
-  optics refitted to that print alone reach 1.3 ([findings](findings.md)),
-  so the model's form is not expected to change.
+  volume and the 3MF. Optics that had not seen the validation chart predict
+  its 68 mixes to 1.9 on average, close to the 1.5 the model reaches when
+  fitted to them ([findings](findings.md)), so the model's form is not
+  expected to change.
 
 What prints can still change is which plan is chosen: defaults, the detail
-control, stack depth for translucent filaments, light spreading between
-small regions, relief against the hybrid. The features are planned so those
+control and its range per nozzle, stack depth for translucent filaments,
+light spreading between small regions. The features are planned so those
 arrive as settings and as better previews, not as changes to their design
 ([UI](features/ui.md), [depth and texture](features/depth-and-texture.md)).
 
@@ -73,7 +80,7 @@ miss on the tail (2.6, 7.7), where clear filament sits on top of black and
 glare in the photo is the likely cause. The recommendation is to move on:
 a printed photo now tells more than another chart would.
 
-### 2. A first real photo print (current)
+### 2. A first real photo print (done)
 
 Print one photo in flat mode and one in relief, photograph them, and compare
 with the predictions.
@@ -93,16 +100,21 @@ print, the next run is a sheet of four 90 x 60 mm prints of the frog's head:
 flat as now planned (the control), flat with white covered, flat with more
 detail, and relief. It checks as-viewed planning and starts phase 3's
 questions in one run of about the same length. It printed and reads well
-([findings](findings.md)); what it means for the look is the user's call.
+([findings](findings.md)), and the user has judged it: phase 2 is done.
 
-### 3. Look and control
+### 3. Look and control (current)
 
 Make the output look the way the user wants, with controls to match.
 
-- A single detail control, tuned on real prints, so texture survives
+- Try a 0.2 mm nozzle on the same crop, with and without extra detail: the
+  user expects it to move the look from oil painting toward photograph
   ([tone and detail](features/tone-and-detail.md)).
-- Relief against the flat-plus-texture hybrid, decided by prints
-  ([relief mode](features/relief-mode.md)).
+- A single detail control whose range depends on the nozzle
+  ([tone and detail](features/tone-and-detail.md)).
+- Relief is parked as a mode of its own until depth and segmentation can
+  drive it ([relief mode](features/relief-mode.md),
+  [depth and texture](features/depth-and-texture.md)).
+- A second image, to check that what was learned on the frog holds.
 - Flat stacks that suit translucent filaments ([flat mode](features/flat-mode.md)).
 - Suggestions that score relief and explain themselves
   ([filament library](features/filament-library.md)).
@@ -116,7 +128,7 @@ Make the output look the way the user wants, with controls to match.
 - Manual swap planning for more than four filaments per print
   ([manual swaps](features/manual-swaps.md)).
 
-### 5. Depth and texture (begun, alongside phases 2 to 4)
+### 5. Depth and texture (begun, alongside phases 3 and 4)
 
 In order, cheapest and least dependent first
 ([depth and texture](features/depth-and-texture.md)):
@@ -128,10 +140,10 @@ In order, cheapest and least dependent first
 - Objects on planes with a hiding slab, then a printed panel; a filament
   set per plane once [manual swaps](features/manual-swaps.md) exist.
 
-### 6. A user interface (begun, alongside phases 2 to 4)
+### 6. A user interface (begun, alongside phases 3 and 4)
 
-- One planning job in the core, then browser bindings, then a planning
-  screen with live preview ([UI](features/ui.md)).
+- One planning job in the core, then a desktop planning screen in egui with
+  live preview, then the same screen in a browser ([UI](features/ui.md)).
 - Filaments, objects and depth, and desktop packaging follow.
 - The calibration workflow comes last. It requires corner finding and raw
   reading to move out of the Python helper.
@@ -177,23 +189,28 @@ Made by the user:
 | 2026-12-08 | The as-viewed rendering is substantially closer to the print than measured color; surface sheen is the remaining, minor difference. |
 | 2026-12-08 | Start committing. No preference about worktrees; one session changes the repository at a time. |
 | 2026-12-08 | Photos are now taken on a tripod with a ring light. |
+| 2026-12-08 | Flat mode stays the default. Relief as it stands degrades color blending; it becomes worth pursuing with segmentation, depth and deliberate texture. |
+| 2026-12-08 | Extra detail looks worse at 0.4 mm and is best kept for a 0.2 mm nozzle. |
+| 2026-12-08 | Covered highlights are a bit less jarring on the frog; covering stays an option. |
 | 2026-12-09 | The pipeline is viable. Feature work (UI, depth and objects) runs alongside calibration, and test prints carry feature panels so that a print is not spent on calibration alone. |
 | 2026-12-09 | Depth has two modes, usable together or apart: texture from depth, and object separation (objects on planes with their own filament sets, and cutouts). |
+| 2026-12-09 | UI: a vague preference for all-Rust, especially on desktop, with the choice left to the agent. Chosen: all-Rust in egui, desktop first, the browser build from the same code. |
+| 2026-12-09 | Models: no preference among them, and more than one may be evaluated. Weights must be under licenses that allow redistribution, so the browser tool can ship them and users do not fetch them by hand. |
+| 2026-12-09 | The first feature panel on the next sheet is depth texture; the agent may change that for a reason. |
+| 2026-12-09 | Work may be committed directly to master. |
 
 Open, waiting on the user:
 
-- How the four panels look: the control against the first print, the
-  covered highlights, the extra detail, and relief against flat.
+- What the next print is: a 0.2 mm nozzle trial, which needs no new
+  features, or the next 0.4 mm sheet, which waits on depth texture and
+  could be of a second image.
 - Whether to commit the test images (36 MB).
 - Copyright holder for the license files.
 - Whether an LGPL raw-decoding dependency is acceptable in the main tool.
-- The UI approach: a web front end wrapped for desktop (recommended), or an
-  all-Rust UI ([UI](features/ui.md)).
-- Which depth and segmentation models to adopt, and whether model files are
-  shipped or fetched by the user
-  ([depth and texture](features/depth-and-texture.md)).
-- Which feature panels the next sheet carries: a depth-textured panel, a
-  two-plane panel, a cutout.
+  Recommended: yes, as an optional feature of the front ends and never of
+  the core, so that the core and a default build stay MIT OR Apache-2.0
+  ([calibration](features/calibration.md)).
+- Which filaments to order ([filament library](features/filament-library.md)).
 
 ## Prior art to learn from, not copy
 

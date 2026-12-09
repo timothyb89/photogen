@@ -6,9 +6,18 @@ to a subject's outline.
 
 **Status:** planned, with work started alongside calibration by the user's
 decision of 2026-12-09. Nothing built; relief mode's color segmentation is
-the starting point.
+the starting point. After the first relief print, this is where the user
+sees relief becoming worthwhile.
 **Code:** none yet. `segment.rs` (pieces and graph-cut labelling) and
 `export.rs` (empty cells in a print volume) are what it builds on.
+
+## Why
+
+The printed relief panel (2026-12-08), whose height follows tone alone,
+looked interesting but odd, and blended color worse than flat mode. The
+user's view: with segmentation and depth mapping, and texture added
+deliberately where it makes sense, relief could be consistently
+interesting ([findings](../findings.md)).
 
 ## Idea
 
@@ -37,9 +46,13 @@ brightness.
 The planned form puts depth **under** the color, not in it: the opaque base
 rises and falls with the depth map and the same thin color stack rides on
 top. A stack's color does not depend on how thick an opaque base is beneath
-it, so the color plan and its prediction are untouched. This is the
-flat-plus-texture hybrid that [relief mode](relief-mode.md) lists as an open
-comparison; depth gives it a height field that is not the image's tones.
+it, so the color plan and its prediction are untouched, and flat mode's
+color blending is kept. This is the flat-plus-texture hybrid that
+[relief mode](relief-mode.md) lists as an open comparison; depth gives it a
+height field that is not the image's tones.
+
+Texture can be limited to chosen objects, so that it is added where the
+scene calls for it and the rest stays level.
 
 In relief mode itself, height already sets the tone, so depth cannot also
 set it. There depth helps form regions and choose which ramp an object uses.
@@ -56,9 +69,9 @@ before any texture is added.
   [manual swap](manual-swaps.md) between them: one filament set per plane.
   Within four filaments, planes work with no swap at all.
 - The slab's thickness comes from measured optics. One 0.08 mm layer of
-  Charcoal Black hides completely; Cotton White hides 37% per layer
-  ([findings](../findings.md), 2026-12-07), which by calculation is about
-  ten layers to hide 99%.
+  Charcoal Black hides completely; Cotton White hides 31% per layer
+  ([findings](../findings.md), 2026-12-08), which by calculation is about
+  thirteen layers to hide 99%.
 - Object order comes from the depth map where there is one, and from the
   user otherwise.
 
@@ -76,26 +89,38 @@ outline: a magnet, an ornament, a sticker-like piece.
 
 ## Where the models run
 
-| Target | Runtime | Notes |
-|---|---|---|
-| CLI and desktop | A native inference library, in the front end | Model files are fetched by the user or shipped beside the program, never downloaded during a run. |
-| Browser | A web inference library, in the page | The same model files. |
+Models run in the front ends, on the user's machine, from files shipped
+with the tool. The user decided on 2026-12-09 that weights must be under
+licenses that allow redistribution, so that the browser tool can serve
+them and nobody has to fetch weights by hand. There is no preference among
+models yet, and more than one may need evaluating.
+
+| Target | Runtime |
+|---|---|
+| CLI and desktop | An inference library in the front end, with the model files beside the program. |
+| Browser | The same model files, served with the page. |
 
 Candidates, with licenses to confirm before anything is added:
 
 - Depth: Depth Anything V2 Small (Apache-2.0; the larger sizes are
-  non-commercial).
+  non-commercial and so are out).
 - Subject for cutouts: a salient-object model under MIT or Apache-2.0.
 - Objects: a promptable segmentation model under Apache-2.0, which lets the
   user click the thing they mean.
 
-Model weights are dependencies, and which to adopt is the user's decision.
+The front ends are Rust on both targets ([UI](ui.md)), so an inference
+library written in Rust that also builds for the browser would serve both
+with one implementation. Whether one runs these models fast enough in a
+browser is to be measured; the fallback there is a web inference library
+called from the page.
 
 ## Dependencies
 
 - **None on calibration** for maps as inputs and for cutouts.
 - **A print** for texture from depth: how much height reads as texture, and
-  whether stepped color layers look right at a slope.
+  whether stepped color layers look right at a slope. A depth-textured
+  panel is the first feature panel on the next sheet (the user's choice,
+  2026-12-09).
 - **A print** for planes: whether the hiding slab resets color as
   calculated, and how plane edges look from the side.
 - [Manual swaps](manual-swaps.md) for planes with different filament sets.
@@ -135,6 +160,7 @@ Cutouts:
 Texture from depth:
 
 - [ ] Flat-mode color over a base shaped by a height field
+- [ ] Texture limited to chosen objects, added where the scene's structure calls for it
 - [ ] Statistics and previews show the texture's cost in layers, regions and height
 - [ ] Print a textured panel beside a flat one and have the user judge it
 - [ ] Use depth and objects when forming relief regions
@@ -157,4 +183,5 @@ Objects on planes:
   that thin white over black hides less than the fitted curve
   ([optical model](optical-model.md))?
 - Can a framed test print hold a cutout, so that `compare` still works?
-- Which inference library on desktop keeps the build simple on Windows?
+- Which inference library runs the candidate models on both targets, and
+  how long does each take in a browser?
