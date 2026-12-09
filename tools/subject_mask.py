@@ -8,8 +8,10 @@ Usage: uv run tools/subject_mask.py PHOTO OUT.png [--model birefnet-lite]
 
 Runs a salient-object model on this machine. The model file is fetched from
 Hugging Face the first time and kept in its cache; the photo never leaves the
-machine. The default, BiRefNet lite (MIT, about 115 MB), is the most accurate
-of the permissively licensed models tried; `--model` picks another.
+machine. The default, BiRefNet lite (published as MIT, about 115 MB), gave
+the cleanest masks of the models tried; `--model` picks another. See
+docs/features/depth-and-texture.md for what is and is not known about the
+models' licences before shipping any of them.
 
 The result is an 8-bit grayscale PNG the size of the photo: white where the
 subject is, black where the background is, and grey where the model is
@@ -31,14 +33,19 @@ from PIL import Image, ImageOps
 # outputs already are 0..1 and are stretched to the full range afterwards.
 IMAGENET = ((0.485, 0.456, 0.406), (0.229, 0.224, 0.225))
 MODELS = {
-    # MIT. The lite Swin-T variant of BiRefNet, trained on DIS5K; 16-bit
-    # weights, about 115 MB.
+    # Code and weights published as MIT. The lite Swin-T variant of BiRefNet,
+    # 16-bit weights, about 115 MB. Trained on DIS5K, whose own terms allow
+    # non-commercial research and educational use only.
     "birefnet-lite": ("onnx-community/BiRefNet_lite-ONNX", "onnx/model_fp16.onnx", 1024, *IMAGENET, "logits"),
     # The same weights as 32-bit floats (224 MB): masks differ by at most 2 of 255.
     "birefnet-lite-fp32": ("onnx-community/BiRefNet_lite-ONNX", "onnx/model.onnx", 1024, *IMAGENET, "logits"),
-    # Apache-2.0. IS-Net "general use" (DIS), about 176 MB.
+    # IS-Net "general use", about 176 MB. Its code is Apache-2.0; these
+    # weights are a third party's copy tagged Apache-2.0, and their authors
+    # state no licence for them. Also trained on DIS5K.
     "isnet": ("x-Liola-x/isnet-general-use-onnx", "isnet-general-use.onnx", 1024, (0.5,) * 3, (1.0,) * 3, "probability"),
-    # Apache-2.0. U2-Net, about 176 MB; coarser, sees the photo at 320 pixels.
+    # U2-Net, about 176 MB; coarser, sees the photo at 320 pixels. Its code
+    # is Apache-2.0; these weights are a third party's copy tagged Apache-2.0,
+    # and their authors state no licence for them.
     "u2net": ("jellybox/u2net", "u2net_320.onnx", 320, *IMAGENET, "probability"),
 }
 

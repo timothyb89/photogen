@@ -4,7 +4,7 @@ The state of each area in one line. Details, task lists and open questions
 are in the linked plan. The order of work is in
 [docs/roadmap.md](docs/roadmap.md).
 
-Last updated: 2026-12-09. Overall: 71 of 131 tasks done.
+Last updated: 2026-12-09. Overall: 72 of 133 tasks done.
 
 ## Areas
 
@@ -19,7 +19,7 @@ Last updated: 2026-12-09. Overall: 71 of 131 tasks done.
 | Filament library | Hold filament data and suggest sets for an image. | 4 / 7 | Suggestions cover flat mode only | [plan](docs/features/filament-library.md) |
 | Export and printers | Hand the slicer a file that prints as planned. | 7 / 9 | 2 charts, 1 photo and a four-panel test sheet printed; 1 printer profile | [plan](docs/features/export.md) |
 | Manual swaps | Use more filaments than toolheads through planned swaps. | 0 / 3 | Not started | [plan](docs/features/manual-swaps.md) |
-| Depth and texture | Shape prints by the scene's depth and objects: texture, objects on planes, cutouts. | 7 / 26 | Texture from depth works in flat mode, predicted within 0.3 of the level print's color; a sheet of three heights is ready to print | [plan](docs/features/depth-and-texture.md) |
+| Depth and texture | Shape prints by the scene's depth and objects: texture, objects on planes, cutouts. | 8 / 28 | Texture from depth works in flat mode, predicted within 0.3 of the level print's color; a sheet of three heights is ready to print | [plan](docs/features/depth-and-texture.md) |
 | User interface | Offer the tool on desktop and in the browser. | 5 / 16 | Core builds for the browser; planning and export are one job in the core, which reports its stages; approach chosen (all-Rust, egui); no UI | [plan](docs/features/ui.md) |
 | Infrastructure | Keep the repository checked, licensed and documented. | 3 / 5 | 123 tests pass; committed; no license files | [plan](docs/features/infrastructure.md) |
 
@@ -41,6 +41,7 @@ Last updated: 2026-12-09. Overall: 71 of 131 tasks done.
 ## Waiting on the user
 
 - A photo of the depth texture sheet on the tripod with the ring light once it is off the printer, and how its three heights look beside the level panel. ([depth and texture](docs/features/depth-and-texture.md))
+- Whether a subject model trained on a non-commercial dataset (BiRefNet lite on DIS5K) may be shipped with the tool; it is in use as a local helper meanwhile. ([depth and texture](docs/features/depth-and-texture.md))
 - Which owned filaments to chart next; suggested: Translucent Magenta, Translucent Natural, Panchroma Black and Panchroma Yellow. No new filament is recommended. ([filament library](docs/features/filament-library.md))
 - Optional: a photo of the first print with the new setup, to tell how much of its larger error was the old photo. ([validation](docs/features/validation.md))
 - Whether to commit the 36 MB of test images. ([infrastructure](docs/features/infrastructure.md))

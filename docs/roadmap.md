@@ -207,6 +207,9 @@ Open, waiting on the user:
 
 - How the depth texture sheet looks once printed, and which height, if
   any, is worth its time.
+- Whether a subject model trained on DIS5K (BiRefNet lite, IS-Net) may be
+  shipped with the tool, given that dataset's non-commercial terms
+  ([depth and texture](features/depth-and-texture.md)).
 - Whether to commit the test images (36 MB).
 - Copyright holder for the license files.
 - Whether an LGPL raw-decoding dependency is acceptable in the main tool.

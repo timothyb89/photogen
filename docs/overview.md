@@ -80,6 +80,7 @@ See [features/validation.md](features/validation.md).
 | `crates/photogen-cli` | The `photogen` command-line tool. |
 | `tools/develop_raw.py` | Develops a camera raw file to linear data and finds a chart's corners. Run with `uv run`. |
 | `tools/depth_map.py` | Estimates a depth map for a photo with a model run on this machine. Run with `uv run`. |
+| `tools/subject_mask.py` | Finds a photo's subject with a model run on this machine, as a mask for cutting it out. Run with `uv run`. |
 | `test-images/` | Four CC BY-SA photos used for experiments (sources in `IMAGES.md`). |
 | `docs/` | This documentation. |
 | `calibration.json` | Measured optics for the filaments calibrated so far. |

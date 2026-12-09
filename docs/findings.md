@@ -732,3 +732,31 @@ each time; one run each, release build, the four charted filaments:
 Reading the photo and writing the pictures are inside these figures, so
 planning itself is less. It supersedes the earlier guess of "a few
 seconds" for the default print.
+
+## 2026-12-09: subject masks from three models
+
+`tools/subject_mask.py` run on the four test images with each of three
+salient-object models, on the CPU; masks judged by eye at about 450 px.
+
+| Model | File | Frog | Francolin | Amaryllis | Stream (no subject) | Time |
+|---|---|---|---|---|---|---|
+| BiRefNet lite, 16-bit | 115 MB | frog alone, clean | whole, with legs and beak | whole, clean | nothing marked | 3.8 s |
+| IS-Net general use | 176 MB | frog, with a speck and a hole | whole, speckled inside | one bud gray | faint texture | 0.3 s |
+| U²-Net | 176 MB | frog, fuzzy on top | whole, soft, a trail at the feet | whole, soft | the white water marked | 0.1 s |
+
+- BiRefNet lite is the helper's default. Its 32-bit file (224 MB) gives
+  masks within 2 levels of 255 of the 16-bit one.
+- None keeps fine parts such as the frog's toes.
+- The full BiRefNet (490 MB at 16 bits) was not run.
+
+**Licences, as read on 2026-12-09.** BiRefNet's repository and the lite
+model's cards state MIT, for code and weights alike. The model was trained
+on DIS5K. That dataset's terms of use, read in full, say it "is available
+for non-commercial use in research or educational purpose" and that
+"commercial use of this dataset is prohibited even after copying, editing,
+processing or any operations of this database". They do not mention
+trained models. IS-Net was trained on the same data; its authors and
+U²-Net's license their code under Apache-2.0 and state no licence for
+their weights, and the copies fetched are third parties' conversions
+tagged Apache-2.0. Models found under AGPL, OpenRAIL or non-commercial
+licences (BRIA's RMBG among them) were left out.

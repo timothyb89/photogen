@@ -12,8 +12,9 @@ no license file, remote or CI.
 - Tests: 118 unit tests in the core and five end-to-end tests that run the
   real binary on simulated photos of charts and prints. All pass; clippy is clean; the core
   builds for `wasm32-unknown-unknown` without default features.
-- Two Python helpers run with `uv` (`tools/develop_raw.py`,
-  `tools/depth_map.py`), which declare their own dependencies.
+- Three Python helpers run with `uv` (`tools/develop_raw.py`,
+  `tools/depth_map.py`, `tools/subject_mask.py`), which declare their own
+  dependencies.
 - This documentation, with upkeep rules in [../../AGENTS.md](../../AGENTS.md).
 
 ## Decisions waiting on the user

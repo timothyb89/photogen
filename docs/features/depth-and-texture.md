@@ -9,7 +9,8 @@ panels is ready to print; nothing printed yet. Objects on planes and
 cutouts are planned. After the first relief print, this is where the user
 sees relief becoming worthwhile.
 **Code:** `texture.rs`, `job.rs` (`Maps`, `Settings::texture_mm`),
-`tools/depth_map.py`, CLI `simulate --depth --texture`.
+`tools/depth_map.py`, `tools/subject_mask.py`, CLI `simulate --depth
+--texture`.
 
 ## Why
 
@@ -28,6 +29,10 @@ flat color.
   Anything V2 Small on this machine and writes a grayscale picture in which
   lighter is nearer. Any picture of that kind will do, at any resolution,
   so long as it shows the same view as the image.
+- **Subject mask.** `uv run tools/subject_mask.py PHOTO OUT.png` runs
+  BiRefNet lite on this machine and writes a grayscale picture that is
+  white where the photo's subject is and black elsewhere, soft at the
+  edges. Nothing in the tool reads it yet; cutouts will.
 - **Into the job.** `simulate --depth FILE` hands the map to the planning
   job with the image. The job crops and resizes it with the image, so a
   crop has its own farthest and nearest points.
@@ -68,6 +73,10 @@ the frog crop; nothing is printed yet.
   1,035 cm² at 0.48, 0.8 and 1.2 mm.
 - In the frog's depth map the frog is two near-level plateaus above the
   leaf: the model sees little depth within it.
+- Of three subject models tried on the four test images, BiRefNet lite
+  gave the cleanest masks: the frog without its leaf, the bird with legs
+  and beak, the flower whole, and nothing at all for the stream, which has
+  no subject. It takes about 4 s a photo.
 
 ## Idea
 
@@ -162,7 +171,15 @@ Candidates, with licenses to confirm before anything is added:
   card and that of the ONNX copy the helper fetches both state Apache-2.0
   (read 2026-12-09). The larger sizes are understood to be non-commercial,
   which was not checked.
-- Subject for cutouts: a salient-object model under MIT or Apache-2.0.
+- Subject for cutouts: BiRefNet lite, in use through its helper. Its code
+  and weights are published as MIT (read 2026-12-09), and the 16-bit file
+  is 115 MB. **It was trained on DIS5K, whose terms of use allow
+  non-commercial research and educational use only** and prohibit
+  commercial use "even after copying, editing, processing or any
+  operations". Whether that reaches weights trained on it is not settled
+  here, so shipping this model is the user's decision. IS-Net was trained
+  on the same data. U²-Net's and IS-Net's authors state no licence for
+  their weights, only for their code (Apache-2.0).
 - Objects: a promptable segmentation model under Apache-2.0, which lets the
   user click the thing they mean.
 
@@ -216,7 +233,9 @@ Maps:
 - [x] Depth map from a local model through a helper script (`tools/depth_map.py`)
 - [ ] Depth map from a local model in the CLI itself, from a model file shipped with it
 - [ ] Depth map read from phone photos that carry one
-- [ ] Object map and subject mask from a local model in the CLI
+- [x] Subject mask from a local model through a helper script (`tools/subject_mask.py`)
+- [ ] A subject model whose weights can be shipped, settled with the user
+- [ ] Object map from a local model
 - [ ] Depth and object models running in the browser
 
 Cutouts:
