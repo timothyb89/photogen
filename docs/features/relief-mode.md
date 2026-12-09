@@ -33,7 +33,8 @@ segmentation (see [depth and texture](depth-and-texture.md)).
 - **Specks.** Bumps and pits under 1 mm² are leveled, and slivers of one
   filament inside another within a layer take the surrounding filament.
 
-Outputs add `height.png` and `ramps.png` to the usual previews.
+Outputs add `height.png`, `ramps.png` and `shaded.png` (the predicted print
+lit from the upper left, so the surface shows) to the usual previews.
 
 ## Results
 

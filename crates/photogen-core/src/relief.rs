@@ -23,6 +23,7 @@ use crate::plan::{Plan, fit_lightness, label_regions, neighbours};
 use crate::raster::LinearImage;
 use crate::recipe::{EMPTY, StackConfig, StackModel};
 use crate::segment::{label_graph, superpixels};
+use crate::texture::level_islands;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ReliefOptions {
@@ -411,31 +412,6 @@ fn assign_heights(
         }
     }
     heights
-}
-
-/// Levels bumps and pits of fewer than `min_px` pixels: first pits are
-/// filled from the bottom up, then bumps are shaved from the top down, a
-/// layer at a time, until what remains at every level is large enough to
-/// print as more than a speck.
-fn level_islands(heights: &mut [u8], width: usize, height: usize, depth: usize, min_px: usize) {
-    if min_px < 2 {
-        return;
-    }
-    let pass = |heights: &mut [u8], level: u8, pits: bool| {
-        let inside: Vec<u8> = heights.iter().map(|&h| u8::from((h < level) == pits)).collect();
-        let (regions, sizes) = label_regions(&inside, width, height);
-        for (p, &region) in regions.iter().enumerate() {
-            if inside[p] == 1 && sizes[region as usize] < min_px {
-                heights[p] = if pits { level } else { level - 1 };
-            }
-        }
-    };
-    for level in 1..=depth as u8 {
-        pass(heights, level, true);
-    }
-    for level in (1..=depth as u8).rev() {
-        pass(heights, level, false);
-    }
 }
 
 /// Plans a relief print of `image`, which must already be at print

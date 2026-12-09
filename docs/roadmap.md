@@ -107,7 +107,8 @@ questions in one run of about the same length. It printed and reads well
 Make the output look the way the user wants, with controls to match.
 
 - Try a 0.2 mm nozzle on the same crop, with and without extra detail: the
-  user expects it to move the look from oil painting toward photograph
+  user expects it to move the look from oil painting toward photograph,
+  and to lengthen prints substantially, so it waits
   ([tone and detail](features/tone-and-detail.md)).
 - A single detail control whose range depends on the nozzle
   ([tone and detail](features/tone-and-detail.md)).
@@ -133,10 +134,12 @@ Make the output look the way the user wants, with controls to match.
 In order, cheapest and least dependent first
 ([depth and texture](features/depth-and-texture.md)):
 
-- Depth, object and keep maps as inputs to the planners.
+- A depth map as an input to the planning job, from a model run locally by
+  a helper (done).
+- Texture from depth under flat color (done), then a printed sheet to
+  judge it (laid out, not yet printed).
 - Cutouts: prints with the subject's outline. Geometry only.
-- Depth and object maps from local models.
-- Texture from depth under flat color, then a printed panel to judge it.
+- Object maps, and models run by the tool itself.
 - Objects on planes with a hiding slab, then a printed panel; a filament
   set per plane once [manual swaps](features/manual-swaps.md) exist.
 
@@ -198,12 +201,12 @@ Made by the user:
 | 2026-12-09 | Models: no preference among them, and more than one may be evaluated. Weights must be under licenses that allow redistribution, so the browser tool can ship them and users do not fetch them by hand. |
 | 2026-12-09 | The first feature panel on the next sheet is depth texture; the agent may change that for a reason. |
 | 2026-12-09 | Work may be committed directly to master. |
+| 2026-12-09 | The next print stays at 0.4 mm: a 0.2 mm nozzle is expected to lengthen prints substantially. It is the depth texture sheet. |
 
 Open, waiting on the user:
 
-- What the next print is: a 0.2 mm nozzle trial, which needs no new
-  features, or the next 0.4 mm sheet, which waits on depth texture and
-  could be of a second image.
+- How the depth texture sheet looks once printed, and which height, if
+  any, is worth its time.
 - Whether to commit the test images (36 MB).
 - Copyright holder for the license files.
 - Whether an LGPL raw-decoding dependency is acceptable in the main tool.

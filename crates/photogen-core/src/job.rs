@@ -13,13 +13,24 @@ use crate::optics::EstimateParams;
 use crate::plan::{self, Plan, PlanOptions, PlanStats};
 use crate::printer::{PrintSize, Printer};
 use crate::raster::LinearImage;
-use crate::recipe::{Palette, StackConfig, StackModel};
+use crate::recipe::{EMPTY, Palette, StackConfig, StackModel};
 use crate::relief::{ReliefOptions, plan_relief};
+use crate::texture::{self, DepthMap};
 
 /// Regions of one filament in one layer smaller than this, in mm², are
 /// counted as small in a plan's statistics, and relief levels bumps and
 /// specks under it: each is a separate dot for the printer to place.
 pub const SMALL_REGION_MM2: f64 = 1.0;
+
+/// The most color error, per pixel, that absorbing a sliver left by texture
+/// may add. Beside a step in height a sliver's only neighbour in its layer
+/// can be the base under the taller column, and taking that filament would
+/// put a dark speck on the surface.
+const SLIVER_ERROR_LIMIT: f32 = 20.0;
+
+/// How far a map's proportions may differ from its image's, as a fraction,
+/// and still be taken to show the same view.
+const MAP_SHAPE_TOLERANCE: f64 = 0.02;
 
 /// Image colors sampled when searching for the best slab order.
 const ORDER_SEARCH_SAMPLES: usize = 4000;
@@ -94,6 +105,10 @@ pub struct Settings {
     /// Relief: color error a pixel accepts per layer of height closer to a
     /// neighbour.
     pub height_smoothness: f32,
+    /// Flat: how far, in mm, the nearest point of the scene stands above
+    /// the farthest. The base rises by this much under the colors, following
+    /// the depth map. 0 leaves the print level.
+    pub texture_mm: f64,
 }
 
 impl Default for Settings {
@@ -117,11 +132,17 @@ impl Default for Settings {
             min_region_mm2: None,
             ramps: relief.ramps,
             height_smoothness: relief.height_smoothness,
+            texture_mm: 0.0,
         }
     }
 }
 
 impl Settings {
+    /// Layers the base rises under the nearest point of the scene.
+    pub fn texture_layers(&self) -> usize {
+        (self.texture_mm / self.layer_height_mm).round().max(0.0) as usize
+    }
+
     /// The geometry of the stacks these settings ask for.
     pub fn stack_config(&self) -> StackConfig {
         let default_layers = match self.mode {
@@ -135,6 +156,13 @@ impl Settings {
             ..StackConfig::default()
         }
     }
+}
+
+/// What is known about the scene besides its colors, each as a map that
+/// covers the same view as the image, at any resolution.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Maps {
+    pub depth: Option<DepthMap>,
 }
 
 /// What is particular to the mode a print was planned in.
@@ -167,10 +195,14 @@ pub struct Planned {
     pub base: usize,
     /// The image, cropped and at the print's resolution.
     pub source: LinearImage,
+    /// A filament for every pixel of every printed layer above the base
+    /// slab, texture included.
     pub plan: Plan,
     pub model: StackModel,
     pub stats: PlanStats,
     pub detail: Detail,
+    /// With texture, the layers the base rises under each pixel's colors.
+    pub texture: Option<Vec<u8>>,
 }
 
 impl Planned {
@@ -189,6 +221,18 @@ impl Planned {
     pub fn errors(&self) -> Vec<f32> {
         let source: Vec<Lab> = self.source.pixels.iter().map(|&p| linear_to_oklab(p)).collect();
         plan::pixel_errors(&self.plan.predicted_lab(&self.model), &source)
+    }
+
+    /// The print as it should look with its surface lit from the upper
+    /// left, for a print whose surface is not level.
+    pub fn shaded(&self) -> Option<LinearImage> {
+        let heights: Vec<f32> = match (&self.texture, &self.detail) {
+            (Some(rise), _) => rise.iter().map(|&h| f32::from(h)).collect(),
+            (None, Detail::Relief { heights, .. }) => heights.iter().map(|&h| f32::from(h)).collect(),
+            (None, Detail::Flat { .. }) => return None,
+        };
+        let heights_mm: Vec<f32> = heights.iter().map(|h| h * self.config.layer_height_mm as f32).collect();
+        Some(texture::shaded(&self.predicted(), &heights_mm, self.size.pixel_mm))
     }
 
     /// The print as a grid of filament choices, base slab included.
@@ -213,9 +257,11 @@ fn crop_px(image: &LinearImage, [left, top, right, bottom]: [f64; 4]) -> Result<
     ])
 }
 
-/// Plans a print of `image` with `filaments` on `printer`.
+/// Plans a print of `image` with `filaments` on `printer`. `maps` holds
+/// whatever else is known about the scene.
 pub fn run(
     image: &LinearImage,
+    maps: &Maps,
     filaments: &[Filament],
     printer: &Printer,
     settings: &Settings,
@@ -231,6 +277,32 @@ pub fn run(
             "covering applies to flat prints; a relief's columns stop at every height, so any layer can be on top"
                 .into(),
         ));
+    }
+
+    let rise = settings.texture_layers();
+    let depth = match (rise, settings.mode, &maps.depth) {
+        (0, _, _) => None,
+        (_, Mode::Relief, _) => {
+            return Err(Error::InvalidStack(
+                "texture applies to flat prints; a relief's height already carries its tones".into(),
+            ));
+        }
+        (_, Mode::Flat, None) => {
+            return Err(Error::InvalidPrint("texture needs a depth map of the image".into()));
+        }
+        (_, Mode::Flat, Some(depth)) => {
+            let (map, picture) = (depth.width as f64 / depth.height as f64, image.width as f64 / image.height as f64);
+            if (map / picture - 1.0).abs() > MAP_SHAPE_TOLERANCE {
+                return Err(Error::InvalidPrint(format!(
+                    "the depth map is {} x {} and the image {} x {}: they do not show the same view",
+                    depth.width, depth.height, image.width, image.height
+                )));
+            }
+            Some(depth)
+        }
+    };
+    if rise + settings.stack_config().color_layers >= usize::from(EMPTY) {
+        return Err(Error::InvalidStack(format!("a column can be at most {} layers tall", EMPTY - 1)));
     }
 
     let cropped;
@@ -296,8 +368,23 @@ pub fn run(
             (relief.plan, model, detail)
         }
     };
+    let (plan, texture) = match depth {
+        Some(depth) => {
+            let map = depth.fitted(settings.crop, size.width_px, size.height_px);
+            let heights = texture::heights(&map, rise, area_px(SMALL_REGION_MM2));
+            let mut raised = texture::raise(&plan, &heights, settings.base as u8);
+            // A printed layer now cuts through the stacks at a different
+            // depth in each band of height, which leaves slivers where the
+            // bands meet. They print as specks, so they join what is around
+            // them, as the level plan's small regions already have.
+            let limits = plan::Absorb { never_on_top: &settings.cover, max_added_error: SLIVER_ERROR_LIMIT };
+            raised.absorb_small_regions(&model, area_px(SMALL_REGION_MM2), &limits);
+            (raised, Some(heights))
+        }
+        None => (plan, None),
+    };
     let stats = plan::stats(&plan, &model, &source, area_px(SMALL_REGION_MM2));
-    Ok(Planned { size, config, base: settings.base, source, plan, model, stats, detail })
+    Ok(Planned { size, config, base: settings.base, source, plan, model, stats, detail, texture })
 }
 
 #[cfg(test)]
@@ -364,7 +451,7 @@ mod tests {
     #[test]
     fn a_flat_job_is_the_flat_planner_at_print_size() {
         let (image, filaments) = (image(120, 90), filaments());
-        let planned = run(&image, &filaments, &SNAPMAKER_U1, &small()).unwrap();
+        let planned = run(&image, &Maps::default(), &filaments, &SNAPMAKER_U1, &small()).unwrap();
         assert_eq!((planned.size.width_px, planned.size.height_px), (40, 30));
         assert_eq!(planned.source, image.resize(40, 30));
 
@@ -385,14 +472,14 @@ mod tests {
     fn a_crop_plans_only_that_part_of_the_image() {
         let (image, filaments) = (image(120, 90), filaments());
         let settings = Settings { crop: Some([0.5, 0.0, 1.0, 1.0]), ..small() };
-        let planned = run(&image, &filaments, &SNAPMAKER_U1, &settings).unwrap();
+        let planned = run(&image, &Maps::default(), &filaments, &SNAPMAKER_U1, &settings).unwrap();
         // Half as wide, so at the same printed width it is twice as tall.
         assert_eq!((planned.size.width_px, planned.size.height_px), (40, 60));
         assert_eq!(planned.source, image.crop([60, 0, 120, 90]).resize(40, 60));
 
         for crop in [[0.5, 0.0, 0.5, 1.0], [0.0, 0.0, 1.2, 1.0], [0.0, 0.6, 1.0, 0.4]] {
             let settings = Settings { crop: Some(crop), ..small() };
-            assert!(run(&image, &filaments, &SNAPMAKER_U1, &settings).is_err(), "{crop:?}");
+            assert!(run(&image, &Maps::default(), &filaments, &SNAPMAKER_U1, &settings).is_err(), "{crop:?}");
         }
     }
 
@@ -400,7 +487,7 @@ mod tests {
     fn a_relief_job_reports_its_ramps_and_heights() {
         let (image, filaments) = (image(60, 45), filaments());
         let settings = Settings { mode: Mode::Relief, layers: Some(8), ramps: 2, ..small() };
-        let planned = run(&image, &filaments, &SNAPMAKER_U1, &settings).unwrap();
+        let planned = run(&image, &Maps::default(), &filaments, &SNAPMAKER_U1, &settings).unwrap();
         assert_eq!(planned.plan.depth, 8);
         let Detail::Relief { ramps, ramp_of, heights } = &planned.detail else { panic!("not a relief") };
         assert!(!ramps.is_empty() && ramps.len() <= 2);
@@ -412,10 +499,71 @@ mod tests {
         assert_eq!(filled, tallest + 1);
     }
 
+    /// Far on the left, rising to near on the right.
+    fn slope(width: usize, height: usize) -> Maps {
+        let nearness = (0..width * height).map(|i| (i % width) as f32).collect();
+        Maps { depth: Some(DepthMap::new(width, height, nearness).unwrap()) }
+    }
+
+    #[test]
+    fn texture_raises_the_base_and_keeps_the_colors() {
+        let (image, filaments) = (image(120, 90), filaments());
+        let level = run(&image, &Maps::default(), &filaments, &SNAPMAKER_U1, &small()).unwrap();
+        assert!(level.texture.is_none() && level.shaded().is_none());
+
+        // Half the size of the image: a map need only show the same view.
+        let settings = Settings { texture_mm: 0.48, ..small() };
+        let textured = run(&image, &slope(60, 45), &filaments, &SNAPMAKER_U1, &settings).unwrap();
+        let rise = textured.texture.as_ref().unwrap();
+        assert_eq!((rise[0], rise[39]), (0, 6));
+        assert_eq!(textured.plan.depth, 5 + 6);
+        // Every column is its rise and five layers of color tall.
+        for (p, &h) in rise.iter().enumerate() {
+            let column = &textured.plan.stacks[p * 11..(p + 1) * 11];
+            assert_eq!(column.iter().filter(|&&f| f != EMPTY).count(), usize::from(h) + 5);
+        }
+        assert!((textured.stats.vs_source.mean - level.stats.vs_source.mean).abs() < 0.5);
+        assert_eq!(textured.stats.layers.len(), 11);
+        assert_eq!(textured.volume().layers.len(), 12);
+        assert_eq!(textured.config, level.config);
+        assert!(textured.shaded().is_some());
+
+        // Joining slivers to what is around them leaves fewer small regions
+        // than cutting the level plan's stacks at each height does.
+        let cut = texture::raise(&level.plan, rise, 0);
+        assert!(textured.stats.small_regions() <= plan::stats(&cut, &level.model, &level.source, 7).small_regions());
+    }
+
+    #[test]
+    fn a_crop_takes_its_part_of_the_depth_map() {
+        let (image, filaments) = (image(120, 90), filaments());
+        let settings = Settings { texture_mm: 0.32, crop: Some([0.5, 0.0, 1.0, 1.0]), ..small() };
+        let planned = run(&image, &slope(120, 90), &filaments, &SNAPMAKER_U1, &settings).unwrap();
+        // The crop's own farthest point is level and its nearest stands full height.
+        let rise = planned.texture.unwrap();
+        assert_eq!(rise.len(), 40 * 60);
+        assert_eq!((rise[0], rise[39]), (0, 4));
+    }
+
+    #[test]
+    fn texture_that_cannot_be_made_is_refused() {
+        let (image, filaments) = (image(60, 45), filaments());
+        let textured = Settings { texture_mm: 0.4, ..small() };
+        let refused = |maps: &Maps, settings: &Settings| run(&image, maps, &filaments, &SNAPMAKER_U1, settings).is_err();
+        assert!(refused(&Maps::default(), &textured), "no depth map");
+        assert!(refused(&slope(60, 60), &textured), "a map of another shape");
+        assert!(refused(&slope(60, 45), &Settings { mode: Mode::Relief, ..textured.clone() }));
+        assert!(refused(&slope(60, 45), &Settings { texture_mm: 30.0, ..textured.clone() }), "too tall");
+        assert!(!refused(&slope(60, 45), &textured));
+        // A depth map with no texture asked for changes nothing.
+        let level = run(&image, &Maps::default(), &filaments, &SNAPMAKER_U1, &small()).unwrap();
+        assert_eq!(run(&image, &slope(60, 45), &filaments, &SNAPMAKER_U1, &small()).unwrap().plan, level.plan);
+    }
+
     #[test]
     fn settings_that_cannot_be_printed_are_refused() {
         let (image, filaments) = (image(60, 45), filaments());
-        let refused = |settings: Settings| run(&image, &filaments, &SNAPMAKER_U1, &settings).is_err();
+        let refused = |settings: Settings| run(&image, &Maps::default(), &filaments, &SNAPMAKER_U1, &settings).is_err();
         assert!(refused(Settings { base: 4, ..small() }));
         assert!(refused(Settings { cover: vec![9], ..small() }));
         assert!(refused(Settings { mode: Mode::Relief, cover: vec![1], ..small() }));

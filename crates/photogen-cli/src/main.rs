@@ -12,13 +12,14 @@ use photogen_core::color::{as_viewed, delta_e, linear_to_oklab, linear_to_srgb8,
 use photogen_core::export::{PrintVolume, write_3mf};
 use photogen_core::filament::{Filament, Library, calibration_json};
 use photogen_core::frame::{FrameConfig, FrameFilaments, Panel, PrintFile, frame, sheet};
-use photogen_core::job::{self, Detail, Planned, SMALL_REGION_MM2, Settings};
+use photogen_core::job::{self, Detail, Maps, Planned, SMALL_REGION_MM2, Settings};
 use photogen_core::optics::{EstimateParams, Optics};
 use photogen_core::printer::SNAPMAKER_U1;
 use photogen_core::proof::{ColumnReading, black_level, expected, read_columns, reading_layout};
 use photogen_core::raster::LinearImage;
 use photogen_core::recipe::{EMPTY, StackConfig};
 use photogen_core::suggest::{SuggestOptions, suggest};
+use photogen_core::texture::DepthMap;
 use photogen_core::validation::{
     self, ChartFile, ReadingFile, Validation, ValidationConfig, anchor, misplaced_tools, validate,
 };
@@ -147,6 +148,15 @@ struct SimulateArgs {
     /// layer when flat, of one ramp in relief (0 = off) [default: 1 flat, 4 relief]
     #[arg(long)]
     min_region: Option<f64>,
+    /// Flat: a depth map of the image, as a grayscale picture in which
+    /// lighter is nearer (`uv run tools/depth_map.py` makes one). The base
+    /// then rises under the colors so the surface follows the scene
+    #[arg(long, value_name = "FILE")]
+    depth: Option<PathBuf>,
+    /// Flat, with --depth: how far the nearest point of the scene stands
+    /// above the farthest, in mm
+    #[arg(long, value_name = "MM", default_value_t = 0.8, requires = "depth")]
+    texture: f64,
     /// Also write the print as a 3MF for the slicer, with a description
     /// beside it for comparing a photo of the print with the plan later
     #[arg(long, value_name = "FILE")]
@@ -383,6 +393,20 @@ fn load_image(path: &Path) -> Result<LinearImage> {
     Ok(LinearImage::from_srgb16(rgb.width() as usize, rgb.height() as usize, rgb.as_raw()))
 }
 
+/// Reads a depth map: a picture whose brightness is nearness, taken as it
+/// is stored, with no tone curve undone.
+fn load_depth(path: &Path) -> Result<DepthMap> {
+    let open = || format!("reading depth map {}", path.display());
+    let mut decoder =
+        ImageReader::open(path).with_context(open)?.with_guessed_format()?.into_decoder().with_context(open)?;
+    let orientation = decoder.orientation()?;
+    let mut image = DynamicImage::from_decoder(decoder).with_context(open)?;
+    image.apply_orientation(orientation);
+    let gray = image.into_luma16();
+    let nearness = gray.as_raw().iter().map(|&v| f32::from(v) / 65535.0).collect();
+    Ok(DepthMap::new(gray.width() as usize, gray.height() as usize, nearness)?)
+}
+
 fn to_rgb_image(image: &LinearImage) -> RgbImage {
     RgbImage::from_raw(image.width as u32, image.height as u32, image.to_srgb8())
         .expect("buffer matches dimensions")
@@ -540,8 +564,13 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
         min_region_mm2: args.min_region,
         ramps: args.ramps,
         height_smoothness: args.height_smoothness,
+        texture_mm: if args.depth.is_some() { args.texture } else { 0.0 },
     };
-    let planned = job::run(&source, &set, &printer, &settings)?;
+    if args.depth.is_some() && matches!(args.mode, Mode::Relief) {
+        bail!("--depth applies to flat prints; a relief's height already carries its tones");
+    }
+    let maps = Maps { depth: args.depth.as_deref().map(load_depth).transpose()? };
+    let planned = job::run(&source, &maps, &set, &printer, &settings)?;
     let Planned { size, config, plan, model, stats, .. } = &planned;
     let scaled = &planned.source;
     let pixel_mm = size.pixel_mm;
@@ -566,6 +595,21 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
     }
 
     let mut extra_images = Vec::new();
+    if let Some(rise) = &planned.texture {
+        let tallest = rise.iter().copied().max().unwrap_or(0);
+        let mean = rise.iter().map(|&h| f64::from(h)).sum::<f64>() / rise.len() as f64;
+        println!(
+            "Texture: the base rises up to {tallest} layers ({:.2} mm) under the colors, {:.2} mm on average",
+            f64::from(tallest) * config.layer_height_mm,
+            mean * config.layer_height_mm
+        );
+        let map: Vec<u8> = rise.iter().map(|&h| (255 * u32::from(h) / u32::from(tallest.max(1))) as u8).collect();
+        let map = image::GrayImage::from_raw(plan.width as u32, plan.height as u32, map).expect("buffer matches dimensions");
+        extra_images.push(("texture.png", image::DynamicImage::ImageLuma8(map)));
+    }
+    if let Some(shaded) = planned.shaded() {
+        extra_images.push(("shaded.png", image::DynamicImage::ImageRgb8(to_rgb_image(&shaded))));
+    }
     match &planned.detail {
         Detail::Flat { colors, lightness: [dark, light], slab_order } => {
             if let Some(order) = slab_order {
@@ -617,10 +661,10 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
             let dims = (plan.width as u32, plan.height as u32);
             let height_map: Vec<u8> = heights.iter().map(|&h| (255 * usize::from(h) / config.color_layers) as u8).collect();
             let ramp_map: Vec<u8> = ramp_of.iter().flat_map(|&k| RAMP_COLORS[k as usize % RAMP_COLORS.len()]).collect();
-            extra_images = vec![
+            extra_images.extend([
                 ("height.png", image::DynamicImage::ImageLuma8(image::GrayImage::from_raw(dims.0, dims.1, height_map).expect("buffer matches dimensions"))),
                 ("ramps.png", image::DynamicImage::ImageRgb8(RgbImage::from_raw(dims.0, dims.1, ramp_map).expect("buffer matches dimensions"))),
-            ];
+            ]);
         }
     }
     println!(
@@ -687,7 +731,7 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
     for (name, image) in &extra_images {
         image.save(out.join(name))?;
     }
-    for layer in 0..config.color_layers {
+    for layer in 0..plan.depth {
         // Empty space is drawn as a hatch so it cannot pass for a filament.
         let rgb: Vec<u8> = plan
             .layer(layer)
@@ -707,7 +751,7 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
         "Wrote compare.png (source | the print as it should look), predicted.png, measured.png (as a calibrated photo should show it), error.png (white = {ERROR_FULL_SCALE}+){} \
          and layer_1..{}.png to {}",
         extra_images.iter().map(|(name, _)| format!(", {name}")).collect::<String>(),
-        config.color_layers,
+        plan.depth,
         out.display()
     );
 

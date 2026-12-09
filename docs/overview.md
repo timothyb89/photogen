@@ -61,7 +61,10 @@ filament library ──► optics per filament ──► stack model ──► p
    the filaments can print. Colors are planned and judged as the print is
    seen, with its darkest tone taken for black, not as a photo measures
    them. See [features/tone-and-detail.md](features/tone-and-detail.md).
-6. **Output** is a set of preview images and a 3MF file with one part per
+6. **Texture**, optionally, raises the base under a flat print's colors by
+   the scene's depth, so the surface follows the scene. See
+   [features/depth-and-texture.md](features/depth-and-texture.md).
+7. **Output** is a set of preview images and a 3MF file with one part per
    filament. See [features/export.md](features/export.md).
 
 Whether the model's predictions hold for real prints is tested with a second
@@ -75,6 +78,7 @@ See [features/validation.md](features/validation.md).
 | `crates/photogen-core` | The library: model, planners, charts, photo reading, export. No I/O. |
 | `crates/photogen-cli` | The `photogen` command-line tool, which does all file handling. |
 | `tools/develop_raw.py` | Develops a camera raw file to linear data and finds a chart's corners. Run with `uv run`. |
+| `tools/depth_map.py` | Estimates a depth map for a photo with a model run on this machine. Run with `uv run`. |
 | `test-images/` | Four CC BY-SA photos used for experiments (sources in `IMAGES.md`). |
 | `docs/` | This documentation. |
 | `calibration.json` | Measured optics for the filaments calibrated so far. |
@@ -92,6 +96,7 @@ See [features/validation.md](features/validation.md).
 | `plan` | Flat planner, tone fitting, per-layer clean-up, plan statistics. |
 | `relief` | Relief planner. |
 | `segment` | Edge-following pieces and graph-cut labelling, used by relief. |
+| `texture` | Depth maps, the height field made from one, and raising a plan's stacks on it. |
 | `suggest` | Ranks filament sets from the library for an image. |
 | `calibration` | Chart types, the calibration chart, and the optics fit for one chart or several together. |
 | `validation` | The validation chart, the comparison of photo with model, and saved chart readings. |
@@ -106,7 +111,7 @@ See [features/validation.md](features/validation.md).
 | Command | What it does |
 |---|---|
 | `filaments` | Lists a library, marking measured filaments. |
-| `simulate` | Plans an image with a filament set; writes previews and optionally a 3MF with a frame and a description. |
+| `simulate` | Plans an image with a filament set, level or with texture from a depth map; writes previews and optionally a 3MF with a frame and a description. |
 | `suggest` | Ranks filament sets from the library for an image (flat mode only). |
 | `calibration` | Writes a printable calibration chart. |
 | `calibrate` | Fits optics from a photo of a printed calibration chart. |

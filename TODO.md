@@ -4,7 +4,7 @@ The state of each area in one line. Details, task lists and open questions
 are in the linked plan. The order of work is in
 [docs/roadmap.md](docs/roadmap.md).
 
-Last updated: 2026-12-09. Overall: 62 of 124 tasks done.
+Last updated: 2026-12-09. Overall: 69 of 130 tasks done.
 
 ## Areas
 
@@ -19,27 +19,28 @@ Last updated: 2026-12-09. Overall: 62 of 124 tasks done.
 | Filament library | Hold filament data and suggest sets for an image. | 4 / 7 | Suggestions cover flat mode only | [plan](docs/features/filament-library.md) |
 | Export and printers | Hand the slicer a file that prints as planned. | 7 / 9 | 2 charts, 1 photo and a four-panel test sheet printed; 1 printer profile | [plan](docs/features/export.md) |
 | Manual swaps | Use more filaments than toolheads through planned swaps. | 0 / 3 | Not started | [plan](docs/features/manual-swaps.md) |
-| Depth and texture | Shape prints by the scene's depth and objects: texture, objects on planes, cutouts. | 0 / 20 | Planned in stages, nothing built; where the user sees relief becoming worthwhile | [plan](docs/features/depth-and-texture.md) |
+| Depth and texture | Shape prints by the scene's depth and objects: texture, objects on planes, cutouts. | 7 / 26 | Texture from depth works in flat mode, predicted within 0.3 of the level print's color; a sheet of three heights is ready to print | [plan](docs/features/depth-and-texture.md) |
 | User interface | Offer the tool on desktop and in the browser. | 3 / 15 | Core builds for the browser; the planning job is in the core; approach chosen (all-Rust, egui); no UI | [plan](docs/features/ui.md) |
-| Infrastructure | Keep the repository checked, licensed and documented. | 3 / 5 | 107 tests pass; committed; no license files | [plan](docs/features/infrastructure.md) |
+| Infrastructure | Keep the repository checked, licensed and documented. | 3 / 5 | 120 tests pass; committed; no license files | [plan](docs/features/infrastructure.md) |
 
 ## Now
 
-- Maps beside the image as planner inputs, then depth texture under flat color, for a panel on the next sheet. ([depth and texture](docs/features/depth-and-texture.md))
+- Print and photograph the depth texture sheet, `out/third-print/frog-texture-plate.3mf`, then read it with `compare`. ([depth and texture](docs/features/depth-and-texture.md))
 - A desktop planning screen in egui over the planning job, which is now in the core. ([UI](docs/features/ui.md))
 
 ## Next
 
 - Cutouts, which no print result can change. ([depth and texture](docs/features/depth-and-texture.md))
-- Prepare a 0.2 mm nozzle trial of the frog crop, with and without extra detail, if the user wants it: size the frame in mm and check the photo's resolution first. ([tone and detail](docs/features/tone-and-detail.md), [export](docs/features/export.md))
-- A second image at 0.4 mm, to check that the frog's lessons hold; it can be the next sheet's image, and likely needs more filaments charted. ([calibration](docs/features/calibration.md))
+- Reshape depth so a subject stands out and has form of its own, if the printed sheet bears out what the frog's depth map suggests. ([depth and texture](docs/features/depth-and-texture.md))
+- A 0.2 mm nozzle trial of the frog crop, later: the user expects it to lengthen prints substantially. ([tone and detail](docs/features/tone-and-detail.md), [export](docs/features/export.md))
+- A second image at 0.4 mm, to check that the frog's lessons hold; by prediction the other test images need filaments not yet charted. ([calibration](docs/features/calibration.md))
 - Find why identical dark stacks read differently across one photo. ([validation](docs/features/validation.md))
 - Account for light spreading between small regions, which the detailed panel shows the model lacks. ([flat](docs/features/flat-mode.md))
 - Design one chart that carries both steps and mixes. ([calibration](docs/features/calibration.md))
 
 ## Waiting on the user
 
-- What the next print is: a 0.2 mm nozzle trial, which needs no new features, or the next 0.4 mm sheet, which waits on depth texture. ([roadmap](docs/roadmap.md))
+- Printing the depth texture sheet and photographing it on the tripod with the ring light, then how its three heights look beside the level panel. ([depth and texture](docs/features/depth-and-texture.md))
 - Which owned filaments to chart next; suggested: Translucent Magenta, Translucent Natural, Panchroma Black and Panchroma Yellow. No new filament is recommended. ([filament library](docs/features/filament-library.md))
 - Optional: a photo of the first print with the new setup, to tell how much of its larger error was the old photo. ([validation](docs/features/validation.md))
 - Whether to commit the 36 MB of test images. ([infrastructure](docs/features/infrastructure.md))

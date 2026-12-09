@@ -626,3 +626,80 @@ dithering, four layers and 0.6 mm pixels, and in relief with two ramps
 over twelve layers), it wrote the same 81 files byte for byte: what it
 prints, every preview and layer picture, both 3MFs and both print
 descriptions.
+
+## 2026-12-09: depth texture under flat color, and a sheet to print
+
+Predictions from the model, not prints. The frog crop of the last sheet
+(`--crop 0.18,0.2,0.68,0.7 --width-mm 90 --base-thickness 0.6`, Charcoal
+Black, Cotton White, Translucent Yellow, Translucent Cyan, the calibration
+of 2026-12-08), planned level and with the base raised under the colors by
+a depth map.
+
+**The depth map** is from Depth Anything V2 Small, run on this machine by
+`tools/depth_map.py` (the model saw the photo at 784 x 518). Looked at, it
+is right way round and plausible: the blurred background farthest, the
+leaf between, the frog nearer, and the leaf in front of the frog nearest of
+all. Within the frog there is little difference, so in the crop the frog
+is two near-level plateaus (head, then body) above the leaf.
+
+**Colors are untouched and the layers fragment.** Raising each stack on
+the base's own filament leaves the predicted error against the source at
+3.4, as level. But a printed layer now cuts each band of height through
+its stacks at a different depth, and where bands meet that leaves slivers:
+
+| Texture | Regions | Under 1 mm² | Error, mean / 95% under | Tool changes |
+|---|---|---|---|---|
+| none (level) | 1,053 | 30 | 3.4 / 8.1 | 20 |
+| 0.48 mm, stacks only raised | 1,740 | 635 | 3.4 / 8.1 | 41 |
+| 0.8 mm, stacks only raised | 2,219 | 1,022 | 3.4 / 8.1 | 57 |
+| 1.2 mm, stacks only raised | 2,771 | 1,495 | 3.4 / 8.1 | 76 |
+| 0.48 mm, slivers absorbed | 1,112 | 32 | 3.5 / 8.8 | 41 |
+| 0.8 mm, slivers absorbed | 1,186 | 35 | 3.6 / 9.2 | 57 |
+| 1.2 mm, slivers absorbed | 1,280 | 64 | 3.7 / 9.7 | 75 |
+
+- Absorbing regions under 1 mm² into their surroundings within each
+  printed layer, as the level planner already does within each stack
+  layer, brings small regions back to the level print's count for 0.1 to
+  0.3 more error. This is what the tool now does.
+- Keeping the height field's steps sharp did not help: with no blur, or
+  with a median filter, 0.8 mm still left 2,073 to 2,082 regions and 884 to
+  894 small. The slivers come from bands of height crossing regions of
+  color, not from soft edges.
+- Absorbing only where it costs little color leaves most slivers: 336
+  small at a limit of 5 per pixel, 179 at 10. Beside a step, though, a
+  sliver's only neighbour can be the black base under the taller column:
+  with the sharper height field and no limit, one pixel went wrong by 71.
+  The limit is 20, which gives the same plan as no limit in the table's
+  0.8 mm run.
+- With `--order slabs` the 0.8 mm texture gives 781 regions (73 small) at
+  4.2 error; with `--cover "cotton white"`, 979 (91 small) at 4.4.
+- Tool changes rise with the layers, since every printed layer can hold
+  every filament.
+
+**The sheet.** `out/third-print/frog-texture-plate.3mf`, 190 x 140 x
+2.2 mm: the crop level (top left) and with 0.48 mm (top right), 0.8 mm
+(bottom left) and 1.2 mm (bottom right) of texture. Snapmaker Orca reads
+it as a manifold solid of that size.
+
+| Panel | Layers above the base | Layer area |
+|---|---|---|
+| level | 5 | 594 cm² |
+| 0.48 mm | up to 11 | 769 cm² |
+| 0.8 mm | up to 15 | 888 cm² |
+| 1.2 mm | up to 20 | 1,035 cm² |
+| Whole sheet, frame included | | 3,835 cm² (the last sheet: 2,954) |
+
+- By layer area the sheet is 30% more printing than the last one. Its
+  time is the slicer's to say.
+- The sheet's description gives all four panels the same colors in its
+  preview, so a photo can be compared with it as before.
+
+**A second image would need other filaments.** With the four charted
+filaments at 90 mm wide, the model predicts 4.5 from the source for the
+francolin (its orange head turns olive), 6.0 for the Panixersee stream and
+7.2 for the amaryllis, against 3.5 for the whole frog. The sheet stays
+with the frog so that texture is the only thing that varies.
+
+**Prints without texture are unchanged.** The five runs of the entry above
+wrote 79 of their 81 files byte for byte as before; the two that differ
+are what the relief runs print, which now also name a `shaded.png`.

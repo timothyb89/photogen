@@ -43,8 +43,9 @@ Calibration and the look of prints are still moving: defaults, the detail
 control, how flat stacks treat translucent filaments, relief against a
 hybrid. The UI is built so that none of that reaches it:
 
-- **One job in the core.** `job::run` takes an image, a filament set, a
-  printer and a `Settings` value, and returns the plan with its statistics,
+- **One job in the core.** `job::run` takes an image, the maps that go
+  with it (a depth map so far), a filament set, a printer and a `Settings`
+  value, and returns the plan with its statistics,
   the pictures that preview it and its print volume: crop, size, palette or
   ramps, plan. The CLI calls it and every front end will. A new planner
   option is one new field with a default, not a change to each front end.

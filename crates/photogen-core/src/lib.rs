@@ -20,6 +20,7 @@ pub mod recipe;
 pub mod relief;
 pub mod segment;
 pub mod suggest;
+pub mod texture;
 pub mod validation;
 
 #[derive(Debug, thiserror::Error)]

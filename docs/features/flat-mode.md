@@ -31,6 +31,10 @@ crop have been printed and judged (2026-12-08): the defaults stand.
   layer of a translucent filament it keeps the depth of the stacks around
   it, at the price of a tint.
 
+A flat print can be given a surface that follows the scene's depth, with
+the base rising under the same stacks (`--depth`; see
+[depth and texture](depth-and-texture.md)).
+
 Colors throughout are as viewed, with the print's black taken for black
 (see [tone and detail](tone-and-detail.md)).
 

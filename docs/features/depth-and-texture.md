@@ -4,12 +4,12 @@ Using the scene's depth and its objects to shape a print: a surface that
 follows the scene, objects that sit on planes of their own, and prints cut
 to a subject's outline.
 
-**Status:** planned, with work started alongside calibration by the user's
-decision of 2026-12-09. Nothing built; relief mode's color segmentation is
-the starting point. After the first relief print, this is where the user
+**Status:** texture from depth works in flat mode and a sheet of four
+panels is ready to print; nothing printed yet. Objects on planes and
+cutouts are planned. After the first relief print, this is where the user
 sees relief becoming worthwhile.
-**Code:** none yet. `segment.rs` (pieces and graph-cut labelling) and
-`export.rs` (empty cells in a print volume) are what it builds on.
+**Code:** `texture.rs`, `job.rs` (`Maps`, `Settings::texture_mm`),
+`tools/depth_map.py`, CLI `simulate --depth --texture`.
 
 ## Why
 
@@ -19,10 +19,61 @@ user's view: with segmentation and depth mapping, and texture added
 deliberately where it makes sense, relief could be consistently
 interesting ([findings](../findings.md)).
 
+## How it works
+
+What is built: a depth map beside the image, and texture from it under
+flat color.
+
+- **Depth map.** `uv run tools/depth_map.py PHOTO OUT.png` runs Depth
+  Anything V2 Small on this machine and writes a grayscale picture in which
+  lighter is nearer. Any picture of that kind will do, at any resolution,
+  so long as it shows the same view as the image.
+- **Into the job.** `simulate --depth FILE` hands the map to the planning
+  job with the image. The job crops and resizes it with the image, so a
+  crop has its own farthest and nearest points.
+- **Height field.** The map's range, less a hundredth of its pixels at
+  each end, is spread over the texture's height (`--texture`, 0.8 mm
+  unless given): none at the farthest point, all of it at the nearest. It
+  is blurred by one pixel and cut into layers, and bumps and pits under
+  1 mm² are levelled.
+- **Under the color.** The image is planned as a level flat print. Each
+  pixel's stack is then raised on that many layers of the base's own
+  filament. Over a base that hides what is beneath it the stack looks the
+  same however thick the base, and the model is asked again all the same,
+  so the predicted colors account for the extra base.
+- **Slivers.** A printed layer now cuts each band of height through its
+  stacks at a different depth, which leaves slivers where bands meet.
+  Regions under 1 mm² within each printed layer join their surroundings,
+  at the least cost in color, unless that would cost more than 20 per
+  pixel or put a covered filament on top.
+- **Pictures.** `texture.png` is the height field, and `shaded.png` the
+  predicted print lit from the upper left so the surface shows. Relief
+  prints get a `shaded.png` too. Statistics count the printed layers.
+
+Texture applies to flat prints. A textured print exports, frames, joins a
+sheet and is described for `compare` like any other.
+
+## Results
+
+From [findings](../findings.md), 2026-12-09. Predictions from the model on
+the frog crop; nothing is printed yet.
+
+- Texture leaves the predicted color where it was (3.4 from the source)
+  and fragments the layers: 0.8 mm of it takes 1,053 regions (30 under
+  1 mm²) to 2,219 (1,022). Absorbing the slivers gives 1,186 (35) at 3.6.
+- More height costs a little more of both: 1,112 regions and 3.5 at
+  0.48 mm, 1,280 and 3.7 at 1.2 mm.
+- Tool changes rise with the layers: 20 level, 57 at 0.8 mm.
+- In layer area a 90 x 60 mm panel goes from 594 cm² level to 769, 888 and
+  1,035 cm² at 0.48, 0.8 and 1.2 mm.
+- In the frog's depth map the frog is two near-level plateaus above the
+  leaf: the model sees little depth within it.
+
 ## Idea
 
 Two kinds of map come with an image, and three uses follow from them. The
-maps can be used together or apart.
+maps can be used together or apart. Depth and texture under flat color are
+built (above); the rest of this section is planned.
 
 ### Maps
 
@@ -32,8 +83,9 @@ maps can be used together or apart.
   subject. From a local segmentation model, with the user able to correct
   it.
 
-The core takes maps as plain arrays beside the image: a depth value, an
-object label and a keep-or-discard flag per pixel. It never runs a model.
+The core takes maps as plain arrays beside the image: a depth value today,
+an object label and a keep-or-discard flag per pixel to come. It never
+runs a model.
 Each front end produces the maps (the CLI can also read them from image
 files), which keeps the core free of I/O and lets any map be made or fixed
 by hand.
@@ -89,11 +141,15 @@ outline: a magnet, an ornament, a sticker-like piece.
 
 ## Where the models run
 
-Models run in the front ends, on the user's machine, from files shipped
-with the tool. The user decided on 2026-12-09 that weights must be under
-licenses that allow redistribution, so that the browser tool can serve
-them and nobody has to fetch weights by hand. There is no preference among
-models yet, and more than one may need evaluating.
+Today a Python helper runs the depth model and fetches its file, about
+100 MB, from Hugging Face on first use. That is a stopgap for the command
+line.
+
+Models are to run in the front ends, on the user's machine, from files
+shipped with the tool. The user decided on 2026-12-09 that weights must be
+under licenses that allow redistribution, so that the browser tool can
+serve them and nobody has to fetch weights by hand. There is no preference
+among models yet, and more than one may need evaluating.
 
 | Target | Runtime |
 |---|---|
@@ -102,8 +158,10 @@ models yet, and more than one may need evaluating.
 
 Candidates, with licenses to confirm before anything is added:
 
-- Depth: Depth Anything V2 Small (Apache-2.0; the larger sizes are
-  non-commercial and so are out).
+- Depth: Depth Anything V2 Small, in use through the helper. Its model
+  card and that of the ONNX copy the helper fetches both state Apache-2.0
+  (read 2026-12-09). The larger sizes are understood to be non-commercial,
+  which was not checked.
 - Subject for cutouts: a salient-object model under MIT or Apache-2.0.
 - Objects: a promptable segmentation model under Apache-2.0, which lets the
   user click the thing they mean.
@@ -118,9 +176,8 @@ called from the page.
 
 - **None on calibration** for maps as inputs and for cutouts.
 - **A print** for texture from depth: how much height reads as texture, and
-  whether stepped color layers look right at a slope. A depth-textured
-  panel is the first feature panel on the next sheet (the user's choice,
-  2026-12-09).
+  whether stepped color layers look right at a slope. The sheet for it is
+  laid out (the user's choice of first feature panel, 2026-12-09).
 - **A print** for planes: whether the hiding slab resets color as
   calculated, and how plane edges look from the side.
 - [Manual swaps](manual-swaps.md) for planes with different filament sets.
@@ -129,11 +186,20 @@ called from the page.
 
 ## Known limits
 
-- Texture under the color adds layers, and each layer then holds parts of
-  many stacks, so regions and print time rise with the texture's height. By
-  how much has not been measured.
+- **Untried on a print.** Whether color holds on a stepped surface, and
+  whether the texture reads as the scene, are for the sheet to show.
+- **Texture costs printing.** It adds layers, tool changes in every one of
+  them, and some regions; see Results.
+- **Depth is taken as the model gives it.** Height goes to the distances
+  between things, so a subject comes out as a plateau with little shape of
+  its own, and whatever is nearest the camera stands tallest whether or
+  not it is the subject.
+- **A translucent base** changes color a little as it thickens. The
+  prediction includes that; the plan does not correct for it.
 - A sloped surface is printed as steps of one layer, and the side of each
   step shows the filaments in it.
+- The shaded picture is a guide to where the steps are, not a rendering of
+  the print.
 - A cutout cannot be read by `compare`, which relies on the rectangular
   frame.
 - Depth from a single photo is relative and can be wrong about thin and
@@ -143,9 +209,12 @@ called from the page.
 
 Maps:
 
-- [ ] Planners accept a depth map, an object map and a keep mask beside the image
-- [ ] CLI reads maps from image files
-- [ ] Depth map from a local model in the CLI
+- [x] The planning job takes a depth map beside the image, at any resolution, and crops it with the image
+- [ ] The planning job takes an object map and a keep mask
+- [x] CLI reads a depth map from an image file (`--depth`)
+- [ ] CLI reads an object map and a keep mask from image files
+- [x] Depth map from a local model through a helper script (`tools/depth_map.py`)
+- [ ] Depth map from a local model in the CLI itself, from a model file shipped with it
 - [ ] Depth map read from phone photos that carry one
 - [ ] Object map and subject mask from a local model in the CLI
 - [ ] Depth and object models running in the browser
@@ -159,10 +228,13 @@ Cutouts:
 
 Texture from depth:
 
-- [ ] Flat-mode color over a base shaped by a height field
+- [x] Flat-mode color over a base shaped by a height field
+- [x] Slivers left where bands of height meet are absorbed
+- [x] Statistics and previews show the texture's cost in layers, regions and height
+- [x] A sheet of one crop level and at three texture heights, checked in the slicer
+- [ ] Print the sheet, compare it with its prediction and have the user judge it
 - [ ] Texture limited to chosen objects, added where the scene's structure calls for it
-- [ ] Statistics and previews show the texture's cost in layers, regions and height
-- [ ] Print a textured panel beside a flat one and have the user judge it
+- [ ] Give a subject's own shape more of the height than the gaps between things
 - [ ] Use depth and objects when forming relief regions
 
 Objects on planes:
@@ -175,8 +247,10 @@ Objects on planes:
 
 ## Open questions
 
-- How much texture height is worth its print time? A guess of 0.5 to 1 mm
-  needs a print.
+- How much texture height is worth its print time? The sheet tries 0.48,
+  0.8 and 1.2 mm.
+- Should height follow true depth, or be reshaped so the subject stands
+  out and has form? The frog's map argues for some reshaping.
 - Should a plane's edge be a clean wall of one filament, so that the side of
   a step does not show its layers?
 - Does the hiding slab need more layers than the calculation says, given

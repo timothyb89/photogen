@@ -276,6 +276,12 @@ impl Plan {
     /// space is left alone and nothing is turned into it, so columns keep
     /// their heights.
     pub(crate) fn remove_small_regions(&mut self, model: &StackModel, min_px: usize) {
+        self.absorb_small_regions(model, min_px, &Absorb::default());
+    }
+
+    /// As [`remove_small_regions`](Self::remove_small_regions), within
+    /// `limits`: a region stays as it is where absorbing it would break one.
+    pub(crate) fn absorb_small_regions(&mut self, model: &StackModel, min_px: usize, limits: &Absorb) {
         let mut stack = vec![0u8; self.depth];
         for layer in 0..self.depth {
             for _ in 0..MAX_CLEANUP_PASSES {
@@ -293,11 +299,13 @@ impl Plan {
                     if own == EMPTY {
                         continue;
                     }
+                    let on_top = pixels.iter().any(|&i| self.stack(i).get(layer + 1).is_none_or(|&f| f == EMPTY));
                     let mut candidates: Vec<u8> = pixels
                         .iter()
                         .flat_map(|&i| neighbours(i, self.width, self.height))
                         .map(|n| grid[n])
                         .filter(|&f| f != own && f != EMPTY)
+                        .filter(|&f| !(on_top && limits.never_on_top.contains(&usize::from(f))))
                         .collect();
                     candidates.sort_unstable();
                     candidates.dedup();
@@ -313,7 +321,15 @@ impl Plan {
                             best = Some((filament, error));
                         }
                     }
-                    if let Some((filament, _)) = best {
+                    let affordable = |error: f32| {
+                        if limits.max_added_error.is_infinite() {
+                            return true;
+                        }
+                        let now: f32 =
+                            pixels.iter().map(|&i| delta_e(linear_to_oklab(model.color(self.stack(i))), self.target[i])).sum();
+                        error - now <= limits.max_added_error * pixels.len() as f32
+                    };
+                    if let Some((filament, _)) = best.filter(|&(_, error)| affordable(error)) {
                         for &i in pixels {
                             self.stacks[i * self.depth + layer] = filament;
                         }
@@ -325,6 +341,22 @@ impl Plan {
                 }
             }
         }
+    }
+}
+
+/// What absorbing a small region into its surroundings may not do.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Absorb<'a> {
+    /// Filaments that may not become a column's top layer.
+    pub never_on_top: &'a [usize],
+    /// The most color error, as [`delta_e`] per pixel of the region, that
+    /// absorbing it may add.
+    pub max_added_error: f32,
+}
+
+impl Default for Absorb<'_> {
+    fn default() -> Self {
+        Self { never_on_top: &[], max_added_error: f32::INFINITY }
     }
 }
 
@@ -476,6 +508,54 @@ mod tests {
 
     fn exact() -> PlanOptions {
         PlanOptions { fit_lightness: false, ..PlanOptions::default() }
+    }
+
+    /// A row of nine white pixels, two layers deep, whose middle pixel has
+    /// black on top and is meant to look `wanted`.
+    fn dotted(model: &StackModel, wanted: &[u8]) -> Plan {
+        let color = |stack: &[u8]| linear_to_oklab(model.color(stack));
+        let mut target = vec![color(&[0, 0]); 9];
+        target[4] = color(wanted);
+        let mut stacks = vec![0; 18];
+        stacks[9] = 1;
+        Plan { width: 9, height: 1, depth: 2, stacks, target }
+    }
+
+    #[test]
+    fn a_speck_is_absorbed_unless_that_costs_too_much_color() {
+        let model = palette().model;
+        let with_dot = dotted(&model, &[0, 0]).stacks;
+        assert_ne!(with_dot, vec![0; 18]);
+
+        // Asked to be black, the dot is still a speck: it stays when the
+        // color it would cost is more than allowed, and goes by default.
+        let mut plan = dotted(&model, &[0, 1]);
+        plan.absorb_small_regions(&model, 3, &Absorb { max_added_error: 5.0, ..Absorb::default() });
+        assert_eq!(plan.stacks, with_dot);
+        plan.remove_small_regions(&model, 3);
+        assert_eq!(plan.stacks, vec![0; 18]);
+
+        // Where the dot was never wanted, losing it costs nothing.
+        let mut plan = dotted(&model, &[0, 0]);
+        plan.absorb_small_regions(&model, 3, &Absorb { max_added_error: 0.0, ..Absorb::default() });
+        assert_eq!(plan.stacks, vec![0; 18]);
+    }
+
+    #[test]
+    fn absorbing_never_puts_a_covered_filament_on_top() {
+        let model = palette().model;
+        // White may not be on top, and white is all there is around the dot.
+        let mut plan = dotted(&model, &[0, 0]);
+        let with_dot = plan.stacks.clone();
+        plan.absorb_small_regions(&model, 3, &Absorb { never_on_top: &[0], ..Absorb::default() });
+        assert_eq!(plan.stacks, with_dot);
+
+        // Under another layer the same change is allowed.
+        let mut plan = Plan { depth: 3, stacks: [0, 0, 1].repeat(9), ..dotted(&model, &[0, 0]) };
+        plan.stacks[4 * 3 + 1] = 1;
+        plan.target = vec![linear_to_oklab(model.color(&[0, 0, 1])); 9];
+        plan.absorb_small_regions(&model, 3, &Absorb { never_on_top: &[0], ..Absorb::default() });
+        assert_eq!(plan.stacks, [0, 0, 1].repeat(9));
     }
 
     #[test]
