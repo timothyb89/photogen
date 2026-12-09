@@ -133,6 +133,9 @@ pub struct Settings {
     /// Cutout: which of the filaments makes the border; the lightest
     /// neutral one when absent.
     pub border_filament: Option<usize>,
+    /// Cutout: crop to the subject, outline and border, so that `width_mm`
+    /// is the width of the piece itself. Within `crop` when there is one.
+    pub fit_to_subject: bool,
 }
 
 impl Default for Settings {
@@ -162,6 +165,7 @@ impl Default for Settings {
             cutout_min_width_mm: 1.2,
             border_mm: 0.0,
             border_filament: None,
+            fit_to_subject: false,
         }
     }
 }
@@ -254,11 +258,31 @@ pub enum Detail {
     Relief {
         /// The ramps in use: a filament index per layer, bottom first.
         ramps: Vec<Vec<u8>>,
-        /// Index into `ramps` for every pixel.
+        /// Index into `ramps` for every pixel; [`NO_RAMP`] for a cutout's
+        /// border and what it cuts away.
         ramp_of: Vec<u8>,
         /// Layers printed above the base at every pixel.
         heights: Vec<u8>,
     },
+}
+
+/// In [`Detail::Relief`]'s `ramp_of`, a pixel that carries no part of the
+/// image: a cutout's border, or what it cuts away.
+pub const NO_RAMP: u8 = u8::MAX;
+
+/// How a relief's ramps are used by the image it prints: for a cutout, by
+/// the subject alone.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReliefUse {
+    /// Pixels that carry the image.
+    pub pixels: usize,
+    /// For each ramp, how many of those pixels are on it and the tallest
+    /// column among them, in layers.
+    pub ramps: Vec<(usize, u8)>,
+    /// The mean height of the image's columns, in layers.
+    pub mean_height: f64,
+    /// The tallest of the image's columns, in layers.
+    pub tallest: u8,
 }
 
 /// A planned print and what is needed to show, judge and export it.
@@ -337,6 +361,29 @@ impl Planned {
         };
         let heights_mm: Vec<f32> = heights.iter().map(|h| h * self.config.layer_height_mm as f32).collect();
         Some(self.on_paper(texture::shaded(&self.predicted(), &heights_mm, self.size.pixel_mm)))
+    }
+
+    /// For a cutout, the extent of the piece, subject and border, in the
+    /// print's pixels: left, top, right and bottom, right and bottom
+    /// exclusive.
+    pub fn piece_px(&self) -> Option<[usize; 4]> {
+        cutout::piece_bounds(self.cutout.as_ref()?, self.plan.width)
+    }
+
+    /// For a relief, how the image uses its ramps and how tall it stands,
+    /// counting only the pixels that carry the image.
+    pub fn relief_use(&self) -> Option<ReliefUse> {
+        let Detail::Relief { ramps, ramp_of, heights } = &self.detail else { return None };
+        let image: Vec<usize> = (0..ramp_of.len()).filter(|&p| self.is_image(p)).collect();
+        let ramps = (0..ramps.len())
+            .map(|r| {
+                let on: Vec<usize> = image.iter().copied().filter(|&p| usize::from(ramp_of[p]) == r).collect();
+                (on.len(), on.iter().map(|&p| heights[p]).max().unwrap_or(0))
+            })
+            .collect();
+        let mean_height = image.iter().map(|&p| f64::from(heights[p])).sum::<f64>() / image.len().max(1) as f64;
+        let tallest = image.iter().map(|&p| heights[p]).max().unwrap_or(0);
+        Some(ReliefUse { pixels: image.len(), ramps, mean_height, tallest })
     }
 
     /// For a cutout, the share of the print's rectangle that is subject and
@@ -490,9 +537,18 @@ pub fn run_watched(
             if !sizes.iter().all(|mm| mm.is_finite() && *mm >= 0.0) {
                 return Err(Error::InvalidPrint("a cutout's minimum width and border cannot be negative".into()));
             }
+            if settings.fit_to_subject && settings.width_mm <= 2.0 * settings.border_mm {
+                return Err(Error::InvalidPrint(format!(
+                    "a piece {} mm wide has no room for a {} mm border on either side",
+                    settings.width_mm, settings.border_mm
+                )));
+            }
             Some(mask)
         }
     };
+    if settings.fit_to_subject && keep.is_none() {
+        return Err(Error::InvalidPrint("fitting the print to its subject needs a cutout".into()));
+    }
     let border_filament = match settings.border_filament {
         Some(f) if f >= filaments.len() => {
             return Err(Error::InvalidStack("the border must be one of the print's filaments".into()));
@@ -502,35 +558,55 @@ pub fn run_watched(
     };
 
     reached(watch, Stage::Sizing)?;
+    let pixel_mm = settings.pixel_in_force(printer);
+    let area_px = |mm2: f64| (mm2 / (pixel_mm * pixel_mm)).ceil() as usize;
+    let rules = cutout::OutlineRules {
+        min_width_px: settings.cutout_min_width_mm / pixel_mm,
+        speck_px: area_px(cutout::SPECK_MM2),
+        border_px: settings.border_mm / pixel_mm,
+    };
+    let nothing_left = || {
+        Error::InvalidPrint(format!(
+            "nothing of the subject is left: the mask keeps no part {} mm wide and {} mm² in area",
+            settings.cutout_min_width_mm,
+            cutout::SPECK_MM2
+        ))
+    };
+    // Fitted to its subject, the print is the piece: the image is cropped
+    // to the outline and border, found within any crop asked for.
+    let crop = match keep {
+        Some(mask) if settings.fit_to_subject => {
+            let within = settings.crop.unwrap_or([0.0, 0.0, 1.0, 1.0]);
+            crop_px(image, within)?;
+            let width_px = ((settings.width_mm / pixel_mm).round() as usize).max(1);
+            let piece = cutout::subject_bounds(mask, within, (image.width, image.height), width_px, &rules);
+            Some(piece.ok_or_else(nothing_left)?)
+        }
+        _ => settings.crop,
+    };
     let cropped;
-    let image = match settings.crop {
+    let image = match crop {
         Some(crop) => {
             cropped = image.crop(crop_px(image, crop)?);
             &cropped
         }
         None => image,
     };
-    let pixel_mm = settings.pixel_in_force(printer);
     let size = printer.print_size(image.width, image.height, settings.width_mm, pixel_mm)?;
     let source = image.resize(size.width_px, size.height_px);
 
     let params = EstimateParams::default();
     let config = settings.stack_config();
-    let area_px = |mm2: f64| (mm2 / (pixel_mm * pixel_mm)).ceil() as usize;
 
     // A cutout is planned as a whole picture whose cut-away part is the
     // subject's mean color, so that only the subject shapes the plan, and
     // then cut.
     let kept = match keep {
         Some(mask) => {
-            let mask = mask.fitted(settings.crop, size.width_px, size.height_px);
-            let kept = cutout::outline(&mask, settings.cutout_min_width_mm / pixel_mm, area_px(cutout::SPECK_MM2));
+            let mask = mask.fitted(crop, size.width_px, size.height_px);
+            let kept = cutout::outline(&mask, rules.min_width_px, rules.speck_px);
             if !kept.contains(&true) {
-                return Err(Error::InvalidPrint(format!(
-                    "nothing of the subject is left: the mask keeps no part {} mm wide and {} mm² in area",
-                    settings.cutout_min_width_mm,
-                    cutout::SPECK_MM2
-                )));
+                return Err(nothing_left());
             }
             Some(kept)
         }
@@ -545,7 +621,7 @@ pub fn run_watched(
         None => &source,
     };
 
-    let (plan, model, detail) = match settings.mode {
+    let (plan, model, mut detail) = match settings.mode {
         Mode::Flat => {
             reached(watch, Stage::Colors)?;
             let (palette, slab_order) = match settings.order {
@@ -603,12 +679,18 @@ pub fn run_watched(
     let (mut plan, mut texture) = match depth {
         Some(depth) => {
             reached(watch, Stage::Texture)?;
-            let map = depth.fitted(settings.crop, size.width_px, size.height_px);
+            let map = depth.fitted(crop, size.width_px, size.height_px);
             let map = match &kept {
                 Some(kept) => cutout::fill_depth_outside(&map, kept),
                 None => map,
             };
-            let heights = texture::heights(&map, rise, area_px(SMALL_REGION_MM2));
+            let mut heights = texture::heights(&map, rise, area_px(SMALL_REGION_MM2));
+            if let Some(kept) = &kept {
+                // The outline cuts bands of height that were large enough
+                // across the whole picture down to specks along its edge;
+                // measured within the subject alone, they are levelled too.
+                texture::level_within(&mut heights, Some(kept), map.width, map.height, rise, area_px(SMALL_REGION_MM2), true);
+            }
             (texture::raise(&plan, &heights, settings.base as u8), Some(heights))
         }
         None => (plan, None),
@@ -619,6 +701,17 @@ pub fn run_watched(
         if let Some(rise) = &mut texture {
             for (h, _) in rise.iter_mut().zip(kept).filter(|(_, k)| !**k) {
                 *h = 0;
+            }
+        }
+        if let Detail::Relief { heights, .. } = &mut detail {
+            // As with texture, bumps the outline cuts down to specks are
+            // shaved, measured within the subject alone.
+            for (h, _) in heights.iter_mut().zip(kept).filter(|(_, k)| !**k) {
+                *h = 0;
+            }
+            texture::level_within(heights, Some(kept), plan.width, plan.height, plan.depth, area_px(SMALL_REGION_MM2), false);
+            for (p, &h) in heights.iter().enumerate() {
+                plan.stacks[p * plan.depth + usize::from(h)..(p + 1) * plan.depth].fill(EMPTY);
             }
         }
     }
@@ -632,9 +725,21 @@ pub fn run_watched(
     }
     let parts = match &kept {
         Some(kept) => {
-            let ring = cutout::border(kept, plan.width, plan.height, settings.border_mm / pixel_mm);
+            let ring = cutout::border(kept, plan.width, plan.height, rules.border_px);
             cutout::build_border(&mut plan, &ring, border_filament as u8);
-            Some(cutout::parts(kept, &ring))
+            let parts = cutout::parts(kept, &ring);
+            if let Detail::Relief { ramp_of, heights, .. } = &mut detail {
+                // Only the subject is on a ramp; the border stands as tall
+                // as its neighbour and nothing stands where the print is cut.
+                for (p, part) in parts.iter().enumerate() {
+                    if *part != Part::Kept {
+                        ramp_of[p] = NO_RAMP;
+                    }
+                    let column = &plan.stacks[p * plan.depth..(p + 1) * plan.depth];
+                    heights[p] = column.iter().take_while(|&&f| f != EMPTY).count() as u8;
+                }
+            }
+            Some(parts)
         }
         None => None,
     };
@@ -948,6 +1053,92 @@ mod tests {
         let row = |y: usize| -> Vec<Part> { parts[y * 40..(y + 1) * 40].to_vec() };
         assert_eq!((row(20)[5], row(20)[8], row(20)[31], row(20)[35]), (Part::Discarded, Part::Kept, Part::Kept, Part::Discarded));
         assert!(row(3).iter().all(|&p| p == Part::Discarded));
+    }
+
+    /// Width in pixels of what a planned cutout prints, border and all.
+    fn piece_width(planned: &Planned) -> usize {
+        let [left, _, right, _] = planned.piece_px().unwrap();
+        right - left
+    }
+
+    #[test]
+    fn a_cutout_fitted_to_its_subject_is_as_wide_as_asked() {
+        let (image, filaments) = (image(120, 90), filaments());
+        let maps = with_subject(Maps::default());
+        // Unfitted, the subject is half the 16 mm print; fitted, the piece
+        // with its border is the 16 mm.
+        let bordered = Settings { border_mm: 0.8, ..cut() };
+        let whole = run(&image, &maps, &filaments, &SNAPMAKER_U1, &bordered).unwrap();
+        assert_eq!((whole.size.width_px, piece_width(&whole)), (40, 24));
+        let fitted = Settings { fit_to_subject: true, ..bordered.clone() };
+        let planned = run(&image, &maps, &filaments, &SNAPMAKER_U1, &fitted).unwrap();
+        assert_eq!(planned.size.width_px, 40);
+        assert!(piece_width(&planned).abs_diff(40) <= 2, "{}", piece_width(&planned));
+        let [_, top, _, bottom] = planned.piece_px().unwrap();
+        // The subject is 60 x 54 image pixels and its border a fifth of
+        // its width on either side, so the piece is about as tall as wide.
+        assert!((bottom - top).abs_diff(planned.size.height_px) <= 2 && (34..=42).contains(&(bottom - top)), "{top}..{bottom}");
+        let (share, pieces) = planned.cutout_summary().unwrap();
+        assert!(share > 0.5 && pieces == 1, "{share}");
+        // At other sizes too.
+        for (width_mm, border_mm) in [(30.0, 0.0), (24.0, 1.6), (60.0, 2.0)] {
+            let settings = Settings { width_mm, border_mm, ..fitted.clone() };
+            let planned = run(&image, &maps, &filaments, &SNAPMAKER_U1, &settings).unwrap();
+            let wanted = (width_mm / 0.4).round() as usize;
+            assert!(piece_width(&planned).abs_diff(wanted) <= 2, "{width_mm} mm: {} px of {wanted}", piece_width(&planned));
+        }
+
+        // Within a crop that cuts the subject at its right, the piece is the
+        // part of the subject in the crop, and fills the width asked for.
+        let cropped = Settings { crop: Some([0.0, 0.0, 0.6, 1.0]), ..fitted.clone() };
+        let planned = run(&image, &maps, &filaments, &SNAPMAKER_U1, &cropped).unwrap();
+        assert!(piece_width(&planned).abs_diff(40) <= 2, "{}", piece_width(&planned));
+        let parts = planned.cutout.as_ref().unwrap();
+        let right = planned.size.width_px - 1;
+        assert_eq!(parts[planned.size.height_px / 2 * planned.size.width_px + right], Part::Kept, "cut by the crop");
+
+        // The depth map is cropped along: the subject's farthest edge is
+        // level and its nearest stands full height.
+        let textured = Settings { texture_mm: 0.48, ..fitted.clone() };
+        let planned = run(&image, &with_subject(slope(120, 90)), &filaments, &SNAPMAKER_U1, &textured).unwrap();
+        let (rise, parts) = (planned.texture.as_ref().unwrap(), planned.cutout.as_ref().unwrap());
+        let row = planned.size.height_px / 2 * planned.size.width_px;
+        let kept: Vec<usize> = (row..row + planned.size.width_px).filter(|&p| parts[p] == Part::Kept).collect();
+        assert_eq!((rise[kept[0]], rise[*kept.last().unwrap()]), (0, 6));
+
+        // Fitting needs a cutout, and room for the border.
+        let refused = |settings: &Settings| run(&image, &maps, &filaments, &SNAPMAKER_U1, settings).is_err();
+        assert!(refused(&Settings { fit_to_subject: true, ..small() }));
+        assert!(refused(&Settings { width_mm: 1.6, ..fitted }));
+    }
+
+    #[test]
+    fn a_relief_cutout_describes_its_subject() {
+        let (image, filaments) = (image(120, 90), filaments());
+        let settings = Settings { mode: Mode::Relief, layers: Some(8), ramps: 2, border_mm: 0.8, ..cut() };
+        let planned = run(&image, &with_subject(Maps::default()), &filaments, &SNAPMAKER_U1, &settings).unwrap();
+        let Detail::Relief { ramp_of, heights, .. } = &planned.detail else { panic!("not a relief") };
+        let parts = planned.cutout.as_ref().unwrap();
+        for (p, part) in parts.iter().enumerate() {
+            let column = &planned.plan.stacks[p * 8..(p + 1) * 8];
+            assert_eq!(usize::from(heights[p]), column.iter().take_while(|&&f| f != EMPTY).count());
+            assert_eq!(ramp_of[p] == NO_RAMP, *part != Part::Kept);
+            if *part == Part::Discarded {
+                assert_eq!(heights[p], 0);
+            }
+        }
+        // Its ramps share the subject between them, and its heights are the subject's.
+        let usage = planned.relief_use().unwrap();
+        let subject = parts.iter().filter(|&&p| p == Part::Kept).count();
+        assert_eq!(usage.pixels, subject);
+        assert_eq!(usage.ramps.iter().map(|&(n, _)| n).sum::<usize>(), subject);
+        let mean = (0..parts.len()).filter(|&p| parts[p] == Part::Kept).map(|p| f64::from(heights[p])).sum::<f64>() / subject as f64;
+        assert!((usage.mean_height - mean).abs() < 1e-9 && usage.mean_height > 0.0);
+        // A whole relief counts every pixel.
+        let whole = Settings { mode: Mode::Relief, layers: Some(8), ramps: 2, ..small() };
+        let whole = run(&image, &Maps::default(), &filaments, &SNAPMAKER_U1, &whole).unwrap();
+        assert_eq!(whole.relief_use().unwrap().pixels, 40 * 30);
+        assert!(planned.relief_use().is_some() && run(&image, &Maps::default(), &filaments, &SNAPMAKER_U1, &small()).unwrap().relief_use().is_none());
     }
 
     #[test]

@@ -66,6 +66,16 @@ fn simulate_prints_only_the_subject_with_a_border() {
     let output = photogen(&black, &dir);
     assert!(String::from_utf8_lossy(&output.stdout).contains("border of Black"), "{}", String::from_utf8_lossy(&output.stderr));
 
+    // The piece is half the print's width unless fitted to its subject, when
+    // it is the width asked for.
+    assert!(report.contains("Print: a piece 13.6 x 9.6 mm, 34 x 24 px at 0.4 mm, cut from 24 x 16 mm"), "{report}");
+    let fitted = [&common[..], &["--keep", "mask.png", "--border", "0.8", "--fit-subject", "--out", "fitted"]].concat();
+    let output = photogen(&fitted, &dir);
+    let report = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{report}\n{}", String::from_utf8_lossy(&output.stderr));
+    assert!(report.contains("Print: a piece 24.0 x"), "{report}");
+    refused_with(&photogen(&[&common[..], &["--fit-subject"]].concat(), &dir), "--keep");
+
     // A cutout cannot be framed, laid on a sheet or read by compare.
     refused_with(&photogen(&[&cut[..], &["--frame"]].concat(), &dir), "--frame cannot surround a cutout");
     refused_with(&photogen(&["sheet", "cut.print.json", "--library", "library.json", "--out", "sheet.3mf"], &dir), "is a cutout");
