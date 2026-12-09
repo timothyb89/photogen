@@ -22,6 +22,33 @@ has been printed and read: all four match their predictions to 2 to 3, and
 the one planned as the first print was, but in as-viewed color, measures
 far closer to the source. The user's judgment of the four is awaited.
 
+## Two tracks
+
+From 2026-12-09, by the user's decision, work runs on two tracks so that
+feature development does not wait on an open-ended series of test prints.
+
+- **Print-gated:** phases 2 to 4. Each step needs a print, a photo or the
+  user's eye before the next.
+- **Not print-gated:** phases 5 and 6, begun now. They are built on the
+  parts of the pipeline that prints have stopped moving: a stack's predicted
+  color, the plan as a filament for every pixel of every layer, the print
+  volume and the 3MF. The four panels match their predictions to 2 to 3, and
+  optics refitted to that print alone reach 1.3 ([findings](findings.md)),
+  so the model's form is not expected to change.
+
+What prints can still change is which plan is chosen: defaults, the detail
+control, stack depth for translucent filaments, light spreading between
+small regions, relief against the hybrid. The features are planned so those
+arrive as settings and as better previews, not as changes to their design
+([UI](features/ui.md), [depth and texture](features/depth-and-texture.md)).
+
+Two parts of the feature work do wait on a print: texture from depth, and
+objects on planes. So that prints are not spent on calibration alone, each
+sheet from here on carries feature panels beside its calibration ones.
+
+The tracks meet in one place, the pipeline that `simulate` runs. Moving it
+into the core as a single job comes first, so that both build on it.
+
 ## Phases
 
 ### 1. A color model that can be trusted (done for now)
@@ -89,17 +116,25 @@ Make the output look the way the user wants, with controls to match.
 - Manual swap planning for more than four filaments per print
   ([manual swaps](features/manual-swaps.md)).
 
-### 5. Depth and texture
+### 5. Depth and texture (begun, alongside phases 2 to 4)
 
-- Depth maps from a local model or the phone, depth-aware regions, Z-ordered
-  segments and color reset planes
-  ([depth and texture](features/depth-and-texture.md)).
+In order, cheapest and least dependent first
+([depth and texture](features/depth-and-texture.md)):
 
-### 6. A user interface
+- Depth, object and keep maps as inputs to the planners.
+- Cutouts: prints with the subject's outline. Geometry only.
+- Depth and object maps from local models.
+- Texture from depth under flat color, then a printed panel to judge it.
+- Objects on planes with a hiding slab, then a printed panel; a filament
+  set per plane once [manual swaps](features/manual-swaps.md) exist.
 
-- Desktop and browser front ends over the same core, with live preview and
-  the calibration workflow ([UI](features/ui.md)).
-- Requires corner finding and raw reading to move out of the Python helper.
+### 6. A user interface (begun, alongside phases 2 to 4)
+
+- One planning job in the core, then browser bindings, then a planning
+  screen with live preview ([UI](features/ui.md)).
+- Filaments, objects and depth, and desktop packaging follow.
+- The calibration workflow comes last. It requires corner finding and raw
+  reading to move out of the Python helper.
 
 ### Throughout
 
@@ -115,11 +150,15 @@ Make the output look the way the user wants, with controls to match.
   filaments could not print ([findings](findings.md)).
 - Phase 3 comes before more filaments because the controls and the look
   decide what "a good filament set" means.
-- The UI comes late because its controls are still being discovered. The
-  core is kept ready for it in the meantime.
+- The UI's controls are still being discovered, so it is built to draw them
+  from the core's settings and to hold no defaults of its own. Its planning
+  screens come first and its calibration workflow last.
+- Within depth and texture, maps and cutouts come first because no print
+  result can change them; texture and planes come after, each with a panel
+  on a test sheet.
 
-Work that does not depend on the model (segmentation, export, docs) can run
-in parallel with phases 1 and 2, typically while a print is running.
+Work that needs no print runs while one is printing or awaited; see
+"Two tracks" above.
 
 ## Decisions
 
@@ -138,6 +177,8 @@ Made by the user:
 | 2026-12-08 | The as-viewed rendering is substantially closer to the print than measured color; surface sheen is the remaining, minor difference. |
 | 2026-12-08 | Start committing. No preference about worktrees; one session changes the repository at a time. |
 | 2026-12-08 | Photos are now taken on a tripod with a ring light. |
+| 2026-12-09 | The pipeline is viable. Feature work (UI, depth and objects) runs alongside calibration, and test prints carry feature panels so that a print is not spent on calibration alone. |
+| 2026-12-09 | Depth has two modes, usable together or apart: texture from depth, and object separation (objects on planes with their own filament sets, and cutouts). |
 
 Open, waiting on the user:
 
@@ -146,6 +187,13 @@ Open, waiting on the user:
 - Whether to commit the test images (36 MB).
 - Copyright holder for the license files.
 - Whether an LGPL raw-decoding dependency is acceptable in the main tool.
+- The UI approach: a web front end wrapped for desktop (recommended), or an
+  all-Rust UI ([UI](features/ui.md)).
+- Which depth and segmentation models to adopt, and whether model files are
+  shipped or fetched by the user
+  ([depth and texture](features/depth-and-texture.md)).
+- Which feature panels the next sheet carries: a depth-textured panel, a
+  two-plane panel, a cutout.
 
 ## Prior art to learn from, not copy
 

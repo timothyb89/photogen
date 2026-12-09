@@ -1,46 +1,160 @@
 # Depth and texture
 
-Giving prints a physical texture that follows the scene, and using the
-scene's structure to organize color.
+Using the scene's depth and its objects to shape a print: a surface that
+follows the scene, objects that sit on planes of their own, and prints cut
+to a subject's outline.
 
-**Status:** planned; relief mode's color segmentation is the starting point.
+**Status:** planned, with work started alongside calibration by the user's
+decision of 2026-12-09. Nothing built; relief mode's color segmentation is
+the starting point.
+**Code:** none yet. `segment.rs` (pieces and graph-cut labelling) and
+`export.rs` (empty cells in a print volume) are what it builds on.
 
-## Ideas
+## Idea
 
-- **Depth from the photo.** Estimate a depth map with a local model, or read
-  the one a phone stores in its JPEG. Depth Anything V2 Small is the
-  candidate: Apache-2.0, small enough to run in a browser with WebGPU.
-- **Texture from depth.** Use depth, not only tone, to shape the relief, so
-  that the surface reads as the scene and not just as its brightness.
-- **Z-ordering of segments.** Segment the image into objects and order them
-  front to back, so each object can sit at its own height.
-- **Color reset regions.** Where an object sits on a flat plane at a known
-  height, the stack beneath it can start again from a known color. That
-  frees its colors from what lies under neighboring objects, and gives
-  [manual swaps](manual-swaps.md) natural boundaries.
+Two kinds of map come with an image, and three uses follow from them. The
+maps can be used together or apart.
 
-## What exists
+### Maps
 
-Relief mode divides the image into regions that follow its edges
-([relief mode](relief-mode.md)), by color only. The pieces and the graph-cut
-optimizer in `segment.rs` are the base for object- and depth-aware regions.
+- **Depth:** how far each pixel is from the camera, relative within the
+  image. From a local model, or from the map some phones store in the photo.
+- **Objects:** which pixels belong to which thing, and which are the
+  subject. From a local segmentation model, with the user able to correct
+  it.
+
+The core takes maps as plain arrays beside the image: a depth value, an
+object label and a keep-or-discard flag per pixel. It never runs a model.
+Each front end produces the maps (the CLI can also read them from image
+files), which keeps the core free of I/O and lets any map be made or fixed
+by hand.
+
+### Texture from depth
+
+Depth shapes the surface so that it reads as the scene, not only as its
+brightness.
+
+The planned form puts depth **under** the color, not in it: the opaque base
+rises and falls with the depth map and the same thin color stack rides on
+top. A stack's color does not depend on how thick an opaque base is beneath
+it, so the color plan and its prediction are untouched. This is the
+flat-plus-texture hybrid that [relief mode](relief-mode.md) lists as an open
+comparison; depth gives it a height field that is not the image's tones.
+
+In relief mode itself, height already sets the tone, so depth cannot also
+set it. There depth helps form regions and choose which ramp an object uses.
+
+### Objects on planes
+
+Objects sit at different heights, as layers of cut paper do in a diorama,
+before any texture is added.
+
+- Each plane is a slab that hides what is beneath it, then a color stack.
+  Above the slab the color starts again from a known base, so a plane's
+  colors do not depend on what lies under it.
+- Planes that do not overlap in height can use different filaments, with a
+  [manual swap](manual-swaps.md) between them: one filament set per plane.
+  Within four filaments, planes work with no swap at all.
+- The slab's thickness comes from measured optics. One 0.08 mm layer of
+  Charcoal Black hides completely; Cotton White hides 37% per layer
+  ([findings](../findings.md), 2026-12-07), which by calculation is about
+  ten layers to hide 99%.
+- Object order comes from the depth map where there is one, and from the
+  user otherwise.
+
+### Cutouts
+
+Keep the subject and discard the rest, for a print with the subject's
+outline: a magnet, an ornament, a sticker-like piece.
+
+- Discarded pixels are empty through every layer, base included.
+- The outline is smoothed and thin parts are thickened or dropped, so that
+  the piece prints and survives handling.
+- An optional border of one filament around the subject, as stickers have.
+- This is geometry only. It does not touch the color model, and it shortens
+  prints.
+
+## Where the models run
+
+| Target | Runtime | Notes |
+|---|---|---|
+| CLI and desktop | A native inference library, in the front end | Model files are fetched by the user or shipped beside the program, never downloaded during a run. |
+| Browser | A web inference library, in the page | The same model files. |
+
+Candidates, with licenses to confirm before anything is added:
+
+- Depth: Depth Anything V2 Small (Apache-2.0; the larger sizes are
+  non-commercial).
+- Subject for cutouts: a salient-object model under MIT or Apache-2.0.
+- Objects: a promptable segmentation model under Apache-2.0, which lets the
+  user click the thing they mean.
+
+Model weights are dependencies, and which to adopt is the user's decision.
 
 ## Dependencies
 
-- A way to run a model locally on desktop and in the browser, within the
-  offline and license constraints.
-- Real relief prints, to learn how much height variation prints well.
+- **None on calibration** for maps as inputs and for cutouts.
+- **A print** for texture from depth: how much height reads as texture, and
+  whether stepped color layers look right at a slope.
+- **A print** for planes: whether the hiding slab resets color as
+  calculated, and how plane edges look from the side.
+- [Manual swaps](manual-swaps.md) for planes with different filament sets.
+- The single planning job in the core ([UI](ui.md)), so that maps are one
+  more input to it and not a second pipeline.
+
+## Known limits
+
+- Texture under the color adds layers, and each layer then holds parts of
+  many stacks, so regions and print time rise with the texture's height. By
+  how much has not been measured.
+- A sloped surface is printed as steps of one layer, and the side of each
+  step shows the filaments in it.
+- A cutout cannot be read by `compare`, which relies on the rectangular
+  frame.
+- Depth from a single photo is relative and can be wrong about thin and
+  reflective things.
 
 ## Tasks
 
-- [ ] Depth map input: from a local model and from phone photos that carry one
-- [ ] Use depth in relief heights and in forming regions
-- [ ] Z-ordered segments with color reset planes
+Maps:
+
+- [ ] Planners accept a depth map, an object map and a keep mask beside the image
+- [ ] CLI reads maps from image files
+- [ ] Depth map from a local model in the CLI
+- [ ] Depth map read from phone photos that carry one
+- [ ] Object map and subject mask from a local model in the CLI
+- [ ] Depth and object models running in the browser
+
+Cutouts:
+
+- [ ] Discarded pixels are empty through the base, in flat and relief
+- [ ] Smoothed outline with a minimum width for thin parts
+- [ ] Optional border around the subject
+- [ ] Print a cutout
+
+Texture from depth:
+
+- [ ] Flat-mode color over a base shaped by a height field
+- [ ] Statistics and previews show the texture's cost in layers, regions and height
+- [ ] Print a textured panel beside a flat one and have the user judge it
+- [ ] Use depth and objects when forming relief regions
+
+Objects on planes:
+
+- [ ] Planes ordered front to back from depth or by the user
+- [ ] A hiding slab under each plane, sized from measured optics
+- [ ] Plan each plane's colors from its own base
+- [ ] Print a two-plane panel and compare each plane with its prediction
+- [ ] A filament set per plane, with the swap heights handed to manual swaps
 
 ## Open questions
 
-- Does depth-driven height conflict with tone-driven height in relief mode,
-  where height already sets the tone? The flat-color-plus-texture hybrid may
-  be where depth belongs.
-- Model runtime: which inference library keeps the core free of I/O and
-  builds for both targets?
+- How much texture height is worth its print time? A guess of 0.5 to 1 mm
+  needs a print.
+- Should a plane's edge be a clean wall of one filament, so that the side of
+  a step does not show its layers?
+- Does the hiding slab need more layers than the calculation says, given
+  that thin white over black hides less than the fitted curve
+  ([optical model](optical-model.md))?
+- Can a framed test print hold a cutout, so that `compare` still works?
+- Which inference library on desktop keeps the build simple on Windows?

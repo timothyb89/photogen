@@ -19,9 +19,11 @@ layers, so that:
   this fits naturally, because ramps already use different filaments at
   different heights.
 
-This connects to regions and depth ordering
-([depth and texture](depth-and-texture.md)): parts of the image that sit at
-different heights could use different filament sets.
+This connects to objects on planes
+([depth and texture](depth-and-texture.md)): each plane starts from a slab
+that hides what is beneath it, so planes that do not overlap in height can
+each have a filament set of their own, with the swaps at the heights between
+them.
 
 ## Dependencies
 
