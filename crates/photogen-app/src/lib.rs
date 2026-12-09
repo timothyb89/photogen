@@ -1,0 +1,18 @@
+//! photogen's planning screen: pick an image and filaments, move the
+//! controls, see the predicted print beside the source, export it for the
+//! slicer.
+//!
+//! Everything that touches the operating system (files, dialogs, threads)
+//! is in [`native`], behind the [`host::Host`] interface; the rest builds
+//! for any target.
+
+pub mod app;
+pub mod choice;
+pub mod host;
+pub mod pictures;
+pub mod report;
+pub mod schedule;
+pub mod view;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub mod native;

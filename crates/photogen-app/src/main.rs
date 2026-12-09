@@ -1,0 +1,70 @@
+//! The desktop planning screen.
+
+use std::path::PathBuf;
+
+use clap::Parser;
+use eframe::egui;
+use photogen_app::app::{App, Remembered, Startup};
+use photogen_app::native::{Native, read_settings};
+use photogen_core::printer::SNAPMAKER_U1;
+
+#[derive(Parser)]
+#[command(name = "photogen-app", version, about = "Plan multi-filament photo prints on screen")]
+struct Args {
+    /// Image to open
+    image: Option<PathBuf>,
+    /// A depth map of the image, as a grayscale picture in which lighter is
+    /// nearer; flat prints can then rise to follow the scene
+    #[arg(long, value_name = "FILE")]
+    depth: Option<PathBuf>,
+    /// HueForge filament library JSON [default: HueForge's personal library]
+    #[arg(long, value_name = "FILE")]
+    library: Option<PathBuf>,
+    /// Measured filament optics to use in place of estimates from color and
+    /// TD [default: calibration.json here, if there is one]
+    #[arg(long, value_name = "FILE")]
+    calibration: Option<PathBuf>,
+    /// Filaments to print with, comma separated; each must match one library entry
+    #[arg(long, value_delimiter = ',')]
+    filaments: Vec<String>,
+    /// Settings to start from, as saved by the app (JSON); fields left out
+    /// take their defaults
+    #[arg(long, value_name = "FILE")]
+    settings: Option<PathBuf>,
+    /// Start from the defaults, ignoring what was remembered from the last run
+    #[arg(long)]
+    fresh: bool,
+}
+
+fn main() -> anyhow::Result<()> {
+    let args = Args::parse();
+    let settings = args.settings.as_deref().map(read_settings).transpose()?;
+    let startup = Startup {
+        image: args.image,
+        depth: args.depth,
+        library: args.library,
+        calibration: args.calibration,
+        filaments: args.filaments,
+        settings,
+    };
+    let fresh = args.fresh;
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("photogen")
+            .with_inner_size([1600.0, 1000.0])
+            .with_min_inner_size([1000.0, 600.0])
+            .with_drag_and_drop(true),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "photogen",
+        options,
+        Box::new(move |cc| {
+            let remembered: Option<Remembered> =
+                if fresh { None } else { cc.storage.and_then(|s| eframe::get_value(s, eframe::APP_KEY)) };
+            let host = Native::new(cc.egui_ctx.clone(), SNAPMAKER_U1);
+            Ok(Box::new(App::new(Box::new(host), SNAPMAKER_U1, remembered, startup)))
+        }),
+    )
+    .map_err(|e| anyhow::anyhow!("{e}"))
+}
