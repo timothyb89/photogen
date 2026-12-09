@@ -5,10 +5,12 @@ image.
 
 **Status:** the tool keeps a library of its own, built by hand or brought
 in from HueForge's, and flat-mode suggestions work for a whole image, a
-crop or a cutout's subject. Library management and suggestions in the
-desktop screen, a library to start from and TD1S support are planned.
+crop or a cutout's subject, from the command line and the desktop screen,
+which also manages the library. A library to start from and TD1S support
+are planned.
 **Code:** `filament.rs`, `suggest.rs`; library files in `photogen-io`; CLI
-`filaments`, `library` and `suggest`.
+`filaments`, `library` and `suggest`; in the app, `library.rs`,
+`suggestions.rs` and `app/filaments.rs`.
 
 ## How it works
 
@@ -17,7 +19,9 @@ desktop screen, a library to start from and TD1S support are planned.
   `library.json` in photogen's settings folder (`%APPDATA%\photogen` on
   Windows) or wherever `PHOTOGEN_LIBRARY` names. `photogen library add`,
   `set` and `remove` change it and `photogen library path` says where it
-  is. Two filaments of one brand and name are refused.
+  is. Two filaments of one brand and name are refused. The desktop
+  screen's library window does the same, and imports, by the same rules
+  ([UI](ui.md)).
 - **HueForge as an import.** `photogen library import [FILE]` brings in
   the filaments of a HueForge library (`personal_library.json`, HueForge's
   own by default, or a vendor file) that the user's library lacks, all of
@@ -37,7 +41,9 @@ desktop screen, a library to start from and TD1S support are planned.
   version of the image with each in flat mode, and ranks sets by mean color
   error. `--require` pins filaments into every set. `--crop` judges only
   part of the image, and `--keep` with a subject mask judges only the
-  subject, for a print that will be cut out to it.
+  subject, for a print that will be cut out to it. The desktop screen's
+  "Suggest…" runs the same ranking for the image, crop and subject on
+  screen and plans a listed set with one click.
 
 ## Results
 
@@ -56,24 +62,23 @@ desktop screen, a library to start from and TD1S support are planned.
   or magenta are predicted at 2.9 on the faces with no shift
   ([findings](../findings.md), 2026-12-09). Those filaments are not
   charted, so this is a prediction from library values.
+- In the desktop screen, sets of four from the 22 owned filaments are
+  ranked for the frog in 0.4 to 0.5 s, the same sets and scores as
+  `photogen suggest` ([findings](../findings.md), 2026-12-09).
 
 ## Known limits
 
 - Suggestions score flat mode only, and mostly from unmeasured filaments.
-- The library is managed from the command line only; the desktop screen
-  reads it but cannot change it (a task in the [UI plan](ui.md)). The user asked on 2026-12-09 for library
-  management in the tool with HueForge as one thing to import from,
-  expecting most people to have neither a HueForge license nor a library
-  prepared.
 - Someone starting with no library must type in each filament's color and
   TD. Nothing ships with the tool to start from; whether a maker's
   published values may be shipped is the user's decision.
 - An import never updates a filament that is already there, and a
   filament's measured optics still live apart, in `calibration.json`.
 - Suggestions do not explain themselves (why this set, what it gives up).
-- Suggestions are reached only from the command line; the user asked for
-  them in the desktop screen (2026-12-09), where they are part of the
-  filament screen in the [UI plan](ui.md).
+- A ranking cannot be stopped part way, so the desktop screen lets one of
+  changed inputs finish and drops its result.
+- Renaming a filament leaves its measured optics behind in
+  `calibration.json`, which finds filaments by brand and name.
 - A suggestion's score comes from a 32-pixel sample with no smoothing, so
   it runs below what `simulate` reports for the same set (3.1 against 4.6
   on one photo).

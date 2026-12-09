@@ -9,7 +9,7 @@ use std::sync::Arc;
 use eframe::egui::ColorImage;
 use photogen_core::Error;
 use photogen_core::cutout::SubjectMask;
-use photogen_core::filament::{Filament, Library};
+use photogen_core::filament::{Filament, Imported, Library};
 use photogen_core::frame::neutral_extremes;
 use photogen_core::job::{Maps, Planned, Settings, run_watched};
 use photogen_core::printer::Printer;
@@ -17,8 +17,10 @@ use photogen_core::raster::LinearImage;
 use photogen_core::texture::DepthMap;
 use photogen_core::watch::{Stage, Watch};
 
+pub use crate::library::LibraryFile;
 use crate::pictures::Pictures;
 use crate::report::Report;
+use crate::suggestions::{SuggestJob, Suggested};
 
 /// One planning run: everything [`photogen_core::job::run`] is given.
 #[derive(Clone)]
@@ -99,6 +101,8 @@ pub enum FileKind {
     /// A subject mask, for a cutout.
     Mask,
     Library,
+    /// A library to bring into the user's own.
+    ImportLibrary,
     Calibration,
     Settings,
 }
@@ -110,9 +114,19 @@ pub enum Event {
     Image { path: PathBuf, image: Arc<LinearImage>, preview: ColorImage },
     Depth { path: PathBuf, depth: DepthMap },
     Mask { path: PathBuf, mask: SubjectMask },
-    Library { library: Library, unmatched: Vec<String> },
+    /// A library, with its calibration laid over it, and the file it came from.
+    Library { library: Library, unmatched: Vec<String>, file: LibraryFile },
+    /// There is no library to read: the user has made none, and there is
+    /// no HueForge library to fall back on.
+    NoLibrary,
     /// The library or its calibration could not be read.
     LibraryFailed(String),
+    /// A library was written to this file, or why it was not.
+    LibrarySaved(Result<PathBuf, String>),
+    /// Filaments were brought into the library at this file, or why not.
+    LibraryImported(Result<(Imported, PathBuf), String>),
+    /// The ranking started with `ticket`, and how long it took in seconds.
+    Suggested { ticket: u64, result: Result<Vec<Suggested>, String>, seconds: f64 },
     Settings(Box<Settings>),
     /// The plan started with `ticket` has reached `stage`.
     Stage { ticket: u64, stage: Stage },
@@ -149,6 +163,21 @@ pub trait Host {
     fn stop(&mut self, ticket: u64);
     /// Exports the print to `path`, asking the user where when it is `None`.
     fn export(&mut self, request: ExportRequest, path: Option<PathBuf>);
+    /// Where the user's own library is kept, whether or not it is made yet.
+    fn own_library_path(&self) -> Option<PathBuf>;
+    /// HueForge's own library, when HueForge is installed.
+    fn hueforge_library_path(&self) -> Option<PathBuf>;
+    /// Writes `library` as one of photogen's own files; a file there that
+    /// is not one of photogen's is refused. Answered with
+    /// [`Event::LibrarySaved`].
+    fn save_library(&mut self, library: Library, path: PathBuf);
+    /// Brings the filaments of the library at `from` that the one at
+    /// `into` lacks into it, all of them or only the owned, making `into`
+    /// if it is not there. Answered with [`Event::LibraryImported`].
+    fn import_library(&mut self, from: PathBuf, into: PathBuf, owned_only: bool);
+    /// Ranks filament sets off the screen's thread; answered with
+    /// [`Event::Suggested`].
+    fn suggest(&mut self, job: SuggestJob);
     /// Answers that have arrived since the last call.
     fn poll(&mut self) -> Vec<Event>;
 }

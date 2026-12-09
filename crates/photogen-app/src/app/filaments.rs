@@ -1,0 +1,794 @@
+//! The filament screen: sets suggested for the image, and the library's own
+//! list, where filaments are added, changed, removed and brought in from
+//! other libraries. HueForge's files are only read; a change is written to
+//! the user's own library.
+
+use photogen_core::recipe::StackConfig;
+
+use super::*;
+use crate::library::{self, Change, Form, LibraryFile, Target};
+use crate::suggestions::{Ask, SuggestJob, Suggested};
+
+/// Everything a ranking of filament sets depends on, compared frame to frame
+/// to tell when to rank again.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct SuggestKey {
+    /// Loads of the image, its maps and the library.
+    loads: [u64; 3],
+    crop: Option<[f64; 4]>,
+    cutout: bool,
+    config: StackConfig,
+    ask: Ask,
+}
+
+/// The library window's state.
+#[derive(Default)]
+pub(super) struct Manage {
+    pub(super) open: bool,
+    pub(super) filter: String,
+    /// The filament being added or changed.
+    pub(super) form: Option<Form>,
+    /// The filament whose removal waits to be confirmed, by brand and name.
+    pub(super) removing: Option<(String, String)>,
+    /// Whether an import brings in only the filaments marked as owned.
+    pub(super) owned_only: bool,
+    /// What the last change or import came to, and whether it failed.
+    pub(super) said: Option<(bool, String)>,
+}
+
+/// A change or import being written.
+pub(super) struct Saving {
+    /// A filament renamed by the change: its old label, then its new.
+    rename: Option<(String, String)>,
+    /// What the change was, in words, for saying it was done.
+    what: String,
+    /// Whether the form that made the change closes once it is written.
+    from_form: bool,
+}
+
+/// What the screen says of each ranking, shown under the list.
+const SCORE_CAVEAT: &str = "The score is the mean color error over a small sample of the image (32 pixels on its long side), \
+    printed flat with no lightness fitting or smoothing. It runs lower than the plan's color error for the same set, \
+    so compare sets by it rather than reading it as the print's. \
+    Sets resting on unmeasured filaments are less certain: their colors are estimated from the library's color and TD.";
+
+impl App {
+    /// What may be done with the library on screen.
+    pub fn library_target(&self) -> Target {
+        if self.library.is_none() && !self.no_library {
+            // Not read yet, or unreadable: nothing to change.
+            return Target::Nowhere;
+        }
+        let file = if self.no_library { None } else { self.library_file.as_ref() };
+        Target::of(file, self.library_path.is_some(), self.host.own_library_path())
+    }
+
+    /// The library on screen, for tests and screenshots.
+    pub fn library(&self) -> Option<&Library> {
+        self.library.as_ref()
+    }
+
+    /// Changes the library as `change` says and writes it where it belongs:
+    /// the user's own file, made from HueForge's on the first change when
+    /// that is what was read. The library on screen follows once written.
+    pub fn change_library(&mut self, change: Change) -> Result<(), String> {
+        let target = self.library_target();
+        let start = match &target {
+            Target::Edit(_) => self.library.clone().unwrap_or_default(),
+            Target::MakeOwn { .. } => library::made_own(self.library.as_ref().unwrap_or(&Library::default()), false),
+            Target::Start { .. } => Library::default(),
+            Target::ReadOnly { .. } => {
+                return Err("This library is only read here: bring its filaments into your own library to change them".into());
+            }
+            Target::Nowhere => return Err(self.nowhere()),
+        };
+        let changed = library::apply(&start, &change).map_err(|e| capitalize(&e))?;
+        let named = |brand: &str, name: &str| format!("{brand} {name}").trim().to_string();
+        let (what, rename) = match &change {
+            Change::Add(f) => (format!("Added {}", f.label()), None),
+            Change::Replace { brand, name, with } => {
+                let old = named(brand, name);
+                (format!("Changed {}", with.label()), (old != with.label()).then(|| (old, with.label())))
+            }
+            Change::Remove { brand, name } => (format!("Removed {}", named(brand, name)), None),
+            Change::SetOwned { brand, name, owned } => {
+                let mark = if *owned { "owned" } else { "not owned" };
+                (format!("Marked {} as {mark}", named(brand, name)), None)
+            }
+        };
+        let from_form = self.manage.form.is_some() && matches!(change, Change::Add(_) | Change::Replace { .. });
+        let path = target.writes_to().cloned().expect("an editable library has somewhere to be written");
+        self.saving = Some(Saving { rename, what, from_form });
+        self.host.save_library(changed, path);
+        Ok(())
+    }
+
+    /// Brings the filaments of the library at `from` into the user's own,
+    /// or into the photogen library on screen, making it if need be.
+    pub fn import_library(&mut self, from: PathBuf, owned_only: bool) {
+        let target = self.library_target();
+        let into = match (&target, self.host.own_library_path()) {
+            // A library that is unreadable or not read yet: into the user's own.
+            (Target::Nowhere, Some(own)) if self.library_error.is_none() => own,
+            (Target::Nowhere, _) => {
+                let why = self.nowhere();
+                self.manage.said = Some((true, why));
+                return;
+            }
+            (target, _) => target.writes_to().cloned().expect("only Nowhere has nowhere"),
+        };
+        self.manage.open = true;
+        self.saving = Some(Saving { rename: None, what: file_name(&from), from_form: false });
+        self.host.import_library(from, into, owned_only);
+    }
+
+    /// Makes the user's own library from the HueForge library on screen:
+    /// all of it, or only the filaments marked as owned.
+    pub fn make_library_own(&mut self, owned_only: bool) {
+        if let Target::MakeOwn { from, .. } | Target::ReadOnly { from, .. } = self.library_target() {
+            self.import_library(from, owned_only);
+        }
+    }
+
+    /// Why the library cannot be changed now.
+    fn nowhere(&self) -> String {
+        match (&self.library_error, self.library.is_some() || self.no_library) {
+            (Some(e), _) => format!("The library could not be read, so it cannot be changed: {e}"),
+            (None, false) => "The library is still being read".into(),
+            (None, true) => "Your settings folder cannot be found, so there is nowhere to keep a library".into(),
+        }
+    }
+
+    /// Opens the library window, at the form for a new filament if `adding`.
+    pub fn open_library_window(&mut self, adding: bool) {
+        self.manage.open = true;
+        if adding {
+            self.manage.form = Some(Form::new_filament());
+        }
+    }
+
+    /// Opens the form to change the filament labelled `label`.
+    pub fn edit_filament(&mut self, label: &str) {
+        let found = self.library.as_ref().and_then(|l| l.filaments.iter().find(|f| f.label() == label));
+        if let Some(f) = found {
+            self.manage.open = true;
+            self.manage.form = Some(Form::editing(f));
+        }
+    }
+
+    /// Answers about the library: read, missing, written or brought in.
+    pub(super) fn handle_library(&mut self, event: Event) {
+        let own = self.host.own_library_path();
+        // A library written to the user's own file is read as theirs, with no
+        // file named; any other is named.
+        let reading = |path: PathBuf| (Some(&path) != own.as_ref()).then_some(path);
+        match event {
+            Event::Library { library, unmatched, file } => {
+                self.unmatched = unmatched;
+                self.library_error = None;
+                self.no_library = false;
+                if let Some(queries) = self.queries.take() {
+                    match Choice::from_queries(&library, &queries, self.printer.tools) {
+                        Ok(choice) => self.choice = choice,
+                        Err(e) => self.note(true, format!("--filaments: {e}")),
+                    }
+                }
+                if std::mem::take(&mut self.forget_missing) {
+                    self.choice.forget_missing(&library);
+                }
+                self.library = Some(library);
+                self.library_file = Some(file);
+                self.loads[2] += 1;
+            }
+            Event::NoLibrary => {
+                self.library = None;
+                self.library_file = None;
+                self.library_error = None;
+                self.no_library = true;
+                self.loads[2] += 1;
+            }
+            Event::LibrarySaved(result) => {
+                let saving = self.saving.take();
+                match result {
+                    Ok(path) => {
+                        if let Some(Saving { rename, what, from_form }) = saving {
+                            if let Some((old, new)) = rename {
+                                self.choice.rename(&old, &new);
+                            }
+                            if from_form {
+                                self.manage.form = None;
+                            }
+                            self.manage.said = Some((false, format!("{what}; saved to {}", path.display())));
+                        }
+                        self.manage.removing = None;
+                        self.library_path = reading(path);
+                        self.forget_missing = true;
+                        self.reload_library();
+                    }
+                    Err(e) => self.refused(saving.is_some_and(|s| s.from_form), e),
+                }
+            }
+            Event::LibraryImported(result) => {
+                let from = self.saving.take().map(|s| s.what).unwrap_or_default();
+                match result {
+                    Ok((done, into)) => {
+                        let mut said = format!("Brought in {} filaments from {from}", done.added);
+                        if done.already_there > 0 {
+                            said += &format!("; {} were already there and kept their values", done.already_there);
+                        }
+                        self.note(false, said.clone());
+                        self.manage.said = Some((false, format!("{said}. Saved to {}", into.display())));
+                        self.library_path = reading(into);
+                        self.forget_missing = true;
+                        self.reload_library();
+                    }
+                    Err(e) => self.refused(false, e),
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Shows why a change was not written: on the form that made it, or in
+    /// the library window.
+    fn refused(&mut self, on_form: bool, e: String) {
+        let e = capitalize(&e);
+        match self.manage.form.as_mut() {
+            Some(form) if on_form => form.error = Some(e.clone()),
+            _ => self.manage.said = Some((true, e.clone())),
+        }
+        self.note(true, e);
+    }
+
+    /// What a ranking would be made from now, if one can be.
+    fn suggest_key(&self) -> Option<SuggestKey> {
+        self.image.as_ref()?;
+        self.library.as_ref()?;
+        Some(SuggestKey {
+            loads: self.loads,
+            crop: self.settings.crop,
+            cutout: self.is_cutout(),
+            config: Settings { mode: Mode::Flat, ..self.settings.clone() }.stack_config(),
+            ask: self.suggesting.ask.clone(),
+        })
+    }
+
+    /// Starts a ranking of filament sets when one is due.
+    pub(super) fn step_suggestions(&mut self, ctx: &egui::Context, now: f64) {
+        self.suggesting.ask.required.retain(|label| self.choice.is_chosen(label));
+        self.suggesting.ask.set_size = self.suggesting.ask.set_size.clamp(1, self.printer.tools);
+        let key = self.suggest_key();
+        self.suggesting.want(key, now);
+        if let (Some(key), Some((_, image)), Some(library)) = (self.suggesting.due(now), &self.image, &self.library) {
+            self.suggest_tickets += 1;
+            let ticket = self.suggest_tickets;
+            self.suggesting.start(ticket, key.clone());
+            let settings = Settings { cutout: key.cutout, ..self.settings.clone() };
+            let mask = self.mask.as_ref().map(|(_, m)| m);
+            match SuggestJob::new(library, &key.ask, image.clone(), &settings, mask) {
+                Ok(job) => self.host.suggest(SuggestJob { ticket, ..job }),
+                // Nothing to rank: said at once, as a ranking's error would be.
+                Err(e) => self.suggesting.arrived(ticket, Err(e), 0.0),
+            }
+        }
+        if let Some(wait) = self.suggesting.wait(now) {
+            ctx.request_repaint_after_secs(wait as f32 + 0.01);
+        }
+    }
+
+    /// Opens the suggestions, which rank sets for the image at once.
+    pub fn open_suggestions(&mut self) {
+        self.suggesting.open();
+    }
+
+    /// The suggested sets on screen, best first.
+    pub fn suggestions(&self) -> Option<&[Suggested]> {
+        self.suggesting.shown().and_then(|r| r.result.as_deref().ok())
+    }
+
+    /// How long the ranking on screen took, in seconds, once there is one.
+    pub fn suggestion_seconds(&self) -> Option<f64> {
+        self.suggesting.shown().filter(|_| !self.suggesting.stale()).map(|r| r.seconds)
+    }
+
+    /// Closes the suggestions and the library window.
+    pub fn close_windows(&mut self) {
+        self.suggesting.close();
+        self.manage.open = false;
+        self.manage.form = None;
+        self.manage.removing = None;
+    }
+
+    /// Prints with the suggested set at `at`: its filaments, in library
+    /// order, with its base.
+    pub fn use_suggestion(&mut self, at: usize) {
+        if let Some(s) = self.suggestions().and_then(|list| list.get(at)) {
+            self.choice = Choice::of_set(s.set.iter().map(|m| m.label.clone()).collect(), s.base.clone());
+        }
+    }
+
+    /// The suggestions window: the options, then the best sets.
+    pub(super) fn suggestions_window(&mut self, ctx: &egui::Context) {
+        let mut open = self.suggesting.is_open();
+        let mut used = None;
+        egui::Window::new("Suggested filaments")
+            .open(&mut open)
+            .default_width(900.0)
+            .max_height(ctx.content_rect().height() - 140.0)
+            .default_pos(ctx.content_rect().left_top() + vec2(self.left_width + 30.0, 70.0))
+            .show(ctx, |ui| used = self.suggestions_contents(ui));
+        if let Some(at) = used {
+            self.use_suggestion(at);
+        }
+        if !open {
+            self.suggesting.close();
+        }
+    }
+
+    fn suggestions_contents(&mut self, ui: &mut Ui) -> Option<usize> {
+        let tools = self.printer.tools;
+        let owned_only = self.suggesting.ask.owned_only;
+        let pool = self.library.as_ref().map_or(0, |l| {
+            l.filaments.iter().filter(|f| !owned_only || f.owned || self.suggesting.ask.required.contains(&f.label())).count()
+        });
+        let judged = match (self.is_cutout(), self.settings.crop.is_some()) {
+            (true, true) => "the subject within the crop",
+            (true, false) => "the subject, as the cutout prints it",
+            (false, true) => "the crop",
+            (false, false) => "the whole image",
+        };
+        ui.label(format!(
+            "Sets of {} from {pool} filaments, ranked by how closely they print {judged}, as a flat print of {} layers.",
+            self.suggesting.ask.set_size,
+            self.suggest_key().map_or(5, |k| k.config.color_layers),
+        ));
+        ui.horizontal(|ui| {
+            let ask = &mut self.suggesting.ask;
+            ui.checkbox(&mut ask.owned_only, "Owned only")
+                .on_hover_text("Consider only the filaments marked as ones you have, and any that must be in every set");
+            ui.separator();
+            ui.label("Filaments per set:");
+            ui.add(egui::DragValue::new(&mut ask.set_size).range(1..=tools))
+                .on_hover_text(format!("Normally one per tool; the {} has {tools}", self.printer.name))
+                .accessible_name("Filaments per set");
+        });
+        if !self.choice.chosen.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("In every set:").on_hover_text("Filaments every suggested set must hold, from those chosen now");
+                for label in self.choice.chosen.clone() {
+                    let ask = &mut self.suggesting.ask;
+                    let mut on = ask.required.contains(&label);
+                    if ui.checkbox(&mut on, &label).accessible_name(format!("{label} in every set")).changed() {
+                        match on {
+                            true => ask.required.push(label),
+                            false => ask.required.retain(|l| *l != label),
+                        }
+                    }
+                }
+            });
+        }
+        ui.separator();
+
+        if self.image.is_none() {
+            ui.weak("Open an image to have filaments suggested for it.");
+            return None;
+        }
+        if self.library.is_none() {
+            ui.weak("There is no filament library to choose from yet.");
+            return None;
+        }
+        if self.suggesting.abandoned() {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Finishing a ranking of earlier inputs, then ranking these…");
+            });
+        } else if self.suggesting.running() {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Ranking every set…");
+            });
+        }
+        let ranked = self.suggesting.shown()?;
+        let stale = self.suggesting.stale();
+        let mut used = None;
+        match &ranked.result {
+            Err(e) => {
+                ui.colored_label(ui.visuals().error_fg_color, capitalize(e));
+            }
+            Ok(list) if list.is_empty() => {
+                ui.weak("No set of these filaments can be printed.");
+            }
+            Ok(list) => {
+                if !stale {
+                    ui.weak(format!("Ranked in {:.1} s.", ranked.seconds));
+                }
+                ui.add(egui::Label::new(RichText::new(SCORE_CAVEAT).weak()).wrap());
+                ui.add_space(4.0);
+                ui.add_enabled_ui(!stale, |ui| {
+                    egui::ScrollArea::both().id_salt("suggested").auto_shrink([false, true]).show(ui, |ui| {
+                        egui::Grid::new("suggested").num_columns(4).striped(true).spacing([12.0, 6.0]).show(ui, |ui| {
+                            ui.label("");
+                            ui.weak("Score").on_hover_text("Mean color error over the sample; lower is better");
+                            ui.weak("Measured");
+                            ui.weak("Filaments, the base marked");
+                            ui.end_row();
+                            for (at, s) in list.iter().enumerate() {
+                                let in_use = self.choice.chosen.len() == s.set.len()
+                                    && s.set.iter().all(|m| self.choice.is_chosen(&m.label))
+                                    && self.choice.is_base(&s.base);
+                                let button = ui
+                                    .add_enabled(!in_use, egui::Button::new(if in_use { "In use" } else { "Use" }))
+                                    .on_hover_text("Print with these filaments and this base")
+                                    .accessible_name(format!("Use set {}", at + 1));
+                                if button.clicked() {
+                                    used = Some(at);
+                                }
+                                ui.label(format!("{:.1}", s.score));
+                                let measured = s.measured();
+                                ui.label(format!("{measured} of {}", s.set.len())).on_hover_text(if measured < s.set.len() {
+                                    "Unmeasured filaments are estimated from the library's color and TD, so this set's score is less certain"
+                                } else {
+                                    "Every filament in this set is measured"
+                                });
+                                ui.horizontal(|ui| {
+                                    for m in &s.set {
+                                        swatch(ui, m.color);
+                                        let name = if m.label == s.base { format!("{} (base)", m.name) } else { m.name.clone() };
+                                        ui.add(egui::Label::new(name).extend()).on_hover_text(&m.label);
+                                        ui.add_space(6.0);
+                                    }
+                                });
+                                ui.end_row();
+                            }
+                        });
+                    });
+                });
+            }
+        }
+        used
+    }
+
+    /// The first-run offer in the filaments section, when there is no
+    /// library at all.
+    pub(super) fn first_run(&mut self, ui: &mut Ui) {
+        ui.label("There are no filaments yet.");
+        ui.add(
+            egui::Label::new(
+                "Add the filaments you have, with the color and TD (transmission distance) their maker gives, \
+                 or bring them in from a library file, such as one of HueForge's.",
+            )
+            .wrap(),
+        );
+        ui.horizontal(|ui| {
+            if ui.button("Add filament…").on_hover_text("Type in a filament's color and TD").clicked() {
+                self.open_library_window(true);
+            }
+            if ui.button("Import…").on_hover_text("Bring filaments in from a library file: HueForge's or photogen's").clicked() {
+                self.host.pick(FileKind::ImportLibrary);
+            }
+        });
+    }
+
+    /// The library window: what can be done with the library, then the
+    /// filaments, with a filter.
+    pub(super) fn library_window(&mut self, ctx: &egui::Context) {
+        let mut open = self.manage.open;
+        egui::Window::new("Filament library")
+            .open(&mut open)
+            .default_width(760.0)
+            .default_height(620.0)
+            .default_pos(ctx.content_rect().left_top() + vec2(self.left_width + 30.0, 70.0))
+            .show(ctx, |ui| self.library_contents(ui));
+        self.manage.open = open;
+        if !open {
+            self.manage.form = None;
+            self.manage.removing = None;
+        }
+        self.form_window(ctx);
+    }
+
+    fn library_contents(&mut self, ui: &mut Ui) {
+        let target = self.library_target();
+        let busy = self.saving.is_some();
+        // HueForge's own, unless it is what is on screen, which has its own offer.
+        let hueforge = self.host.hueforge_library_path().filter(|path| match &target {
+            Target::MakeOwn { from, .. } | Target::ReadOnly { from, .. } => from != path,
+            _ => true,
+        });
+        let shown_path = |p: &Path| p.display().to_string();
+        match &target {
+            Target::Edit(path) => {
+                ui.label(format!("Your library, kept at {}.", shown_path(path)));
+            }
+            Target::MakeOwn { into, .. } => {
+                ui.add(
+                    egui::Label::new(format!(
+                        "You have no library of your own yet, so this is HueForge's personal library, which photogen only reads. \
+                         Your first change makes your own from all of it, kept at {}.",
+                        shown_path(into)
+                    ))
+                    .wrap(),
+                );
+            }
+            Target::ReadOnly { from, into } => {
+                ui.add(
+                    egui::Label::new(format!(
+                        "{} is not one of photogen's libraries, so it is only read here. \
+                         Bring its filaments into your own library ({}) to change them.",
+                        file_name(from),
+                        shown_path(into)
+                    ))
+                    .wrap(),
+                );
+            }
+            Target::Start { into } => {
+                ui.add(
+                    egui::Label::new(format!(
+                        "There are no filaments yet. Add them one by one, or bring them in from a library file; \
+                         your library will be kept at {}.",
+                        shown_path(into)
+                    ))
+                    .wrap(),
+                );
+            }
+            Target::Nowhere => {
+                ui.colored_label(ui.visuals().error_fg_color, self.nowhere());
+            }
+        }
+        ui.add_enabled_ui(!busy, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                if matches!(target, Target::MakeOwn { .. } | Target::ReadOnly { .. }) {
+                    let words = match target {
+                        Target::MakeOwn { .. } => "Make my library from this",
+                        _ => "Bring into my library",
+                    };
+                    if ui.button(words).on_hover_text("Copy these filaments into your own library, which you can then change").clicked() {
+                        self.make_library_own(self.manage.owned_only);
+                    }
+                }
+                if ui
+                    .add_enabled(target.editable(), egui::Button::new("Add filament…"))
+                    .on_hover_text("Type in a filament's color and TD")
+                    .clicked()
+                {
+                    self.manage.form = Some(Form::new_filament());
+                }
+                if ui.button("Import…").on_hover_text("Bring filaments in from a library file: HueForge's or photogen's").clicked() {
+                    self.host.pick(FileKind::ImportLibrary);
+                }
+                if let Some(path) = hueforge.clone()
+                    && ui
+                        .button("Import HueForge's own")
+                        .on_hover_text(format!("Bring filaments in from HueForge's personal library, {}", path.display()))
+                        .clicked()
+                {
+                    self.import_library(path, self.manage.owned_only);
+                }
+                ui.checkbox(&mut self.manage.owned_only, "Owned only")
+                    .on_hover_text("Bring in only the filaments marked as owned in the library they come from");
+            });
+        });
+        if busy {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Saving the library…");
+            });
+        } else if let Some((error, said)) = &self.manage.said {
+            match error {
+                true => ui.colored_label(ui.visuals().error_fg_color, said),
+                false => ui.label(said),
+            };
+        }
+
+        if let Some((brand, name)) = self.manage.removing.clone() {
+            let label = format!("{brand} {name}").trim().to_string();
+            ui.horizontal(|ui| {
+                ui.label(format!("Remove {label} from the library?"));
+                if ui.add_enabled(!busy, egui::Button::new("Remove")).accessible_name(format!("Remove {label}")).clicked() {
+                    let change = Change::Remove { brand: brand.clone(), name: name.clone() };
+                    if let Err(e) = self.change_library(change) {
+                        self.manage.said = Some((true, e));
+                    }
+                }
+                if ui.button("Keep").clicked() {
+                    self.manage.removing = None;
+                }
+            });
+        }
+
+        ui.separator();
+        let Some(library) = &self.library else {
+            return;
+        };
+        ui.horizontal(|ui| {
+            ui.label("Filter:");
+            ui.add(egui::TextEdit::singleline(&mut self.manage.filter).hint_text("brand, name or material").desired_width(240.0))
+                .accessible_name("Filter the filaments");
+            let shown = library.filaments.iter().filter(|f| library::matches(f, &self.manage.filter)).count();
+            let owned = library.filaments.iter().filter(|f| f.owned).count();
+            ui.weak(format!("{shown} shown of {}; {owned} owned", library.filaments.len()));
+        });
+        let editable = target.editable() && !busy;
+        let mut change = None;
+        let mut edit = None;
+        let mut remove = None;
+        egui::ScrollArea::vertical().id_salt("library list").auto_shrink([false, true]).show(ui, |ui| {
+            egui::Grid::new("library list").num_columns(9).striped(true).spacing([10.0, 4.0]).show(ui, |ui| {
+                for heading in ["", "Brand", "Name", "Material", "TD mm", "Owned", "", "", ""] {
+                    ui.weak(heading);
+                }
+                ui.end_row();
+                for f in library.filaments.iter().filter(|f| library::matches(f, &self.manage.filter)) {
+                    let label = f.label();
+                    swatch(ui, f.color);
+                    ui.label(&f.brand);
+                    ui.label(&f.name).on_hover_text(to_hex(f.color));
+                    ui.label(&f.material);
+                    ui.label(format!("{}", f.td_mm));
+                    let mut owned = f.owned;
+                    let tick = ui
+                        .add_enabled(editable, egui::Checkbox::without_text(&mut owned))
+                        .on_hover_text("Whether you have this filament; only those you have are offered for printing")
+                        .accessible_name(format!("{label} owned"));
+                    if tick.changed() {
+                        change = Some(Change::SetOwned { brand: f.brand.clone(), name: f.name.clone(), owned });
+                    }
+                    if f.measured.is_some() {
+                        ui.label(RichText::new("measured").small().strong())
+                            .on_hover_text("Measured from a printed chart; not estimated from color and TD");
+                    } else {
+                        ui.label("");
+                    }
+                    if ui.add_enabled(editable, egui::Button::new("Edit…").small()).accessible_name(format!("Edit {label}")).clicked() {
+                        edit = Some(f.clone());
+                    }
+                    if ui.add_enabled(editable, egui::Button::new("Remove…").small()).accessible_name(format!("Remove {label}…")).clicked() {
+                        remove = Some((f.brand.clone(), f.name.clone()));
+                    }
+                    ui.end_row();
+                }
+            });
+        });
+        if let Some(change) = change
+            && let Err(e) = self.change_library(change)
+        {
+            self.manage.said = Some((true, e));
+        }
+        if let Some(f) = edit {
+            self.manage.form = Some(Form::editing(&f));
+        }
+        if remove.is_some() {
+            self.manage.removing = remove;
+        }
+    }
+
+    /// The form adding or changing one filament, in a window of its own.
+    fn form_window(&mut self, ctx: &egui::Context) {
+        let Some(form) = &self.manage.form else {
+            return;
+        };
+        let title = match &form.editing {
+            Some((brand, name)) => format!("Change {}", format!("{brand} {name}").trim()),
+            None => "Add a filament".into(),
+        };
+        let mut open = true;
+        let mut save = false;
+        let busy = self.saving.is_some();
+        let measured = form.editing.as_ref().is_some_and(|(brand, name)| {
+            self.library.as_ref().and_then(|l| l.position(brand, name).map(|at| l.filaments[at].measured.is_some())) == Some(true)
+        });
+        let mut notes = Vec::new();
+        if measured {
+            notes.push("Its measured optics are kept in the calibration file by brand and name: renaming it leaves them behind.");
+        }
+        if matches!(self.library_target(), Target::MakeOwn { .. }) {
+            notes.push("Saving makes your own library from HueForge's; HueForge's file is not changed.");
+        }
+        egui::Window::new(title)
+            .id(egui::Id::unique("filament form"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .default_pos(ctx.content_rect().center() - vec2(200.0, 160.0))
+            .show(ctx, |ui| {
+                let Some(form) = self.manage.form.as_mut() else {
+                    return;
+                };
+                egui::Grid::new("filament form grid").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
+                    let text = |ui: &mut Ui, value: &mut String, name: &str, hint: &str| {
+                        ui.add(egui::TextEdit::singleline(value).hint_text(hint).desired_width(240.0)).accessible_name(name);
+                    };
+                    ui.label("Brand");
+                    text(ui, &mut form.brand, "Brand", "maker, such as Polymaker");
+                    ui.end_row();
+                    ui.label("Name");
+                    text(ui, &mut form.name, "Name", "color name, such as Cotton White");
+                    ui.end_row();
+                    ui.label("Material");
+                    text(ui, &mut form.material, "Material", "PLA");
+                    ui.end_row();
+                    ui.label("Color").on_hover_text("The color of a thick, solid sample");
+                    ui.horizontal(|ui| {
+                        let picked = egui::color_picker::color_edit_button_srgb(ui, &mut form.color)
+                            .on_hover_text("Pick the color")
+                            .accessible_name("Pick the color");
+                        if picked.changed() {
+                            form.hex = to_hex(form.color);
+                        }
+                        let typed = ui
+                            .add(egui::TextEdit::singleline(&mut form.hex).hint_text("#rrggbb").desired_width(90.0))
+                            .on_hover_text("The color as #rrggbb")
+                            .accessible_name("Color as #rrggbb");
+                        if typed.changed() {
+                            form.take_hex();
+                        }
+                    });
+                    ui.end_row();
+                    ui.label("TD").on_hover_text(
+                        "Transmission distance in mm, as the maker, HueForge or a TD meter gives it: \
+                         how thick a layer must be before it hides what is under it",
+                    );
+                    ui.add(egui::DragValue::new(&mut form.td_mm).range(0.05..=100.0).speed(0.05).max_decimals(2).suffix(" mm"))
+                        .accessible_name("Transmission distance in mm");
+                    ui.end_row();
+                    ui.label("");
+                    ui.checkbox(&mut form.owned, "I have this filament")
+                        .on_hover_text("Only filaments you have are offered for printing and suggested");
+                    ui.end_row();
+                });
+                for note in &notes {
+                    ui.add(egui::Label::new(RichText::new(*note).weak()).wrap());
+                }
+                if let Some(e) = &form.error {
+                    ui.colored_label(ui.visuals().error_fg_color, e);
+                }
+                ui.horizontal(|ui| {
+                    save = ui.add_enabled(!busy, egui::Button::new("Save")).clicked();
+                    if busy {
+                        ui.spinner();
+                    }
+                });
+            });
+        if save && let Some(form) = &self.manage.form {
+            let change = form.change();
+            if let Err(e) = self.change_library(change)
+                && let Some(form) = self.manage.form.as_mut()
+            {
+                form.error = Some(e);
+            }
+        }
+        if !open {
+            self.manage.form = None;
+        }
+    }
+}
+
+/// A small square of a filament's color.
+fn swatch(ui: &mut Ui, color: [u8; 3]) {
+    let (rect, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+    ui.painter().rect_filled(rect, 2.0, Color32::from_rgb(color[0], color[1], color[2]));
+}
+
+/// The library's kind, in words for its row on the main screen: its name and
+/// what to say of it on hover.
+pub(super) fn library_words(path: Option<&Path>, file: Option<&LibraryFile>, none: bool, own: Option<&Path>) -> (String, String) {
+    match (path, file) {
+        (Some(path), _) => (file_name(path), path.display().to_string()),
+        (None, _) if none => (
+            "none yet".into(),
+            "There is no filament library yet: add filaments, or bring them in from a library file".into(),
+        ),
+        (None, Some(LibraryFile::Other(path))) => (
+            "HueForge's personal library".into(),
+            format!(
+                "{}. You have no library of your own yet, so HueForge's is read; photogen never changes it. \
+                 Manage… makes your own from it",
+                path.display()
+            ),
+        ),
+        (None, _) => (
+            "your library".into(),
+            own.map_or("Your own filament library".into(), |p| format!("Your own filament library, {}", p.display())),
+        ),
+    }
+}

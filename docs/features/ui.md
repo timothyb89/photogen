@@ -4,8 +4,11 @@ A graphical front end for desktop and the browser.
 
 **Status:** a desktop planning screen works: it plans, shows and exports
 what `simulate` does, with the same numbers, and shows the print in 3D.
-The user has tried it and found it useful for experimenting; five of
-their six layout points are built. Nothing is built for the browser.
+It suggests filament sets for what is on screen and manages the user's
+own filament library, with HueForge's as an import. The user has tried it
+and found it useful for experimenting; all six of their layout points are
+built, the crop being the one setting with a tool of its own. Nothing is
+built for the browser.
 **Code:** the `photogen-app` crate (egui); `job.rs` (`Settings`, `run`,
 `Planned`, `Exported`) and `watch.rs` (`Stage`) in the core; the
 `photogen-io` crate for files.
@@ -31,6 +34,37 @@ or `--settings FILE` to start ready-loaded.
   if there is one). The owned filaments with swatch, TD and a mark for
   measured ones: up to one per tool is chosen, one of them as the base,
   and in flat mode any of them as never on top.
+- **Suggested filaments** ("Suggest…" in the Filaments section) rank sets
+  through the core's own ranking, as `photogen suggest` does: the image,
+  the crop in force and, for a cutout, its subject, judged as a flat print
+  of the settings' layers. Options: owned only (on), filaments per set (one
+  per tool) and which of the chosen filaments must be in every set. The
+  best eight are listed with score, swatches and names, the base marked,
+  how many are measured, and "Use", which chooses that set and base and so
+  plans it. The window says that the score comes from a small sample and
+  runs lower than a plan's color error, and that unmeasured filaments make
+  a set less certain. Ranking runs off the screen's thread, 0.4 s after
+  the image, crop, subject, library or options last changed, one at a
+  time; a ranking whose inputs changed, or that ends after the window is
+  closed, is let go.
+- **The filament library** ("Manage…" beside the library) lists every
+  filament with swatch, brand, name, material, TD, an owned tick and the
+  measured mark, with a filter. Filaments are added and changed in a form
+  (color by picker or `#rrggbb`, TD, material, brand, name, owned) and
+  removed after a confirmation; owned is ticked in the list. "Import…"
+  brings in a library file, HueForge's or photogen's, and "Import
+  HueForge's own" its personal library, all of it or the owned only, and
+  says how many came in and how many were there already. Changes are
+  written with `photogen-io`'s `save_library`, which refuses a file that
+  is not photogen's own; a refusal is shown in the window. When the screen
+  is reading HueForge's library because the user has none of their own,
+  the row says so, and the first change, or "Make my library from this",
+  makes their own library from it. A photogen library that was opened is
+  changed in place; a HueForge file that was opened is only read, with the
+  offer to bring it in. After a change the list is read again, and chosen
+  filaments stay chosen by brand and name, a renamed one under its new name.
+- **The first run.** With no library at all, the Filaments section says
+  there are no filaments yet and offers "Add filament…" and "Import…".
 - **Settings.** One control for each field of the core's `Settings`,
   starting from `Settings::default()`. Layers, smoothness, smallest region
   and pixel size have an "auto" box that leaves the choice to the core and
@@ -87,9 +121,7 @@ or `--settings FILE` to start ready-loaded.
 - **Between runs** it remembers the library, calibration, filaments,
   settings, whether the statistics are open and the left column's sizes.
 - **Room for what comes next.** Making a depth map or finding the subject
-  in the app belong on the depth map and subject mask rows; a filament
-  screen opens from the Filaments heading; a 3D view of the print is one
-  more picture kind.
+  in the app belong on the depth map and subject mask rows.
 
 Inside, everything that touches the machine (files, dialogs, the planning
 thread) is behind one interface, `Host`, with one implementation,
@@ -115,6 +147,9 @@ From [findings](../findings.md), 2026-12-09:
   egui in under 0.2 ms with texture and 2.6 to 8.3 ms in relief. A
   made-up 450 x 350 print with nothing to merge takes 0.08 to 0.28 s a
   frame. Drawing on the graphics card is not included.
+- Suggestions for the whole frog from 22 owned filaments, sets of four,
+  are ranked in 0.4 to 0.5 s, and list the same eight sets and scores as
+  `photogen suggest`.
 
 ## Idea
 
@@ -179,16 +214,18 @@ hybrid. The UI is built so that none of that reaches it:
 2. **A planning screen on desktop.** Done and tried by the user: image
    in, filament set, mode, the controls that exist, source beside
    predicted print, statistics, 3MF out, with planning off the UI thread.
-   Their layout points follow, apart from a 3D view of the print and
-   library management, which are tasks of their own.
+   Their layout points followed, with a 3D view of the print and library
+   management.
 3. **A fast preview.** Plan a reduced image while a control moves and the
    full one when it stops; keep what does not depend on the control
    (palette, ramps, pieces) between runs.
 4. **The same screen in a browser.** The UI built for the browser target,
    with planning in a worker so the page stays responsive, and a measurement
    of how long the default print takes to plan there.
-5. **Filaments.** Load a library and calibration, show which filaments are
-   measured, offer suggestions with their reasons.
+5. **Filaments.** Done apart from reasons: a library and calibration are
+   loaded, measured filaments marked, sets suggested for what is on
+   screen, and the library managed in the app. Suggestions do not yet say
+   why.
 6. **Objects and depth.** Views and corrections for the maps, once the core
    takes them ([depth and texture](depth-and-texture.md)).
 7. **Calibration and validation.** Chart, photo, corners, check images.
@@ -251,7 +288,21 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - **Untried by hand.** The user has driven the live window, its dialogs
   and the basic workflow. Remembering between runs and stopping a long
   plan were exercised only through tests that stand in for them, and the
-  crop tool, checkerboard and new layout only in rendered pictures.
+  crop tool, checkerboard, new layout, suggestions, library window and
+  first run only in rendered pictures and those tests. The screenshot test
+  never writes a library, so saving from the window has been checked
+  against a stand-in and, for the files themselves, a test of the import
+  in a temporary folder.
+- **Suggestions** cannot be stopped part way: one whose inputs changed
+  runs to its end (under a second for the frog) and is then let go. They
+  score flat mode only, even when the screen is in relief, and do not say
+  why a set is good. The must-include choice offers only the filaments
+  chosen now.
+- **The library window** does not carry measured optics with a renamed
+  filament: they stay in the calibration file under the old name, and the
+  form says so. Making one's own library on the first change takes all of
+  HueForge's, owned or not; "Make my library from this" can take the owned
+  only.
 - Only an image can be dropped on the window, not a depth map or a mask.
   Dropping onto a map's row would tell them apart, but where the pointer
   is during a file drag is not reliably known on Windows and could not be
@@ -301,14 +352,15 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - [x] A 3D view of the planned print that can be turned and zoomed
 - [ ] A depth map or subject mask dropped on its own row of the window
 - [ ] Dedicated controls for settings that want more than a slider
-- [ ] Library management in the app, with a HueForge library as one thing to import
+- [x] Library management in the app, with a HueForge library as one thing to import
 - [ ] Depth maps made in the app
 - [ ] Subject masks made in the app
 - [ ] Fast preview while a control moves, with reuse of palette, ramps and pieces between runs
 - [ ] The planning screen running in a browser, with planning in a worker
 - [ ] Measure planning time in the browser for the default print
 - [ ] Detail slider wired to the core's detail control
-- [ ] Filament screen: library and calibration loading, measured marks, suggestions with reasons
+- [x] Filament screen: library and calibration loading, measured marks, and suggestions for the image, crop and subject on screen
+- [ ] Suggestions in the filament screen that give their reasons
 - [ ] Object and depth views with correction, subject choice and front-to-back order
 - [ ] Calibration and validation workflow with corner placement
 - [ ] Desktop packaging: an installable build for Windows

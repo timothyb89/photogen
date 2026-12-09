@@ -10,11 +10,13 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Instant;
 
 use eframe::egui;
+use photogen_core::filament::{Imported, Library};
 use photogen_core::job::Settings;
 use photogen_core::printer::Printer;
 use photogen_core::watch::Stage;
 
-use crate::host::{Event, ExportReport, ExportRequest, FileKind, Host, Job, Outcome, ended};
+use crate::host::{Event, ExportReport, ExportRequest, FileKind, Host, Job, LibraryFile, Outcome, ended};
+use crate::suggestions::SuggestJob;
 use crate::pictures::printed_extent;
 
 const PICTURES: &[&str] = &["jpg", "jpeg", "png", "webp"];
@@ -66,6 +68,24 @@ pub fn export(request: &ExportRequest, path: PathBuf) -> anyhow::Result<ExportRe
     })
 }
 
+/// Whether the library at `path` is one of photogen's own, which the screen
+/// may change, or another (HueForge's), which it only reads.
+pub fn library_file(path: &Path) -> LibraryFile {
+    let own = std::fs::read_to_string(path).is_ok_and(|json| Library::is_own_json(&json));
+    if own { LibraryFile::Own(path.to_path_buf()) } else { LibraryFile::Other(path.to_path_buf()) }
+}
+
+/// Brings the filaments of the library at `from` that the one at `into`
+/// lacks into it, as `photogen library import` does, making `into` if it
+/// is not there yet. A file at `into` that is not photogen's is refused.
+pub fn import(from: &Path, into: &Path, owned_only: bool) -> anyhow::Result<Imported> {
+    let theirs = photogen_io::read_library(from)?;
+    let mut mine = if into.exists() { photogen_io::read_library(into)? } else { Library::default() };
+    let done = mine.import(&theirs, owned_only);
+    photogen_io::save_library(&mine, into)?;
+    Ok(done)
+}
+
 /// Reads a settings file. Fields it leaves out take their defaults.
 pub fn read_settings(path: &Path) -> anyhow::Result<Settings> {
     use anyhow::Context;
@@ -81,6 +101,9 @@ impl Host for Native {
             FileKind::Depth => dialog.set_title("Open a depth map").add_filter("Pictures", PICTURES),
             FileKind::Mask => dialog.set_title("Open a subject mask").add_filter("Pictures", PICTURES),
             FileKind::Library => dialog.set_title("Open a filament library").add_filter("JSON", &["json"]),
+            FileKind::ImportLibrary => {
+                dialog.set_title("Bring filaments in from a library: HueForge's or photogen's").add_filter("JSON", &["json"])
+            }
             FileKind::Calibration => dialog.set_title("Open a calibration").add_filter("JSON", &["json"]),
             FileKind::Settings => dialog.set_title("Load settings").add_filter("JSON", &["json"]),
         };
@@ -104,9 +127,45 @@ impl Host for Native {
     }
 
     fn load_library(&mut self, library: Option<PathBuf>, calibration: Option<PathBuf>) {
-        self.spawn(move || match photogen_io::load_library(library.as_deref(), calibration.as_deref()) {
-            Ok((library, unmatched)) => Event::Library { library, unmatched },
-            Err(e) => Event::LibraryFailed(format!("{e:#}")),
+        self.spawn(move || {
+            // With none named, the user's own, or HueForge's; with neither,
+            // there is nothing yet, which is not a failure.
+            let path = match library.map_or_else(photogen_io::default_library_path, Ok) {
+                Ok(path) => path,
+                Err(_) => return Event::NoLibrary,
+            };
+            match photogen_io::load_library(Some(&path), calibration.as_deref()) {
+                Ok((library, unmatched)) => Event::Library { library, unmatched, file: library_file(&path) },
+                Err(e) => Event::LibraryFailed(format!("{e:#}")),
+            }
+        });
+    }
+
+    fn own_library_path(&self) -> Option<PathBuf> {
+        photogen_io::own_library_path().ok()
+    }
+
+    fn hueforge_library_path(&self) -> Option<PathBuf> {
+        photogen_io::hueforge_library_path().ok().filter(|path| path.is_file())
+    }
+
+    fn save_library(&mut self, library: Library, path: PathBuf) {
+        self.spawn(move || {
+            Event::LibrarySaved(photogen_io::save_library(&library, &path).map(|()| path).map_err(|e| format!("{e:#}")))
+        });
+    }
+
+    fn import_library(&mut self, from: PathBuf, into: PathBuf, owned_only: bool) {
+        self.spawn(move || {
+            Event::LibraryImported(import(&from, &into, owned_only).map(|done| (done, into)).map_err(|e| format!("{e:#}")))
+        });
+    }
+
+    fn suggest(&mut self, job: SuggestJob) {
+        self.spawn(move || {
+            let started = Instant::now();
+            let result = job.run();
+            Event::Suggested { ticket: job.ticket, result, seconds: started.elapsed().as_secs_f64() }
         });
     }
 
@@ -196,5 +255,42 @@ impl Host for Native {
 
     fn poll(&mut self) -> Vec<Event> {
         self.receive.try_iter().collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HUEFORGE: &str = r##"{"Filaments": [
+        {"Brand": "Test", "Name": "Black", "Color": "#1c1c1c", "Transmissivity": 0.3, "Type": "PLA", "Owned": true},
+        {"Brand": "Test", "Name": "Cyan", "Color": "#08abfb", "Transmissivity": 5.3, "Type": "PLA", "Owned": false}
+    ]}"##;
+
+    #[test]
+    fn a_hueforge_library_is_brought_in_and_never_written_over() {
+        let dir = std::env::temp_dir().join(format!("photogen-app-library-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let hueforge = dir.join("personal_library.json");
+        std::fs::write(&hueforge, HUEFORGE).unwrap();
+        let mine = dir.join("mine/library.json");
+
+        assert_eq!(library_file(&hueforge), LibraryFile::Other(hueforge.clone()));
+        // Into a library not made yet: it is made, with the owned only.
+        let done = import(&hueforge, &mine, true).unwrap();
+        assert_eq!((done.added, done.already_there), (1, 0));
+        assert_eq!(library_file(&mine), LibraryFile::Own(mine.clone()));
+        // Again, all of it: what is there already keeps its values.
+        let done = import(&hueforge, &mine, false).unwrap();
+        assert_eq!((done.added, done.already_there), (1, 1));
+        let read = photogen_io::read_library(&mine).unwrap();
+        assert_eq!(read.filaments.len(), 2);
+
+        // HueForge's file is never written: not by an import, not by a save.
+        assert!(import(&mine, &hueforge, false).is_err());
+        assert!(photogen_io::save_library(&read, &hueforge).is_err());
+        assert_eq!(std::fs::read_to_string(&hueforge).unwrap(), HUEFORGE);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

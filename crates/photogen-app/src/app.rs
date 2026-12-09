@@ -22,9 +22,16 @@ use photogen_core::texture::DepthMap;
 use photogen_core::watch::Stage;
 use serde::{Deserialize, Serialize};
 
+use photogen_core::color::to_hex;
+
 use crate::choice::Choice;
 use crate::crop::{self, Handle};
-use crate::host::{Event, ExportReport, ExportRequest, FileKind, Host, Job, Outcome};
+use crate::host::{Event, ExportReport, ExportRequest, FileKind, Host, Job, LibraryFile, Outcome};
+use crate::suggestions::Suggesting;
+
+mod filaments;
+
+use filaments::{Manage, Saving, SuggestKey};
 use crate::pictures::{self, Picture};
 use crate::report::{self, Report};
 use crate::schedule::{Schedule, stage_words};
@@ -127,8 +134,24 @@ pub struct App {
     library_path: Option<PathBuf>,
     calibration_path: Option<PathBuf>,
     library: Option<Library>,
+    /// The file the library on screen was read from, and whether it is
+    /// one of photogen's own.
+    library_file: Option<LibraryFile>,
+    /// There is no library to read at all: the first run.
+    no_library: bool,
     library_error: Option<String>,
     unmatched: Vec<String>,
+    /// Whether the next library read follows a change made here, after
+    /// which chosen filaments it no longer holds are let go.
+    forget_missing: bool,
+    /// A change to the library, or an import, being written.
+    saving: Option<Saving>,
+    /// The library window.
+    manage: Manage,
+    /// Filament sets suggested for the image.
+    suggesting: Suggesting<SuggestKey>,
+    /// Counts rankings started, to tell their answers apart.
+    suggest_tickets: u64,
     /// Filaments named on the command line, waiting for the library.
     queries: Option<Vec<String>>,
     /// A settings file whose base, covered and border filaments, positions
@@ -209,8 +232,15 @@ impl App {
             library_path,
             calibration_path,
             library: None,
+            library_file: None,
+            no_library: false,
             library_error: None,
             unmatched: Vec::new(),
+            forget_missing: false,
+            saving: None,
+            manage: Manage::default(),
+            suggesting: Suggesting::new(printer.tools),
+            suggest_tickets: 0,
             queries: (!startup.filaments.is_empty()).then_some(startup.filaments),
             positions,
             choice: remembered.choice,
@@ -354,6 +384,7 @@ impl App {
                     self.library_path = Some(path);
                     self.reload_library();
                 }
+                FileKind::ImportLibrary => self.import_library(path, self.manage.owned_only),
                 FileKind::Calibration => {
                     self.calibration_path = Some(path);
                     self.reload_library();
@@ -368,25 +399,19 @@ impl App {
             }
             Event::Depth { path, depth } => self.set_depth(Some((path, depth))),
             Event::Mask { path, mask } => self.set_mask(Some((path, mask))),
-            Event::Library { library, unmatched } => {
-                self.unmatched = unmatched;
-                self.library_error = None;
-                if let Some(queries) = self.queries.take() {
-                    match Choice::from_queries(&library, &queries, self.printer.tools) {
-                        Ok(choice) => self.choice = choice,
-                        Err(e) => self.note(true, format!("--filaments: {e}")),
-                    }
-                }
-                self.library = Some(library);
-                self.loads[2] += 1;
-            }
+            event @ (Event::Library { .. }
+            | Event::NoLibrary
+            | Event::LibrarySaved(_)
+            | Event::LibraryImported(_)) => self.handle_library(event),
             Event::LibraryFailed(e) => {
                 // Planning with another library's optics would mislead, so
                 // nothing is planned until one can be read.
                 self.library = None;
+                self.library_file = None;
                 self.library_error = Some(capitalize(&e));
                 self.loads[2] += 1;
             }
+            Event::Suggested { ticket, result, seconds } => self.suggesting.arrived(ticket, result, seconds),
             Event::Settings(settings) => {
                 self.choice.take_positions(&settings);
                 self.settings = *settings;
@@ -485,6 +510,7 @@ impl App {
         let Some(library) = &self.library else {
             return Err(match &self.library_error {
                 Some(e) => e.clone(),
+                None if self.no_library => "There are no filaments yet: add some, or import a library".into(),
                 None => "Reading the filament library…".into(),
             });
         };
@@ -536,6 +562,7 @@ impl App {
         if let Some(wait) = self.schedule.wait(now) {
             ctx.request_repaint_after_secs(wait as f32 + 0.01);
         }
+        self.step_suggestions(ctx, now);
     }
 
     /// What the status line says while a plan runs.
@@ -714,21 +741,27 @@ impl App {
         egui::Grid::new("library").num_columns(2).show(ui, |ui| {
             ui.label("Library:");
             ui.horizontal(|ui| {
-                let name = self.library_path.as_deref().map_or("your library".to_string(), file_name);
-                ui.label(name).on_hover_text(
-                    self.library_path.as_ref().map_or(
-                        "Your own library if you have made one (`photogen library import` or `add`), \
-                         otherwise HueForge's personal library"
-                            .into(),
-                        |p| p.display().to_string(),
-                    ),
+                let own = self.host.own_library_path();
+                let (name, help) = filaments::library_words(
+                    self.library_path.as_deref(),
+                    self.library_file.as_ref(),
+                    self.no_library,
+                    own.as_deref(),
                 );
+                ui.add(egui::Label::new(name).truncate()).on_hover_text(help);
                 if ui.small_button("Open…").on_hover_text("A filament library file: photogen's own or HueForge's").clicked() {
                     self.host.pick(FileKind::Library);
                 }
                 if self.library_path.is_some() && ui.small_button("Yours").on_hover_text("Go back to your own library").clicked() {
                     self.library_path = None;
                     self.reload_library();
+                }
+                if ui
+                    .small_button("Manage…")
+                    .on_hover_text("Add, change and remove filaments, or bring them in from another library")
+                    .clicked()
+                {
+                    self.open_library_window(false);
                 }
             });
             ui.end_row();
@@ -760,19 +793,38 @@ impl App {
     }
 
     fn filament_list(&mut self, ui: &mut Ui) {
-        let Some(library) = &self.library else {
+        if self.no_library {
+            self.first_run(ui);
+            return;
+        }
+        if self.library.is_none() {
             match &self.library_error {
                 Some(e) => ui.colored_label(ui.visuals().error_fg_color, e),
                 None => ui.weak("Reading the library…"),
             };
             return;
-        };
+        }
         let tools = self.printer.tools;
+        ui.horizontal(|ui| {
+            let suggest = ui
+                .add_enabled(self.image.is_some(), egui::Button::new("Suggest…"))
+                .on_hover_text("Rank sets of your filaments by how closely they would print this image")
+                .on_disabled_hover_text("Open an image to have filaments suggested for it");
+            if suggest.clicked() {
+                self.open_suggestions();
+            }
+            ui.add(
+                egui::Label::new(RichText::new(format!(
+                    "Choose up to {tools}, one per tool of the {}. Tools are numbered in the order chosen.",
+                    self.printer.name
+                )).weak())
+                .wrap(),
+            );
+        });
+        let Some(library) = &self.library else {
+            return;
+        };
         let flat = self.settings.mode == Mode::Flat;
-        ui.weak(format!(
-            "Choose up to {tools}, one per tool of the {}. Tools are numbered in the order chosen.",
-            self.printer.name
-        ));
         let mut toggle = None;
         let mut base = None;
         let mut cover = None;
@@ -1295,6 +1347,8 @@ impl App {
             false => self.pictures_panel(ui),
         });
         self.export_report(&ctx);
+        self.suggestions_window(&ctx);
+        self.library_window(&ctx);
 
         if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
             let screen = ctx.content_rect();
@@ -1567,7 +1621,10 @@ mod tests {
     use std::rc::Rc;
 
     use super::*;
-    use crate::pictures::tests::{filaments, image};
+    use crate::library::{Change, Target};
+    use crate::pictures::tests::{filaments, image, middle};
+    use crate::suggestions::{Member, SuggestJob, Suggested};
+    use photogen_core::filament::{Filament, Imported};
     use photogen_core::printer::SNAPMAKER_U1;
 
     /// What the screen asked of the machine, and answers waiting for it.
@@ -1578,13 +1635,41 @@ mod tests {
         jobs: Vec<Job>,
         stops: Vec<u64>,
         exports: Vec<bool>,
+        picks: Vec<FileKind>,
+        /// Libraries written, and where.
+        saved: Vec<(Library, PathBuf)>,
+        /// Imports asked for: from, into, owned only.
+        imports: Vec<(PathBuf, PathBuf, bool)>,
+        suggestions: Vec<SuggestJob>,
+        /// HueForge's own library, when it is installed.
+        hueforge: Option<PathBuf>,
         answers: Vec<Event>,
     }
+
+    /// Where the user's own library is kept, in these tests.
+    const MINE: &str = "settings/library.json";
 
     struct Fake(Rc<RefCell<Calls>>);
 
     impl Host for Fake {
-        fn pick(&mut self, _: FileKind) {}
+        fn pick(&mut self, kind: FileKind) {
+            self.0.borrow_mut().picks.push(kind);
+        }
+        fn own_library_path(&self) -> Option<PathBuf> {
+            Some(MINE.into())
+        }
+        fn hueforge_library_path(&self) -> Option<PathBuf> {
+            self.0.borrow().hueforge.clone()
+        }
+        fn save_library(&mut self, library: Library, path: PathBuf) {
+            self.0.borrow_mut().saved.push((library, path));
+        }
+        fn import_library(&mut self, from: PathBuf, into: PathBuf, owned_only: bool) {
+            self.0.borrow_mut().imports.push((from, into, owned_only));
+        }
+        fn suggest(&mut self, job: SuggestJob) {
+            self.0.borrow_mut().suggestions.push(job);
+        }
         fn load_image(&mut self, path: PathBuf) {
             self.0.borrow_mut().images.push(path);
         }
@@ -1637,9 +1722,14 @@ mod tests {
             assert_eq!(calls.images, [PathBuf::from("frog.jpg")]);
         }
         let image = image(60, 45);
-        answer(&calls, Event::Library { library: Library { filaments: filaments() }, unmatched: Vec::new() });
+        answer(&calls, own_library(filaments()));
         answer(&calls, Event::Image { path: "frog.jpg".into(), preview: pictures::color_image(&image), image: Arc::new(image) });
         (egui::Context::default(), app, calls)
+    }
+
+    /// The user's own library, read.
+    fn own_library(filaments: Vec<Filament>) -> Event {
+        Event::Library { library: Library { filaments }, unmatched: Vec::new(), file: LibraryFile::Own(MINE.into()) }
     }
 
     /// Plans `job` as the host would, at a small size.
@@ -1817,5 +1907,201 @@ mod tests {
         answer(&calls, Event::LibraryFailed("reading calibration: not json".into()));
         frame(&ctx, &mut app, 1.1);
         assert_eq!(app.job_inputs().err().as_deref(), Some("Reading calibration: not json"));
+    }
+
+    /// A suggested set of the test filaments, `base` making its base.
+    fn suggested(names: &[&str], base: &str, score: f32) -> Suggested {
+        let member = |name: &&str| Member { label: format!("Test {name}"), name: name.to_string(), color: [9, 9, 9], measured: false };
+        Suggested { set: names.iter().map(member).collect(), base: format!("Test {base}"), score }
+    }
+
+    #[test]
+    fn suggestions_judge_the_crop_and_subject_and_use_plans_the_set() {
+        let (ctx, mut app, calls) = started();
+        let mask = middle(60, 45);
+        answer(&calls, Event::Mask { path: "mask.png".into(), mask });
+        app.settings_mut().crop = Some([0.1, 0.0, 0.9, 1.0]);
+        frame(&ctx, &mut app, 0.0);
+        frame(&ctx, &mut app, 1.0);
+        assert!(calls.borrow().suggestions.is_empty(), "nothing is ranked until asked");
+
+        app.open_suggestions();
+        frame(&ctx, &mut app, 1.1);
+        let job = calls.borrow().suggestions[0].clone();
+        // The crop in force and, the print being a cutout, its subject; sets
+        // of one filament per tool from those owned.
+        assert_eq!(job.options.crop, Some([0.1, 0.0, 0.9, 1.0]));
+        assert!(job.options.keep.is_some());
+        assert_eq!((job.options.set_size, job.candidates.len()), (4, 4));
+        assert!(job.options.required.is_empty());
+
+        // Changing the crop while it ranks lets that ranking go and ranks
+        // again once it ends.
+        app.settings_mut().crop = None;
+        frame(&ctx, &mut app, 1.2);
+        answer(&calls, Event::Suggested { ticket: job.ticket, result: Ok(vec![suggested(&["Black"], "Black", 1.0)]), seconds: 0.5 });
+        frame(&ctx, &mut app, 1.3);
+        assert!(app.suggestions().is_none(), "a ranking of a crop no longer in force is not shown");
+        frame(&ctx, &mut app, 2.0);
+        let again = calls.borrow().suggestions[1].clone();
+        assert_eq!(again.options.crop, None);
+        let list = vec![suggested(&["Black", "White", "Yellow"], "White", 2.0), suggested(&["Black", "Cyan", "Yellow"], "Black", 3.0)];
+        answer(&calls, Event::Suggested { ticket: again.ticket, result: Ok(list), seconds: 0.5 });
+        frame(&ctx, &mut app, 2.1);
+        assert_eq!(app.suggestions().map(<[_]>::len), Some(2));
+
+        // Use: the set, its base, and a plan of it.
+        app.use_suggestion(0);
+        frame(&ctx, &mut app, 2.2);
+        // The plan running from the old set is stopped, and the new set
+        // planned once it has.
+        let running = calls.borrow().jobs.last().unwrap().ticket;
+        assert_eq!(calls.borrow().stops.last(), Some(&running));
+        answer(&calls, Event::Stopped { ticket: running });
+        frame(&ctx, &mut app, 3.0);
+        let job = calls.borrow().jobs.last().unwrap().clone();
+        let names: Vec<&str> = job.set.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!((names, job.settings.base), (vec!["Black", "White", "Yellow"], 1));
+
+        // A filament ticked to be in every set is asked for; closing lets go.
+        app.suggesting.ask.required = vec!["Test Yellow".into()];
+        frame(&ctx, &mut app, 3.1);
+        frame(&ctx, &mut app, 4.0);
+        assert_eq!(calls.borrow().suggestions.last().unwrap().options.required, [2]);
+        app.suggesting.close();
+        assert!(app.suggestions().is_none());
+    }
+
+    /// A screen whose own library is read, the last change written, and
+    /// the library as written.
+    fn written(calls: &Rc<RefCell<Calls>>) -> (Library, PathBuf) {
+        calls.borrow().saved.last().cloned().expect("a library was written")
+    }
+
+    #[test]
+    fn changes_to_ones_own_library_are_saved_and_the_choice_follows_them() {
+        let (ctx, mut app, calls) = started();
+        frame(&ctx, &mut app, 0.0);
+        assert_eq!(app.library_target(), Target::Edit(MINE.into()));
+        assert_eq!(app.choice.chosen, ["Test Cyan", "Test Black"]);
+
+        // Add.
+        let red = Filament { name: "Red".into(), color: [200, 30, 30], td_mm: 1.5, ..filaments()[0].clone() };
+        app.change_library(Change::Add(red.clone())).unwrap();
+        let (saved, path) = written(&calls);
+        assert_eq!((saved.filaments.len(), saved.filaments[4].label(), path), (5, "Test Red".to_string(), MINE.into()));
+        answer(&calls, Event::LibrarySaved(Ok(MINE.into())));
+        frame(&ctx, &mut app, 0.1);
+        // Written to the user's own file, it is read again as theirs.
+        assert_eq!(calls.borrow().libraries.last().unwrap().0, None);
+
+        // Edit, through the form: a renamed filament stays chosen.
+        app.edit_filament("Test Cyan");
+        let form = app.manage.form.as_mut().unwrap();
+        form.name = "Sky".into();
+        form.hex = "#3080ff".into();
+        form.take_hex();
+        let change = form.change();
+        app.change_library(change).unwrap();
+        let (saved, _) = written(&calls);
+        let sky = saved.filaments.iter().find(|f| f.name == "Sky").unwrap();
+        assert_eq!(sky.color, [0x30, 0x80, 0xff]);
+        answer(&calls, Event::LibrarySaved(Ok(MINE.into())));
+        answer(&calls, own_library(saved.filaments.clone()));
+        frame(&ctx, &mut app, 0.2);
+        assert!(app.manage.form.is_none(), "the form closes once its change is saved");
+        assert_eq!(app.choice.chosen, ["Test Sky", "Test Black"]);
+
+        // Remove: a chosen filament that is gone is let go.
+        app.change_library(Change::Remove { brand: "Test".into(), name: "Black".into() }).unwrap();
+        let (saved, _) = written(&calls);
+        assert!(saved.position("Test", "Black").is_none());
+        answer(&calls, Event::LibrarySaved(Ok(MINE.into())));
+        answer(&calls, own_library(saved.filaments.clone()));
+        frame(&ctx, &mut app, 0.3);
+        assert_eq!(app.choice.chosen, ["Test Sky"]);
+
+        // Owned, from the list.
+        app.change_library(Change::SetOwned { brand: "Test".into(), name: "White".into(), owned: false }).unwrap();
+        let (saved, _) = written(&calls);
+        assert!(!saved.filaments[saved.position("Test", "White").unwrap()].owned);
+
+        // A refusal from the io layer is shown, not a panic.
+        answer(&calls, Event::LibrarySaved(Err("library.json is not a photogen library, so it will not be written over".into())));
+        frame(&ctx, &mut app, 0.4);
+        assert_eq!(app.manage.said.as_ref().map(|(error, _)| *error), Some(true));
+
+        // Import into one's own library.
+        app.import_library("vendor.json".into(), true);
+        assert_eq!(calls.borrow().imports, [("vendor.json".into(), MINE.into(), true)]);
+        answer(&calls, Event::LibraryImported(Ok((Imported { added: 3, already_there: 2 }, MINE.into()))));
+        frame(&ctx, &mut app, 0.5);
+        let said = &app.manage.said.as_ref().unwrap().1;
+        assert!(said.starts_with("Brought in 3 filaments from vendor.json; 2 were already there"), "{said}");
+    }
+
+    #[test]
+    fn hueforges_library_is_only_read_and_the_first_change_makes_ones_own() {
+        let calls = Rc::new(RefCell::new(Calls { hueforge: Some("hueforge.json".into()), ..Calls::default() }));
+        let mut app = App::new(Box::new(Fake(calls.clone())), SNAPMAKER_U1, None, Startup::default());
+        let ctx = egui::Context::default();
+        let mut theirs = filaments();
+        theirs[3].owned = false;
+        let hueforge = |library: Vec<Filament>| Event::Library {
+            library: Library { filaments: library },
+            unmatched: Vec::new(),
+            file: LibraryFile::Other("hueforge.json".into()),
+        };
+        // Read as the fallback, with no library of one's own: the first
+        // change makes one from all of it, written to the user's own file.
+        answer(&calls, hueforge(theirs.clone()));
+        frame(&ctx, &mut app, 0.0);
+        assert_eq!(app.library_target(), Target::MakeOwn { from: "hueforge.json".into(), into: MINE.into() });
+        app.change_library(Change::SetOwned { brand: "Test".into(), name: "Cyan".into(), owned: true }).unwrap();
+        let (saved, path) = written(&calls);
+        assert_eq!((saved.filaments.len(), path), (4, MINE.into()));
+        assert!(saved.filaments.iter().all(|f| f.owned));
+        // Or made explicitly, with only the owned ones.
+        app.saving = None;
+        app.make_library_own(true);
+        assert_eq!(calls.borrow().imports, [("hueforge.json".into(), MINE.into(), true)]);
+
+        // Opened on purpose, HueForge's file is only read; it can be brought in.
+        app.saving = None;
+        app.library_path = Some("hueforge.json".into());
+        assert!(matches!(app.library_target(), Target::ReadOnly { .. }));
+        let before = calls.borrow().saved.len();
+        assert!(app.change_library(Change::Remove { brand: "Test".into(), name: "Black".into() }).is_err());
+        assert_eq!(calls.borrow().saved.len(), before, "nothing is written");
+        app.make_library_own(false);
+        assert_eq!(calls.borrow().imports.last().unwrap(), &("hueforge.json".into(), MINE.into(), false));
+        // Once brought in, the screen reads the user's own.
+        answer(&calls, Event::LibraryImported(Ok((Imported { added: 4, already_there: 0 }, MINE.into()))));
+        frame(&ctx, &mut app, 0.1);
+        assert_eq!(app.library_path, None);
+    }
+
+    #[test]
+    fn with_no_library_at_all_the_screen_offers_to_start_one() {
+        let calls = Rc::new(RefCell::new(Calls::default()));
+        let mut app = App::new(Box::new(Fake(calls.clone())), SNAPMAKER_U1, None, Startup::default());
+        let ctx = egui::Context::default();
+        let image = image(60, 45);
+        answer(&calls, Event::Image { path: "frog.jpg".into(), preview: pictures::color_image(&image), image: Arc::new(image) });
+        answer(&calls, Event::NoLibrary);
+        frame(&ctx, &mut app, 0.0);
+        assert_eq!(app.job_inputs().err().as_deref(), Some("There are no filaments yet: add some, or import a library"));
+        assert_eq!(app.library_target(), Target::Start { into: MINE.into() });
+        // The first filament makes the library.
+        app.open_library_window(true);
+        assert!(app.manage.open && app.manage.form.is_some());
+        let first = Filament { owned: true, ..filaments()[1].clone() };
+        app.change_library(Change::Add(first)).unwrap();
+        let (saved, path) = written(&calls);
+        assert_eq!((saved.filaments.len(), path), (1, MINE.into()));
+        // Or an import does.
+        app.saving = None;
+        app.import_library("hueforge.json".into(), false);
+        assert_eq!(calls.borrow().imports, [("hueforge.json".into(), MINE.into(), false)]);
     }
 }

@@ -97,6 +97,29 @@ impl Choice {
         }
     }
 
+    /// Follows a filament whose brand or name changed from `old` to `new`.
+    pub fn rename(&mut self, old: &str, new: &str) {
+        for label in self.chosen.iter_mut().chain(self.cover.iter_mut()).chain(self.base.iter_mut()).chain(self.border.iter_mut()) {
+            if label == old {
+                *label = new.to_string();
+            }
+        }
+    }
+
+    /// Lets go of the filaments `library` no longer holds.
+    pub fn forget_missing(&mut self, library: &Library) {
+        let known = |label: &String| library.filaments.iter().any(|f| f.label() == *label);
+        self.chosen.retain(known);
+        self.cover.retain(known);
+        self.base = self.base.take().filter(known);
+        self.border = self.border.take().filter(known);
+    }
+
+    /// The set `labels`, `base` making its base, as a suggestion gives it.
+    pub fn of_set(labels: Vec<String>, base: String) -> Self {
+        Self { chosen: labels, base: Some(base), ..Self::default() }
+    }
+
     /// The border's filament, if one is chosen and still in the set.
     pub fn border(&self) -> Option<&str> {
         self.border.as_deref().filter(|label| self.is_chosen(label))
@@ -245,6 +268,22 @@ mod tests {
         choice.set_border(Some("Acme Black"));
         choice.set_border(None);
         assert_eq!(choice.border(), None);
+    }
+
+    #[test]
+    fn a_choice_follows_its_filaments_through_changes_to_the_library() {
+        let mut library = library();
+        let mut choice = Choice::from_queries(&library, &queries(&["black", "white", "yellow"]), 4).unwrap();
+        choice.set_base("Acme White");
+        choice.toggle_cover("Acme White");
+        choice.rename("Acme White", "Acme Snow");
+        assert_eq!(choice.chosen, ["Acme Black", "Acme Snow", "Acme Yellow"]);
+        assert!(choice.is_base("Acme Snow") && choice.is_covered("Acme Snow"));
+        library.filaments[1].name = "Snow".into();
+        library.filaments.remove(2);
+        choice.forget_missing(&library);
+        assert_eq!(choice.chosen, ["Acme Black", "Acme Snow"]);
+        assert!(choice.resolve(&library, Mode::Flat).is_ok());
     }
 
     #[test]
