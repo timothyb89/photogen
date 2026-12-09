@@ -1112,3 +1112,12 @@ scratch program:
 - tract was chosen: it and all it pulls in are MIT, Apache-2.0 or as
   permissive, it needs nothing beside the program, and the crate compiles
   for the browser. The command-line program grew from 3.9 to 32.1 MB.
+
+## 2026-12-09: the tool's own models on two of the user's photos
+
+Measured on this desktop, model files already in the cache. `photogen
+mask` on the 4080 x 3072 dog photo took 23.7 s and differs from the Python
+helper's mask by 0.0005 on average, with 0.04% of pixels on the other side
+of one half. `photogen depth` on the 4032 x 3024 photo of two faces took
+1.8 s and differs from the helper's map by 0.0003 on average, 0.018 at
+most. Both agree with what the frog showed.
