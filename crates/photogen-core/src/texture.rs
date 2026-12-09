@@ -36,32 +36,43 @@ impl DepthMap {
         Ok(Self { width, height, nearness })
     }
 
-    fn as_image(&self) -> LinearImage {
-        LinearImage { width: self.width, height: self.height, pixels: self.nearness.iter().map(|&v| [v; 3]).collect() }
-    }
-
-    fn from_image(image: LinearImage) -> Self {
-        Self { width: image.width, height: image.height, nearness: image.pixels.iter().map(|p| p[0]).collect() }
-    }
-
     /// The part of the map between these edges, given as fractions of its
     /// width and height, resampled to `width` by `height`: the map of a
     /// print that shows that part of the image.
     pub fn fitted(&self, crop: Option<[f64; 4]>, width: usize, height: usize) -> Self {
-        let image = self.as_image();
-        let image = match crop {
-            Some([left, top, right, bottom]) => {
-                let px = |fraction: f64, size: usize| ((fraction * size as f64).round() as usize).min(size);
-                let (l, t) = (px(left, self.width).min(self.width - 1), px(top, self.height).min(self.height - 1));
-                image.crop([l, t, px(right, self.width).max(l + 1), px(bottom, self.height).max(t + 1)])
-            }
-            None => image,
-        };
-        Self::from_image(image.resize(width, height))
+        let nearness = fit_values(&self.nearness, self.width, self.height, crop, width, height);
+        Self { width, height, nearness }
     }
 }
 
-fn blur(values: &[f32], width: usize, height: usize, sigma: f32) -> Vec<f32> {
+/// The part of a map of `width` by `height` values between the edges of
+/// `crop`, given as fractions, resampled to `to_width` by `to_height`: what
+/// a map beside the image holds for the print of that part of the image.
+/// Shrinking averages, so a map's values become shares where they are
+/// fractions of something.
+pub(crate) fn fit_values(
+    values: &[f32],
+    width: usize,
+    height: usize,
+    crop: Option<[f64; 4]>,
+    to_width: usize,
+    to_height: usize,
+) -> Vec<f32> {
+    let image = LinearImage { width, height, pixels: values.iter().map(|&v| [v; 3]).collect() };
+    let image = match crop {
+        Some([left, top, right, bottom]) => {
+            let px = |fraction: f64, size: usize| ((fraction * size as f64).round() as usize).min(size);
+            let (l, t) = (px(left, width).min(width - 1), px(top, height).min(height - 1));
+            image.crop([l, t, px(right, width).max(l + 1), px(bottom, height).max(t + 1)])
+        }
+        None => image,
+    };
+    image.resize(to_width, to_height).pixels.iter().map(|p| p[0]).collect()
+}
+
+/// A Gaussian blur of a map of `width` by `height` values, `sigma` pixels
+/// wide, with the map's edges repeated beyond it.
+pub(crate) fn blur(values: &[f32], width: usize, height: usize, sigma: f32) -> Vec<f32> {
     let radius = (3.0 * sigma).ceil() as isize;
     let kernel: Vec<f32> = (-radius..=radius).map(|d| (-(d * d) as f32 / (2.0 * sigma * sigma)).exp()).collect();
     let total: f32 = kernel.iter().sum();

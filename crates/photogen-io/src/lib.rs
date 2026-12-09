@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use image::{DynamicImage, ImageDecoder, ImageReader, RgbImage};
+use photogen_core::cutout::SubjectMask;
 use photogen_core::filament::Library;
 use photogen_core::frame::PrintFile;
 use photogen_core::job::Exported;
@@ -60,6 +61,14 @@ pub fn load_depth(path: &Path) -> Result<DepthMap> {
     let gray = decode(path, "depth map")?.into_luma16();
     let nearness = gray.as_raw().iter().map(|&v| f32::from(v) / 65535.0).collect();
     Ok(DepthMap::new(gray.width() as usize, gray.height() as usize, nearness)?)
+}
+
+/// Reads a subject mask: a grayscale picture, white where the subject is
+/// and black where it is not, taken as it is stored.
+pub fn load_mask(path: &Path) -> Result<SubjectMask> {
+    let gray = decode(path, "subject mask")?.into_luma16();
+    let coverage = gray.as_raw().iter().map(|&v| f32::from(v) / 65535.0).collect();
+    Ok(SubjectMask::new(gray.width() as usize, gray.height() as usize, coverage)?)
 }
 
 /// A linear-light picture as 8-bit sRGB, ready to save or show.

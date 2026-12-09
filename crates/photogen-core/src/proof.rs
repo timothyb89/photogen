@@ -3,7 +3,7 @@
 //! what a photo shows each column to be.
 
 use crate::calibration::{Layout, Patch, PatchKind, predict_patch};
-use crate::color::as_viewed;
+use crate::color::{Rgb, as_viewed};
 use crate::frame::PrintFile;
 use crate::optics::Optics;
 use crate::raster::LinearImage;
@@ -11,6 +11,10 @@ use crate::recipe::MAX_BLACK_LEVEL;
 
 /// A reference patch runs this many times the band's width along it.
 const REFERENCE_ASPECT: usize = 4;
+
+/// How pictures of a print show where nothing is printed: white, as the
+/// paper a cutout would lie on.
+pub const PAPER: Rgb = [1.0; 3];
 
 /// The print as a chart for reading a photo of it: one patch per tool
 /// swatch, and reference patches spaced along the light band on every side
@@ -55,13 +59,18 @@ pub fn reading_layout(print: &PrintFile) -> Layout {
 }
 
 /// The reflectance `optics` predicts for each of the print's columns, lying
-/// on a surface of reflectance `behind`.
+/// on a surface of reflectance `behind`. Where nothing is printed, the
+/// surface itself shows.
 pub fn expected(print: &PrintFile, optics: &[Optics], behind: f64) -> Vec<[f64; 3]> {
     let layout = dimensions(print);
     print
         .columns
         .iter()
-        .map(|column| {
+        .enumerate()
+        .map(|(c, column)| {
+            if print.absent == Some(c as u32) {
+                return [behind; 3];
+            }
             let patch = Patch { kind: PatchKind::Flat, stack: column.clone(), rect_px: [0; 4] };
             predict_patch(optics, &layout, &patch, behind)
         })
@@ -69,11 +78,17 @@ pub fn expected(print: &PrintFile, optics: &[Optics], behind: f64) -> Vec<[f64; 
 }
 
 /// How a print should look from above, frame and all, with its darkest
-/// tone taken for black.
+/// tone taken for black. Where nothing is printed it is white, as the
+/// paper the print would lie on.
 pub fn preview(print: &PrintFile, optics: &[Optics]) -> LinearImage {
     let reflectances = expected(print, optics, 0.0);
-    let black = black_level(&reflectances);
-    let colors: Vec<_> = reflectances.iter().map(|&r| as_viewed(r, black)).collect();
+    let printed: Vec<[f64; 3]> =
+        reflectances.iter().enumerate().filter(|&(c, _)| print.absent != Some(c as u32)).map(|(_, &r)| r).collect();
+    let black = black_level(&printed);
+    let mut colors: Vec<_> = reflectances.iter().map(|&r| as_viewed(r, black)).collect();
+    if let Some(absent) = print.absent {
+        colors[absent as usize] = PAPER;
+    }
     LinearImage {
         width: print.width,
         height: print.height,
@@ -283,5 +298,28 @@ mod tests {
         assert!(black > 0.0 && colors.iter().flatten().all(|&v| v >= black));
         assert!(colors[bare.column].iter().all(|&v| v - black < 0.01));
         assert_eq!((black_level(&[]), black_level(&[[0.5, 0.6, 0.7]])), (0.0, MAX_BLACK_LEVEL));
+    }
+
+    #[test]
+    fn where_nothing_is_printed_the_paper_shows() {
+        // A white stack on a black base, with its left column cut away.
+        let (width, height) = (4, 2);
+        let mut base = vec![0u8; width * height];
+        let mut thin = vec![1u8; width * height];
+        for y in 0..height {
+            (base[y * width], thin[y * width]) = (EMPTY, EMPTY);
+        }
+        let layer = |thickness_mm, cells| VolumeLayer { thickness_mm, cells };
+        let volume = PrintVolume { width, height, pixel_mm: 0.4, layers: vec![layer(0.6, base), layer(0.08, thin)] };
+        let names = ["A K", "A W", "A C", "A Y"].map(String::from).to_vec();
+        let print = PrintFile::new(names, &volume, 1, 0, [0, 0, width, height], Vec::new());
+        let absent = print.absent.unwrap() as usize;
+        let colors = expected(&print, &optics(), 0.85);
+        assert_eq!(colors[absent], [0.85; 3]);
+        let shown = preview(&print, &optics());
+        assert_eq!((shown.pixels[0], shown.pixels[width]), (PAPER, PAPER));
+        // The white stack is judged against the print's own darkest, not the paper.
+        let whole = PrintFile::new(print.filaments.clone(), &PrintVolume { layers: vec![layer(0.6, vec![0; 8]), layer(0.08, vec![1; 8])], ..volume }, 1, 0, [0, 0, width, height], Vec::new());
+        assert_eq!(shown.pixels[1], preview(&whole, &optics()).pixels[1]);
     }
 }

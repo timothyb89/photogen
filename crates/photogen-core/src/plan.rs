@@ -471,9 +471,35 @@ pub fn pixel_errors(predicted: &[Lab], reference: &[Lab]) -> Vec<f32> {
 /// Measures a plan. `source` is the image the plan was made from, and
 /// regions smaller than `min_region_px` pixels count as small.
 pub fn stats(plan: &Plan, model: &StackModel, source: &LinearImage, min_region_px: usize) -> PlanStats {
+    stats_judging(plan, model, source, min_region_px, None)
+}
+
+/// As [`stats`], with color error and the stacks used counted only where
+/// `judged` is true: the pixels that carry the image. Layers count every
+/// printed pixel, since every one of them costs printing.
+pub fn stats_within(plan: &Plan, model: &StackModel, source: &LinearImage, min_region_px: usize, judged: &[bool]) -> PlanStats {
+    assert_eq!(judged.len(), plan.width * plan.height, "one judgement per pixel");
+    stats_judging(plan, model, source, min_region_px, Some(judged))
+}
+
+fn stats_judging(
+    plan: &Plan,
+    model: &StackModel,
+    source: &LinearImage,
+    min_region_px: usize,
+    judged: Option<&[bool]>,
+) -> PlanStats {
+    let counts = |i: usize| judged.is_none_or(|judged| judged[i]);
     let source_lab: Vec<Lab> = source.pixels.iter().map(|&p| linear_to_oklab(p)).collect();
     let predicted = plan.predicted_lab(model);
-    let distinct: HashSet<&[u8]> = plan.stacks.chunks_exact(plan.depth).collect();
+    let distinct: HashSet<&[u8]> =
+        plan.stacks.chunks_exact(plan.depth).enumerate().filter(|&(i, _)| counts(i)).map(|(_, s)| s).collect();
+    let only_judged = |errors: Vec<f32>| -> Vec<f32> {
+        match judged {
+            None => errors,
+            Some(_) => errors.into_iter().enumerate().filter(|&(i, _)| counts(i)).map(|(_, e)| e).collect(),
+        }
+    };
     let layers = (0..plan.depth)
         .map(|layer| {
             let grid = plan.layer(layer);
@@ -495,8 +521,8 @@ pub fn stats(plan: &Plan, model: &StackModel, source: &LinearImage, min_region_p
         })
         .collect();
     PlanStats {
-        vs_source: error_stats(pixel_errors(&predicted, &source_lab)),
-        vs_target: error_stats(pixel_errors(&predicted, &plan.target)),
+        vs_source: error_stats(only_judged(pixel_errors(&predicted, &source_lab))),
+        vs_target: error_stats(only_judged(pixel_errors(&predicted, &plan.target))),
         stacks_used: distinct.len(),
         layers,
     }

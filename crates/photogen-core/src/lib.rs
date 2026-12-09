@@ -6,6 +6,7 @@
 pub mod calibration;
 pub mod capture;
 pub mod color;
+pub mod cutout;
 pub mod export;
 pub mod filament;
 pub mod frame;

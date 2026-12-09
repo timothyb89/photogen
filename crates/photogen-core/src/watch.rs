@@ -27,6 +27,9 @@ pub enum Stage {
     Tidying,
     /// Raising the base under the colors by the depth map.
     Texture,
+    /// Cutting the print to its subject's outline and building the border
+    /// around it.
+    Cutting,
     /// Predicting the print's colors and counting what it costs to print.
     Measuring,
 }
