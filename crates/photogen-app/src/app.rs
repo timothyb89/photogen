@@ -10,24 +10,32 @@ use eframe::egui::{
     self, Color32, Pos2, Rect, RichText, Sense, TextureFilter, TextureHandle, TextureOptions, Ui, pos2,
     vec2,
 };
+use photogen_core::cutout::SubjectMask;
 use photogen_core::filament::Library;
-use photogen_core::job::{Maps, Mode, Order, Settings, base_fits_layers};
+use photogen_core::job::{Maps, Mode, Order, Settings, TEXTURE_WITH_DEPTH_MM, base_fits_layers};
 use photogen_core::printer::Printer;
 use photogen_core::raster::LinearImage;
+use photogen_core::texture::DepthMap;
+use photogen_core::watch::Stage;
 use serde::{Deserialize, Serialize};
 
 use crate::choice::Choice;
 use crate::host::{Event, ExportReport, ExportRequest, FileKind, Host, Job, Outcome};
 use crate::pictures::{self, Picture};
 use crate::report::{self, Report};
-use crate::schedule::Schedule;
+use crate::schedule::{Schedule, stage_words};
 use crate::view::{self, View};
+
+/// Why a cutout has no frame, for the disabled frame box.
+const NO_FRAME_FOR_CUTOUT: &str = "A cutout cannot be framed: the frame would be a loose ring around a loose piece";
 
 /// What the screen is started with, from the command line.
 #[derive(Clone, Debug, Default)]
 pub struct Startup {
     pub image: Option<PathBuf>,
     pub depth: Option<PathBuf>,
+    /// A subject mask, for a cutout.
+    pub mask: Option<PathBuf>,
     pub library: Option<PathBuf>,
     pub calibration: Option<PathBuf>,
     /// Queries such as "charcoal black", resolved against the library.
@@ -50,7 +58,7 @@ pub struct Remembered {
 #[derive(Clone, Debug, PartialEq)]
 struct Inputs {
     image: u64,
-    depth: u64,
+    maps: u64,
     library: u64,
     chosen: Vec<String>,
     settings: Settings,
@@ -85,7 +93,10 @@ pub struct App {
 
     image: Option<(PathBuf, Arc<LinearImage>)>,
     image_preview: Option<TextureHandle>,
-    depth: Option<(PathBuf, Arc<Maps>)>,
+    depth: Option<(PathBuf, DepthMap)>,
+    mask: Option<(PathBuf, SubjectMask)>,
+    /// The depth map and mask as the core takes them.
+    maps: Arc<Maps>,
     library_path: Option<PathBuf>,
     calibration_path: Option<PathBuf>,
     library: Option<Library>,
@@ -93,15 +104,18 @@ pub struct App {
     unmatched: Vec<String>,
     /// Filaments named on the command line, waiting for the library.
     queries: Option<Vec<String>>,
-    /// Base and covered filaments from a settings file, as positions in the
-    /// set, waiting for the set.
-    positions: Option<(usize, Vec<usize>)>,
+    /// A settings file whose base, covered and border filaments, positions
+    /// in the set, wait for the set.
+    positions: Option<Settings>,
     choice: Choice,
     settings: Settings,
-    /// Counts loads, so that a new image or library plans again.
+    /// Counts loads of the image, the maps and the library, so that a new
+    /// one plans again.
     loads: [u64; 3],
 
     schedule: Schedule,
+    /// The stage the running plan has reached.
+    stage: Option<Stage>,
     inputs: Option<Inputs>,
     shown: Option<Shown>,
     plan_error: Option<String>,
@@ -130,7 +144,7 @@ impl App {
             (None, true) => remembered.calibration,
             (None, false) => host.default_calibration(),
         };
-        let positions = startup.settings.as_ref().map(|s| (s.base, s.cover.clone()));
+        let positions = startup.settings.clone();
         let settings = startup.settings.unwrap_or(remembered.settings);
         host.load_library(library_path.clone(), calibration_path.clone());
         if let Some(path) = startup.image {
@@ -139,12 +153,17 @@ impl App {
         if let Some(path) = startup.depth {
             host.load_depth(path);
         }
+        if let Some(path) = startup.mask {
+            host.load_mask(path);
+        }
         Self {
             host,
             printer,
             image: None,
             image_preview: None,
             depth: None,
+            mask: None,
+            maps: Arc::new(Maps::default()),
             library_path,
             calibration_path,
             library: None,
@@ -156,6 +175,7 @@ impl App {
             settings,
             loads: [0; 3],
             schedule: Schedule::default(),
+            stage: None,
             inputs: None,
             shown: None,
             plan_error: None,
@@ -221,6 +241,7 @@ impl App {
             Event::Picked(kind, path) => match kind {
                 FileKind::Image => self.host.load_image(path),
                 FileKind::Depth => self.host.load_depth(path),
+                FileKind::Mask => self.host.load_mask(path),
                 FileKind::Library => {
                     self.library_path = Some(path);
                     self.reload_library();
@@ -237,10 +258,8 @@ impl App {
                 self.loads[0] += 1;
                 self.view = View::FIT;
             }
-            Event::Depth { path, depth } => {
-                self.depth = Some((path, Arc::new(Maps { depth: Some(depth), ..Maps::default() })));
-                self.loads[1] += 1;
-            }
+            Event::Depth { path, depth } => self.set_depth(Some((path, depth))),
+            Event::Mask { path, mask } => self.set_mask(Some((path, mask))),
             Event::Library { library, unmatched } => {
                 self.unmatched = unmatched;
                 self.library_error = None;
@@ -261,11 +280,21 @@ impl App {
                 self.loads[2] += 1;
             }
             Event::Settings(settings) => {
-                self.choice.take_positions(settings.base, &settings.cover);
+                self.choice.take_positions(&settings);
                 self.settings = *settings;
+            }
+            Event::Stage { ticket, stage } => {
+                if self.schedule.running_ticket() == Some(ticket) {
+                    self.stage = Some(stage);
+                }
+            }
+            Event::Stopped { ticket } => {
+                self.schedule.stopped(ticket);
+                self.stage = None;
             }
             Event::Planned { ticket, result } => {
                 self.schedule.finished(ticket);
+                self.stage = None;
                 match result {
                     Ok(outcome) => {
                         self.plan_error = None;
@@ -291,6 +320,50 @@ impl App {
         }
     }
 
+    /// Takes a depth map, or none. A depth map brings the texture height
+    /// the command line starts from when none is set; without one there is
+    /// no texture.
+    fn set_depth(&mut self, depth: Option<(PathBuf, DepthMap)>) {
+        if depth.is_none() {
+            self.settings.texture_mm = 0.0;
+        } else if self.settings.texture_mm == 0.0 {
+            self.settings.texture_mm = TEXTURE_WITH_DEPTH_MM;
+        }
+        self.depth = depth;
+        self.rebuild_maps();
+    }
+
+    /// Takes a subject mask, or none: a print with a mask is cut to it, one
+    /// without is whole.
+    fn set_mask(&mut self, mask: Option<(PathBuf, SubjectMask)>) {
+        self.settings.cutout = mask.is_some();
+        self.mask = mask;
+        self.rebuild_maps();
+    }
+
+    fn rebuild_maps(&mut self) {
+        self.maps = Arc::new(Maps {
+            depth: self.depth.as_ref().map(|(_, d)| d.clone()),
+            keep: self.mask.as_ref().map(|(_, m)| m.clone()),
+        });
+        self.loads[1] += 1;
+    }
+
+    /// Whether the print as now set is a cutout.
+    fn is_cutout(&self) -> bool {
+        self.settings.cutout && self.mask.is_some()
+    }
+
+    /// The settings the core would be given for the current choice, or the
+    /// screen's own when the choice cannot be resolved.
+    fn job_settings(&self) -> Settings {
+        let resolved = self.library.as_ref().and_then(|l| self.choice.resolve(l, self.settings.mode).ok());
+        match resolved {
+            Some(resolved) => resolved.settings(&self.settings, self.depth.is_some(), self.mask.is_some()),
+            None => self.settings.clone(),
+        }
+    }
+
     fn reload_library(&mut self) {
         self.host.load_library(self.library_path.clone(), self.calibration_path.clone());
     }
@@ -306,15 +379,15 @@ impl App {
                 None => "Reading the filament library…".into(),
             });
         };
-        if let Some((base, cover)) = self.positions.take() {
-            self.choice.take_positions(base, &cover);
+        if let Some(saved) = self.positions.take() {
+            self.choice.take_positions(&saved);
         }
         let resolved = self.choice.resolve(library, self.settings.mode).map_err(|e| capitalize(&e))?;
-        let maps = self.depth.as_ref().map_or_else(|| Arc::new(Maps::default()), |(_, maps)| maps.clone());
-        let settings = resolved.settings(&self.settings, self.depth.is_some());
+        let maps = self.maps.clone();
+        let settings = resolved.settings(&self.settings, self.depth.is_some(), self.mask.is_some());
         let inputs = Inputs {
             image: self.loads[0],
-            depth: self.loads[1],
+            maps: self.loads[1],
             library: self.loads[2],
             chosen: self.choice.chosen.clone(),
             settings: settings.clone(),
@@ -337,6 +410,7 @@ impl App {
                 }
                 if self.schedule.due(now) {
                     job.ticket = self.schedule.start();
+                    self.stage = None;
                     self.host.plan(job);
                 }
             }
@@ -346,17 +420,32 @@ impl App {
                 }
             }
         }
+        // A plan of inputs that have changed would only be thrown away.
+        if let Some(ticket) = self.schedule.stop_due() {
+            self.host.stop(ticket);
+        }
         if let Some(wait) = self.schedule.wait(now) {
             ctx.request_repaint_after_secs(wait as f32 + 0.01);
+        }
+    }
+
+    /// What the status line says while a plan runs.
+    pub fn planning_words(&self) -> String {
+        match self.stage {
+            Some(stage) => format!("Planning: {}…", stage_words(stage)),
+            None => "Planning…".into(),
         }
     }
 
     fn status(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             let reason = self.job_inputs().err();
-            if self.schedule.running() {
+            if self.schedule.stopping() {
                 ui.spinner();
-                ui.label("Planning…");
+                ui.label("Stopping the plan of earlier settings…");
+            } else if self.schedule.running() {
+                ui.spinner();
+                ui.label(self.planning_words());
             } else if let Some(reason) = reason {
                 ui.label(reason);
             } else if let Some(error) = &self.plan_error {
@@ -393,26 +482,27 @@ impl App {
                 }
             }
         });
-        ui.horizontal(|ui| {
-            ui.label("Depth map:");
-            if ui
-                .button("Open…")
-                .on_hover_text("A grayscale picture of the image in which lighter is nearer; flat prints then rise to follow the scene")
-                .clicked()
-            {
-                self.host.pick(FileKind::Depth);
-            }
-            if let Some((path, _)) = &self.depth {
-                let path = path.clone();
-                if ui.button("Clear").clicked() {
-                    self.depth = None;
-                    self.loads[1] += 1;
+        egui::Grid::new("maps").num_columns(2).show(ui, |ui| {
+            let depth_help = "A grayscale picture of the image in which lighter is nearer; flat prints then rise to follow the scene";
+            if let Some(clear) = map_row(ui, "Depth map", depth_help, self.depth.as_ref().map(|(p, _)| p.as_path())) {
+                match clear {
+                    true => self.set_depth(None),
+                    false => self.host.pick(FileKind::Depth),
                 }
-                ui.add(egui::Label::new(file_name(&path)).truncate()).on_hover_text(path.display().to_string());
-            } else {
-                ui.weak("none");
             }
+            ui.end_row();
+            let mask_help = "A grayscale picture of the image, white where the subject is and black elsewhere; the print is then cut to the subject's outline";
+            if let Some(clear) = map_row(ui, "Subject mask", mask_help, self.mask.as_ref().map(|(p, _)| p.as_path())) {
+                match clear {
+                    true => self.set_mask(None),
+                    false => self.host.pick(FileKind::Mask),
+                }
+            }
+            ui.end_row();
         });
+        if self.mask.is_some() {
+            ui.indent("cutout", |ui| self.cutout_controls(ui));
+        }
 
         ui.separator();
         ui.heading("Filaments");
@@ -426,20 +516,72 @@ impl App {
                 self.host.pick(FileKind::Settings);
             }
             if ui.small_button("Save…").on_hover_text("Save these settings as a JSON file").clicked() {
-                let resolved = self.library.as_ref().and_then(|l| self.choice.resolve(l, self.settings.mode).ok());
-                let settings = match resolved {
-                    Some(resolved) => resolved.settings(&self.settings, self.depth.is_some()),
-                    None => self.settings.clone(),
-                };
+                let settings = self.job_settings();
                 self.host.save_settings(&settings);
             }
-            if ui.small_button("Defaults").on_hover_text("Put every setting back to its default").clicked() {
+            let defaults = "Put every setting back to its default, as if the image's maps had just been opened: \
+                            a depth map brings its texture and a subject mask its cutout. \
+                            The filaments chosen, their base and the never-on-top marks stay as they are";
+            if ui.small_button("Defaults").on_hover_text(defaults).clicked() {
                 self.settings = Settings::default();
+                if self.depth.is_some() {
+                    self.settings.texture_mm = TEXTURE_WITH_DEPTH_MM;
+                }
+                self.settings.cutout = self.mask.is_some();
             }
         });
         let has_depth = self.depth.is_some();
         let printer = self.printer;
         settings_controls(ui, &mut self.settings, has_depth, &printer);
+    }
+
+    /// The cutout's controls, shown under the subject mask that brings them.
+    fn cutout_controls(&mut self, ui: &mut Ui) {
+        let s = &mut self.settings;
+        ui.checkbox(&mut s.cutout, "Cut the print to the subject's outline").on_hover_text(
+            "Print only the subject, cut to its outline, as the subject mask gives it; nothing is printed elsewhere, not even the base",
+        );
+        ui.add_enabled_ui(s.cutout, |ui| {
+            egui::Grid::new("cutout").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
+                ui.label("Narrowest part").on_hover_text(
+                    "Parts of the outline narrower than this, in mm, are dropped, since they would not print or would snap off",
+                );
+                ui.add(slider(&mut s.cutout_min_width_mm, 0.0..=5.0).suffix(" mm").step_by(0.1).max_decimals(2))
+                    .accessible_name("Narrowest part of the outline kept, in mm");
+                ui.end_row();
+
+                ui.label("Border").on_hover_text("Width in mm of a border of one filament around the subject, as a sticker has. 0 for none");
+                ui.add(slider(&mut s.border_mm, 0.0..=5.0).suffix(" mm").step_by(0.1).max_decimals(2))
+                    .accessible_name("Border width in mm");
+                ui.end_row();
+
+                ui.label("Border filament").on_hover_text("Which of the chosen filaments makes the border");
+                let lightest = "lightest (the planner's choice)";
+                let current = self.choice.border().map(str::to_string);
+                let shown = current.as_deref().map_or(lightest, |label| label);
+                let mut picked = None;
+                ui.add_enabled_ui(s.border_mm > 0.0, |ui| {
+                    egui::ComboBox::new("border filament", "")
+                        .selected_text(shown)
+                        .show_ui(ui, |ui| {
+                            if ui.selectable_label(current.is_none(), lightest).clicked() {
+                                picked = Some(None);
+                            }
+                            for label in &self.choice.chosen {
+                                if ui.selectable_label(current.as_deref() == Some(label), label).clicked() {
+                                    picked = Some(Some(label.clone()));
+                                }
+                            }
+                        })
+                        .response
+                        .accessible_name("Border filament");
+                });
+                if let Some(picked) = picked {
+                    self.choice.set_border(picked.as_deref());
+                }
+                ui.end_row();
+            });
+        });
     }
 
     fn library_controls(&mut self, ui: &mut Ui) {
@@ -503,7 +645,7 @@ impl App {
         let mut toggle = None;
         let mut base = None;
         let mut cover = None;
-        egui::ScrollArea::vertical().id_salt("filaments").max_height(300.0).show(ui, |ui| {
+        egui::ScrollArea::vertical().id_salt("filaments").max_height(240.0).show(ui, |ui| {
             egui::Grid::new("filaments").num_columns(4).striped(true).show(ui, |ui| {
                 ui.weak("Filament");
                 ui.weak("TD mm");
@@ -535,7 +677,8 @@ impl App {
                     });
                     ui.label(format!("{}", f.td_mm));
                     if chosen {
-                        if ui.radio(self.choice.is_base(&label), "").on_hover_text("Makes the base slab").clicked() {
+                        let radio = ui.radio(self.choice.is_base(&label), "").on_hover_text("Makes the base slab");
+                        if radio.accessible_name(format!("{} makes the base", f.name)).clicked() {
                             base = Some(label.clone());
                         }
                         if flat {
@@ -545,6 +688,7 @@ impl App {
                                 .on_hover_text(
                                     "Never a stack's top layer. An opaque filament on top shows only its own matte surface; under a layer of a translucent one it keeps the depth of the rest of the print",
                                 )
+                                .accessible_name(format!("{} never on top", f.name))
                                 .changed()
                             {
                                 cover = Some(label.clone());
@@ -587,7 +731,7 @@ impl App {
             planned: planned.clone(),
             set: shown.outcome.set.clone(),
             title: self.image.as_ref().map(|(p, _)| file_stem(p)).unwrap_or_default(),
-            framed: self.framed,
+            framed: self.framed && planned.cutout.is_none(),
         };
         self.host.export(request, path);
     }
@@ -595,6 +739,21 @@ impl App {
     /// Whether an export has finished, and its error if it failed.
     pub fn export_result(&self) -> Option<Result<(), &str>> {
         self.exported.as_ref().map(|e| e.as_ref().map(|_| ()).map_err(String::as_str))
+    }
+
+    /// Asks for a depth map to be read; it arrives as the screen polls.
+    pub fn open_depth(&mut self, path: PathBuf) {
+        self.host.load_depth(path);
+    }
+
+    /// Asks for a subject mask to be read; it arrives as the screen polls.
+    pub fn open_mask(&mut self, path: PathBuf) {
+        self.host.load_mask(path);
+    }
+
+    /// Whether a depth map and a subject mask are loaded.
+    pub fn maps_loaded(&self) -> (bool, bool) {
+        (self.depth.is_some(), self.mask.is_some())
     }
 
     pub fn set_framed(&mut self, framed: bool) {
@@ -610,10 +769,20 @@ impl App {
             if button.clicked() {
                 self.export(None);
             }
-            ui.checkbox(&mut self.framed, "Frame for photographing").on_hover_text(
-                "Surround the print with a dark outline, a light band and a strip of tool swatches, so that a photo of it can be found, evenly lit and checked against the preview",
-            );
+            let cutout = self.is_cutout();
+            let mut framed = self.framed && !cutout;
+            ui.add_enabled(!cutout, egui::Checkbox::new(&mut framed, "Frame for photographing"))
+                .on_hover_text(
+                    "Surround the print with a dark outline, a light band and a strip of tool swatches, so that a photo of it can be found, evenly lit and checked against the preview",
+                )
+                .on_disabled_hover_text(NO_FRAME_FOR_CUTOUT);
+            if !cutout {
+                self.framed = framed;
+            }
         });
+        if self.is_cutout() {
+            ui.weak("No frame: a cutout cannot be framed, as the frame would be a loose ring around a loose piece.");
+        }
         match &self.exported {
             Some(Ok(e)) => {
                 let [w, h, t] = e.report.size_mm;
@@ -660,6 +829,9 @@ impl App {
             }
             if let Some(texture) = &r.texture {
                 ui.label(texture);
+            }
+            if let Some(cutout) = &r.cutout {
+                ui.label(cutout);
             }
             for line in &r.detail {
                 ui.label(line);
@@ -710,7 +882,8 @@ impl App {
                         }
                     })
                     .response
-                    .on_hover_text(format!("What the {side} picture shows"));
+                    .on_hover_text(format!("What the {side} picture shows"))
+                    .accessible_name(format!("What the {side} picture shows"));
             }
             if ui.add_enabled(!self.view.is_fit(), egui::Button::new("Fit")).clicked() {
                 self.view = View::FIT;
@@ -721,7 +894,8 @@ impl App {
             ui.horizontal(|ui| {
                 let mut number = self.layer + 1;
                 ui.label("Printed layer");
-                ui.add(slider(&mut number, 1..=depth).text(format!("of {depth}, counted from the base up")));
+                ui.add(slider(&mut number, 1..=depth).text(format!("of {depth}, counted from the base up")))
+                    .accessible_name("Printed layer shown, counted from the base up");
                 self.layer = number - 1;
             });
         }
@@ -733,7 +907,9 @@ impl App {
         let panes = view::arrange(area, 6.0, size);
         for (i, (pane, texture)) in panes.into_iter().zip(textures).enumerate() {
             let picture = if i == 0 { self.left } else { self.right };
-            let response = ui.interact(pane, ui.scope_id().with(("pane", i)), Sense::click_and_drag());
+            let response = ui
+                .interact(pane, ui.scope_id().with(("pane", i)), Sense::click_and_drag())
+                .accessible_name(format!("{} picture: scroll to zoom, drag to move, double-click to fit", picture.name()));
             let painter = ui.painter_at(pane);
             painter.rect_filled(pane, 0.0, ui.visuals().extreme_bg_color);
             match &texture {
@@ -832,6 +1008,32 @@ impl eframe::App for App {
     }
 }
 
+/// A row for a map of the image (`what`) loaded from `path`, if one is:
+/// its name, and buttons to open another or clear it. Returns `Some(true)`
+/// when it is to be cleared, `Some(false)` when another is to be opened.
+fn map_row(ui: &mut Ui, what: &str, help: &str, path: Option<&Path>) -> Option<bool> {
+    ui.label(format!("{what}:")).on_hover_text(help);
+    ui.horizontal(|ui| {
+        let mut asked = None;
+        if ui.button("Open…").on_hover_text(help).accessible_name(format!("Open a {}", what.to_lowercase())).clicked() {
+            asked = Some(false);
+        }
+        match path {
+            Some(path) => {
+                if ui.button("Clear").accessible_name(format!("Clear the {}", what.to_lowercase())).clicked() {
+                    asked = Some(true);
+                }
+                ui.add(egui::Label::new(file_name(path)).truncate()).on_hover_text(path.display().to_string());
+            }
+            None => {
+                ui.weak("none");
+            }
+        }
+        asked
+    })
+    .inner
+}
+
 /// One control per setting, each showing the value the core will use.
 /// Controls that do not apply to the current mode are not shown.
 fn settings_controls(ui: &mut Ui, s: &mut Settings, has_depth: bool, printer: &Printer) {
@@ -847,12 +1049,13 @@ fn settings_controls(ui: &mut Ui, s: &mut Settings, has_depth: bool, printer: &P
         ui.end_row();
 
         ui.label("Printed width").on_hover_text("Printed width in mm");
-        ui.add(slider(&mut s.width_mm, 10.0..=printer.bed_mm[0]).suffix(" mm").max_decimals(1));
+        ui.add(slider(&mut s.width_mm, 10.0..=printer.bed_mm[0]).suffix(" mm").max_decimals(1))
+            .accessible_name("Printed width in mm");
         ui.end_row();
 
         ui.label("Pixel size").on_hover_text("Size of one printed pixel in mm; auto is the nozzle diameter");
         let in_force = s.pixel_in_force(printer);
-        auto(ui, &mut s.pixel_mm, in_force, |ui, v| {
+        auto(ui, "Pixel size in mm", &mut s.pixel_mm, in_force, |ui, v| {
             ui.add(slider(v, 0.2..=1.2).suffix(" mm").max_decimals(2))
         });
         ui.end_row();
@@ -862,14 +1065,16 @@ fn settings_controls(ui: &mut Ui, s: &mut Settings, has_depth: bool, printer: &P
         );
         ui.horizontal(|ui| {
             let mut cropped = s.crop.is_some();
-            if ui.checkbox(&mut cropped, "").on_hover_text("Print only part of the image").changed() {
+            let toggle = ui.checkbox(&mut cropped, "").on_hover_text("Print only part of the image");
+            if toggle.accessible_name("Crop: print only part of the image").changed() {
                 s.crop = cropped.then_some([0.0, 0.0, 1.0, 1.0]);
             }
             let mut edges = s.crop.unwrap_or([0.0, 0.0, 1.0, 1.0]);
             ui.add_enabled_ui(cropped, |ui| {
                 for (edge, name) in edges.iter_mut().zip(["left", "top", "right", "bottom"]) {
                     ui.add(egui::DragValue::new(edge).range(0.0..=1.0).speed(0.005).max_decimals(3))
-                        .on_hover_text(name);
+                        .on_hover_text(format!("The crop's {name} edge, as a fraction of the image"))
+                        .accessible_name(format!("Crop {name} edge, as a fraction of the image"));
                 }
             });
             if cropped {
@@ -879,22 +1084,26 @@ fn settings_controls(ui: &mut Ui, s: &mut Settings, has_depth: bool, printer: &P
         ui.end_row();
 
         let layers_help = if flat { "Thin color layers above the base" } else { "The tallest a relief column may be, in layers" };
-        ui.label(if flat { "Color layers" } else { "Relief layers" }).on_hover_text(layers_help);
+        let layers_name = if flat { "Color layers" } else { "Relief layers" };
+        ui.label(layers_name).on_hover_text(layers_help);
         let in_force = s.stack_config().color_layers;
         let most = if flat { 12 } else { 60 };
-        auto(ui, &mut s.layers, in_force, |ui, v| ui.add(slider(v, 1..=most)));
+        auto(ui, layers_name, &mut s.layers, in_force, |ui, v| ui.add(slider(v, 1..=most)));
         ui.end_row();
 
         ui.label("Layer height").on_hover_text("Height of each color layer in mm");
-        ui.add(slider(&mut s.layer_height_mm, 0.04..=0.32).suffix(" mm").step_by(0.01).max_decimals(2));
+        ui.add(slider(&mut s.layer_height_mm, 0.04..=0.32).suffix(" mm").step_by(0.01).max_decimals(2))
+            .accessible_name("Layer height in mm");
         ui.end_row();
 
         ui.label("Base thickness").on_hover_text("Thickness of the base slab in mm");
-        ui.add(slider(&mut s.base_thickness_mm, 0.0..=3.0).suffix(" mm").step_by(0.02).max_decimals(2));
+        ui.add(slider(&mut s.base_thickness_mm, 0.0..=3.0).suffix(" mm").step_by(0.02).max_decimals(2))
+            .accessible_name("Base thickness in mm");
         ui.end_row();
 
         ui.label("First layer").on_hover_text("First layer height the slicer will use, in mm");
-        ui.add(slider(&mut s.first_layer_mm, 0.08..=0.4).suffix(" mm").step_by(0.01).max_decimals(2));
+        ui.add(slider(&mut s.first_layer_mm, 0.08..=0.4).suffix(" mm").step_by(0.01).max_decimals(2))
+            .accessible_name("First layer height in mm");
         ui.end_row();
 
         if !base_fits_layers(s.base_thickness_mm, s.first_layer_mm, s.layer_height_mm) {
@@ -915,7 +1124,7 @@ fn settings_controls(ui: &mut Ui, s: &mut Settings, has_depth: bool, printer: &P
 
         if flat {
             ui.label("Dither").on_hover_text("Error-diffusion strength from 0 (off) to 1");
-            ui.add(slider(&mut s.dither, 0.0..=1.0));
+            ui.add(slider(&mut s.dither, 0.0..=1.0)).accessible_name("Dither strength, 0 to 1");
             ui.end_row();
 
             ui.label("Order").on_hover_text("How filaments may be arranged within a stack");
@@ -932,25 +1141,27 @@ fn settings_controls(ui: &mut Ui, s: &mut Settings, has_depth: bool, printer: &P
             "Color error traded for coherence: what a pixel accepts per layer to match a neighbour's stack when flat, or what a pixel of border between regions on different ramps costs in relief (0 = off)",
         );
         let in_force = s.smoothness_in_force();
-        auto(ui, &mut s.smoothness, in_force, |ui, v| ui.add(slider(v, 0.0..=20.0).logarithmic(true).smallest_positive(0.05)));
+        auto(ui, "Smoothness", &mut s.smoothness, in_force, |ui, v| {
+            ui.add(slider(v, 0.0..=20.0).logarithmic(true).smallest_positive(0.05))
+        });
         ui.end_row();
 
         ui.label("Smallest region").on_hover_text(
             "Absorb regions smaller than this area in mm²: of one filament in a layer when flat, of one ramp in relief (0 = off)",
         );
         let in_force = s.min_region_in_force();
-        auto(ui, &mut s.min_region_mm2, in_force, |ui, v| {
+        auto(ui, "Smallest region in mm²", &mut s.min_region_mm2, in_force, |ui, v| {
             ui.add(slider(v, 0.0..=50.0).logarithmic(true).smallest_positive(0.1).suffix(" mm²"))
         });
         ui.end_row();
 
         if !flat {
             ui.label("Ramps").on_hover_text("How many filament ramps the image may be divided between");
-            ui.add(slider(&mut s.ramps, 1..=pictures::RAMP_COLORS.len()));
+            ui.add(slider(&mut s.ramps, 1..=pictures::RAMP_COLORS.len())).accessible_name("Ramps");
             ui.end_row();
 
             ui.label("Height smoothness").on_hover_text("Color error a pixel accepts per layer of height closer to a neighbour");
-            ui.add(slider(&mut s.height_smoothness, 0.0..=5.0));
+            ui.add(slider(&mut s.height_smoothness, 0.0..=5.0)).accessible_name("Height smoothness");
             ui.end_row();
         }
 
@@ -958,7 +1169,8 @@ fn settings_controls(ui: &mut Ui, s: &mut Settings, has_depth: bool, printer: &P
             ui.label("Texture height").on_hover_text(
                 "How far the nearest point of the scene stands above the farthest, in mm. The base rises by this much under the colors, following the depth map. 0 leaves the print level",
             );
-            ui.add(slider(&mut s.texture_mm, 0.0..=3.0).suffix(" mm").step_by(0.02).max_decimals(2));
+            ui.add(slider(&mut s.texture_mm, 0.0..=3.0).suffix(" mm").step_by(0.02).max_decimals(2))
+                .accessible_name("Texture height in mm");
             ui.end_row();
         }
     });
@@ -973,15 +1185,22 @@ fn slider<Num: egui::emath::Numeric>(value: &mut Num, range: std::ops::RangeIncl
 
 /// A control for a setting the core fills in when it is unset: "auto"
 /// shows the value in force and stores nothing; unticking it starts from
-/// that value.
-fn auto<T: Copy>(ui: &mut Ui, value: &mut Option<T>, in_force: T, control: impl FnOnce(&mut Ui, &mut T) -> egui::Response) {
+/// that value. `name` names the control for a screen reader.
+fn auto<T: Copy>(
+    ui: &mut Ui,
+    name: &str,
+    value: &mut Option<T>,
+    in_force: T,
+    control: impl FnOnce(&mut Ui, &mut T) -> egui::Response,
+) {
     ui.horizontal(|ui| {
         let mut automatic = value.is_none();
-        if ui.checkbox(&mut automatic, "auto").on_hover_text("Use the value the planner picks for this mode").changed() {
+        let toggle = ui.checkbox(&mut automatic, "auto").on_hover_text("Use the value the planner picks for this mode");
+        if toggle.accessible_name(format!("{name}: the planner's own")).changed() {
             *value = if automatic { None } else { Some(in_force) };
         }
         let mut shown = value.unwrap_or(in_force);
-        ui.add_enabled_ui(!automatic, |ui| control(ui, &mut shown));
+        ui.add_enabled_ui(!automatic, |ui| control(ui, &mut shown).accessible_name(name));
         if value.is_some() {
             *value = Some(shown);
         }
@@ -1035,6 +1254,8 @@ mod tests {
         libraries: Vec<(Option<PathBuf>, Option<PathBuf>)>,
         images: Vec<PathBuf>,
         jobs: Vec<Job>,
+        stops: Vec<u64>,
+        exports: Vec<bool>,
         answers: Vec<Event>,
     }
 
@@ -1046,6 +1267,7 @@ mod tests {
             self.0.borrow_mut().images.push(path);
         }
         fn load_depth(&mut self, _: PathBuf) {}
+        fn load_mask(&mut self, _: PathBuf) {}
         fn load_library(&mut self, library: Option<PathBuf>, calibration: Option<PathBuf>) {
             self.0.borrow_mut().libraries.push((library, calibration));
         }
@@ -1057,7 +1279,12 @@ mod tests {
         fn plan(&mut self, job: Job) {
             self.0.borrow_mut().jobs.push(job);
         }
-        fn export(&mut self, _: ExportRequest, _: Option<PathBuf>) {}
+        fn stop(&mut self, ticket: u64) {
+            self.0.borrow_mut().stops.push(ticket);
+        }
+        fn export(&mut self, request: ExportRequest, _: Option<PathBuf>) {
+            self.0.borrow_mut().exports.push(request.framed);
+        }
         fn poll(&mut self) -> Vec<Event> {
             std::mem::take(&mut self.0.borrow_mut().answers)
         }
@@ -1093,8 +1320,14 @@ mod tests {
         (egui::Context::default(), app, calls)
     }
 
+    /// Plans `job` as the host would, at a small size.
+    fn planned(job: &Job) -> Event {
+        let job = Job { settings: Settings { width_mm: 16.0, ..job.settings.clone() }, ..job.clone() };
+        crate::host::ended(job.ticket, Outcome::plan(&job, &SNAPMAKER_U1, &photogen_core::watch::unwatched))
+    }
+
     #[test]
-    fn a_plan_starts_once_the_inputs_are_still_and_one_runs_at_a_time() {
+    fn a_plan_starts_once_the_inputs_are_still_and_a_stale_one_is_stopped() {
         let (ctx, mut app, calls) = started();
         frame(&ctx, &mut app, 0.0);
         frame(&ctx, &mut app, 0.2);
@@ -1106,27 +1339,82 @@ mod tests {
         assert_eq!(names, ["Cyan", "Black"]);
         assert_eq!((first.settings.base, first.settings.cover.clone()), (0, vec![]));
 
-        // A change while it runs waits for it to finish.
+        // The status line follows the stages the plan reports, its own only.
+        assert_eq!(app.planning_words(), "Planning…");
+        answer(&calls, Event::Stage { ticket: first.ticket, stage: Stage::Stacks });
+        answer(&calls, Event::Stage { ticket: first.ticket + 7, stage: Stage::Heights });
+        frame(&ctx, &mut app, 0.55);
+        assert_eq!(app.planning_words(), format!("Planning: {}…", stage_words(Stage::Stacks)));
+
+        // A change while it runs stops it, once.
         app.settings_mut().width_mm = 16.0;
         app.choice.set_base("Test Black");
         app.choice.toggle_cover("Test Cyan");
         frame(&ctx, &mut app, 0.6);
+        frame(&ctx, &mut app, 0.7);
+        assert_eq!(calls.borrow().stops, [first.ticket]);
+        // One plan at a time: the next waits for the stopped one to end.
         frame(&ctx, &mut app, 2.0);
         assert_eq!(calls.borrow().jobs.len(), 1);
 
-        let outcome = Outcome::plan(&Job { settings: Settings { width_mm: 16.0, ..first.settings.clone() }, ..first.clone() }, &SNAPMAKER_U1);
-        answer(&calls, Event::Planned { ticket: first.ticket, result: outcome.map(Box::new) });
+        // Stopping is no error, and nothing was planned to show.
+        answer(&calls, Event::Stopped { ticket: first.ticket });
         frame(&ctx, &mut app, 2.1);
-        assert!(app.report().is_some() && !app.planned_and_current(), "shown, but from earlier settings");
+        assert!(app.plan_error().is_none() && app.report().is_none());
         let second = calls.borrow().jobs[1].clone();
         assert_eq!((second.settings.base, second.settings.cover.clone(), second.settings.width_mm), (1, vec![0], 16.0));
 
-        // An error is shown, not a panic, and nothing more is planned.
-        answer(&calls, Event::Planned { ticket: second.ticket, result: Err("too tall".into()) });
+        answer(&calls, planned(&second));
         frame(&ctx, &mut app, 2.2);
-        frame(&ctx, &mut app, 5.0);
+        assert!(app.planned_and_current());
+        assert_eq!(calls.borrow().stops.len(), 1);
+
+        // An error is shown, not a panic, and nothing more is planned.
+        app.settings_mut().dither = 0.5;
+        frame(&ctx, &mut app, 3.0);
+        frame(&ctx, &mut app, 3.5);
+        let third = calls.borrow().jobs[2].clone();
+        answer(&calls, Event::Planned { ticket: third.ticket, result: Err("too tall".into()) });
+        frame(&ctx, &mut app, 3.6);
+        frame(&ctx, &mut app, 6.0);
         assert_eq!(app.plan_error(), Some("too tall"));
-        assert_eq!(calls.borrow().jobs.len(), 2);
+        assert_eq!(calls.borrow().jobs.len(), 3);
+    }
+
+    #[test]
+    fn a_depth_map_brings_its_texture_and_a_mask_its_cutout() {
+        let (ctx, mut app, calls) = started();
+        let depth = || DepthMap::new(60, 45, vec![0.5; 60 * 45]).unwrap();
+        answer(&calls, Event::Depth { path: "depth.png".into(), depth: depth() });
+        frame(&ctx, &mut app, 0.0);
+        assert_eq!(app.settings.texture_mm, TEXTURE_WITH_DEPTH_MM);
+        // A height already set stays when another map comes.
+        app.settings_mut().texture_mm = 0.4;
+        answer(&calls, Event::Depth { path: "other.png".into(), depth: depth() });
+        frame(&ctx, &mut app, 0.1);
+        assert_eq!(app.settings.texture_mm, 0.4);
+        app.set_depth(None);
+        assert_eq!(app.settings.texture_mm, 0.0);
+
+        let mask = SubjectMask::new(60, 45, vec![1.0; 60 * 45]).unwrap();
+        answer(&calls, Event::Mask { path: "mask.png".into(), mask });
+        frame(&ctx, &mut app, 0.2);
+        frame(&ctx, &mut app, 1.0);
+        let job = calls.borrow().jobs[0].clone();
+        assert!(job.settings.cutout && job.maps.keep.is_some() && job.maps.depth.is_none());
+
+        // A cutout has no frame, whatever the box said before.
+        answer(&calls, planned(&job));
+        frame(&ctx, &mut app, 1.1);
+        app.set_framed(true);
+        app.export(None);
+        assert_eq!(calls.borrow().exports, [false]);
+
+        app.set_mask(None);
+        assert!(!app.settings.cutout);
+        frame(&ctx, &mut app, 1.2);
+        frame(&ctx, &mut app, 2.0);
+        assert!(!calls.borrow().jobs[1].settings.cutout);
     }
 
     #[test]

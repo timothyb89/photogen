@@ -3,6 +3,9 @@
 //! the way `photogen simulate` writes them.
 
 use eframe::egui::{Color32, ColorImage};
+use photogen_core::color::linear_to_srgb8;
+use photogen_core::cutout::Part;
+use photogen_core::export::PrintVolume;
 use photogen_core::filament::Filament;
 use photogen_core::job::{Detail, Planned};
 use photogen_core::plan::Plan;
@@ -45,13 +48,25 @@ pub enum Picture {
     Height,
     /// Which ramp each pixel of a relief uses.
     Ramps,
+    /// For a cutout: the subject as in the image, the border in its
+    /// filament, and what is cut away hatched.
+    Cutout,
     /// The filament of every cell of one printed layer.
     Layer,
 }
 
 impl Picture {
-    pub const ALL: [Self; 8] =
-        [Self::Source, Self::Predicted, Self::Shaded, Self::Errors, Self::Measured, Self::Height, Self::Ramps, Self::Layer];
+    pub const ALL: [Self; 9] = [
+        Self::Source,
+        Self::Predicted,
+        Self::Shaded,
+        Self::Errors,
+        Self::Measured,
+        Self::Height,
+        Self::Ramps,
+        Self::Cutout,
+        Self::Layer,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -62,6 +77,7 @@ impl Picture {
             Self::Measured => "As measured",
             Self::Height => "Height",
             Self::Ramps => "Ramps",
+            Self::Cutout => "Cutout",
             Self::Layer => "Printed layers",
         }
     }
@@ -75,6 +91,10 @@ impl Picture {
             Self::Measured => "What a calibrated photo of the print should show, for setting beside one".into(),
             Self::Height => "How high each pixel stands above the base: white is the tallest".into(),
             Self::Ramps => "Which filament ramp each pixel of the relief uses".into(),
+            Self::Cutout => {
+                "What is printed: the subject as in the image, its border in the border's filament; hatching is cut away"
+                    .into()
+            }
             Self::Layer => "The filament in each cell of one printed layer; hatching is empty".into(),
         }
     }
@@ -90,10 +110,13 @@ pub struct Pictures {
     pub measured: ColorImage,
     pub height: Option<ColorImage>,
     pub ramps: Option<ColorImage>,
+    pub cutout: Option<ColorImage>,
 }
 
 impl Pictures {
-    pub fn of(planned: &Planned) -> Self {
+    /// The pictures of `planned`, which was planned with `set` and, if it
+    /// is a cutout, a border of `set[border]`.
+    pub fn of(planned: &Planned, set: &[Filament], border: usize) -> Self {
         let (width, height) = (planned.plan.width, planned.plan.height);
         let (height_map, ramps) = match (&planned.texture, &planned.detail) {
             (Some(rise), _) => {
@@ -114,6 +137,10 @@ impl Pictures {
             measured: color_image(&planned.measured()),
             height: height_map,
             ramps,
+            cutout: planned.cutout.as_ref().map(|parts| {
+                let color = set.get(border).map_or([255, 0, 255], |f| f.color);
+                cutout_map(&planned.source, parts, color)
+            }),
         }
     }
 
@@ -128,6 +155,7 @@ impl Pictures {
             Picture::Measured => Some(&self.measured),
             Picture::Height => self.height.as_ref(),
             Picture::Ramps => self.ramps.as_ref(),
+            Picture::Cutout => self.cutout.as_ref(),
             Picture::Layer => None,
         }
     }
@@ -136,6 +164,39 @@ impl Pictures {
     pub fn has(&self, picture: Picture) -> bool {
         picture == Picture::Layer || self.get(picture).is_some()
     }
+}
+
+/// The hatch's gray for cell `i` of a grid `width` wide: lighter diagonal
+/// lines every fourth cell over the darker gray.
+fn hatch(i: usize, width: usize) -> [u8; 3] {
+    if (i % width + i / width).is_multiple_of(4) { [HATCH[0]; 3] } else { [HATCH[1]; 3] }
+}
+
+/// What a cutout prints, as `simulate` writes `cutout.png`: the subject as
+/// it is in `source`, the border in `border`, and what is cut away hatched.
+pub fn cutout_map(source: &LinearImage, parts: &[Part], border: [u8; 3]) -> ColorImage {
+    let rgb: Vec<u8> = parts
+        .iter()
+        .enumerate()
+        .flat_map(|(i, part)| match part {
+            Part::Kept => linear_to_srgb8(source.pixels[i]),
+            Part::Border => border,
+            Part::Discarded => hatch(i, source.width),
+        })
+        .collect();
+    ColorImage::from_rgb([source.width, source.height], &rgb)
+}
+
+/// Width and depth, in cells, of the part of `volume` that is printed: for
+/// a cutout less than its rectangle.
+pub fn printed_extent(volume: &PrintVolume) -> [usize; 2] {
+    let printed = |i: usize| volume.layers.iter().any(|layer| layer.cells[i] != EMPTY);
+    let (mut xs, mut ys) = ([usize::MAX, 0], [usize::MAX, 0]);
+    for i in (0..volume.width * volume.height).filter(|&i| printed(i)) {
+        let (x, y) = (i % volume.width, i / volume.width);
+        (xs, ys) = ([xs[0].min(x), xs[1].max(x + 1)], [ys[0].min(y), ys[1].max(y + 1)]);
+    }
+    [xs[1].saturating_sub(xs[0]), ys[1].saturating_sub(ys[0])]
 }
 
 /// A linear-light picture as the screen shows it.
@@ -189,8 +250,7 @@ pub fn layer(plan: &Plan, layer: usize, set: &[Filament]) -> ColorImage {
         .iter()
         .enumerate()
         .flat_map(|(i, &f)| match f {
-            EMPTY if (i % plan.width + i / plan.width).is_multiple_of(4) => [HATCH[0]; 3],
-            EMPTY => [HATCH[1]; 3],
+            EMPTY => hatch(i, plan.width),
             f => set.get(usize::from(f)).map_or([255, 0, 255], |f| f.color),
         })
         .collect();
@@ -201,6 +261,7 @@ pub fn layer(plan: &Plan, layer: usize, set: &[Filament]) -> ColorImage {
 pub(crate) mod tests {
     use super::*;
     use photogen_core::color::srgb8_to_linear;
+    use photogen_core::cutout::SubjectMask;
     use photogen_core::job::{Maps, Mode, Settings, run};
     use photogen_core::printer::SNAPMAKER_U1;
     use photogen_core::texture::DepthMap;
@@ -265,23 +326,62 @@ pub(crate) mod tests {
     fn a_flat_plan_has_no_height_map_and_a_relief_has_its_ramps() {
         let (image, set) = (image(60, 45), filaments());
         let small = Settings { width_mm: 16.0, ..Settings::default() };
-        let flat = Pictures::of(&run(&image, &Maps::default(), &set, &SNAPMAKER_U1, &small).unwrap());
+        let flat = Pictures::of(&run(&image, &Maps::default(), &set, &SNAPMAKER_U1, &small).unwrap(), &set, 1);
         assert!(flat.has(Picture::Predicted) && flat.has(Picture::Layer));
         assert!(!flat.has(Picture::Shaded) && !flat.has(Picture::Height) && !flat.has(Picture::Ramps));
+        assert!(!flat.has(Picture::Cutout));
         assert_eq!(flat.predicted.resolution(), [40, 30]);
 
         let relief = Settings { mode: Mode::Relief, layers: Some(8), ramps: 2, ..small.clone() };
-        let relief = Pictures::of(&run(&image, &Maps::default(), &set, &SNAPMAKER_U1, &relief).unwrap());
+        let relief = Pictures::of(&run(&image, &Maps::default(), &set, &SNAPMAKER_U1, &relief).unwrap(), &set, 1);
         assert!(relief.has(Picture::Shaded) && relief.has(Picture::Height) && relief.has(Picture::Ramps));
         assert!(relief.ramps.unwrap().pixels().iter().all(|p| RAMP_COLORS[..2].iter().any(|&[r, g, b]| *p == Color32::from_rgb(r, g, b))));
 
         let nearness = (0..60 * 45).map(|i| (i % 60) as f32).collect();
         let maps = Maps { depth: Some(DepthMap::new(60, 45, nearness).unwrap()), ..Maps::default() };
         let textured = Settings { texture_mm: 0.48, ..small };
-        let textured = Pictures::of(&run(&image, &maps, &set, &SNAPMAKER_U1, &textured).unwrap());
+        let textured = Pictures::of(&run(&image, &maps, &set, &SNAPMAKER_U1, &textured).unwrap(), &set, 1);
         let height = textured.height.as_ref().unwrap();
         // The far left is level, the near right the tallest.
         assert_eq!((height.pixels()[0], height.pixels()[39]), (Color32::from_gray(0), Color32::from_gray(255)));
         assert!(textured.has(Picture::Shaded) && !textured.has(Picture::Ramps));
+    }
+
+    /// A subject filling the middle of the picture, as a mask.
+    pub(crate) fn middle(width: usize, height: usize) -> SubjectMask {
+        let coverage = (0..width * height)
+            .map(|i| {
+                let (x, y) = (i % width, i / width);
+                if (width / 4..3 * width / 4).contains(&x) && (height / 4..3 * height / 4).contains(&y) { 1.0 } else { 0.0 }
+            })
+            .collect();
+        SubjectMask::new(width, height, coverage).unwrap()
+    }
+
+    #[test]
+    fn a_cutout_shows_the_subject_its_border_and_what_is_cut_away() {
+        let (image, set) = (image(120, 90), filaments());
+        let settings = Settings { width_mm: 32.0, cutout: true, border_mm: 1.2, ..Settings::default() };
+        let maps = Maps { keep: Some(middle(120, 90)), ..Maps::default() };
+        let planned = run(&image, &maps, &set, &SNAPMAKER_U1, &settings).unwrap();
+        let pictures = Pictures::of(&planned, &set, 1);
+        let cutout = pictures.cutout.as_ref().unwrap();
+        let parts = planned.cutout.as_ref().unwrap();
+        let (width, centre) = (planned.plan.width, planned.plan.width * planned.plan.height / 2 + planned.plan.width / 2);
+        // The subject as it is in the image.
+        assert_eq!(parts[centre], Part::Kept);
+        let [r, g, b] = linear_to_srgb8(planned.source.pixels[centre]);
+        assert_eq!(cutout.pixels()[centre], Color32::from_rgb(r, g, b));
+        // Its border in the border's filament, and the corner cut away and hatched.
+        let ring = parts.iter().position(|&p| p == Part::Border).unwrap();
+        assert_eq!(cutout.pixels()[ring], Color32::from_rgb(240, 240, 240));
+        assert_eq!(parts[width + 1], Part::Discarded);
+        assert_eq!(cutout.pixels()[0], Color32::from_gray(96));
+        assert_eq!(cutout.pixels()[1], Color32::from_gray(48));
+
+        // What is printed is the subject and its border, not the rectangle.
+        let [w, h] = printed_extent(&planned.volume());
+        assert!(w < width && w >= width / 2 && h < planned.plan.height && h >= planned.plan.height / 2, "{w} x {h}");
+        assert_eq!(printed_extent(&run(&image, &Maps::default(), &set, &SNAPMAKER_U1, &Settings { width_mm: 32.0, ..Settings::default() }).unwrap().volume()), [80, 60]);
     }
 }

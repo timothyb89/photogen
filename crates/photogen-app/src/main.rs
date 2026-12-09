@@ -17,6 +17,11 @@ struct Args {
     /// nearer; flat prints can then rise to follow the scene
     #[arg(long, value_name = "FILE")]
     depth: Option<PathBuf>,
+    /// Print only the subject, cut to its outline: a grayscale picture of
+    /// the same view as the image, white where the subject is and black
+    /// elsewhere
+    #[arg(long, value_name = "FILE")]
+    keep: Option<PathBuf>,
     /// HueForge filament library JSON [default: HueForge's personal library]
     #[arg(long, value_name = "FILE")]
     library: Option<PathBuf>,
@@ -42,6 +47,7 @@ fn main() -> anyhow::Result<()> {
     let startup = Startup {
         image: args.image,
         depth: args.depth,
+        mask: args.keep,
         library: args.library,
         calibration: args.calibration,
         filaments: args.filaments,

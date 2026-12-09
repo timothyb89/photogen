@@ -3,9 +3,12 @@
 //! command line say the same thing.
 
 use photogen_core::color::to_hex;
+use photogen_core::cutout::Part;
 use photogen_core::filament::Filament;
-use photogen_core::job::{Detail, Planned, SMALL_REGION_MM2};
+use photogen_core::job::{Detail, Planned, SMALL_REGION_MM2, Settings};
 use photogen_core::plan::ErrorStats;
+
+use crate::host::border_filament;
 
 /// One printed layer's line of the layer table.
 #[derive(Clone, Debug, PartialEq)]
@@ -26,6 +29,9 @@ pub struct Report {
     pub filaments: Vec<String>,
     /// How far the base rises, when it follows a depth map.
     pub texture: Option<String>,
+    /// How much of the image a cutout keeps, in how many pieces, and its
+    /// border.
+    pub cutout: Option<String>,
     /// Slab order, never-on-top and printable colors when flat; ramps and
     /// heights in relief.
     pub detail: Vec<String>,
@@ -54,9 +60,9 @@ pub fn describe(f: &Filament) -> String {
 }
 
 impl Report {
-    /// The report on `planned`, which was planned with `set`, keeping
-    /// `cover` off the top.
-    pub fn of(planned: &Planned, set: &[Filament], cover: &[usize]) -> Self {
+    /// The report on `planned`, which was planned with `set` and `settings`.
+    pub fn of(planned: &Planned, set: &[Filament], settings: &Settings) -> Self {
+        let cover = &settings.cover;
         let Planned { size, config, plan, model, stats, .. } = planned;
         let name = |f: usize| set.get(f).map_or("?", |f| f.name.as_str());
         let layers = match &planned.detail {
@@ -80,11 +86,29 @@ impl Report {
             .collect();
         let texture = planned.texture.as_ref().map(|rise| {
             let tallest = rise.iter().copied().max().unwrap_or(0);
-            let mean = rise.iter().map(|&h| f64::from(h)).sum::<f64>() / rise.len().max(1) as f64;
+            // Averaged over the subject alone when the rest is cut away.
+            let subject: Vec<u8> = match &planned.cutout {
+                Some(parts) => rise.iter().zip(parts).filter(|&(_, &p)| p == Part::Kept).map(|(&h, _)| h).collect(),
+                None => rise.clone(),
+            };
+            let mean = subject.iter().map(|&h| f64::from(h)).sum::<f64>() / subject.len().max(1) as f64;
             format!(
                 "Texture: the base rises up to {tallest} layers ({:.2} mm) under the colors, {:.2} mm on average",
                 f64::from(tallest) * config.layer_height_mm,
                 mean * config.layer_height_mm
+            )
+        });
+        let cutout = planned.cutout_summary().map(|(share, pieces)| {
+            let edge = if settings.border_mm > 0.0 {
+                format!("with a {} mm border of {}", settings.border_mm, name(border_filament(settings, set)))
+            } else {
+                "with no border".to_string()
+            };
+            format!(
+                "Cutout: the subject is {:.1}% of the image, in {pieces} piece{}, {edge}; parts under {} mm wide dropped",
+                100.0 * share,
+                if pieces == 1 { "" } else { "s" },
+                settings.cutout_min_width_mm
             )
         });
 
@@ -164,6 +188,7 @@ impl Report {
             print,
             filaments,
             texture,
+            cutout,
             detail,
             black: format!(
                 "Colors are judged as the print is seen: the {:.1}% that its darkest tone reflects is taken for black",
@@ -187,6 +212,7 @@ impl Report {
         let mut lines = vec![self.print.clone(), "Filaments:".into()];
         lines.extend(self.filaments.iter().map(|f| format!("  {f}")));
         lines.extend(self.texture.clone());
+        lines.extend(self.cutout.clone());
         lines.extend(self.detail.iter().cloned());
         lines.push(self.black.clone());
         lines.push(self.stacks.clone());
@@ -204,7 +230,7 @@ impl Report {
 mod tests {
     use super::*;
     use crate::pictures::tests::{filaments, image};
-    use photogen_core::job::{Maps, Mode, Order, Settings, run};
+    use photogen_core::job::{Maps, Mode, Order, run};
     use photogen_core::printer::SNAPMAKER_U1;
 
     #[test]
@@ -212,7 +238,7 @@ mod tests {
         let set = filaments();
         let settings = Settings { width_mm: 16.0, order: Order::Slabs, cover: vec![0], ..Settings::default() };
         let planned = run(&image(120, 90), &Maps::default(), &set, &SNAPMAKER_U1, &settings).unwrap();
-        let report = Report::of(&planned, &set, &settings.cover);
+        let report = Report::of(&planned, &set, &settings);
         assert_eq!(report.print, "Print: 16 x 12 mm, 40 x 30 px at 0.4 mm, 5 color layers of 0.08 mm on a 1 mm base");
         assert!(report.filaments[0].starts_with("Test Black  #141414  TD 0.3  PLA") && report.filaments[0].ends_with("(base)"));
         assert!(report.detail[0].starts_with("Slab order, bottom to top: "));
@@ -236,7 +262,7 @@ mod tests {
                 planned.stats.tool_changes()
             )
         );
-        assert!(report.texture.is_none());
+        assert!(report.texture.is_none() && report.cutout.is_none());
         assert_eq!(report.lines().len(), 2 + 4 + 3 + 2 + 2 + 1 + 5 + 1);
     }
 
@@ -245,12 +271,37 @@ mod tests {
         let set = filaments();
         let settings = Settings { width_mm: 16.0, mode: Mode::Relief, layers: Some(8), ramps: 2, ..Settings::default() };
         let planned = run(&image(60, 45), &Maps::default(), &set, &SNAPMAKER_U1, &settings).unwrap();
-        let report = Report::of(&planned, &set, &[]);
+        let report = Report::of(&planned, &set, &settings);
         assert!(report.print.contains("relief of up to 8 layers"));
         assert_eq!(report.detail[0], "Ramps, bottom to top, up to the tallest column that uses each:");
         assert!(report.detail[1].starts_with("  1: ") && report.detail[1].contains("% of the image; "));
         assert!(report.detail.last().unwrap().starts_with("Relief height: mean "));
         // Relief columns stop at different heights, so upper layers are partly empty.
         assert!(report.layers.last().unwrap().shares.contains("empty"));
+    }
+
+    #[test]
+    fn a_cutout_report_says_how_much_is_kept_and_its_border() {
+        let set = filaments();
+        let maps = Maps { keep: Some(crate::pictures::tests::middle(120, 90)), ..Maps::default() };
+        let settings = Settings { width_mm: 32.0, cutout: true, border_mm: 1.2, ..Settings::default() };
+        let planned = run(&image(120, 90), &maps, &set, &SNAPMAKER_U1, &settings).unwrap();
+        let (share, _) = planned.cutout_summary().unwrap();
+        let report = Report::of(&planned, &set, &settings);
+        // The lightest neutral filament makes the border when none is named.
+        assert_eq!(
+            report.cutout.as_deref(),
+            Some(
+                format!(
+                    "Cutout: the subject is {:.1}% of the image, in 1 piece, with a 1.2 mm border of White; parts under 1.2 mm wide dropped",
+                    100.0 * share
+                )
+                .as_str()
+            )
+        );
+        let named = Settings { border_filament: Some(2), ..settings.clone() };
+        assert!(Report::of(&planned, &set, &named).cutout.unwrap().contains("border of Yellow"));
+        let bare = Settings { border_mm: 0.0, ..settings };
+        assert!(Report::of(&planned, &set, &bare).cutout.unwrap().contains(", with no border;"));
     }
 }

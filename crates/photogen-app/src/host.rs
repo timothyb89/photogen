@@ -7,10 +7,15 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use eframe::egui::ColorImage;
+use photogen_core::Error;
+use photogen_core::cutout::SubjectMask;
 use photogen_core::filament::{Filament, Library};
-use photogen_core::job::{Maps, Planned, Settings};
+use photogen_core::frame::neutral_extremes;
+use photogen_core::job::{Maps, Planned, Settings, run_watched};
+use photogen_core::printer::Printer;
 use photogen_core::raster::LinearImage;
 use photogen_core::texture::DepthMap;
+use photogen_core::watch::{Stage, Watch};
 
 use crate::pictures::Pictures;
 use crate::report::Report;
@@ -37,14 +42,29 @@ pub struct Outcome {
 }
 
 impl Outcome {
-    /// Plans `job` and prepares its pictures and report. This is the work
-    /// that runs off the screen's thread.
-    pub fn plan(job: &Job, printer: &photogen_core::printer::Printer) -> Result<Self, String> {
-        let planned = photogen_core::job::run(&job.image, &job.maps, &job.set, printer, &job.settings)
-            .map_err(|e| e.to_string())?;
-        let pictures = Pictures::of(&planned);
-        let report = Report::of(&planned, &job.set, &job.settings.cover);
+    /// Plans `job`, telling `watch` each stage, and prepares its pictures
+    /// and report. This is the work that runs off the screen's thread. It
+    /// ends with [`Error::Stopped`] when `watch` answers no.
+    pub fn plan(job: &Job, printer: &Printer, watch: Watch) -> Result<Self, Error> {
+        let planned = run_watched(&job.image, &job.maps, &job.set, printer, &job.settings, watch)?;
+        let pictures = Pictures::of(&planned, &job.set, border_filament(&job.settings, &job.set));
+        let report = Report::of(&planned, &job.set, &job.settings);
         Ok(Self { planned: Arc::new(planned), pictures, report, set: job.set.clone(), seconds: 0.0 })
+    }
+}
+
+/// Which of `set` makes a cutout's border under `settings`: the one asked
+/// for, or as the core picks when none is, the lightest neutral filament.
+pub fn border_filament(settings: &Settings, set: &[Filament]) -> usize {
+    settings.border_filament.unwrap_or_else(|| neutral_extremes(set).map_or(settings.base, |(_, light)| light))
+}
+
+/// How a planning run ended, as the screen hears of it.
+pub fn ended(ticket: u64, result: Result<Outcome, Error>) -> Event {
+    match result {
+        Ok(outcome) => Event::Planned { ticket, result: Ok(Box::new(outcome)) },
+        Err(Error::Stopped) => Event::Stopped { ticket },
+        Err(e) => Event::Planned { ticket, result: Err(e.to_string()) },
     }
 }
 
@@ -63,7 +83,8 @@ pub struct ExportRequest {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExportReport {
     pub path: PathBuf,
-    /// Width, depth and height of the print in mm, frame included.
+    /// Width and depth of what is printed, and its height, in mm: a frame
+    /// included, and for a cutout only the subject and its border.
     pub size_mm: [f64; 3],
     pub megabytes: f64,
     pub preview: PathBuf,
@@ -75,6 +96,8 @@ pub struct ExportReport {
 pub enum FileKind {
     Image,
     Depth,
+    /// A subject mask, for a cutout.
+    Mask,
     Library,
     Calibration,
     Settings,
@@ -86,11 +109,16 @@ pub enum Event {
     /// An image, with a picture of it small enough to show.
     Image { path: PathBuf, image: Arc<LinearImage>, preview: ColorImage },
     Depth { path: PathBuf, depth: DepthMap },
+    Mask { path: PathBuf, mask: SubjectMask },
     Library { library: Library, unmatched: Vec<String> },
     /// The library or its calibration could not be read.
     LibraryFailed(String),
     Settings(Box<Settings>),
+    /// The plan started with `ticket` has reached `stage`.
+    Stage { ticket: u64, stage: Stage },
     Planned { ticket: u64, result: Result<Box<Outcome>, String> },
+    /// The plan started with `ticket` was stopped, as asked, and has no result.
+    Stopped { ticket: u64 },
     Exported(Result<ExportReport, String>),
     /// Something asked for could not be done.
     Failed(String),
@@ -103,6 +131,7 @@ pub trait Host {
     fn pick(&mut self, kind: FileKind);
     fn load_image(&mut self, path: PathBuf);
     fn load_depth(&mut self, path: PathBuf);
+    fn load_mask(&mut self, path: PathBuf);
     /// Reads a library, HueForge's own when `library` is `None`, with a
     /// calibration laid over it.
     fn load_library(&mut self, library: Option<PathBuf>, calibration: Option<PathBuf>);
@@ -111,10 +140,65 @@ pub trait Host {
     fn save_settings(&mut self, settings: &Settings);
     /// The calibration to use when none is named, if there is one.
     fn default_calibration(&self) -> Option<PathBuf>;
-    /// Plans off the screen's thread.
+    /// Plans off the screen's thread, reporting each stage it reaches and
+    /// then how it ended.
     fn plan(&mut self, job: Job);
+    /// Asks the plan started with `ticket` to stop at its next stage; it
+    /// then ends with [`Event::Stopped`], or with its result if it finished
+    /// first.
+    fn stop(&mut self, ticket: u64);
     /// Exports the print to `path`, asking the user where when it is `None`.
     fn export(&mut self, request: ExportRequest, path: Option<PathBuf>);
     /// Answers that have arrived since the last call.
     fn poll(&mut self) -> Vec<Event>;
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use super::*;
+    use crate::pictures::tests::{filaments, image};
+    use photogen_core::printer::SNAPMAKER_U1;
+
+    fn job() -> Job {
+        Job {
+            ticket: 3,
+            image: Arc::new(image(60, 45)),
+            maps: Arc::new(Maps::default()),
+            set: filaments(),
+            settings: Settings { width_mm: 16.0, ..Settings::default() },
+        }
+    }
+
+    #[test]
+    fn a_run_reports_its_stages_and_ends_with_a_plan() {
+        let stages = RefCell::new(Vec::new());
+        let watch = |stage: Stage| {
+            stages.borrow_mut().push(stage);
+            true
+        };
+        let result = Outcome::plan(&job(), &SNAPMAKER_U1, &watch);
+        let stages = stages.into_inner();
+        assert_eq!(stages.first(), Some(&Stage::Sizing));
+        assert!(stages.contains(&Stage::Stacks) && stages.contains(&Stage::Measuring));
+        assert!(matches!(ended(3, result), Event::Planned { ticket: 3, result: Ok(_) }));
+    }
+
+    #[test]
+    fn a_run_told_to_stop_ends_stopped_not_failed() {
+        // Stopped at the third stage it reaches.
+        let seen = RefCell::new(0);
+        let watch = |_: Stage| {
+            *seen.borrow_mut() += 1;
+            *seen.borrow() < 3
+        };
+        let result = Outcome::plan(&job(), &SNAPMAKER_U1, &watch);
+        assert!(matches!(result, Err(Error::Stopped)));
+        assert!(matches!(ended(3, result), Event::Stopped { ticket: 3 }));
+        // A plan that cannot be made is an error to show.
+        let bad = Job { settings: Settings { base: 9, ..Settings::default() }, ..job() };
+        let failed = ended(4, Outcome::plan(&bad, &SNAPMAKER_U1, &|_| true));
+        assert!(matches!(failed, Event::Planned { ticket: 4, result: Err(_) }));
+    }
 }

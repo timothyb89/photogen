@@ -2,16 +2,20 @@
 //! and written through `photogen-io`, and threads for the slow work. This
 //! is the only part of the app that touches the operating system.
 
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Instant;
 
 use eframe::egui;
 use photogen_core::job::Settings;
 use photogen_core::printer::Printer;
+use photogen_core::watch::Stage;
 
-use crate::host::{Event, ExportReport, ExportRequest, FileKind, Host, Job, Outcome};
+use crate::host::{Event, ExportReport, ExportRequest, FileKind, Host, Job, Outcome, ended};
+use crate::pictures::printed_extent;
 
 const PICTURES: &[&str] = &["jpg", "jpeg", "png", "webp"];
 
@@ -21,12 +25,14 @@ pub struct Native {
     ctx: egui::Context,
     send: Sender<Event>,
     receive: Receiver<Event>,
+    /// The plan last started, and the flag that stops it.
+    planning: Option<(u64, Arc<AtomicBool>)>,
 }
 
 impl Native {
     pub fn new(ctx: egui::Context, printer: Printer) -> Self {
         let (send, receive) = channel();
-        Self { printer, ctx, send, receive }
+        Self { printer, ctx, send, receive, planning: None }
     }
 
     /// Runs `work` on its own thread and delivers its answer.
@@ -50,8 +56,9 @@ pub fn export(request: &ExportRequest, path: PathBuf) -> anyhow::Result<ExportRe
     let exported = request.planned.export(&request.set, &request.title, request.framed)?;
     let (preview, description) = photogen_io::write_export(&exported, &path)?;
     let volume = &exported.volume;
+    let [width, depth] = printed_extent(volume);
     Ok(ExportReport {
-        size_mm: [volume.width as f64 * volume.pixel_mm, volume.height as f64 * volume.pixel_mm, volume.thickness_mm()],
+        size_mm: [width as f64 * volume.pixel_mm, depth as f64 * volume.pixel_mm, volume.thickness_mm()],
         megabytes: exported.threemf.len() as f64 / 1e6,
         path,
         preview,
@@ -72,6 +79,7 @@ impl Host for Native {
         let dialog = match kind {
             FileKind::Image => dialog.set_title("Open an image").add_filter("Pictures", PICTURES),
             FileKind::Depth => dialog.set_title("Open a depth map").add_filter("Pictures", PICTURES),
+            FileKind::Mask => dialog.set_title("Open a subject mask").add_filter("Pictures", PICTURES),
             FileKind::Library => dialog.set_title("Open a HueForge filament library").add_filter("JSON", &["json"]),
             FileKind::Calibration => dialog.set_title("Open a calibration").add_filter("JSON", &["json"]),
             FileKind::Settings => dialog.set_title("Load settings").add_filter("JSON", &["json"]),
@@ -134,13 +142,41 @@ impl Host for Native {
 
     fn plan(&mut self, job: Job) {
         let printer = self.printer;
+        let stop = Arc::new(AtomicBool::new(false));
+        self.planning = Some((job.ticket, stop.clone()));
+        let (send, ctx) = (self.send.clone(), self.ctx.clone());
         self.spawn(move || {
             let started = Instant::now();
-            let result = Outcome::plan(&job, &printer).map(|mut outcome| {
+            // The core may report a long stage more than once; the screen
+            // hears of each stage once.
+            let last = Cell::new(None);
+            let watch = |stage: Stage| {
+                if last.replace(Some(stage)) != Some(stage) {
+                    let _ = send.send(Event::Stage { ticket: job.ticket, stage });
+                    ctx.request_repaint();
+                }
+                !stop.load(Ordering::Relaxed)
+            };
+            let result = Outcome::plan(&job, &printer, &watch).map(|mut outcome| {
                 outcome.seconds = started.elapsed().as_secs_f64();
-                Box::new(outcome)
+                outcome
             });
-            Event::Planned { ticket: job.ticket, result }
+            ended(job.ticket, result)
+        });
+    }
+
+    fn stop(&mut self, ticket: u64) {
+        if let Some((running, stop)) = &self.planning
+            && *running == ticket
+        {
+            stop.store(true, Ordering::Relaxed);
+        }
+    }
+
+    fn load_mask(&mut self, path: PathBuf) {
+        self.spawn(move || match photogen_io::load_mask(&path) {
+            Ok(mask) => Event::Mask { path, mask },
+            Err(e) => failed(e),
         });
     }
 

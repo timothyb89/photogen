@@ -1,26 +1,31 @@
 //! Pictures of the screen with real plans on it, for looking at the layout.
-//! They need a photo, its depth map and HueForge's library on this machine,
-//! so they run only when asked:
+//! They need a photo, its depth map, a mask of its subject and HueForge's
+//! library on this machine, so they run only when asked:
 //!
 //! ```sh
-//! PHOTOGEN_APP_IMAGE=photo.jpg PHOTOGEN_APP_DEPTH=depth.png \
+//! PHOTOGEN_APP_IMAGE=photo.jpg PHOTOGEN_APP_DEPTH=depth.png PHOTOGEN_APP_MASK=mask.png \
 //!   cargo test --release -p photogen-app --test screenshots -- --ignored --nocapture
 //! ```
 //!
-//! The pictures are written to `out/app/`.
+//! The pictures are written to `out/app/`. Every one is also checked for
+//! controls a screen reader could not name.
 
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use eframe::egui::vec2;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use photogen_app::app::{App, Startup};
+use photogen_app::host::{Event, ExportRequest, FileKind, Host, Job};
 use photogen_app::native::Native;
 use photogen_app::pictures::Picture;
 use photogen_app::view::View;
-use photogen_core::job::Mode;
+use photogen_core::job::{Mode, Settings};
 use photogen_core::printer::SNAPMAKER_U1;
+use photogen_core::watch::Stage;
 
 const FILAMENTS: &str = "charcoal black,cotton white,translucent yellow,translucent cyan";
 
@@ -28,34 +33,100 @@ fn repository() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-fn screen(startup: Startup) -> Harness<'static, App> {
-    Harness::builder()
-        .with_size(vec2(1600.0, 1000.0))
-        .with_accessibility_check(false)
-        .wgpu()
-        .build_eframe(move |cc| {
-            let host = Native::new(cc.egui_ctx.clone(), SNAPMAKER_U1);
-            App::new(Box::new(host), SNAPMAKER_U1, None, startup)
-        })
+/// The desktop's host, except that a plan can be held back instead of run,
+/// and stages reported for it by hand: a plan caught mid-run, every time.
+struct Holding {
+    native: Native,
+    hold: Rc<Cell<bool>>,
+    held: Rc<RefCell<Option<Job>>>,
+    told: Rc<RefCell<Vec<Event>>>,
 }
 
-/// Steps the screen until the plan of its current inputs is on it.
-fn wait_for_plan(harness: &mut Harness<'_, App>) {
+impl Host for Holding {
+    fn pick(&mut self, kind: FileKind) {
+        self.native.pick(kind);
+    }
+    fn load_image(&mut self, path: PathBuf) {
+        self.native.load_image(path);
+    }
+    fn load_depth(&mut self, path: PathBuf) {
+        self.native.load_depth(path);
+    }
+    fn load_mask(&mut self, path: PathBuf) {
+        self.native.load_mask(path);
+    }
+    fn load_library(&mut self, library: Option<PathBuf>, calibration: Option<PathBuf>) {
+        self.native.load_library(library, calibration);
+    }
+    fn load_settings(&mut self, path: PathBuf) {
+        self.native.load_settings(path);
+    }
+    fn save_settings(&mut self, settings: &Settings) {
+        self.native.save_settings(settings);
+    }
+    fn default_calibration(&self) -> Option<PathBuf> {
+        self.native.default_calibration()
+    }
+    fn plan(&mut self, job: Job) {
+        match self.hold.get() {
+            true => *self.held.borrow_mut() = Some(job),
+            false => self.native.plan(job),
+        }
+    }
+    fn stop(&mut self, ticket: u64) {
+        self.native.stop(ticket);
+    }
+    fn export(&mut self, request: ExportRequest, path: Option<PathBuf>) {
+        self.native.export(request, path);
+    }
+    fn poll(&mut self) -> Vec<Event> {
+        let mut events = self.native.poll();
+        events.append(&mut self.told.borrow_mut());
+        events
+    }
+}
+
+/// The screen, and the handles that hold its plans back.
+struct Screen {
+    harness: Harness<'static, App>,
+    hold: Rc<Cell<bool>>,
+    held: Rc<RefCell<Option<Job>>>,
+    told: Rc<RefCell<Vec<Event>>>,
+}
+
+fn screen(startup: Startup) -> Screen {
+    let (hold, held, told) = (Rc::new(Cell::new(false)), Rc::new(RefCell::new(None)), Rc::new(RefCell::new(Vec::new())));
+    let host = (hold.clone(), held.clone(), told.clone());
+    let harness = Harness::builder().with_size(vec2(1600.0, 1000.0)).wgpu().build_eframe(move |cc| {
+        let native = Native::new(cc.egui_ctx.clone(), SNAPMAKER_U1);
+        let host = Holding { native, hold: host.0, held: host.1, told: host.2 };
+        App::new(Box::new(host), SNAPMAKER_U1, None, startup)
+    });
+    Screen { harness, hold, held, told }
+}
+
+/// Steps the screen until `done`, for at most `limit`.
+fn step_until(harness: &mut Harness<'_, App>, limit: Duration, done: impl Fn(&App) -> bool) {
     let started = Instant::now();
-    // A few steps first, so that a change just made is noticed.
     harness.run_steps(3);
-    while !harness.state().planned_and_current() {
+    while !done(harness.state()) {
         if let Some(error) = harness.state().plan_error() {
             panic!("planning failed: {error}");
         }
-        assert!(started.elapsed() < Duration::from_secs(300), "no plan after five minutes");
+        assert!(started.elapsed() < limit, "still waiting after {limit:?}");
         std::thread::sleep(Duration::from_millis(50));
         harness.step();
     }
     harness.run_steps(3);
 }
 
+/// Steps the screen until the plan of its current inputs is on it.
+fn wait_for_plan(harness: &mut Harness<'_, App>) {
+    step_until(harness, Duration::from_secs(300), App::planned_and_current);
+}
+
 fn save(harness: &mut Harness<'_, App>, name: &str) {
+    harness.check_accessibility();
     let dir = repository().join("out/app");
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join(format!("{name}.png"));
@@ -64,23 +135,22 @@ fn save(harness: &mut Harness<'_, App>, name: &str) {
 }
 
 #[test]
-#[ignore = "needs a photo, a depth map and HueForge's library; see the module's comment"]
+#[ignore = "needs a photo, its maps and HueForge's library; see the module's comment"]
 fn screenshots() {
     let Ok(image) = std::env::var("PHOTOGEN_APP_IMAGE") else {
         panic!("set PHOTOGEN_APP_IMAGE to a photo");
     };
     let depth = std::env::var("PHOTOGEN_APP_DEPTH").ok().map(PathBuf::from);
+    let mask = std::env::var("PHOTOGEN_APP_MASK").ok().map(PathBuf::from);
     let startup = Startup {
         image: Some(image.into()),
-        depth: depth.clone(),
         calibration: Some(repository().join("calibration.json")),
         filaments: FILAMENTS.split(',').map(String::from).collect(),
         ..Startup::default()
     };
-    let mut harness = screen(startup);
+    let Screen { mut harness, hold, held, told } = screen(startup);
 
-    // The default flat plan; with a depth map loaded but no texture asked
-    // for, it is the same plan as without one.
+    // The default flat plan, as `simulate` makes it with no maps.
     wait_for_plan(&mut harness);
     for line in harness.state().report().unwrap().lines() {
         println!("{line}");
@@ -97,23 +167,35 @@ fn screenshots() {
 
     harness.state_mut().set_framed(true);
     harness.state_mut().export(Some(repository().join("out/app/frog.3mf")));
-    let started = Instant::now();
-    while harness.state().export_result().is_none() {
-        assert!(started.elapsed() < Duration::from_secs(120), "no export after two minutes");
-        std::thread::sleep(Duration::from_millis(50));
-        harness.step();
-    }
+    step_until(&mut harness, Duration::from_secs(120), |app| app.export_result().is_some());
     assert_eq!(harness.state().export_result(), Some(Ok(())));
-    harness.run_steps(2);
     save(&mut harness, "flat-exported");
 
-    if depth.is_some() {
-        harness.state_mut().settings_mut().texture_mm = 0.8;
+    // A plan held mid-run, with the stage it has reached in the status line.
+    hold.set(true);
+    harness.state_mut().settings_mut().dither = 0.25;
+    step_until(&mut harness, Duration::from_secs(10), |_| held.borrow().is_some());
+    let job = held.borrow_mut().take().unwrap();
+    told.borrow_mut().push(Event::Stage { ticket: job.ticket, stage: Stage::Stacks });
+    harness.run_steps(3);
+    assert!(harness.state().planning_words().contains("choosing a stack"));
+    save(&mut harness, "planning-stage");
+    // Changing a setting now stops the held plan; tell the screen it stopped.
+    hold.set(false);
+    harness.state_mut().settings_mut().dither = 0.0;
+    harness.run_steps(3);
+    told.borrow_mut().push(Event::Stopped { ticket: job.ticket });
+    wait_for_plan(&mut harness);
+
+    if let Some(depth) = depth {
+        // A depth map brings the texture height `simulate --depth` uses.
+        harness.state_mut().open_depth(depth);
+        step_until(&mut harness, Duration::from_secs(60), |app| app.maps_loaded().0);
         wait_for_plan(&mut harness);
         harness.state_mut().show_pictures(Picture::Source, Picture::Shaded);
         harness.run_steps(2);
         save(&mut harness, "textured-shaded");
-        for line in harness.state().report().unwrap().lines().iter().take(4) {
+        for line in harness.state().report().unwrap().lines().iter().take(7) {
             println!("{line}");
         }
 
@@ -122,7 +204,23 @@ fn screenshots() {
         harness.get_by_label_contains("Layers (").click();
         harness.run_steps(4);
         save(&mut harness, "textured-layers");
+        harness.get_by_label_contains("Layers (").click();
         harness.state_mut().settings_mut().texture_mm = 0.0;
+    }
+
+    if let Some(mask) = mask {
+        harness.state_mut().open_mask(mask);
+        step_until(&mut harness, Duration::from_secs(60), |app| app.maps_loaded().1);
+        harness.state_mut().settings_mut().border_mm = 2.0;
+        wait_for_plan(&mut harness);
+        harness.state_mut().show_pictures(Picture::Cutout, Picture::Predicted);
+        harness.run_steps(2);
+        save(&mut harness, "cutout-border");
+        for line in harness.state().report().unwrap().lines() {
+            println!("{line}");
+        }
+        harness.state_mut().settings_mut().cutout = false;
+        harness.state_mut().settings_mut().border_mm = 0.0;
     }
 
     harness.state_mut().settings_mut().mode = Mode::Relief;

@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 /// The filaments chosen, by label ("Brand Name"), so a choice survives
 /// reloading the library or its calibration.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Choice {
     /// In the order chosen; the order the core numbers them in.
     pub chosen: Vec<String>,
@@ -17,6 +18,9 @@ pub struct Choice {
     pub base: Option<String>,
     /// Flat: filaments never to be a stack's top layer.
     pub cover: Vec<String>,
+    /// Cutout: the border's filament; the core's choice, the lightest, when
+    /// unset or no longer chosen.
+    pub border: Option<String>,
 }
 
 /// A choice resolved against a library: what the core is given.
@@ -27,6 +31,8 @@ pub struct Resolved {
     pub base: usize,
     /// Positions in `set` of the filaments never on top, in the set's order.
     pub cover: Vec<usize>,
+    /// Position in `set` of the border's filament, if one is chosen.
+    pub border: Option<usize>,
 }
 
 impl Choice {
@@ -71,6 +77,9 @@ impl Choice {
             if self.base.as_deref() == Some(label) {
                 self.base = None;
             }
+            if self.border.as_deref() == Some(label) {
+                self.border = None;
+            }
         } else if self.chosen.len() < tools {
             self.chosen.push(label.to_string());
         }
@@ -88,13 +97,24 @@ impl Choice {
         }
     }
 
-    /// Takes the base and covered filaments from positions in the set, as a
-    /// saved settings file holds them.
-    pub fn take_positions(&mut self, base: usize, cover: &[usize]) {
-        if let Some(label) = self.chosen.get(base) {
+    /// The border's filament, if one is chosen and still in the set.
+    pub fn border(&self) -> Option<&str> {
+        self.border.as_deref().filter(|label| self.is_chosen(label))
+    }
+
+    /// Sets the border's filament; `None` leaves it to the core.
+    pub fn set_border(&mut self, label: Option<&str>) {
+        self.border = label.map(str::to_string);
+    }
+
+    /// Takes the base, covered and border filaments from positions in the
+    /// set, as a saved settings file holds them.
+    pub fn take_positions(&mut self, settings: &Settings) {
+        if let Some(label) = self.chosen.get(settings.base) {
             self.base = Some(label.clone());
         }
-        self.cover = cover.iter().filter_map(|&i| self.chosen.get(i).cloned()).collect();
+        self.cover = settings.cover.iter().filter_map(|&i| self.chosen.get(i).cloned()).collect();
+        self.border = settings.border_filament.and_then(|i| self.chosen.get(i).cloned());
     }
 
     /// The filaments of the set from `library`, with the base and covered
@@ -120,20 +140,23 @@ impl Choice {
             Mode::Flat => (0..self.chosen.len()).filter(|&i| self.is_covered(&self.chosen[i])).collect(),
             Mode::Relief => Vec::new(),
         };
-        Ok(Resolved { set, base, cover })
+        let border = self.border().and_then(|label| self.chosen.iter().position(|c| c == label));
+        Ok(Resolved { set, base, cover, border })
     }
 }
 
 impl Resolved {
-    /// The settings a plan is made with: the screen's, with this set's base
-    /// and cover, and texture only where it can be made, on a flat print
-    /// with a depth map.
-    pub fn settings(&self, settings: &Settings, has_depth: bool) -> Settings {
+    /// The settings a plan is made with: the screen's, with this set's base,
+    /// cover and border, texture only where it can be made, on a flat print
+    /// with a depth map, and a cutout only with a subject mask.
+    pub fn settings(&self, settings: &Settings, has_depth: bool, has_mask: bool) -> Settings {
         let textured = has_depth && settings.mode == Mode::Flat;
         Settings {
             base: self.base,
             cover: self.cover.clone(),
+            border_filament: self.border,
             texture_mm: if textured { settings.texture_mm } else { 0.0 },
+            cutout: settings.cutout && has_mask,
             ..settings.clone()
         }
     }
@@ -201,8 +224,25 @@ mod tests {
         assert_eq!((resolved.base, resolved.cover), (0, vec![1, 2]));
         assert!(choice.is_base("Acme Yellow"));
 
-        choice.take_positions(2, &[0, 7]);
+        let saved = Settings { base: 2, cover: vec![0, 7], border_filament: Some(1), ..Settings::default() };
+        choice.take_positions(&saved);
         assert_eq!((choice.base.as_deref(), choice.cover.clone()), (Some("Acme Cyan"), vec!["Acme Yellow".to_string()]));
+        assert_eq!(choice.border(), Some("Acme White"));
+    }
+
+    #[test]
+    fn the_border_is_a_position_in_the_set_or_left_to_the_core() {
+        let library = library();
+        let mut choice = Choice::from_queries(&library, &queries(&["black", "white", "yellow"]), 4).unwrap();
+        assert_eq!(choice.resolve(&library, Mode::Flat).unwrap().border, None);
+        choice.set_border(Some("Acme Yellow"));
+        assert_eq!(choice.resolve(&library, Mode::Flat).unwrap().border, Some(2));
+        // Taking it out of the set leaves the border to the core again.
+        choice.toggle("Acme Yellow", 4);
+        assert_eq!(choice.resolve(&library, Mode::Flat).unwrap().border, None);
+        choice.set_border(Some("Acme Black"));
+        choice.set_border(None);
+        assert_eq!(choice.border(), None);
     }
 
     #[test]
@@ -213,13 +253,15 @@ mod tests {
     }
 
     #[test]
-    fn texture_is_asked_for_only_where_it_can_be_made() {
-        let resolved = Resolved { set: library().filaments, base: 2, cover: vec![1] };
-        let settings = Settings { texture_mm: 0.8, ..Settings::default() };
-        let planned = resolved.settings(&settings, true);
+    fn texture_and_cutout_are_asked_for_only_where_they_can_be_made() {
+        let resolved = Resolved { set: library().filaments, base: 2, cover: vec![1], border: Some(3) };
+        let settings = Settings { texture_mm: 0.8, cutout: true, ..Settings::default() };
+        let planned = resolved.settings(&settings, true, true);
         assert_eq!((planned.base, planned.cover.clone(), planned.texture_mm), (2, vec![1], 0.8));
-        assert_eq!(resolved.settings(&settings, false).texture_mm, 0.0);
+        assert_eq!((planned.cutout, planned.border_filament), (true, Some(3)));
+        assert_eq!(resolved.settings(&settings, false, true).texture_mm, 0.0);
+        assert!(!resolved.settings(&settings, true, false).cutout, "no mask");
         let relief = Settings { mode: Mode::Relief, ..settings };
-        assert_eq!(resolved.settings(&relief, true).texture_mm, 0.0);
+        assert_eq!(resolved.settings(&relief, true, true).texture_mm, 0.0);
     }
 }
