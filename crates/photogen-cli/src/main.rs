@@ -378,6 +378,14 @@ struct SuggestArgs {
     /// Number of sets to show
     #[arg(long, default_value_t = 5)]
     top: usize,
+    /// Judge only part of the image: its left, top, right and bottom edges
+    /// as fractions of the image's width and height
+    #[arg(long, value_delimiter = ',', num_args = 4, value_name = "L,T,R,B")]
+    crop: Option<Vec<f64>>,
+    /// Judge only the image's subject, for a print cut out to it: a
+    /// grayscale image, white where the subject is
+    #[arg(long, value_name = "FILE")]
+    keep: Option<PathBuf>,
 }
 
 fn load_library(args: &LibraryArgs) -> Result<Library> {
@@ -1739,6 +1747,8 @@ fn suggest_sets(args: &SuggestArgs) -> Result<()> {
         set_size: args.count.unwrap_or(printer.tools),
         results: args.top,
         required,
+        crop: args.crop.as_ref().map(|c| [c[0], c[1], c[2], c[3]]),
+        keep: args.keep.as_deref().map(load_mask).transpose()?,
         ..SuggestOptions::default()
     };
     let found = suggest(

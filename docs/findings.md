@@ -876,3 +876,58 @@ bumps and pits within the subject alone:
   and 17%.
 
 Prints that are not cut out are unchanged: 76 files byte for byte.
+
+## 2026-12-09: three of the user's own photos, and skin tones
+
+Predictions from the model, not prints. The user reported "struggling to
+get skin tones rendering well" in the desktop screen, and offered three
+photos of their own to try (kept outside the repository; outputs under
+`out/personal/`): a full-frame photo of two faces on a brown couch, a
+white dog with a green ball as a cutout, and a child under a blue blanket
+in a stroller as a harder cutout. All at 0.4 mm, flat, five layers on a
+1 mm base, with `calibration.json`.
+
+**Skin tones need a warm filament, and the charted four have none.**
+Color difference inside a box on each face (measured from `compare.png`
+by a scratch script, with the mean shift on the green-red axis):
+
+| Set (base first) | Whole image | Face 1 | Face 2 | Green-red shift on faces |
+|---|---|---|---|---|
+| Charcoal Black, Cotton White, Translucent Yellow, Translucent Cyan (the charted four) | 7.5 | 9.9 | 9.8 | -8.2 (toward green) |
+| Cotton White, Army Dark Green, Panchroma Purple, Panchroma Orange (`suggest`'s first) | 4.6 | 2.9 | 2.9 | +0.1 |
+| Cotton White, Army Dark Green, Army Blue, Panchroma Orange | 4.8 | 3.7 | 3.2 | -1.2 |
+| Cotton White, Charcoal Black, Army Dark Green, Panchroma Orange | 5.1 | 3.9 | 3.6 | -1.2 |
+| Charcoal Black, Cotton White, Translucent Magenta, Translucent Yellow | 5.0 | 4.0 | 3.7 | -1.0 |
+| Cotton White, Charcoal Black, Panchroma Purple, Panchroma Orange | 8.8 | 8.6 | 8.0 | +2.3 |
+
+- With the charted four the faces come out yellow-green, which is what
+  the user saw. Any set with orange or magenta in it removes the shift.
+- The best sets rest on filaments that are not charted (Army Dark Green,
+  Panchroma Purple and Orange, Translucent Magenta), so their numbers are
+  from library values, which predicted the charted four poorly.
+- `suggest` reports 3.1 for its first set where `simulate` gives 4.6: it
+  scores a 32-pixel sample with no smoothing.
+
+**The cutouts, judged by their subject only** (`suggest --keep`, new):
+
+| Photo | Charted four | Best set found | |
+|---|---|---|---|
+| Dog, 100 mm wide | 4.7 | 2.3 | Cotton White, Army Dark Green, Translucent Magenta, Panchroma Yellow |
+| Child and blanket, 80 mm wide | 7.1 | 5.2 | Cotton White, Translucent Cyan, Army Dark Green, Panchroma Purple |
+
+- The dog comes out green-tinted with the charted four and cream with the
+  found set, though its eyes and nose are then dark olive, not black. No
+  set of four holds the child's green costume, blue blanket and skin at
+  once.
+- Army Dark Green is in the best set for all three photos, Panchroma
+  Orange, Purple or Yellow and Translucent Magenta in most. These are the
+  filaments worth charting next, ahead of the earlier suggestion.
+- `suggest` often names a translucent or colored filament as the base
+  (Translucent Cyan, Translucent Magenta, Panchroma Purple). Whether a
+  1 mm base of those prints as the model says is untested.
+
+**The subject model depends on the crop.** BiRefNet lite marked the whole
+dog, ball included, in 5.4 s. For the stroller photo it marked the whole
+stroller with the child; run on a crop to the child and blanket it marked
+those, with a sliver of the stroller's side. A cutout of one thing among
+several needs the mask made from the crop, and a way to correct it.

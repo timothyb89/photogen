@@ -2,6 +2,7 @@
 
 use crate::Error;
 use crate::color::{Lab, delta_e, linear_to_oklab};
+use crate::cutout::SubjectMask;
 use crate::filament::Filament;
 use crate::optics::EstimateParams;
 use crate::par::map_range;
@@ -19,11 +20,17 @@ pub struct SuggestOptions {
     /// The image is reduced to at most this many pixels on its long side
     /// before scoring.
     pub sample_size: usize,
+    /// Judge only this part of the image: its left, top, right and bottom
+    /// edges as fractions of the image's width and height.
+    pub crop: Option<[f64; 4]>,
+    /// Judge only the image's subject, for a print cut out to it: each part
+    /// of the image counts by how much of it this mask keeps.
+    pub keep: Option<SubjectMask>,
 }
 
 impl Default for SuggestOptions {
     fn default() -> Self {
-        Self { set_size: 4, results: 5, required: Vec::new(), sample_size: 32 }
+        Self { set_size: 4, results: 5, required: Vec::new(), sample_size: 32, crop: None, keep: None }
     }
 }
 
@@ -33,8 +40,9 @@ pub struct Suggestion {
     pub filaments: Vec<usize>,
     /// Library index of the best base filament for this set.
     pub base: usize,
-    /// Mean color error over the image, as [`delta_e`], with no lightness
-    /// fitting, so sets that cannot reach the image's tones score worse.
+    /// Mean color error over the part of the image that is judged, as
+    /// [`delta_e`], with no lightness fitting, so sets that cannot reach
+    /// the image's tones score worse.
     pub mean_error: f32,
 }
 
@@ -101,6 +109,14 @@ pub fn suggest(
         )));
     }
 
+    let cropped;
+    let image = match options.crop {
+        Some(crop) => {
+            cropped = image.crop(crate::job::crop_px(image, crop)?);
+            &cropped
+        }
+        None => image,
+    };
     let long_side = image.width.max(image.height).max(1);
     let scale = (options.sample_size as f32 / long_side as f32).min(1.0);
     let sample = image.resize(
@@ -108,6 +124,16 @@ pub fn suggest(
         ((image.height as f32 * scale) as usize).max(1),
     );
     let targets: Vec<Lab> = sample.pixels.iter().map(|&p| linear_to_oklab(p)).collect();
+    // How much each sampled pixel counts: all alike, or by the share of it
+    // that is subject.
+    let weights: Vec<f32> = match &options.keep {
+        Some(mask) => mask.fitted(options.crop, sample.width, sample.height).coverage,
+        None => vec![1.0; targets.len()],
+    };
+    let judged: f32 = weights.iter().sum();
+    if judged <= 0.0 {
+        return Err(Error::InvalidPrint("the subject mask keeps nothing of this part of the image".into()));
+    }
     let config = StackConfig { merge_distance: SCORING_MERGE_DISTANCE, ..*config };
 
     let sets: Vec<Vec<usize>> = combinations(&free, choose)
@@ -127,9 +153,13 @@ pub fn suggest(
             let Ok(palette) = Palette::build(&filaments, base, &config, params) else {
                 continue;
             };
-            let total: f32 =
-                targets.iter().map(|&t| delta_e(palette.oklab[palette.nearest(t).0 as usize], t)).sum();
-            let mean = total / targets.len() as f32;
+            let total: f32 = targets
+                .iter()
+                .zip(&weights)
+                .filter(|&(_, &w)| w > 0.0)
+                .map(|(&t, &w)| w * delta_e(palette.oklab[palette.nearest(t).0 as usize], t))
+                .sum();
+            let mean = total / judged;
             if best.is_none_or(|(_, e)| mean < e) {
                 best = Some((base_index, mean));
             }
@@ -194,6 +224,32 @@ mod tests {
         assert_eq!(found.len(), 3);
         assert_eq!(found[0].filaments, [2, 3]);
         assert!(found[0].mean_error <= found[1].mean_error);
+    }
+
+    /// A red subject on a blue ground: judged whole, the best single
+    /// filament is blue; judged by its subject, or by a crop to it, red.
+    #[test]
+    fn judges_only_the_subject_or_the_crop() {
+        let library = library();
+        let red = crate::color::srgb8_to_linear([200, 30, 30]);
+        let blue = crate::color::srgb8_to_linear([20, 60, 200]);
+        let image = LinearImage { width: 4, height: 1, pixels: vec![red, blue, blue, blue] };
+        let all: Vec<usize> = (0..library.len()).collect();
+        let best = |options: SuggestOptions| {
+            let options = SuggestOptions { set_size: 1, results: 1, ..options };
+            suggest(&library, &all, &image, &Default::default(), &Default::default(), &options).unwrap()[0].clone()
+        };
+        assert_eq!(best(SuggestOptions::default()).filaments, [3]);
+        let keep = SubjectMask::new(4, 1, vec![1.0, 0.0, 0.0, 0.0]).unwrap();
+        let subject = best(SuggestOptions { keep: Some(keep), ..Default::default() });
+        assert_eq!(subject.filaments, [2]);
+        let crop = best(SuggestOptions { crop: Some([0.0, 0.0, 0.25, 1.0]), ..Default::default() });
+        assert_eq!(crop.filaments, [2]);
+        assert!((subject.mean_error - crop.mean_error).abs() < 1e-6);
+
+        let nothing = SubjectMask::new(4, 1, vec![0.0; 4]).unwrap();
+        let options = SuggestOptions { set_size: 1, keep: Some(nothing), ..Default::default() };
+        assert!(suggest(&library, &all, &image, &Default::default(), &Default::default(), &options).is_err());
     }
 
     #[test]

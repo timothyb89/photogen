@@ -3,8 +3,9 @@
 Where filament data comes from, and choosing a set of filaments for an
 image.
 
-**Status:** HueForge import and flat-mode suggestions work; own-library
-management and TD1S support are planned.
+**Status:** HueForge import and flat-mode suggestions work, for a whole
+image, a crop or a cutout's subject; own-library management, suggestions
+in the desktop screen and TD1S support are planned.
 **Code:** `filament.rs`, `suggest.rs`, CLI `filaments` and `suggest`.
 
 ## How it works
@@ -19,7 +20,9 @@ management and TD1S support are planned.
 - **Suggestions.** `photogen suggest` tries every set of the requested size
   (default: the printer's tool count) from owned filaments, plans a small
   version of the image with each in flat mode, and ranks sets by mean color
-  error. `--require` pins filaments into every set.
+  error. `--require` pins filaments into every set. `--crop` judges only
+  part of the image, and `--keep` with a subject mask judges only the
+  subject, for a print that will be cut out to it.
 
 ## Results
 
@@ -32,12 +35,29 @@ management and TD1S support are planned.
   short of measurements, not colors.
 - Library values are a weak guide: from them alone the model misses a
   printed chart by 18% reflectance ([findings](../findings.md)).
+- On three of the user's own photos the charted four are predicted to
+  turn faces and a white dog green (faces off by 9.9, shifted 8.2 toward
+  green), where sets with Army Dark Green and an orange, purple, yellow
+  or magenta are predicted at 2.9 on the faces with no shift
+  ([findings](../findings.md), 2026-12-09). Those filaments are not
+  charted, so this is a prediction from library values.
 
 ## Known limits
 
 - Suggestions score flat mode only, and mostly from unmeasured filaments.
-- There is no way to add or edit filaments except through HueForge.
+- There is no way to add or edit filaments except through HueForge, and
+  the tool assumes a HueForge library exists. The user expects most
+  people to have neither a license nor a library prepared, and asked on
+  2026-12-09 for library management in the tool with HueForge as one
+  thing to import from.
 - Suggestions do not explain themselves (why this set, what it gives up).
+- Suggestions are reached only from the command line; the user asked for
+  them in the desktop screen (2026-12-09).
+- A suggestion's score comes from a 32-pixel sample with no smoothing, so
+  it runs below what `simulate` reports for the same set (3.1 against 4.6
+  on one photo).
+- Suggestions try every member of a set as the base and often choose a
+  translucent or colored one. Nothing printed supports that yet.
 
 ## TD1S
 
@@ -60,7 +80,10 @@ thick-sample color.
 - [x] Filament lookup by name
 - [x] Rank filament sets for an image (flat mode)
 - [x] Overlay measured optics by brand and name
+- [x] Judge suggestions by a crop or by a cutout's subject
 - [ ] photogen's own library file, so filaments can be added without HueForge
+- [ ] A starting library for someone with no HueForge files, and HueForge offered as an import
+- [ ] Suggestions in the desktop screen, for the image, crop and mask in use
 - [ ] Import TD1S readings and record them per spool
 - [ ] Have suggestions explain trade-offs (for example CMY with a black or white key against a set picked for the image)
 

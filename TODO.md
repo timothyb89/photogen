@@ -4,7 +4,7 @@ The state of each area in one line. Details, task lists and open questions
 are in the linked plan. The order of work is in
 [docs/roadmap.md](docs/roadmap.md).
 
-Last updated: 2026-12-09. Overall: 88 of 147 tasks done.
+Last updated: 2026-12-09. Overall: 89 of 150 tasks done.
 
 ## Areas
 
@@ -16,12 +16,12 @@ Last updated: 2026-12-09. Overall: 88 of 147 tasks done.
 | Flat mode | Plan a level-topped print with color mixed through thin layers. | 8 / 12 | 1 photo and 3 test panels printed and judged; the defaults stand | [plan](docs/features/flat-mode.md) |
 | Relief mode | Plan a print whose height carries the tones, with color by region. | 6 / 10 | 1 panel printed: matches its prediction to 2.0, but judged odd and worse at blending color; not the default | [plan](docs/features/relief-mode.md) |
 | Tone and detail | Fit tones to the printable range while keeping contrast and texture. | 8 / 11 | Planning in as-viewed color looks about the same to the user; less smoothing looks worse at 0.4 mm | [plan](docs/features/tone-and-detail.md) |
-| Filament library | Hold filament data and suggest sets for an image. | 4 / 7 | Suggestions cover flat mode only | [plan](docs/features/filament-library.md) |
+| Filament library | Hold filament data and suggest sets for an image. | 5 / 10 | Suggestions cover flat mode only, for an image, a crop or a cutout's subject; they predict the charted four turn skin green | [plan](docs/features/filament-library.md) |
 | Export and printers | Hand the slicer a file that prints as planned. | 7 / 9 | 2 charts, 1 photo and a four-panel test sheet printed; 1 printer profile | [plan](docs/features/export.md) |
 | Manual swaps | Use more filaments than toolheads through planned swaps. | 0 / 3 | Not started | [plan](docs/features/manual-swaps.md) |
 | Depth and texture | Shape prints by the scene's depth and objects: texture, objects on planes, cutouts. | 19 / 35 | Texture from depth works in flat mode and its sheet is printing; cutouts work from a model's mask, sized by the subject, with an optional border; neither is printed yet | [plan](docs/features/depth-and-texture.md) |
 | User interface | Offer the tool on desktop and in the browser. | 10 / 23 | A desktop planning screen plans, shows and exports what `simulate` does, cutouts and texture included, with the same numbers; untried by the user; nothing for the browser | [plan](docs/features/ui.md) |
-| Infrastructure | Keep the repository checked, licensed and documented. | 3 / 5 | 167 tests pass; committed; no license files | [plan](docs/features/infrastructure.md) |
+| Infrastructure | Keep the repository checked, licensed and documented. | 3 / 5 | 168 tests pass; committed; no license files | [plan](docs/features/infrastructure.md) |
 
 ## Now
 
@@ -42,7 +42,7 @@ Last updated: 2026-12-09. Overall: 88 of 147 tasks done.
 
 - A try of the desktop screen on a photo of your own (`cargo run --release -p photogen-app`), and what is missing or awkward. ([UI](docs/features/ui.md))
 - A photo of the depth texture sheet on the tripod with the ring light once it is off the printer, and how its three heights look beside the level panel. ([depth and texture](docs/features/depth-and-texture.md))
-- Which owned filaments to chart next; suggested: Translucent Magenta, Translucent Natural, Panchroma Black and Panchroma Yellow. No new filament is recommended. ([filament library](docs/features/filament-library.md))
+- Which owned filaments to chart next; suggested, from what your own photos call for: Army Dark Green, Panchroma Orange, Panchroma Purple and Translucent Magenta, then Panchroma Yellow. No new filament is recommended. ([filament library](docs/features/filament-library.md))
 - Optional: a photo of the first print with the new setup, to tell how much of its larger error was the old photo. ([validation](docs/features/validation.md))
 - Whether to commit the 36 MB of test images. ([infrastructure](docs/features/infrastructure.md))
 - A copyright holder for the license files. ([infrastructure](docs/features/infrastructure.md))
