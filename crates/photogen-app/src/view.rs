@@ -1,0 +1,172 @@
+//! Where a picture sits in its pane: fitted to the pane, or magnified
+//! about a point. The source and the prediction share one view, so the same
+//! part of the print shows in both. Positions are fractions of the picture,
+//! so pictures of different resolutions (a photo, a plan) line up.
+
+use eframe::egui::{Pos2, Rect, Vec2, pos2, vec2};
+
+/// The most a printed pixel is magnified, in screen points.
+pub const MAX_POINTS_PER_PIXEL: f32 = 64.0;
+
+/// The least magnification, as a fraction of fitting the pane.
+pub const MIN_SCALE: f32 = 0.25;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct View {
+    /// Magnification relative to fitting the pane: 1 fits.
+    pub scale: f32,
+    /// The point of the picture at the pane's centre, as fractions of its
+    /// width and height.
+    pub center: [f32; 2],
+}
+
+impl Default for View {
+    fn default() -> Self {
+        Self::FIT
+    }
+}
+
+impl View {
+    /// The whole picture, as large as fits the pane.
+    pub const FIT: Self = Self { scale: 1.0, center: [0.5, 0.5] };
+
+    pub fn is_fit(&self) -> bool {
+        *self == Self::FIT
+    }
+
+    /// Where a picture of `size` pixels is drawn in `pane`.
+    pub fn placement(&self, pane: Rect, size: [usize; 2]) -> Rect {
+        let drawn = drawn_size(pane, size, self.scale);
+        let min = pane.center() - vec2(self.center[0] * drawn.x, self.center[1] * drawn.y);
+        Rect::from_min_size(min, drawn)
+    }
+
+    /// Screen points per pixel of a picture of `size` in `pane`.
+    pub fn points_per_pixel(&self, pane: Rect, size: [usize; 2]) -> f32 {
+        drawn_size(pane, size, self.scale).x / size[0].max(1) as f32
+    }
+
+    /// Magnifies by `factor` keeping the point of the picture under
+    /// `cursor` where it is.
+    pub fn zoom_about(&mut self, pane: Rect, size: [usize; 2], cursor: Pos2, factor: f32) {
+        let fit_ppp = self.points_per_pixel(pane, size) / self.scale;
+        let max_scale = (MAX_POINTS_PER_PIXEL / fit_ppp).max(1.0);
+        let scale = (self.scale * factor).clamp(MIN_SCALE, max_scale);
+        let before = drawn_size(pane, size, self.scale);
+        let after = drawn_size(pane, size, scale);
+        let offset = cursor - pane.center();
+        let under = pos2(self.center[0] + offset.x / before.x, self.center[1] + offset.y / before.y);
+        self.scale = scale;
+        self.center = [under.x - offset.x / after.x, under.y - offset.y / after.y];
+    }
+
+    /// Moves the picture by `delta` screen points.
+    pub fn pan(&mut self, pane: Rect, size: [usize; 2], delta: Vec2) {
+        let drawn = drawn_size(pane, size, self.scale);
+        self.center = [
+            (self.center[0] - delta.x / drawn.x).clamp(0.0, 1.0),
+            (self.center[1] - delta.y / drawn.y).clamp(0.0, 1.0),
+        ];
+    }
+}
+
+/// Two panes for pictures of `size` pixels in `area`, side by side or one
+/// above the other, whichever shows them larger, `gap` points apart.
+pub fn arrange(area: Rect, gap: f32, size: [usize; 2]) -> [Rect; 2] {
+    let beside = vec2((area.width() - gap) / 2.0, area.height());
+    let above = vec2(area.width(), (area.height() - gap) / 2.0);
+    let fit = |pane: Vec2| drawn_size(Rect::from_min_size(Pos2::ZERO, pane), size, 1.0).x;
+    if fit(beside) >= fit(above) {
+        let second = pos2(area.min.x + beside.x + gap, area.min.y);
+        [Rect::from_min_size(area.min, beside), Rect::from_min_size(second, beside)]
+    } else {
+        let second = pos2(area.min.x, area.min.y + above.y + gap);
+        [Rect::from_min_size(area.min, above), Rect::from_min_size(second, above)]
+    }
+}
+
+fn drawn_size(pane: Rect, [width, height]: [usize; 2], scale: f32) -> Vec2 {
+    let (width, height) = (width.max(1) as f32, height.max(1) as f32);
+    let fit = (pane.width() / width).min(pane.height() / height);
+    vec2(width, height) * fit * scale
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pane() -> Rect {
+        Rect::from_min_size(pos2(100.0, 50.0), vec2(400.0, 400.0))
+    }
+
+    #[test]
+    fn a_fitted_picture_fills_the_pane_one_way_and_is_centred_the_other() {
+        let placed = View::FIT.placement(pane(), [450, 300]);
+        assert_eq!(placed.width(), 400.0);
+        assert!((placed.height() - 400.0 * 300.0 / 450.0).abs() < 1e-3);
+        assert_eq!(placed.center(), pane().center());
+        // A tall picture fills the height instead.
+        let tall = View::FIT.placement(pane(), [100, 200]);
+        assert_eq!((tall.width(), tall.height()), (200.0, 400.0));
+    }
+
+    #[test]
+    fn zooming_keeps_the_point_under_the_cursor() {
+        let size = [450, 300];
+        let mut view = View::FIT;
+        let cursor = pos2(180.0, 200.0);
+        let before = view.placement(pane(), size);
+        let fraction = (cursor - before.min) / before.size();
+        view.zoom_about(pane(), size, cursor, 3.0);
+        let after = view.placement(pane(), size);
+        assert!((after.width() - 3.0 * before.width()).abs() < 1e-3);
+        let fraction_after = (cursor - after.min) / after.size();
+        assert!((fraction - fraction_after).length() < 1e-5, "{fraction:?} {fraction_after:?}");
+        assert!(!view.is_fit());
+    }
+
+    #[test]
+    fn magnification_stops_at_a_readable_pixel_and_at_a_quarter_of_fitting() {
+        let size = [450, 300];
+        let mut view = View::FIT;
+        view.zoom_about(pane(), size, pane().center(), 1e6);
+        assert!((view.points_per_pixel(pane(), size) - MAX_POINTS_PER_PIXEL).abs() < 1e-3);
+        view.zoom_about(pane(), size, pane().center(), 1e-9);
+        assert_eq!(view.scale, MIN_SCALE);
+    }
+
+    #[test]
+    fn panning_moves_the_picture_with_the_pointer_and_not_off_the_pane() {
+        let size = [400, 400];
+        let mut view = View { scale: 2.0, center: [0.5, 0.5] };
+        let before = view.placement(pane(), size);
+        view.pan(pane(), size, vec2(40.0, -20.0));
+        let after = view.placement(pane(), size);
+        assert!(((after.min - before.min) - vec2(40.0, -20.0)).length() < 1e-3);
+        // The centre of the pane always shows some part of the picture.
+        view.pan(pane(), size, vec2(1e5, 1e5));
+        assert_eq!(view.center, [0.0, 0.0]);
+    }
+
+    #[test]
+    fn wide_pictures_go_one_above_the_other_in_a_tall_area_and_beside_in_a_wide_one() {
+        let tall = Rect::from_min_size(pos2(10.0, 20.0), vec2(800.0, 900.0));
+        let [first, second] = arrange(tall, 6.0, [450, 300]);
+        assert_eq!((first.width(), first.height()), (800.0, 447.0));
+        assert_eq!(second.min, pos2(10.0, 20.0 + 447.0 + 6.0));
+        let wide = Rect::from_min_size(pos2(0.0, 0.0), vec2(1600.0, 500.0));
+        let [first, second] = arrange(wide, 6.0, [450, 300]);
+        assert_eq!((first.width(), first.height()), (797.0, 500.0));
+        assert_eq!(second.min, pos2(803.0, 0.0));
+        assert_eq!(second.max, wide.max);
+    }
+
+    #[test]
+    fn pictures_of_different_resolutions_line_up() {
+        let mut view = View::FIT;
+        view.zoom_about(pane(), [450, 300], pos2(150.0, 120.0), 4.0);
+        let photo = view.placement(pane(), [4500, 3000]);
+        let plan = view.placement(pane(), [450, 300]);
+        assert!((photo.min - plan.min).length() < 1e-2 && (photo.max - plan.max).length() < 1e-2);
+    }
+}

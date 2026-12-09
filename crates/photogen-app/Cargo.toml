@@ -1,0 +1,24 @@
+[package]
+name = "photogen-app"
+description = "Desktop planning screen for photogen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "photogen-app"
+path = "src/main.rs"
+
+[dependencies]
+photogen-core = { path = "../photogen-core" }
+photogen-io = { path = "../photogen-io" }
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "wgpu", "persistence", "accesskit"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+rfd = "0.18"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+egui_kittest = { version = "0.38", features = ["eframe", "wgpu", "snapshot"] }

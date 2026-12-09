@@ -1,0 +1,225 @@
+//! Which filaments the print uses, which of them makes the base and which
+//! must never be on top, and the settings the core is given for them. The
+//! core takes the base and the covered filaments as positions in the set,
+//! in the order the filaments were chosen.
+
+use photogen_core::filament::{Filament, Library};
+use photogen_core::job::{Mode, Settings};
+use serde::{Deserialize, Serialize};
+
+/// The filaments chosen, by label ("Brand Name"), so a choice survives
+/// reloading the library or its calibration.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Choice {
+    /// In the order chosen; the order the core numbers them in.
+    pub chosen: Vec<String>,
+    /// The base slab's filament; the first chosen when unset.
+    pub base: Option<String>,
+    /// Flat: filaments never to be a stack's top layer.
+    pub cover: Vec<String>,
+}
+
+/// A choice resolved against a library: what the core is given.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Resolved {
+    pub set: Vec<Filament>,
+    /// Position in `set` of the base filament.
+    pub base: usize,
+    /// Positions in `set` of the filaments never on top, in the set's order.
+    pub cover: Vec<usize>,
+}
+
+impl Choice {
+    /// Resolves queries such as "charcoal black" against the library, in
+    /// the order given, as the command line does.
+    pub fn from_queries(library: &Library, queries: &[String], tools: usize) -> Result<Self, String> {
+        let mut chosen: Vec<String> = Vec::new();
+        for query in queries.iter().filter(|q| !q.trim().is_empty()) {
+            let label = library.filaments[library.find(query).map_err(|e| e.to_string())?].label();
+            if chosen.contains(&label) {
+                return Err(format!("{label} is listed twice"));
+            }
+            chosen.push(label);
+        }
+        if chosen.len() > tools {
+            return Err(format!("{} filaments but the printer has {tools} tools", chosen.len()));
+        }
+        Ok(Self { chosen, ..Self::default() })
+    }
+
+    pub fn is_chosen(&self, label: &str) -> bool {
+        self.chosen.iter().any(|c| c == label)
+    }
+
+    pub fn is_base(&self, label: &str) -> bool {
+        match &self.base {
+            Some(base) if self.is_chosen(base) => base == label,
+            _ => self.chosen.first().is_some_and(|first| first == label),
+        }
+    }
+
+    pub fn is_covered(&self, label: &str) -> bool {
+        self.cover.iter().any(|c| c == label)
+    }
+
+    /// Adds a filament at the end of the set if there is a tool free for
+    /// it, or takes it out of the set (and off the base and cover lists).
+    pub fn toggle(&mut self, label: &str, tools: usize) {
+        if self.is_chosen(label) {
+            self.chosen.retain(|c| c != label);
+            self.cover.retain(|c| c != label);
+            if self.base.as_deref() == Some(label) {
+                self.base = None;
+            }
+        } else if self.chosen.len() < tools {
+            self.chosen.push(label.to_string());
+        }
+    }
+
+    pub fn set_base(&mut self, label: &str) {
+        self.base = Some(label.to_string());
+    }
+
+    pub fn toggle_cover(&mut self, label: &str) {
+        if self.is_covered(label) {
+            self.cover.retain(|c| c != label);
+        } else if self.is_chosen(label) {
+            self.cover.push(label.to_string());
+        }
+    }
+
+    /// Takes the base and covered filaments from positions in the set, as a
+    /// saved settings file holds them.
+    pub fn take_positions(&mut self, base: usize, cover: &[usize]) {
+        if let Some(label) = self.chosen.get(base) {
+            self.base = Some(label.clone());
+        }
+        self.cover = cover.iter().filter_map(|&i| self.chosen.get(i).cloned()).collect();
+    }
+
+    /// The filaments of the set from `library`, with the base and covered
+    /// filaments as positions in it. Covering applies only to flat prints.
+    pub fn resolve(&self, library: &Library, mode: Mode) -> Result<Resolved, String> {
+        if self.chosen.is_empty() {
+            return Err("choose the filaments to print with".into());
+        }
+        let set = self
+            .chosen
+            .iter()
+            .map(|label| {
+                library
+                    .filaments
+                    .iter()
+                    .find(|f| f.label() == *label)
+                    .cloned()
+                    .ok_or_else(|| format!("{label} is not in the library"))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let base = self.chosen.iter().position(|c| self.is_base(c)).unwrap_or(0);
+        let cover = match mode {
+            Mode::Flat => (0..self.chosen.len()).filter(|&i| self.is_covered(&self.chosen[i])).collect(),
+            Mode::Relief => Vec::new(),
+        };
+        Ok(Resolved { set, base, cover })
+    }
+}
+
+impl Resolved {
+    /// The settings a plan is made with: the screen's, with this set's base
+    /// and cover, and texture only where it can be made, on a flat print
+    /// with a depth map.
+    pub fn settings(&self, settings: &Settings, has_depth: bool) -> Settings {
+        let textured = has_depth && settings.mode == Mode::Flat;
+        Settings {
+            base: self.base,
+            cover: self.cover.clone(),
+            texture_mm: if textured { settings.texture_mm } else { 0.0 },
+            ..settings.clone()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn library() -> Library {
+        let filament = |name: &str| Filament {
+            brand: "Acme".into(),
+            name: name.into(),
+            material: "PLA".into(),
+            color: [128, 128, 128],
+            td_mm: 1.0,
+            owned: true,
+            measured: None,
+        };
+        Library { filaments: ["Black", "White", "Yellow", "Cyan", "Magenta"].map(filament).to_vec() }
+    }
+
+    fn queries(names: &[&str]) -> Vec<String> {
+        names.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn queries_resolve_in_the_order_given() {
+        let library = library();
+        let choice = Choice::from_queries(&library, &queries(&["cyan", "acme black", "white"]), 4).unwrap();
+        assert_eq!(choice.chosen, ["Acme Cyan", "Acme Black", "Acme White"]);
+        let resolved = choice.resolve(&library, Mode::Flat).unwrap();
+        assert_eq!(resolved.set.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["Cyan", "Black", "White"]);
+        // The first chosen is the base until another is picked.
+        assert_eq!(resolved.base, 0);
+
+        assert!(Choice::from_queries(&library, &queries(&["black", "Acme Black"]), 4).is_err(), "twice");
+        assert!(Choice::from_queries(&library, &queries(&["teal"]), 4).is_err(), "not there");
+        assert!(Choice::from_queries(&library, &queries(&["black", "white", "yellow", "cyan", "magenta"]), 4).is_err());
+    }
+
+    #[test]
+    fn base_and_cover_are_positions_in_the_set_as_chosen() {
+        let library = library();
+        let mut choice = Choice::default();
+        for name in ["Acme Yellow", "Acme Black", "Acme White", "Acme Cyan"] {
+            choice.toggle(name, 4);
+        }
+        // A fifth filament has no tool.
+        choice.toggle("Acme Magenta", 4);
+        assert_eq!(choice.chosen.len(), 4);
+
+        choice.set_base("Acme Black");
+        choice.toggle_cover("Acme Cyan");
+        choice.toggle_cover("Acme White");
+        let resolved = choice.resolve(&library, Mode::Flat).unwrap();
+        assert_eq!((resolved.base, resolved.cover.clone()), (1, vec![2, 3]));
+        // Relief covers nothing.
+        assert!(choice.resolve(&library, Mode::Relief).unwrap().cover.is_empty());
+
+        // Taking the base out of the set falls back to the first chosen, and
+        // positions after it move down.
+        choice.toggle("Acme Black", 4);
+        let resolved = choice.resolve(&library, Mode::Flat).unwrap();
+        assert_eq!((resolved.base, resolved.cover), (0, vec![1, 2]));
+        assert!(choice.is_base("Acme Yellow"));
+
+        choice.take_positions(2, &[0, 7]);
+        assert_eq!((choice.base.as_deref(), choice.cover.clone()), (Some("Acme Cyan"), vec!["Acme Yellow".to_string()]));
+    }
+
+    #[test]
+    fn a_choice_the_library_cannot_meet_is_an_error_not_a_panic() {
+        let choice = Choice { chosen: vec!["Other Teal".into()], ..Choice::default() };
+        assert!(choice.resolve(&library(), Mode::Flat).is_err());
+        assert!(Choice::default().resolve(&library(), Mode::Flat).is_err());
+    }
+
+    #[test]
+    fn texture_is_asked_for_only_where_it_can_be_made() {
+        let resolved = Resolved { set: library().filaments, base: 2, cover: vec![1] };
+        let settings = Settings { texture_mm: 0.8, ..Settings::default() };
+        let planned = resolved.settings(&settings, true);
+        assert_eq!((planned.base, planned.cover.clone(), planned.texture_mm), (2, vec![1], 0.8));
+        assert_eq!(resolved.settings(&settings, false).texture_mm, 0.0);
+        let relief = Settings { mode: Mode::Relief, ..settings };
+        assert_eq!(resolved.settings(&relief, true).texture_mm, 0.0);
+    }
+}

@@ -1,0 +1,287 @@
+//! The pictures of a planned print the screen can show: the core's
+//! previews, and maps of error, height, ramps and each printed layer drawn
+//! the way `photogen simulate` writes them.
+
+use eframe::egui::{Color32, ColorImage};
+use photogen_core::filament::Filament;
+use photogen_core::job::{Detail, Planned};
+use photogen_core::plan::Plan;
+use photogen_core::raster::LinearImage;
+use photogen_core::recipe::EMPTY;
+
+/// Color error shown as full scale (white) in the error map.
+pub const ERROR_FULL_SCALE: f32 = 30.0;
+
+/// Colors for the map of which ramp each pixel uses.
+pub const RAMP_COLORS: [[u8; 3]; 8] = [
+    [230, 159, 0],
+    [86, 180, 233],
+    [0, 158, 115],
+    [240, 228, 66],
+    [0, 114, 178],
+    [213, 94, 0],
+    [204, 121, 167],
+    [120, 120, 120],
+];
+
+/// The two grays of the hatch that marks empty cells in a layer, so that
+/// empty space cannot pass for a filament.
+const HATCH: [u8; 2] = [96, 48];
+
+/// What the screen can show of a plan.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Picture {
+    /// The image as planned: cropped and at the print's resolution.
+    Source,
+    /// The print as it should look.
+    Predicted,
+    /// The print lit from the upper left, for a surface that is not level.
+    Shaded,
+    /// Color error against the source, black to white.
+    Errors,
+    /// The print as a calibrated photo of it should show it.
+    Measured,
+    /// How far the base rises under the colors, or a relief's height.
+    Height,
+    /// Which ramp each pixel of a relief uses.
+    Ramps,
+    /// The filament of every cell of one printed layer.
+    Layer,
+}
+
+impl Picture {
+    pub const ALL: [Self; 8] =
+        [Self::Source, Self::Predicted, Self::Shaded, Self::Errors, Self::Measured, Self::Height, Self::Ramps, Self::Layer];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Source => "Source",
+            Self::Predicted => "Predicted print",
+            Self::Shaded => "Shaded surface",
+            Self::Errors => "Color error",
+            Self::Measured => "As measured",
+            Self::Height => "Height",
+            Self::Ramps => "Ramps",
+            Self::Layer => "Printed layers",
+        }
+    }
+
+    pub fn help(self) -> String {
+        match self {
+            Self::Source => "The image as planned: cropped and at the print's resolution".into(),
+            Self::Predicted => "The print as it should look".into(),
+            Self::Shaded => "The print as it should look with its surface lit from the upper left".into(),
+            Self::Errors => format!("Color error against the source: black is none, white is {ERROR_FULL_SCALE} or more"),
+            Self::Measured => "What a calibrated photo of the print should show, for setting beside one".into(),
+            Self::Height => "How high each pixel stands above the base: white is the tallest".into(),
+            Self::Ramps => "Which filament ramp each pixel of the relief uses".into(),
+            Self::Layer => "The filament in each cell of one printed layer; hatching is empty".into(),
+        }
+    }
+}
+
+/// The pictures of one plan, made once when it arrives.
+#[derive(Clone)]
+pub struct Pictures {
+    pub source: ColorImage,
+    pub predicted: ColorImage,
+    pub shaded: Option<ColorImage>,
+    pub errors: ColorImage,
+    pub measured: ColorImage,
+    pub height: Option<ColorImage>,
+    pub ramps: Option<ColorImage>,
+}
+
+impl Pictures {
+    pub fn of(planned: &Planned) -> Self {
+        let (width, height) = (planned.plan.width, planned.plan.height);
+        let (height_map, ramps) = match (&planned.texture, &planned.detail) {
+            (Some(rise), _) => {
+                let tallest = rise.iter().copied().max().unwrap_or(0);
+                (Some(gray(width, height, rise, tallest)), None)
+            }
+            (None, Detail::Relief { ramp_of, heights, .. }) => {
+                let top = u8::try_from(planned.config.color_layers).unwrap_or(u8::MAX);
+                (Some(gray(width, height, heights, top)), Some(ramp_map(width, height, ramp_of)))
+            }
+            (None, Detail::Flat { .. }) => (None, None),
+        };
+        Self {
+            source: color_image(&planned.source),
+            predicted: color_image(&planned.predicted()),
+            shaded: planned.shaded().as_ref().map(color_image),
+            errors: error_map(width, height, &planned.errors()),
+            measured: color_image(&planned.measured()),
+            height: height_map,
+            ramps,
+        }
+    }
+
+    /// The picture asked for, when this plan has it. Layers are made one
+    /// at a time elsewhere.
+    pub fn get(&self, picture: Picture) -> Option<&ColorImage> {
+        match picture {
+            Picture::Source => Some(&self.source),
+            Picture::Predicted => Some(&self.predicted),
+            Picture::Shaded => self.shaded.as_ref(),
+            Picture::Errors => Some(&self.errors),
+            Picture::Measured => Some(&self.measured),
+            Picture::Height => self.height.as_ref(),
+            Picture::Ramps => self.ramps.as_ref(),
+            Picture::Layer => None,
+        }
+    }
+
+    /// Whether this plan has the picture.
+    pub fn has(&self, picture: Picture) -> bool {
+        picture == Picture::Layer || self.get(picture).is_some()
+    }
+}
+
+/// A linear-light picture as the screen shows it.
+pub fn color_image(image: &LinearImage) -> ColorImage {
+    ColorImage::from_rgb([image.width, image.height], &image.to_srgb8())
+}
+
+/// The longest side of the picture shown of an image before it is planned.
+pub const PREVIEW_SIDE: usize = 2048;
+
+/// A picture of a photo small enough for the graphics card.
+pub fn preview(image: &LinearImage) -> ColorImage {
+    let longest = image.width.max(image.height);
+    if longest <= PREVIEW_SIDE {
+        return color_image(image);
+    }
+    let scale = PREVIEW_SIDE as f64 / longest as f64;
+    let size = |side: usize| ((side as f64 * scale).round() as usize).max(1);
+    color_image(&image.resize(size(image.width), size(image.height)))
+}
+
+/// A color error as a heat color: black at 0, through red and yellow, to
+/// white at `full_scale` and beyond.
+pub fn heat(error: f32, full_scale: f32) -> [u8; 3] {
+    let t = (error / full_scale).clamp(0.0, 1.0) * 3.0;
+    [t, t - 1.0, t - 2.0].map(|v| (v.clamp(0.0, 1.0) * 255.0) as u8)
+}
+
+pub fn error_map(width: usize, height: usize, errors: &[f32]) -> ColorImage {
+    let rgb: Vec<u8> = errors.iter().flat_map(|&e| heat(e, ERROR_FULL_SCALE)).collect();
+    ColorImage::from_rgb([width, height], &rgb)
+}
+
+/// Heights in layers as grays, white at `top`.
+pub fn gray(width: usize, height: usize, layers: &[u8], top: u8) -> ColorImage {
+    let top = u32::from(top.max(1));
+    let pixels = layers.iter().map(|&h| Color32::from_gray((255 * u32::from(h).min(top) / top) as u8)).collect();
+    ColorImage::new([width, height], pixels)
+}
+
+pub fn ramp_map(width: usize, height: usize, ramp_of: &[u8]) -> ColorImage {
+    let rgb: Vec<u8> = ramp_of.iter().flat_map(|&k| RAMP_COLORS[usize::from(k) % RAMP_COLORS.len()]).collect();
+    ColorImage::from_rgb([width, height], &rgb)
+}
+
+/// One printed layer, bottom first from 0: each cell in its filament's
+/// color, and empty cells hatched.
+pub fn layer(plan: &Plan, layer: usize, set: &[Filament]) -> ColorImage {
+    let rgb: Vec<u8> = plan
+        .layer(layer)
+        .iter()
+        .enumerate()
+        .flat_map(|(i, &f)| match f {
+            EMPTY if (i % plan.width + i / plan.width).is_multiple_of(4) => [HATCH[0]; 3],
+            EMPTY => [HATCH[1]; 3],
+            f => set.get(usize::from(f)).map_or([255, 0, 255], |f| f.color),
+        })
+        .collect();
+    ColorImage::from_rgb([plan.width, plan.height], &rgb)
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use photogen_core::color::srgb8_to_linear;
+    use photogen_core::job::{Maps, Mode, Settings, run};
+    use photogen_core::printer::SNAPMAKER_U1;
+    use photogen_core::texture::DepthMap;
+
+    pub(crate) fn filaments() -> Vec<Filament> {
+        let filament = |name: &str, color, td_mm| Filament {
+            brand: "Test".into(),
+            name: name.into(),
+            material: "PLA".into(),
+            color,
+            td_mm,
+            owned: true,
+            measured: None,
+        };
+        vec![
+            filament("Black", [20, 20, 20], 0.3),
+            filament("White", [240, 240, 240], 4.0),
+            filament("Yellow", [240, 220, 40], 6.0),
+            filament("Cyan", [20, 160, 230], 6.0),
+        ]
+    }
+
+    pub(crate) fn image(width: usize, height: usize) -> LinearImage {
+        let pixels = (0..width * height)
+            .map(|i| {
+                let (x, y) = ((i % width) as f32 / width as f32, (i / width) as f32 / height as f32);
+                srgb8_to_linear([(40.0 + 200.0 * x) as u8, (90.0 + 150.0 * x) as u8, (30.0 + 200.0 * y) as u8])
+            })
+            .collect();
+        LinearImage { width, height, pixels }
+    }
+
+    #[test]
+    fn heat_runs_from_black_through_red_and_yellow_to_white() {
+        assert_eq!(heat(0.0, 30.0), [0, 0, 0]);
+        assert_eq!(heat(10.0, 30.0), [255, 0, 0]);
+        assert_eq!(heat(20.0, 30.0), [255, 255, 0]);
+        assert_eq!(heat(30.0, 30.0), [255, 255, 255]);
+        assert_eq!(heat(90.0, 30.0), [255, 255, 255]);
+        let map = error_map(2, 1, &[0.0, 15.0]);
+        assert_eq!(map.pixels()[1], Color32::from_rgb(255, 127, 0));
+    }
+
+    #[test]
+    fn a_layer_shows_filament_colors_and_hatches_what_is_empty() {
+        let set = filaments();
+        let plan = Plan { width: 4, height: 2, depth: 2, stacks: vec![0, 1, 2, EMPTY, 3, EMPTY, 1, EMPTY, EMPTY, EMPTY, 0, 0, 0, 0, 0, 0], target: Vec::new() };
+        let bottom = layer(&plan, 0, &set);
+        assert_eq!(bottom.resolution(), [4, 2]);
+        assert_eq!(bottom.pixels()[0], Color32::from_rgb(20, 20, 20));
+        assert_eq!(bottom.pixels()[1], Color32::from_rgb(240, 220, 40));
+        let top = layer(&plan, 1, &set);
+        assert_eq!(top.pixels()[0], Color32::from_rgb(240, 240, 240));
+        assert_eq!(top.pixels()[1], Color32::from_gray(48));
+        // Empty cells are a dark gray crossed by lighter diagonals.
+        let empty = layer(&Plan { stacks: vec![EMPTY; 8], depth: 1, ..plan.clone() }, 0, &set);
+        let grays: Vec<u8> = empty.pixels().iter().map(|p| p.r()).collect();
+        assert_eq!(grays, [96, 48, 48, 48, 48, 48, 48, 96]);
+    }
+
+    #[test]
+    fn a_flat_plan_has_no_height_map_and_a_relief_has_its_ramps() {
+        let (image, set) = (image(60, 45), filaments());
+        let small = Settings { width_mm: 16.0, ..Settings::default() };
+        let flat = Pictures::of(&run(&image, &Maps::default(), &set, &SNAPMAKER_U1, &small).unwrap());
+        assert!(flat.has(Picture::Predicted) && flat.has(Picture::Layer));
+        assert!(!flat.has(Picture::Shaded) && !flat.has(Picture::Height) && !flat.has(Picture::Ramps));
+        assert_eq!(flat.predicted.resolution(), [40, 30]);
+
+        let relief = Settings { mode: Mode::Relief, layers: Some(8), ramps: 2, ..small.clone() };
+        let relief = Pictures::of(&run(&image, &Maps::default(), &set, &SNAPMAKER_U1, &relief).unwrap());
+        assert!(relief.has(Picture::Shaded) && relief.has(Picture::Height) && relief.has(Picture::Ramps));
+        assert!(relief.ramps.unwrap().pixels().iter().all(|p| RAMP_COLORS[..2].iter().any(|&[r, g, b]| *p == Color32::from_rgb(r, g, b))));
+
+        let nearness = (0..60 * 45).map(|i| (i % 60) as f32).collect();
+        let maps = Maps { depth: Some(DepthMap::new(60, 45, nearness).unwrap()) };
+        let textured = Settings { texture_mm: 0.48, ..small };
+        let textured = Pictures::of(&run(&image, &maps, &set, &SNAPMAKER_U1, &textured).unwrap());
+        let height = textured.height.as_ref().unwrap();
+        // The far left is level, the near right the tallest.
+        assert_eq!((height.pixels()[0], height.pixels()[39]), (Color32::from_gray(0), Color32::from_gray(255)));
+        assert!(textured.has(Picture::Shaded) && !textured.has(Picture::Ramps));
+    }
+}

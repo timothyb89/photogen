@@ -1,0 +1,256 @@
+//! What `photogen simulate` prints about a plan, in its words, for the
+//! statistics panel: so a plan read on the screen and one read on the
+//! command line say the same thing.
+
+use photogen_core::color::to_hex;
+use photogen_core::filament::Filament;
+use photogen_core::job::{Detail, Planned, SMALL_REGION_MM2};
+use photogen_core::plan::ErrorStats;
+
+/// One printed layer's line of the layer table.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LayerLine {
+    /// Counted from 1 at the bottom.
+    pub number: usize,
+    pub regions: usize,
+    pub small: usize,
+    /// Each filament's share of the layer, and the empty share, as "Name 40%".
+    pub shares: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Report {
+    /// Print size, resolution, layers and base.
+    pub print: String,
+    /// The filaments, the base marked.
+    pub filaments: Vec<String>,
+    /// How far the base rises, when it follows a depth map.
+    pub texture: Option<String>,
+    /// Slab order, never-on-top and printable colors when flat; ramps and
+    /// heights in relief.
+    pub detail: Vec<String>,
+    /// What is taken for black.
+    pub black: String,
+    pub stacks: String,
+    /// Error against the source image and against the fitted target.
+    pub errors: [(&'static str, ErrorStats); 2],
+    pub layers_heading: String,
+    pub layers: Vec<LayerLine>,
+    pub total: String,
+}
+
+/// Errors as the command line words them.
+pub fn error_line(name: &str, e: &ErrorStats) -> String {
+    format!(
+        "Color error vs {name}: mean {:.1}, median {:.1}, 95% under {:.1}, worst {:.1}",
+        e.mean, e.median, e.p95, e.max
+    )
+}
+
+/// A filament as the command line lists it.
+pub fn describe(f: &Filament) -> String {
+    let source = if f.measured.is_some() { "  measured" } else { "" };
+    format!("{}  {}  TD {}  {}{source}", f.label(), to_hex(f.color), f.td_mm, f.material)
+}
+
+impl Report {
+    /// The report on `planned`, which was planned with `set`, keeping
+    /// `cover` off the top.
+    pub fn of(planned: &Planned, set: &[Filament], cover: &[usize]) -> Self {
+        let Planned { size, config, plan, model, stats, .. } = planned;
+        let name = |f: usize| set.get(f).map_or("?", |f| f.name.as_str());
+        let layers = match &planned.detail {
+            Detail::Flat { .. } => format!("{} color layers", config.color_layers),
+            Detail::Relief { .. } => format!("relief of up to {} layers", config.color_layers),
+        };
+        let print = format!(
+            "Print: {:.0} x {:.0} mm, {} x {} px at {} mm, {layers} of {} mm on a {} mm base",
+            size.width_mm(),
+            size.height_mm(),
+            size.width_px,
+            size.height_px,
+            size.pixel_mm,
+            config.layer_height_mm,
+            config.base_thickness_mm
+        );
+        let filaments = set
+            .iter()
+            .enumerate()
+            .map(|(i, f)| format!("{}{}", describe(f), if i == planned.base { "  (base)" } else { "" }))
+            .collect();
+        let texture = planned.texture.as_ref().map(|rise| {
+            let tallest = rise.iter().copied().max().unwrap_or(0);
+            let mean = rise.iter().map(|&h| f64::from(h)).sum::<f64>() / rise.len().max(1) as f64;
+            format!(
+                "Texture: the base rises up to {tallest} layers ({:.2} mm) under the colors, {:.2} mm on average",
+                f64::from(tallest) * config.layer_height_mm,
+                mean * config.layer_height_mm
+            )
+        });
+
+        let mut detail = Vec::new();
+        match &planned.detail {
+            Detail::Flat { colors, lightness: [dark, light], slab_order } => {
+                if let Some(order) = slab_order {
+                    let names: Vec<&str> = order.iter().map(|&f| name(f)).collect();
+                    detail.push(format!("Slab order, bottom to top: {}", names.join(", ")));
+                }
+                if !cover.is_empty() {
+                    let names: Vec<&str> = cover.iter().map(|&f| name(f)).collect();
+                    detail.push(format!("Never on top: {}", names.join(", ")));
+                }
+                detail.push(format!(
+                    "Printable colors: {colors} distinct, lightness {:.0}-{:.0} of 100 as seen",
+                    dark * 100.0,
+                    light * 100.0
+                ));
+            }
+            Detail::Relief { ramps, ramp_of, heights } => {
+                detail.push("Ramps, bottom to top, up to the tallest column that uses each:".into());
+                for (r, ramp) in ramps.iter().enumerate() {
+                    let members = ramp_of.iter().filter(|&&k| usize::from(k) == r).count();
+                    let tallest = ramp_of
+                        .iter()
+                        .zip(heights)
+                        .filter(|&(&k, _)| usize::from(k) == r)
+                        .map(|(_, &h)| usize::from(h))
+                        .max()
+                        .unwrap_or(0);
+                    let mut slabs: Vec<(u8, usize)> = Vec::new();
+                    for &f in &ramp[..tallest.min(ramp.len())] {
+                        match slabs.last_mut() {
+                            Some((last, n)) if *last == f => *n += 1,
+                            _ => slabs.push((f, 1)),
+                        }
+                    }
+                    let text: Vec<String> = slabs.iter().map(|&(f, n)| format!("{n} x {}", name(usize::from(f)))).collect();
+                    detail.push(format!(
+                        "  {}: {:.0}% of the image; {}",
+                        r + 1,
+                        100.0 * members as f64 / ramp_of.len().max(1) as f64,
+                        if text.is_empty() { "bare base".to_string() } else { text.join(", ") }
+                    ));
+                }
+                let mean_height = heights.iter().map(|&h| f64::from(h)).sum::<f64>() / heights.len().max(1) as f64;
+                detail.push(format!(
+                    "Relief height: mean {:.2} mm, tallest {:.2} mm above the base",
+                    mean_height * config.layer_height_mm,
+                    f64::from(heights.iter().copied().max().unwrap_or(0)) * config.layer_height_mm
+                ));
+            }
+        }
+
+        let total_px = plan.width * plan.height;
+        let layers = stats
+            .layers
+            .iter()
+            .enumerate()
+            .map(|(i, layer)| {
+                let printed: usize = layer.pixels.iter().sum();
+                let mut shares: Vec<String> = set
+                    .iter()
+                    .zip(&layer.pixels)
+                    .filter(|&(_, &n)| n > 0)
+                    .map(|(f, &n)| format!("{} {:.0}%", f.name, 100.0 * n as f64 / total_px as f64))
+                    .collect();
+                if printed < total_px {
+                    shares.push(format!("empty {:.0}%", 100.0 * (total_px - printed) as f64 / total_px as f64));
+                }
+                LayerLine { number: i + 1, regions: layer.regions, small: layer.small_regions, shares: shares.join(", ") }
+            })
+            .collect();
+
+        Self {
+            print,
+            filaments,
+            texture,
+            detail,
+            black: format!(
+                "Colors are judged as the print is seen: the {:.1}% that its darkest tone reflects is taken for black",
+                100.0 * model.black_level()
+            ),
+            stacks: format!("Distinct stacks used by this image: {}", stats.stacks_used),
+            errors: [("source image", stats.vs_source.clone()), ("fitted target", stats.vs_target.clone())],
+            layers_heading: format!("Layers, bottom to top (regions under {SMALL_REGION_MM2} mm² count as small):"),
+            layers,
+            total: format!(
+                "Total: {} regions, {} small; {} tool changes in color layers",
+                stats.regions(),
+                stats.small_regions(),
+                stats.tool_changes()
+            ),
+        }
+    }
+
+    /// The whole report as the command line prints it, line by line.
+    pub fn lines(&self) -> Vec<String> {
+        let mut lines = vec![self.print.clone(), "Filaments:".into()];
+        lines.extend(self.filaments.iter().map(|f| format!("  {f}")));
+        lines.extend(self.texture.clone());
+        lines.extend(self.detail.iter().cloned());
+        lines.push(self.black.clone());
+        lines.push(self.stacks.clone());
+        lines.extend(self.errors.iter().map(|(name, e)| error_line(name, e)));
+        lines.push(self.layers_heading.clone());
+        lines.extend(
+            self.layers.iter().map(|l| format!("  {}: {} regions, {} small; {}", l.number, l.regions, l.small, l.shares)),
+        );
+        lines.push(self.total.clone());
+        lines
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pictures::tests::{filaments, image};
+    use photogen_core::job::{Maps, Mode, Order, Settings, run};
+    use photogen_core::printer::SNAPMAKER_U1;
+
+    #[test]
+    fn a_flat_report_says_what_the_command_line_says() {
+        let set = filaments();
+        let settings = Settings { width_mm: 16.0, order: Order::Slabs, cover: vec![0], ..Settings::default() };
+        let planned = run(&image(120, 90), &Maps::default(), &set, &SNAPMAKER_U1, &settings).unwrap();
+        let report = Report::of(&planned, &set, &settings.cover);
+        assert_eq!(report.print, "Print: 16 x 12 mm, 40 x 30 px at 0.4 mm, 5 color layers of 0.08 mm on a 1 mm base");
+        assert!(report.filaments[0].starts_with("Test Black  #141414  TD 0.3  PLA") && report.filaments[0].ends_with("(base)"));
+        assert!(report.detail[0].starts_with("Slab order, bottom to top: "));
+        assert_eq!(report.detail[1], "Never on top: Black");
+        assert!(report.detail[2].starts_with("Printable colors: "));
+        assert_eq!(report.stacks, format!("Distinct stacks used by this image: {}", planned.stats.stacks_used));
+        let e = &planned.stats.vs_source;
+        assert_eq!(
+            error_line(report.errors[0].0, &report.errors[0].1),
+            format!("Color error vs source image: mean {:.1}, median {:.1}, 95% under {:.1}, worst {:.1}", e.mean, e.median, e.p95, e.max)
+        );
+        assert_eq!(report.layers.len(), 5);
+        // Every layer of a level print is full, so its shares make the whole.
+        assert!(report.layers.iter().all(|l| !l.shares.contains("empty")));
+        assert_eq!(
+            report.total,
+            format!(
+                "Total: {} regions, {} small; {} tool changes in color layers",
+                planned.stats.regions(),
+                planned.stats.small_regions(),
+                planned.stats.tool_changes()
+            )
+        );
+        assert!(report.texture.is_none());
+        assert_eq!(report.lines().len(), 2 + 4 + 3 + 2 + 2 + 1 + 5 + 1);
+    }
+
+    #[test]
+    fn a_relief_report_lists_its_ramps_and_heights() {
+        let set = filaments();
+        let settings = Settings { width_mm: 16.0, mode: Mode::Relief, layers: Some(8), ramps: 2, ..Settings::default() };
+        let planned = run(&image(60, 45), &Maps::default(), &set, &SNAPMAKER_U1, &settings).unwrap();
+        let report = Report::of(&planned, &set, &[]);
+        assert!(report.print.contains("relief of up to 8 layers"));
+        assert_eq!(report.detail[0], "Ramps, bottom to top, up to the tallest column that uses each:");
+        assert!(report.detail[1].starts_with("  1: ") && report.detail[1].contains("% of the image; "));
+        assert!(report.detail.last().unwrap().starts_with("Relief height: mean "));
+        // Relief columns stop at different heights, so upper layers are partly empty.
+        assert!(report.layers.last().unwrap().shares.contains("empty"));
+    }
+}
