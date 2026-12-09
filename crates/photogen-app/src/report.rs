@@ -23,6 +23,9 @@ pub struct LayerLine {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Report {
+    /// The few numbers worth seeing at a glance: the print's size, its
+    /// color error against the source and its tool changes.
+    pub headline: String,
     /// Print size, resolution, layers and base.
     pub print: String,
     /// The filaments, the base marked.
@@ -94,6 +97,20 @@ impl Report {
                 config.base_thickness_mm
             ),
         };
+        let piece = match planned.piece_px() {
+            Some([left, top, right, bottom]) => format!(
+                "a piece {:.1} x {:.1} mm",
+                (right - left) as f64 * size.pixel_mm,
+                (bottom - top) as f64 * size.pixel_mm
+            ),
+            None => format!("{:.0} x {:.0} mm", size.width_mm(), size.height_mm()),
+        };
+        let headline = format!(
+            "{piece}; color error {:.1} mean, 95% under {:.1}; {} tool changes",
+            stats.vs_source.mean,
+            stats.vs_source.p95,
+            stats.tool_changes()
+        );
         let filaments = set
             .iter()
             .enumerate()
@@ -195,6 +212,7 @@ impl Report {
             .collect();
 
         Self {
+            headline,
             print,
             filaments,
             texture,
@@ -250,6 +268,16 @@ mod tests {
         let planned = run(&image(120, 90), &Maps::default(), &set, &SNAPMAKER_U1, &settings).unwrap();
         let report = Report::of(&planned, &set, &settings);
         assert_eq!(report.print, "Print: 16 x 12 mm, 40 x 30 px at 0.4 mm, 5 color layers of 0.08 mm on a 1 mm base");
+        let e = &planned.stats.vs_source;
+        assert_eq!(
+            report.headline,
+            format!(
+                "16 x 12 mm; color error {:.1} mean, 95% under {:.1}; {} tool changes",
+                e.mean,
+                e.p95,
+                planned.stats.tool_changes()
+            )
+        );
         assert!(report.filaments[0].starts_with("Test Black  #141414  TD 0.3  PLA") && report.filaments[0].ends_with("(base)"));
         assert!(report.detail[0].starts_with("Slab order, bottom to top: "));
         assert_eq!(report.detail[1], "Never on top: Black");
@@ -309,6 +337,8 @@ mod tests {
                 .as_str()
             )
         );
+        // At a glance, the piece's own size.
+        assert!(report.headline.starts_with("a piece "), "{}", report.headline);
         let named = Settings { border_filament: Some(2), ..settings.clone() };
         assert!(Report::of(&planned, &set, &named).cutout.unwrap().contains("border of Yellow"));
         let bare = Settings { border_mm: 0.0, ..settings };

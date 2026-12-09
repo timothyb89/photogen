@@ -1,14 +1,17 @@
-//! The planning screen: inputs on the left, the source beside the predicted
-//! print in the middle, statistics and export on the right. It reaches files
-//! and threads only through [`Host`].
+//! The planning screen: opening, exporting and cropping in a toolbar along
+//! the top; the image, its maps and the filaments above the settings on the
+//! left, the two resizable; the source beside the predicted print in the
+//! middle; statistics in a panel on the right that starts closed, with their
+//! headline in the status line. It reaches files and threads only through
+//! [`Host`].
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use eframe::egui::{
-    self, Color32, Pos2, Rect, RichText, Sense, TextureFilter, TextureHandle, TextureOptions, Ui, pos2,
-    vec2,
+    self, Color32, ColorImage, CursorIcon, Pos2, Rect, RichText, Sense, TextureFilter, TextureHandle,
+    TextureOptions, TextureWrapMode, Ui, Vec2, pos2, vec2,
 };
 use photogen_core::cutout::SubjectMask;
 use photogen_core::filament::Library;
@@ -20,6 +23,7 @@ use photogen_core::watch::Stage;
 use serde::{Deserialize, Serialize};
 
 use crate::choice::Choice;
+use crate::crop::{self, Handle};
 use crate::host::{Event, ExportReport, ExportRequest, FileKind, Host, Job, Outcome};
 use crate::pictures::{self, Picture};
 use crate::report::{self, Report};
@@ -51,6 +55,28 @@ pub struct Remembered {
     pub calibration: Option<PathBuf>,
     pub choice: Choice,
     pub settings: Settings,
+    /// Whether the statistics panel is open.
+    pub statistics_open: bool,
+    /// The left column's width, in points.
+    pub left_width: Option<f32>,
+    /// The height of the image and filaments above the settings, in points.
+    pub filaments_height: Option<f32>,
+}
+
+/// The left column's width, in points, until the user drags it.
+const LEFT_WIDTH: f32 = 450.0;
+
+/// The height of the image and filaments above the settings, in points,
+/// until the user drags the split.
+const FILAMENTS_HEIGHT: f32 = 470.0;
+
+/// A crop being dragged: the handle held, the crop when the drag began,
+/// and the crop as dragged so far. The settings take it when the drag ends.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct CropDrag {
+    handle: Handle,
+    start: [f64; 4],
+    now: [f64; 4],
 }
 
 /// Everything a plan depends on, compared frame to frame to tell when to
@@ -128,8 +154,21 @@ pub struct App {
     /// The plan being exported, as the slicer needs to know it.
     exporting: Option<Slicing>,
     exported: Option<Result<Exported, String>>,
+    /// Whether the last export's report is open.
+    export_window: bool,
     /// Notes and errors from loading files, newest last.
     messages: Vec<(bool, String)>,
+
+    statistics_open: bool,
+    left_width: f32,
+    filaments_height: f32,
+    /// Whether the middle shows the whole image for choosing the crop.
+    cropping: bool,
+    crop_drag: Option<CropDrag>,
+    /// Whether a dragged crop keeps its shape.
+    crop_shape: bool,
+    /// Squares shown where nothing is printed.
+    checker: Option<TextureHandle>,
 }
 
 impl App {
@@ -186,7 +225,15 @@ impl App {
             framed: false,
             exporting: None,
             exported: None,
+            export_window: false,
             messages: Vec::new(),
+            statistics_open: remembered.statistics_open,
+            left_width: remembered.left_width.unwrap_or(LEFT_WIDTH),
+            filaments_height: remembered.filaments_height.unwrap_or(FILAMENTS_HEIGHT),
+            cropping: false,
+            crop_drag: None,
+            crop_shape: false,
+            checker: None,
         }
     }
 
@@ -196,6 +243,53 @@ impl App {
             calibration: self.calibration_path.clone(),
             choice: self.choice.clone(),
             settings: self.settings.clone(),
+            statistics_open: self.statistics_open,
+            left_width: Some(self.left_width),
+            filaments_height: Some(self.filaments_height),
+        }
+    }
+
+    /// Closes the window that reports the last export.
+    pub fn close_export_report(&mut self) {
+        self.export_window = false;
+    }
+
+    /// Opens or closes the statistics panel.
+    pub fn set_statistics_open(&mut self, open: bool) {
+        self.statistics_open = open;
+    }
+
+    /// Shows the whole image in the middle for choosing the crop, or the
+    /// pictures again.
+    pub fn set_cropping(&mut self, cropping: bool) {
+        self.cropping = cropping;
+        self.crop_drag = None;
+    }
+
+    /// The crop on screen: the one being dragged, or the one set.
+    pub fn crop_shown(&self) -> [f64; 4] {
+        self.crop_drag.map_or_else(|| self.settings.crop.unwrap_or(crop::WHOLE), |d| d.now)
+    }
+
+    /// Takes hold of the crop by `handle`.
+    pub fn begin_crop_drag(&mut self, handle: Handle) {
+        let start = self.crop_shown();
+        self.crop_drag = Some(CropDrag { handle, start, now: start });
+    }
+
+    /// Moves the crop held by `moved` since the drag began, as a fraction of
+    /// the image's width and height. Nothing is planned until it is let go.
+    pub fn move_crop_drag(&mut self, moved: Vec2) {
+        let size = self.image.as_ref().map_or([1, 1], |(_, i)| [i.width, i.height]);
+        if let Some(drag) = &mut self.crop_drag {
+            drag.now = crop::dragged(drag.start, drag.handle, moved, size, self.crop_shape);
+        }
+    }
+
+    /// Lets go of the crop: the settings take it, and it is planned.
+    pub fn end_crop_drag(&mut self) {
+        if let Some(drag) = self.crop_drag.take() {
+            self.settings.crop = crop::setting(drag.now);
         }
     }
 
@@ -314,6 +408,7 @@ impl App {
             Event::Exported(result) => {
                 let slicing = self.exporting.take().unwrap_or_default();
                 self.exported = Some(result.map(|report| Exported { report, slicing }));
+                self.export_window = true;
             }
             Event::Failed(e) => self.note(true, e),
             Event::Note(text) => self.note(false, text),
@@ -454,6 +549,10 @@ impl App {
                 ui.label("Waiting for the controls to settle…");
             } else if let Some(shown) = &self.shown {
                 ui.label(format!("Planned in {:.1} s", shown.outcome.seconds));
+                // The numbers worth seeing without opening the statistics.
+                ui.separator();
+                ui.label(&shown.outcome.report.headline)
+                    .on_hover_text("The print's size, its color error against the source, and its tool changes");
             }
             if let Some((error, text)) = self.messages.last() {
                 ui.separator();
@@ -466,10 +565,12 @@ impl App {
         });
     }
 
-    fn inputs_panel(&mut self, ui: &mut Ui) {
+    /// The top of the left column: the image and its maps, then the
+    /// filaments.
+    fn image_and_filaments(&mut self, ui: &mut Ui) {
         ui.heading("Image");
         ui.horizontal(|ui| {
-            if ui.button("Open…").on_hover_text("Open a photo; or drop one on the window").clicked() {
+            if ui.button("Open…").on_hover_text("Open a photo; or drop one on the window").accessible_name("Open an image").clicked() {
                 self.host.pick(FileKind::Image);
             }
             match &self.image {
@@ -508,8 +609,10 @@ impl App {
         ui.heading("Filaments");
         self.library_controls(ui);
         self.filament_list(ui);
+    }
 
-        ui.separator();
+    /// The bottom of the left column: the settings.
+    fn settings_panel(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             ui.heading("Settings");
             if ui.small_button("Load…").on_hover_text("Load settings from a JSON file").clicked() {
@@ -532,7 +635,9 @@ impl App {
         });
         let has_depth = self.depth.is_some();
         let printer = self.printer;
-        settings_controls(ui, &mut self.settings, has_depth, &printer);
+        if settings_controls(ui, &mut self.settings, has_depth, &printer) {
+            self.set_cropping(true);
+        }
     }
 
     /// The cutout's controls, shown under the subject mask that brings them.
@@ -648,7 +753,7 @@ impl App {
         let mut toggle = None;
         let mut base = None;
         let mut cover = None;
-        egui::ScrollArea::vertical().id_salt("filaments").max_height(240.0).show(ui, |ui| {
+        {
             egui::Grid::new("filaments").num_columns(4).striped(true).show(ui, |ui| {
                 ui.weak("Filament");
                 ui.weak("TD mm");
@@ -706,7 +811,7 @@ impl App {
                     ui.end_row();
                 }
             });
-        });
+        }
         if let Some(label) = toggle {
             self.choice.toggle(&label, tools);
         }
@@ -763,12 +868,19 @@ impl App {
         self.framed = framed;
     }
 
-    fn statistics_panel(&mut self, ui: &mut Ui) {
-        ui.heading("Export");
-        let ready = self.planned_and_current();
+    /// The toolbar along the top: opening an image, exporting, drawing the
+    /// crop, and the statistics panel's switch.
+    fn toolbar(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
+            if ui.button("Open image…").on_hover_text("Open a photo; or drop one on the window").clicked() {
+                self.host.pick(FileKind::Image);
+            }
+            ui.separator();
+            let ready = self.planned_and_current();
             let button = ui.add_enabled(ready, egui::Button::new("Export 3MF…"));
-            let button = button.on_disabled_hover_text("Export once the plan is made from the current settings");
+            let button = button
+                .on_hover_text("Write the print for the slicer, with its description and preview beside it")
+                .on_disabled_hover_text("Export once the plan is made from the current settings");
             if button.clicked() {
                 self.export(None);
             }
@@ -782,11 +894,39 @@ impl App {
             if !cutout {
                 self.framed = framed;
             }
+            if cutout {
+                ui.weak("(no frame for a cutout)").on_hover_text(NO_FRAME_FOR_CUTOUT);
+            }
+            if self.exported.is_some() && ui.small_button("Last export…").clicked() {
+                self.export_window = true;
+            }
+            ui.separator();
+            let mut cropping = self.cropping;
+            let crop = ui
+                .add_enabled(self.image.is_some(), egui::Button::selectable(cropping, "Crop"))
+                .on_hover_text("Choose the part of the image to print by dragging a rectangle over it");
+            if crop.clicked() {
+                cropping = !cropping;
+                self.set_cropping(cropping);
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.toggle_value(&mut self.statistics_open, "Statistics")
+                    .on_hover_text("Everything `photogen simulate` says about the plan");
+            });
         });
-        if self.is_cutout() {
-            ui.weak("No frame: a cutout cannot be framed, as the frame would be a loose ring around a loose piece.");
-        }
-        match &self.exported {
+    }
+
+    /// What the last export wrote and how to slice it, as the command line
+    /// says it, in a window of its own.
+    fn export_report(&mut self, ctx: &egui::Context) {
+        let mut open = self.export_window;
+        let below_toolbar = ctx.content_rect().center_top() + vec2(-280.0, 70.0);
+        let window = egui::Window::new("Export")
+            .open(&mut open)
+            .collapsible(false)
+            .default_width(560.0)
+            .default_pos(below_toolbar);
+        window.show(ctx, |ui| match &self.exported {
             Some(Ok(e)) => {
                 let [w, h, t] = e.report.size_mm;
                 ui.label(format!(
@@ -811,8 +951,11 @@ impl App {
                 ui.colored_label(ui.visuals().error_fg_color, format!("Export failed: {e}"));
             }
             None => {}
-        }
-        ui.separator();
+        });
+        self.export_window = open;
+    }
+
+    fn statistics_panel(&mut self, ui: &mut Ui) {
         ui.heading("Statistics");
         let Some(shown) = &self.shown else {
             ui.weak("No plan yet.");
@@ -932,6 +1075,13 @@ impl App {
                         }
                     }
                     let placed = self.view.placement(pane, size);
+                    // Where nothing is printed the picture is clear, and the
+                    // checkerboard behind it shows through.
+                    if picture != Picture::Source {
+                        let behind = placed.intersect(pane);
+                        let checker = self.checker(ui.ctx());
+                        painter.image(checker.id(), behind, view::checker_uv(behind), Color32::WHITE);
+                    }
                     painter.image(texture.id(), placed, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), Color32::WHITE);
                     let caption = match picture {
                         Picture::Layer => format!("Layer {} of {depth}", self.layer + 1),
@@ -948,6 +1098,102 @@ impl App {
                     painter.text(pane.center(), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(16.0), ui.visuals().weak_text_color());
                 }
             }
+        }
+    }
+
+    /// Two grays, two by two, repeated behind pictures where nothing is
+    /// printed, as transparency is usually shown.
+    fn checker(&mut self, ctx: &egui::Context) -> TextureHandle {
+        self.checker
+            .get_or_insert_with(|| {
+                let (light, dark) = (Color32::from_gray(150), Color32::from_gray(110));
+                let image = ColorImage::new([2, 2], vec![light, dark, dark, light]);
+                let options = TextureOptions {
+                    magnification: TextureFilter::Nearest,
+                    minification: TextureFilter::Nearest,
+                    wrap_mode: TextureWrapMode::Repeat,
+                    mipmap_mode: None,
+                };
+                ctx.load_texture("checkerboard", image, options)
+            })
+            .clone()
+    }
+
+    /// The middle while choosing the crop: the whole image, the crop on it
+    /// as a rectangle to drag by its edges, corners or middle, and what is
+    /// left out dimmed.
+    fn crop_panel(&mut self, ui: &mut Ui) {
+        let width = ui.available_width();
+        ui.horizontal_wrapped(|ui| {
+            ui.set_max_width(width);
+            if ui.button("Whole image").on_hover_text("Print the whole image").clicked() {
+                self.crop_drag = None;
+                self.settings.crop = None;
+            }
+            ui.checkbox(&mut self.crop_shape, "Keep its shape")
+                .on_hover_text("Dragging an edge or corner keeps the crop's width to height, and so the print's");
+            if ui.button("Done").on_hover_text("Back to the pictures").clicked() {
+                self.set_cropping(false);
+            }
+            ui.weak("Drag the edges, corners or middle; double-click for the whole image. Planning waits until you let go.");
+        });
+        if self.settings.cutout && self.settings.fit_to_subject && self.mask.is_some() {
+            ui.label("The print is sized by its subject: this is the area the subject is looked for in.");
+        }
+        let Some(texture) = self.image_preview.clone() else {
+            ui.weak("Open an image to crop it.");
+            return;
+        };
+        let area = ui.available_rect_before_wrap();
+        let response = ui
+            .allocate_rect(area, Sense::click_and_drag())
+            .accessible_name("Crop: drag its edges, corners or middle; double-click for the whole image");
+        let image = View::FIT.placement(area.shrink(12.0), texture.resolution());
+        let rect = crop::on_screen(self.crop_shown(), image);
+        let painter = ui.painter_at(area);
+        painter.rect_filled(area, 0.0, ui.visuals().extreme_bg_color);
+        painter.image(texture.id(), image, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), Color32::WHITE);
+        // What is left out, dimmed: above, below, left and right of the crop.
+        let dim = Color32::from_black_alpha(170);
+        for outside in [
+            Rect::from_min_max(image.min, pos2(image.max.x, rect.min.y)),
+            Rect::from_min_max(pos2(image.min.x, rect.max.y), image.max),
+            Rect::from_min_max(pos2(image.min.x, rect.min.y), pos2(rect.min.x, rect.max.y)),
+            Rect::from_min_max(pos2(rect.max.x, rect.min.y), pos2(image.max.x, rect.max.y)),
+        ] {
+            painter.rect_filled(outside, 0.0, dim);
+        }
+        painter.rect_stroke(rect, 0.0, egui::Stroke::new(2.0, Color32::WHITE), egui::StrokeKind::Middle);
+        for corner in [rect.left_top(), rect.right_top(), rect.left_bottom(), rect.right_bottom()] {
+            painter.rect_filled(Rect::from_center_size(corner, vec2(9.0, 9.0)), 1.0, Color32::WHITE);
+        }
+
+        if let Some(pos) = response.hover_pos()
+            && let Some(handle) = crop::hit(rect, pos)
+        {
+            ui.ctx().set_cursor_icon(match handle {
+                Handle::Middle => CursorIcon::Move,
+                Handle::Left | Handle::Right => CursorIcon::ResizeHorizontal,
+                Handle::Top | Handle::Bottom => CursorIcon::ResizeVertical,
+                Handle::TopLeft | Handle::BottomRight => CursorIcon::ResizeNwSe,
+                Handle::TopRight | Handle::BottomLeft => CursorIcon::ResizeNeSw,
+            });
+        }
+        if response.double_clicked() {
+            self.crop_drag = None;
+            self.settings.crop = None;
+        } else if response.drag_started() {
+            let held = response.interact_pointer_pos().and_then(|pos| crop::hit(rect, pos));
+            if let Some(handle) = held {
+                self.begin_crop_drag(handle);
+            }
+        } else if response.dragged()
+            && let Some(moved) = response.total_drag_delta()
+        {
+            self.move_crop_drag(moved / image.size());
+        }
+        if response.drag_stopped() {
+            self.end_crop_drag();
         }
     }
 
@@ -983,14 +1229,40 @@ impl App {
             self.host.load_image(path);
         }
 
+        egui::Panel::top("toolbar").show(ui, |ui| self.toolbar(ui));
         egui::Panel::bottom("status").show(ui, |ui| self.status(ui));
-        egui::Panel::left("inputs").default_size(390.0).size_range(300.0..=600.0).show(ui, |ui| {
-            egui::ScrollArea::vertical().id_salt("inputs").show(ui, |ui| self.inputs_panel(ui));
+        let left = egui::Panel::left("inputs").default_size(self.left_width).size_range(300.0..=720.0).show(ui, |ui| {
+            // The image and filaments above the settings, the split between
+            // them dragged to taste.
+            let top = egui::Panel::top("image and filaments")
+                .resizable(true)
+                .default_size(self.filaments_height)
+                .size_range(160.0..=2000.0)
+                .show(ui, |ui| {
+                    // Filling the panel, so its height is the user's and not
+                    // that of whatever it held when first drawn.
+                    egui::ScrollArea::vertical()
+                        .id_salt("image and filaments")
+                        .auto_shrink(false)
+                        .show(ui, |ui| self.image_and_filaments(ui));
+                });
+            self.filaments_height = top.response.rect.height();
+            egui::CentralPanel::no_frame().show(ui, |ui| {
+                egui::ScrollArea::vertical().id_salt("settings").auto_shrink(false).show(ui, |ui| self.settings_panel(ui));
+            });
         });
-        egui::Panel::right("statistics").default_size(400.0).size_range(280.0..=700.0).show(ui, |ui| {
-            self.statistics_panel(ui);
+        self.left_width = left.response.rect.width();
+        let mut open = self.statistics_open;
+        egui::Panel::right("statistics")
+            .default_size(400.0)
+            .size_range(280.0..=700.0)
+            .show_collapsible(ui, &mut open, |ui| self.statistics_panel(ui));
+        self.statistics_open = open;
+        egui::CentralPanel::default().show(ui, |ui| match self.cropping {
+            true => self.crop_panel(ui),
+            false => self.pictures_panel(ui),
         });
-        egui::CentralPanel::default().show(ui, |ui| self.pictures_panel(ui));
+        self.export_report(&ctx);
 
         if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
             let screen = ctx.content_rect();
@@ -1039,8 +1311,10 @@ fn map_row(ui: &mut Ui, what: &str, help: &str, path: Option<&Path>) -> Option<b
 
 /// One control per setting, each showing the value the core will use.
 /// Controls that do not apply to the current mode are not shown.
-fn settings_controls(ui: &mut Ui, s: &mut Settings, has_depth: bool, printer: &Printer) {
+/// Returns whether the user asked to draw the crop on the image.
+fn settings_controls(ui: &mut Ui, s: &mut Settings, has_depth: bool, printer: &Printer) -> bool {
     let flat = s.mode == Mode::Flat;
+    let mut draw_crop = false;
     egui::Grid::new("settings").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
         ui.label("Mode").on_hover_text(
             "Flat: a level top with color mixed through a few layers. Relief: height follows the image's tones, with a filament ramp per region",
@@ -1063,14 +1337,26 @@ fn settings_controls(ui: &mut Ui, s: &mut Settings, has_depth: bool, printer: &P
         });
         ui.end_row();
 
-        ui.label("Crop").on_hover_text(
-            "Print only part of the image: its left, top, right and bottom edges as fractions of the image's width and height",
-        );
+        // Sized by its subject, a print looks for the subject within the crop.
+        let search = s.cutout && s.fit_to_subject;
+        ui.label(if search { "Search area" } else { "Crop" }).on_hover_text(if search {
+            "Where the subject is looked for: its left, top, right and bottom edges as fractions of the image's width and height. The print is then cut to the subject found"
+        } else {
+            "Print only part of the image: its left, top, right and bottom edges as fractions of the image's width and height"
+        });
         ui.horizontal(|ui| {
             let mut cropped = s.crop.is_some();
             let toggle = ui.checkbox(&mut cropped, "").on_hover_text("Print only part of the image");
             if toggle.accessible_name("Crop: print only part of the image").changed() {
                 s.crop = cropped.then_some([0.0, 0.0, 1.0, 1.0]);
+            }
+            if ui
+                .small_button("Draw…")
+                .on_hover_text("Choose the crop by dragging a rectangle over the whole image")
+                .accessible_name("Draw the crop on the image")
+                .clicked()
+            {
+                draw_crop = true;
             }
             let mut edges = s.crop.unwrap_or([0.0, 0.0, 1.0, 1.0]);
             ui.add_enabled_ui(cropped, |ui| {
@@ -1177,6 +1463,7 @@ fn settings_controls(ui: &mut Ui, s: &mut Settings, has_depth: bool, printer: &P
             ui.end_row();
         }
     });
+    draw_crop
 }
 
 /// A slider over `range` that leaves a value from outside it alone (from a
@@ -1418,6 +1705,59 @@ mod tests {
         frame(&ctx, &mut app, 1.2);
         frame(&ctx, &mut app, 2.0);
         assert!(!calls.borrow().jobs[1].settings.cutout);
+    }
+
+    #[test]
+    fn a_crop_being_dragged_is_planned_only_when_it_is_let_go() {
+        let (ctx, mut app, calls) = started();
+        frame(&ctx, &mut app, 0.0);
+        frame(&ctx, &mut app, 1.0);
+        assert_eq!(calls.borrow().jobs.len(), 1);
+        let first = calls.borrow().jobs[0].clone();
+        answer(&calls, planned(&first));
+        frame(&ctx, &mut app, 1.1);
+
+        app.set_cropping(true);
+        app.begin_crop_drag(Handle::Right);
+        app.move_crop_drag(vec2(-0.25, 0.0));
+        frame(&ctx, &mut app, 1.2);
+        frame(&ctx, &mut app, 3.0);
+        // The screen shows the crop being dragged; the settings wait.
+        assert_eq!(app.crop_shown(), [0.0, 0.0, 0.75, 1.0]);
+        assert_eq!(app.settings.crop, None);
+        assert_eq!(calls.borrow().jobs.len(), 1, "nothing is planned while the crop is held");
+        app.move_crop_drag(vec2(-0.5, 0.0));
+        app.end_crop_drag();
+        frame(&ctx, &mut app, 3.1);
+        frame(&ctx, &mut app, 4.0);
+        let second = calls.borrow().jobs[1].clone();
+        assert_eq!(second.settings.crop, Some([0.0, 0.0, 0.5, 1.0]));
+
+        // Dragged back to the whole image, the crop is none.
+        app.begin_crop_drag(Handle::Right);
+        app.move_crop_drag(vec2(0.9, 0.0));
+        app.end_crop_drag();
+        assert_eq!(app.settings.crop, None);
+    }
+
+    #[test]
+    fn the_statistics_start_closed_and_the_layout_is_remembered() {
+        let (ctx, mut app, _) = started();
+        frame(&ctx, &mut app, 0.0);
+        let remembered = app.remembered();
+        assert!(!remembered.statistics_open);
+        // The column's width and its split, as drawn, to start from next time.
+        let (width, split) = (remembered.left_width.unwrap(), remembered.filaments_height.unwrap());
+        assert!((LEFT_WIDTH..=720.0).contains(&width), "{width}");
+        assert!(split > 100.0, "{split}");
+
+        app.set_statistics_open(true);
+        let again = App::new(Box::new(Fake(Rc::default())), SNAPMAKER_U1, Some(app.remembered()), Startup::default());
+        assert!(again.remembered().statistics_open);
+        assert_eq!(again.remembered().left_width, Some(width));
+        // An older memory without them starts from the defaults.
+        let old: Remembered = serde_json::from_str(r#"{"settings": {}}"#).unwrap();
+        assert!(!old.statistics_open && old.left_width.is_none());
     }
 
     #[test]

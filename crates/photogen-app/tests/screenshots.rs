@@ -19,6 +19,7 @@ use eframe::egui::vec2;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use photogen_app::app::{App, Startup};
+use photogen_app::crop::Handle;
 use photogen_app::host::{Event, ExportRequest, FileKind, Host, Job};
 use photogen_app::native::Native;
 use photogen_app::pictures::Picture;
@@ -157,6 +158,26 @@ fn screenshots() {
     }
     save(&mut harness, "flat");
 
+    // The statistics, opened; they start closed.
+    harness.state_mut().set_statistics_open(true);
+    harness.run_steps(20);
+    save(&mut harness, "flat-statistics");
+    harness.state_mut().set_statistics_open(false);
+    harness.run_steps(20);
+
+    // Choosing the crop, caught while its corner is dragged.
+    harness.state_mut().set_cropping(true);
+    harness.state_mut().begin_crop_drag(Handle::BottomRight);
+    harness.state_mut().move_crop_drag(vec2(-0.3, -0.15));
+    harness.run_steps(3);
+    save(&mut harness, "crop-adjusting");
+    harness.state_mut().end_crop_drag();
+    harness.state_mut().set_cropping(false);
+    wait_for_plan(&mut harness);
+    save(&mut harness, "cropped");
+    harness.state_mut().settings_mut().crop = None;
+    wait_for_plan(&mut harness);
+
     // Close on the frog's eye, where each printed pixel should be a block.
     harness.state_mut().show_pictures(Picture::Source, Picture::Errors);
     harness.state_mut().set_view(View { scale: 10.0, center: [0.35, 0.53] });
@@ -170,6 +191,7 @@ fn screenshots() {
     step_until(&mut harness, Duration::from_secs(120), |app| app.export_result().is_some());
     assert_eq!(harness.state().export_result(), Some(Ok(())));
     save(&mut harness, "flat-exported");
+    harness.state_mut().close_export_report();
 
     // A plan held mid-run, with the stage it has reached in the status line.
     hold.set(true);
@@ -201,10 +223,14 @@ fn screenshots() {
 
         harness.state_mut().show_pictures(Picture::Height, Picture::Layer);
         harness.state_mut().show_layer(8);
+        harness.state_mut().set_statistics_open(true);
+        harness.run_steps(20);
         harness.get_by_label_contains("Layers (").click();
         harness.run_steps(4);
         save(&mut harness, "textured-layers");
         harness.get_by_label_contains("Layers (").click();
+        harness.state_mut().set_statistics_open(false);
+        harness.run_steps(20);
         harness.state_mut().settings_mut().texture_mm = 0.0;
     }
 
@@ -216,6 +242,14 @@ fn screenshots() {
         harness.state_mut().show_pictures(Picture::Cutout, Picture::Predicted);
         harness.run_steps(2);
         save(&mut harness, "cutout-border");
+        // Sized by the subject, the whole image's crop becomes the area searched.
+        harness.state_mut().settings_mut().fit_to_subject = true;
+        wait_for_plan(&mut harness);
+        harness.state_mut().show_pictures(Picture::Predicted, Picture::Layer);
+        harness.state_mut().show_layer(0);
+        harness.run_steps(2);
+        save(&mut harness, "cutout-fitted-layers");
+        harness.state_mut().settings_mut().fit_to_subject = false;
         for line in harness.state().report().unwrap().lines() {
             println!("{line}");
         }
