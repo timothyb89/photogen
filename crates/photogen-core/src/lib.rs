@@ -22,6 +22,7 @@ pub mod segment;
 pub mod suggest;
 pub mod texture;
 pub mod validation;
+pub mod watch;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -41,4 +42,6 @@ pub enum Error {
     InvalidCapture(String),
     #[error("writing 3MF failed: {0}")]
     Export(String),
+    #[error("planning was stopped")]
+    Stopped,
 }

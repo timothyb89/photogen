@@ -16,8 +16,9 @@ use crate::proof;
 use crate::printer::{PrintSize, Printer};
 use crate::raster::LinearImage;
 use crate::recipe::{EMPTY, Palette, StackConfig, StackModel};
-use crate::relief::{ReliefOptions, plan_relief};
+use crate::relief::{ReliefOptions, plan_relief_watched};
 use crate::texture::{self, DepthMap};
+use crate::watch::{Stage, Watch, reached, unwatched};
 
 /// Regions of one filament in one layer smaller than this, in mm², are
 /// counted as small in a plan's statistics, and relief levels bumps and
@@ -349,6 +350,19 @@ pub fn run(
     printer: &Printer,
     settings: &Settings,
 ) -> Result<Planned, Error> {
+    run_watched(image, maps, filaments, printer, settings, &unwatched)
+}
+
+/// As [`run`], telling `watch` each stage as the run reaches it. When
+/// `watch` answers no, the run ends there with [`Error::Stopped`].
+pub fn run_watched(
+    image: &LinearImage,
+    maps: &Maps,
+    filaments: &[Filament],
+    printer: &Printer,
+    settings: &Settings,
+    watch: Watch,
+) -> Result<Planned, Error> {
     if settings.base >= filaments.len() {
         return Err(Error::InvalidStack("the base must be one of the print's filaments".into()));
     }
@@ -388,6 +402,7 @@ pub fn run(
         return Err(Error::InvalidStack(format!("a column can be at most {} layers tall", EMPTY - 1)));
     }
 
+    reached(watch, Stage::Sizing)?;
     let cropped;
     let image = match settings.crop {
         Some(crop) => {
@@ -406,6 +421,7 @@ pub fn run(
 
     let (plan, model, detail) = match settings.mode {
         Mode::Flat => {
+            reached(watch, Stage::Colors)?;
             let (palette, slab_order) = match settings.order {
                 Order::Free => {
                     (Palette::build_limited(filaments, settings.base, &config, &params, None, &settings.cover)?, None)
@@ -431,7 +447,7 @@ pub fn run(
                 smoothness: settings.smoothness_in_force(),
                 min_region_px: area_px(settings.min_region_in_force()),
             };
-            let plan = plan::plan(&source, &palette, &options);
+            let plan = plan::plan_watched(&source, &palette, &options, watch)?;
             let detail = Detail::Flat { colors: palette.len(), lightness: palette.lightness_range(), slab_order };
             (plan, palette.model, detail)
         }
@@ -446,13 +462,15 @@ pub fn run(
                 fit_lightness: settings.fit_lightness,
                 ..defaults
             };
-            let (relief, model) = plan_relief(&source, filaments, settings.base, &config, &params, &options)?;
+            let (relief, model) =
+                plan_relief_watched(&source, filaments, settings.base, &config, &params, &options, watch)?;
             let detail = Detail::Relief { ramps: relief.ramps, ramp_of: relief.ramp_of, heights: relief.heights };
             (relief.plan, model, detail)
         }
     };
     let (plan, texture) = match depth {
         Some(depth) => {
+            reached(watch, Stage::Texture)?;
             let map = depth.fitted(settings.crop, size.width_px, size.height_px);
             let heights = texture::heights(&map, rise, area_px(SMALL_REGION_MM2));
             let mut raised = texture::raise(&plan, &heights, settings.base as u8);
@@ -466,6 +484,7 @@ pub fn run(
         }
         None => (plan, None),
     };
+    reached(watch, Stage::Measuring)?;
     let stats = plan::stats(&plan, &model, &source, area_px(SMALL_REGION_MM2));
     Ok(Planned {
         size,
@@ -691,6 +710,56 @@ mod tests {
         assert!(base_fits_layers(1.0, 0.2, 0.08) && base_fits_layers(0.6, 0.2, 0.08) && base_fits_layers(0.2, 0.2, 0.08));
         assert!(!base_fits_layers(1.0, 0.25, 0.08) && !base_fits_layers(0.1, 0.2, 0.08));
         assert!(Planned { first_layer_mm: 0.25, ..planned }.export(&filaments, "test", false).is_err());
+    }
+
+    /// The stages a run reports, in order and without repeats, and its outcome.
+    fn stages(maps: &Maps, settings: &Settings, stop_at: Option<Stage>) -> (Vec<Stage>, Result<Planned, Error>) {
+        let (image, filaments) = (image(60, 45), filaments());
+        let seen = std::cell::RefCell::new(Vec::new());
+        let watch = |stage: Stage| {
+            if seen.borrow().last() != Some(&stage) {
+                seen.borrow_mut().push(stage);
+            }
+            stop_at != Some(stage)
+        };
+        let outcome = run_watched(&image, maps, &filaments, &SNAPMAKER_U1, settings, &watch);
+        (seen.into_inner(), outcome)
+    }
+
+    #[test]
+    fn a_watched_run_reports_its_stages_in_order() {
+        use Stage::*;
+        let (flat, outcome) = stages(&Maps::default(), &small(), None);
+        assert_eq!(flat, [Sizing, Colors, Stacks, Tidying, Measuring]);
+        // Being watched changes nothing about the plan.
+        let unwatched = run(&image(60, 45), &Maps::default(), &filaments(), &SNAPMAKER_U1, &small()).unwrap();
+        assert_eq!(outcome.unwrap().plan, unwatched.plan);
+
+        let textured = Settings { texture_mm: 0.4, ..small() };
+        assert_eq!(stages(&slope(60, 45), &textured, None).0, [Sizing, Colors, Stacks, Tidying, Texture, Measuring]);
+
+        let relief = Settings { mode: Mode::Relief, layers: Some(8), ..small() };
+        assert_eq!(stages(&Maps::default(), &relief, None).0, [Sizing, Colors, Regions, Heights, Tidying, Measuring]);
+    }
+
+    #[test]
+    fn a_run_told_to_stop_ends_at_that_stage() {
+        use Stage::*;
+        let relief = Settings { mode: Mode::Relief, layers: Some(8), ..small() };
+        for (settings, stop, reported) in [
+            (small(), Sizing, vec![Sizing]),
+            (small(), Stacks, vec![Sizing, Colors, Stacks]),
+            (small(), Measuring, vec![Sizing, Colors, Stacks, Tidying, Measuring]),
+            (relief.clone(), Regions, vec![Sizing, Colors, Regions]),
+            (relief, Tidying, vec![Sizing, Colors, Regions, Heights, Tidying]),
+        ] {
+            let (seen, outcome) = stages(&Maps::default(), &settings, Some(stop));
+            assert_eq!(seen, reported);
+            assert!(matches!(outcome, Err(Error::Stopped)), "stopping at {stop:?}");
+        }
+        // A request that is refused is refused before anything is reported.
+        let (seen, outcome) = stages(&Maps::default(), &Settings { base: 9, ..small() }, None);
+        assert!(seen.is_empty() && outcome.is_err());
     }
 
     #[test]

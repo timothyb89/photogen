@@ -94,6 +94,7 @@ See [features/validation.md](features/validation.md).
 | `filament` | Library import, lookup, and the calibration overlay. |
 | `recipe` | The stack model and the palette of all stacks for flat mode. |
 | `job` | One planning run from image, filaments and settings to a plan, its statistics and previews, and its export for the slicer; what every front end calls. |
+| `watch` | The stages of a planning run, for a front end to show and to stop one. |
 | `plan` | Flat planner, tone fitting, per-layer clean-up, plan statistics. |
 | `relief` | Relief planner. |
 | `segment` | Edge-following pieces and graph-cut labelling, used by relief. |

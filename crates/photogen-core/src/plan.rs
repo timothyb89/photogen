@@ -7,6 +7,8 @@ use crate::color::{Lab, delta_e, linear_to_oklab};
 use crate::par::map_range;
 use crate::raster::LinearImage;
 use crate::recipe::{EMPTY, Palette, StackModel};
+use crate::watch::{Stage, Watch, reached, unwatched};
+use crate::Error;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PlanOptions {
@@ -363,6 +365,17 @@ impl Default for Absorb<'_> {
 /// Chooses a stack for every pixel of `image`, which must already be at
 /// print resolution (one pixel per extrusion width).
 pub fn plan(image: &LinearImage, palette: &Palette, options: &PlanOptions) -> Plan {
+    plan_watched(image, palette, options, &unwatched).expect("an unwatched run is never stopped")
+}
+
+/// As [`plan`], reporting to `watch` as it goes and stopping if it says so.
+pub fn plan_watched(
+    image: &LinearImage,
+    palette: &Palette,
+    options: &PlanOptions,
+    watch: Watch,
+) -> Result<Plan, Error> {
+    reached(watch, Stage::Stacks)?;
     let mut target: Vec<Lab> = image.pixels.iter().map(|&p| linear_to_oklab(p)).collect();
     if options.fit_lightness {
         fit_lightness(&mut target, palette.lightness_range());
@@ -373,8 +386,10 @@ pub fn plan(image: &LinearImage, palette: &Palette, options: &PlanOptions) -> Pl
         map_range(target.len(), |i| palette.nearest(target[i]).0)
     };
     if options.smoothness > 0.0 {
+        reached(watch, Stage::Stacks)?;
         smooth(&mut recipes, &target, image.width, image.height, palette, options.smoothness);
     }
+    reached(watch, Stage::Tidying)?;
     let mut plan = Plan {
         width: image.width,
         height: image.height,
@@ -385,7 +400,7 @@ pub fn plan(image: &LinearImage, palette: &Palette, options: &PlanOptions) -> Pl
     if options.min_region_px > 1 {
         plan.remove_small_regions(&palette.model, options.min_region_px);
     }
-    plan
+    Ok(plan)
 }
 
 #[derive(Clone, Debug, PartialEq)]

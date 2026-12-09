@@ -715,3 +715,20 @@ Moving export into the planning job and file handling into `photogen-io`
 changed no output: the five `simulate` runs wrote the same 83 files byte
 for byte, and `sheet` rebuilt the plate's 3MF, description and preview
 byte for byte.
+
+## 2026-12-09: how long planning takes on the desktop
+
+Wall time of one whole `photogen simulate` run on the user's desktop, from
+start to the last picture written, reading the 5,221 x 3,480 frog JPEG
+each time; one run each, release build, the four charted filaments:
+
+| Print | Time |
+|---|---|
+| Flat, 180 mm wide | 0.8 s |
+| Flat, 90 mm wide | 0.6 s |
+| Flat, 180 mm, with 0.8 mm of texture | 1.1 s |
+| Relief, 180 mm | 3.6 s |
+
+Reading the photo and writing the pictures are inside these figures, so
+planning itself is less. It supersedes the earlier guess of "a few
+seconds" for the default print.

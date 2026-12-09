@@ -7,7 +7,8 @@ command-line tool only.
 the core, and `simulate` runs through it. The core has no I/O and compiles
 for `wasm32-unknown-unknown` with the `parallel` feature off. The UI will
 be all-Rust, in egui, desktop first.
-**Code:** `job.rs` (`Settings`, `run`, `Planned`, `Exported`) in the core
+**Code:** `job.rs` (`Settings`, `run`, `Planned`, `Exported`) and
+`watch.rs` (`Stage`) in the core
 and the `photogen-io` crate for files; CLI `simulate` is their first
 caller.
 
@@ -68,8 +69,9 @@ hybrid. The UI is built so that none of that reaches it:
 
 1. **The job in the core.** Done for planning itself: the pipeline is out
    of `photogen-cli`, behind settings that serialize, and `simulate` writes
-   the same files as before. Still to come: progress reporting, a way to
-   stop a run, and a result that can cross a worker boundary as plain data.
+   the same files as before. `job::run_watched` tells a front end each
+   stage as the run reaches it and stops the run when told to. Still to
+   come: a result that can cross a worker boundary as plain data.
 2. **A planning screen on desktop.** Image in, filament set, mode, the
    controls that exist, source beside predicted print, statistics, 3MF out.
    Planning runs off the UI thread. Enough to replace `simulate` for
@@ -132,12 +134,14 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 
 ## Known limits
 
-- Planning the default print takes a few seconds on desktop. How long it
-  takes in a browser, without threads, has not been measured.
+- On this desktop a whole `simulate` run of the 180 mm frog takes 0.8 s
+  flat, 1.1 s with texture and 3.6 s in relief
+  ([findings](../findings.md), 2026-12-09). How long planning takes in a
+  browser, without threads, has not been measured.
 - Raw photo development and corner finding are in a Python helper today,
   which a browser cannot run ([calibration](calibration.md)).
-- A planning job cannot report progress or be stopped, and its result
-  holds the stack model, which is not plain data.
+- A planning job stops only between its stages, not within one, and its
+  result holds the stack model, which is not plain data.
 - Sheets and charts are still put together in `photogen-cli`.
 
 ## Tasks
@@ -145,7 +149,8 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - [x] Core free of I/O and building for the browser target
 - [x] Choose the UI approach for desktop and browser (all-Rust, egui, desktop first)
 - [x] One planning job in the core, with settings that serialize, used by `simulate` with unchanged output
-- [ ] Progress reporting and stopping for a planning job
+- [x] Progress reporting and stopping for a planning job, stage by stage
+- [ ] Stopping within a long stage, if the browser's timings call for it
 - [ ] A planning result that crosses a worker boundary as plain data: summary, pictures and 3MF
 - [x] Framed export and the print's description through the job, and file handling shared in `photogen-io`
 - [ ] Desktop planning screen: image, filaments, mode, controls, source beside prediction, statistics, 3MF out

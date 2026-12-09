@@ -24,6 +24,7 @@ use crate::raster::LinearImage;
 use crate::recipe::{EMPTY, StackConfig, StackModel};
 use crate::segment::{label_graph, superpixels};
 use crate::texture::level_islands;
+use crate::watch::{Stage, Watch, reached, unwatched};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ReliefOptions {
@@ -424,6 +425,20 @@ pub fn plan_relief(
     params: &EstimateParams,
     options: &ReliefOptions,
 ) -> Result<(Relief, StackModel), Error> {
+    plan_relief_watched(image, filaments, base, config, params, options, &unwatched)
+}
+
+/// As [`plan_relief`], reporting to `watch` as it goes and stopping if it
+/// says so.
+pub fn plan_relief_watched(
+    image: &LinearImage,
+    filaments: &[Filament],
+    base: usize,
+    config: &StackConfig,
+    params: &EstimateParams,
+    options: &ReliefOptions,
+    watch: Watch,
+) -> Result<(Relief, StackModel), Error> {
     let depth = config.color_layers;
     if filaments.is_empty() || base >= filaments.len() || filaments.len() >= usize::from(EMPTY) {
         return Err(Error::InvalidStack("need 1-254 filaments and a base among them".into()));
@@ -441,6 +456,7 @@ pub fn plan_relief(
         )));
     }
 
+    reached(watch, Stage::Colors)?;
     let model = StackModel::new(filaments, base, config, params);
     let all = enumerate_ramps(filaments.len(), depth, options.max_slabs);
     let all_curves: Vec<Vec<Lab>> =
@@ -463,15 +479,19 @@ pub fn plan_relief(
         fit_lightness(&mut target, range);
     }
 
+    reached(watch, Stage::Colors)?;
     let picked = select(&curves, &clusters(&target), options.ramps);
     let ramps: Vec<Vec<u8>> = picked.iter().map(|&r| all[usable[r]].clone()).collect();
     let curves: Vec<Vec<Lab>> = picked.iter().map(|&r| curves[r].clone()).collect();
 
+    reached(watch, Stage::Regions)?;
     let count = ramps.len();
     let error: Vec<f32> =
         map_range(target.len() * count, |i| closest_height(&curves[i % count], target[i / count]).1);
     let ramp_of = assign_ramps(&target, &error, count, image.width, options);
+    reached(watch, Stage::Heights)?;
     let mut heights = assign_heights(&target, &curves, &ramp_of, image.width, image.height, options.height_smoothness);
+    reached(watch, Stage::Tidying)?;
     level_islands(&mut heights, image.width, image.height, depth, options.min_island_px);
 
     let mut stacks = vec![EMPTY; target.len() * depth];
