@@ -9,7 +9,7 @@ no license file, remote or CI.
 
 - A Cargo workspace (edition 2024) with `photogen-core`, `photogen-io`,
   `photogen-cli` and `photogen-app`.
-- Tests: 129 unit tests in the core, 29 in the app and six end-to-end tests that run the
+- Tests: 132 unit tests in the core, 29 in the app and six end-to-end tests that run the
   real binary on simulated photos of charts and prints. All pass; clippy is clean; the core
   builds for `wasm32-unknown-unknown` without default features.
 - Three Python helpers run with `uv` (`tools/develop_raw.py`,

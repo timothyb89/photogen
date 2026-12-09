@@ -73,8 +73,16 @@ Cutouts, with `simulate --keep MASK`:
   are given the subject's mean color before planning and the slab-order
   search looks only at the subject. A depth map is treated the same way:
   the subject's own nearest and farthest points set the texture's range.
+- **Size.** With `--fit-subject` the print is cropped to the subject and
+  its border, so that `--width-mm` is the width of the piece itself. The
+  bounds are found in three rounds, each at the scale the last one's piece
+  implies, and compose with `--crop`.
 - **Cutting.** Cut-away pixels are empty in every layer and have no base
-  under them. Slivers are absorbed once, after the cut.
+  under them. Slivers are absorbed once, after the cut. Bumps and pits
+  under 1 mm² are levelled counting the subject's pixels alone, since a
+  bump the cut has reduced to a few pixels is a speck on the print.
+- **Relief.** A relief cutout's ramp shares and heights describe the
+  subject only.
 - **Pictures and numbers.** Previews show what is cut away as white, the
   paper the piece would lie on, and `cutout.png` shows subject, border and
   cut-away. Color error counts the subject's pixels only; regions and tool
@@ -103,9 +111,12 @@ the frog crop; nothing is printed yet.
   frog is 22% of the image in one piece, 127 x 62 mm of a 180 mm wide
   print, predicted at 3.4 from the source in 923 regions (22 small). The
   slicer reads the export as a manifold solid.
-- A cutout with 0.8 mm of texture is predicted a little worse at its
-  outline (95% under 9.5 against 8.3) and keeps more small regions (91
-  against 16); a relief cutout keeps 38.
+- Sized by its subject at 100 mm wide, the same cutout is a piece of
+  100.0 x 49.2 mm, predicted at 3.3 in 660 regions (12 small), and
+  3.3 cm³ on a 0.6 mm base.
+- Textured and relief cutouts had rough outlines: 175 and 57 small regions
+  against 22 for a level one. Levelling within the subject brings them to
+  56 and 3, and the textured cutout's worst pixel from 59 to 30.
 - Of three subject models tried on the four test images, BiRefNet lite
   gave the cleanest masks: the frog without its leaf, the bird with legs
   and beak, the flower whole, and nothing at all for the stream, which has
@@ -173,8 +184,7 @@ before any texture is added.
 
 Keep the subject and discard the rest, for a print with the subject's
 outline: a magnet, an ornament, a sticker-like piece. Built; see "How it
-works". Still to come: sizing the print by its subject, and a way to
-compare a printed cutout with its plan.
+works". Still to come: a way to compare a printed cutout with its plan.
 
 ## Where the models run
 
@@ -251,13 +261,11 @@ called from the page.
   step shows the filaments in it.
 - The shaded picture is a guide to where the steps are, not a rendering of
   the print.
-- **A cutout is sized by the whole image.** The printed width is still the
-  image's, so the frog comes out 127 mm wide of a 180 mm image; the image
-  has to be cropped by hand to size the subject.
-- **Textured and relief cutouts are rougher at the outline** than level
-  ones: the cut leaves slivers that are too costly in color to absorb.
-- In relief, the ramps' shares of the image and the mean height still
-  count what was cut away.
+- A cutout's line in the statistics gives the subject's share "of the
+  image"; sized by its subject, that is its share of the cropped rectangle.
+- Sizing by the subject rounds to whole image pixels, so an image with
+  fewer pixels than the print could miss the asked width by more than the
+  two print pixels the tests hold it to.
 - Narrow slits in an outline are not closed, and a border stops at the
   image's edge where the subject touches it.
 - No cutout has been printed.
@@ -291,9 +299,9 @@ Cutouts:
 - [x] Optional border around the subject
 - [x] A cutout's export checked in the slicer
 - [ ] Print a cutout
-- [ ] A cutout sized by its subject: cropped to the mask, with the subject's printed width given
-- [ ] Clean outlines on textured and relief cutouts
-- [ ] Relief details that describe only what is printed
+- [x] A cutout sized by its subject: cropped to the mask, with the subject's printed width given
+- [x] Clean outlines on textured and relief cutouts
+- [x] Relief details that describe only what is printed
 - [x] Cutouts in the desktop screen: mask, border and the cut shown
 
 Texture from depth:

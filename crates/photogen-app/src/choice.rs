@@ -148,7 +148,8 @@ impl Choice {
 impl Resolved {
     /// The settings a plan is made with: the screen's, with this set's base,
     /// cover and border, texture only where it can be made, on a flat print
-    /// with a depth map, and a cutout only with a subject mask.
+    /// with a depth map, a cutout only with a subject mask, and the print
+    /// sized by its subject only when it is cut out.
     pub fn settings(&self, settings: &Settings, has_depth: bool, has_mask: bool) -> Settings {
         let textured = has_depth && settings.mode == Mode::Flat;
         Settings {
@@ -157,6 +158,7 @@ impl Resolved {
             border_filament: self.border,
             texture_mm: if textured { settings.texture_mm } else { 0.0 },
             cutout: settings.cutout && has_mask,
+            fit_to_subject: settings.fit_to_subject && settings.cutout && has_mask,
             ..settings.clone()
         }
     }
@@ -261,6 +263,11 @@ mod tests {
         assert_eq!((planned.cutout, planned.border_filament), (true, Some(3)));
         assert_eq!(resolved.settings(&settings, false, true).texture_mm, 0.0);
         assert!(!resolved.settings(&settings, true, false).cutout, "no mask");
+        // A print is sized by its subject only when it is cut to it.
+        let fitted = Settings { fit_to_subject: true, ..settings.clone() };
+        assert!(resolved.settings(&fitted, true, true).fit_to_subject);
+        assert!(!resolved.settings(&fitted, true, false).fit_to_subject, "no mask");
+        assert!(!resolved.settings(&Settings { cutout: false, ..fitted }, true, true).fit_to_subject);
         let relief = Settings { mode: Mode::Relief, ..settings };
         assert_eq!(resolved.settings(&relief, true, true).texture_mm, 0.0);
     }

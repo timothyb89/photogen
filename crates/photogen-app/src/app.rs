@@ -542,6 +542,9 @@ impl App {
             "Print only the subject, cut to its outline, as the subject mask gives it; nothing is printed elsewhere, not even the base",
         );
         ui.add_enabled_ui(s.cutout, |ui| {
+            ui.checkbox(&mut s.fit_to_subject, "Size the print by the subject").on_hover_text(
+                "Crop the print to the subject and its border, so that the printed width is the piece's own and not the whole image's",
+            );
             egui::Grid::new("cutout").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
                 ui.label("Narrowest part").on_hover_text(
                     "Parts of the outline narrower than this, in mm, are dropped, since they would not print or would snap off",

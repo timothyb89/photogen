@@ -840,3 +840,39 @@ third rows:
 | Cut out, 2 mm border | subject 22.2% of the image, 1 piece; 188 stacks; error 3.4 / 2.9 / 8.2 / 30.3; 923 regions, 22 small; 20 tool changes |
 
 Planning took 0.3 s flat, 0.6 s textured and 0.4 s cut out.
+
+## 2026-12-09: cutouts sized by the subject, and cleaner outlines
+
+Predictions from the model; nothing printed. The frog with the four
+charted filaments, the calibration and BiRefNet lite's mask.
+
+**Sized by the subject** (`--keep MASK --fit-subject --border 1.5
+--width-mm 100 --base-thickness 0.6`): a piece of 100.0 x 49.2 mm, 250 x
+123 px, the subject 59.5% of that rectangle, in one piece. Error over the
+subject 3.3 mean, 2.8 median, 95% under 7.1, worst 26.8; 660 regions, 12
+small; 20 tool changes. The export is 100 x 49.2 x 1.0 mm and 3.3 cm³, a
+manifold solid to Snapmaker Orca. On a 1 mm base, as the subagent that
+built it ran it, the same piece is 4.7 cm³, and with 0.8 mm of texture
+6.5 cm³ at 3.4 mean error in 787 regions (32 small).
+
+**Outlines.** At 180 mm with a 1.5 mm border, before and after levelling
+bumps and pits within the subject alone:
+
+| Cutout | Before: regions (small), worst | After |
+|---|---|---|
+| Level | 22 small, 30.3 | unchanged |
+| 0.8 mm texture | 1,279 (175), 59.0 | 1,136 (56), 30.3 |
+| Relief | 571 (57) | 502 (3) |
+
+- Nearly all the small regions sat on the outline. In relief they were
+  the tops of columns that the cut had reduced to a few pixels; with
+  texture, the height fell away at the frog's silhouette and the cut
+  turned its bands into short strips.
+- Continuing the subject's colors a few pixels past the outline before
+  planning was tried and made relief worse (57 to 222 small regions); it
+  was dropped.
+- A relief cutout's ramps were reported as 94%, 3% and 4% of the image
+  with the cut-away area counted; of the subject alone they are 71%, 12%
+  and 17%.
+
+Prints that are not cut out are unchanged: 76 files byte for byte.

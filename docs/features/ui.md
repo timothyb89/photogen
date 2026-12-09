@@ -18,8 +18,8 @@ or `--settings FILE` to start ready-loaded.
 - **Inputs, on the left.** An image, opened or dropped on the window, an
   optional depth map and an optional subject mask. A depth map brings
   texture with it, at the height the core starts from; a mask turns the
-  cutout on, with controls for its narrowest part, border and border
-  filament. The library (HueForge's own unless another is
+  cutout on, with controls for sizing the print by the subject, its
+  narrowest part, border and border filament. The library (HueForge's own unless another is
   opened) and a calibration file (`calibration.json` in the working folder
   if there is one). The owned filaments with swatch, TD and a mark for
   measured ones: up to one per tool is chosen, one of them as the base,

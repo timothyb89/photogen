@@ -69,16 +69,31 @@ impl Report {
             Detail::Flat { .. } => format!("{} color layers", config.color_layers),
             Detail::Relief { .. } => format!("relief of up to {} layers", config.color_layers),
         };
-        let print = format!(
-            "Print: {:.0} x {:.0} mm, {} x {} px at {} mm, {layers} of {} mm on a {} mm base",
-            size.width_mm(),
-            size.height_mm(),
-            size.width_px,
-            size.height_px,
-            size.pixel_mm,
-            config.layer_height_mm,
-            config.base_thickness_mm
-        );
+        let print = match planned.piece_px() {
+            // A cutout's size is the piece's, not its rectangle's.
+            Some([left, top, right, bottom]) => format!(
+                "Print: a piece {:.1} x {:.1} mm, {} x {} px at {} mm, cut from {:.0} x {:.0} mm; {layers} of {} mm on a {} mm base",
+                (right - left) as f64 * size.pixel_mm,
+                (bottom - top) as f64 * size.pixel_mm,
+                right - left,
+                bottom - top,
+                size.pixel_mm,
+                size.width_mm(),
+                size.height_mm(),
+                config.layer_height_mm,
+                config.base_thickness_mm
+            ),
+            None => format!(
+                "Print: {:.0} x {:.0} mm, {} x {} px at {} mm, {layers} of {} mm on a {} mm base",
+                size.width_mm(),
+                size.height_mm(),
+                size.width_px,
+                size.height_px,
+                size.pixel_mm,
+                config.layer_height_mm,
+                config.base_thickness_mm
+            ),
+        };
         let filaments = set
             .iter()
             .enumerate()
@@ -129,17 +144,13 @@ impl Report {
                     light * 100.0
                 ));
             }
-            Detail::Relief { ramps, ramp_of, heights } => {
+            Detail::Relief { ramps, .. } => {
+                // Counted over the image alone: a cutout's subject.
+                let usage = planned.relief_use().expect("a relief");
                 detail.push("Ramps, bottom to top, up to the tallest column that uses each:".into());
                 for (r, ramp) in ramps.iter().enumerate() {
-                    let members = ramp_of.iter().filter(|&&k| usize::from(k) == r).count();
-                    let tallest = ramp_of
-                        .iter()
-                        .zip(heights)
-                        .filter(|&(&k, _)| usize::from(k) == r)
-                        .map(|(_, &h)| usize::from(h))
-                        .max()
-                        .unwrap_or(0);
+                    let (members, tallest) = usage.ramps[r];
+                    let tallest = usize::from(tallest);
                     let mut slabs: Vec<(u8, usize)> = Vec::new();
                     for &f in &ramp[..tallest.min(ramp.len())] {
                         match slabs.last_mut() {
@@ -151,15 +162,14 @@ impl Report {
                     detail.push(format!(
                         "  {}: {:.0}% of the image; {}",
                         r + 1,
-                        100.0 * members as f64 / ramp_of.len().max(1) as f64,
+                        100.0 * members as f64 / usage.pixels.max(1) as f64,
                         if text.is_empty() { "bare base".to_string() } else { text.join(", ") }
                     ));
                 }
-                let mean_height = heights.iter().map(|&h| f64::from(h)).sum::<f64>() / heights.len().max(1) as f64;
                 detail.push(format!(
                     "Relief height: mean {:.2} mm, tallest {:.2} mm above the base",
-                    mean_height * config.layer_height_mm,
-                    f64::from(heights.iter().copied().max().unwrap_or(0)) * config.layer_height_mm
+                    usage.mean_height * config.layer_height_mm,
+                    f64::from(usage.tallest) * config.layer_height_mm
                 ));
             }
         }

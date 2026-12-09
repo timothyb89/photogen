@@ -7,7 +7,7 @@ use photogen_core::color::linear_to_srgb8;
 use photogen_core::cutout::Part;
 use photogen_core::export::PrintVolume;
 use photogen_core::filament::Filament;
-use photogen_core::job::{Detail, Planned};
+use photogen_core::job::{Detail, NO_RAMP, Planned};
 use photogen_core::plan::Plan;
 use photogen_core::raster::LinearImage;
 use photogen_core::recipe::EMPTY;
@@ -238,7 +238,12 @@ pub fn gray(width: usize, height: usize, layers: &[u8], top: u8) -> ColorImage {
 }
 
 pub fn ramp_map(width: usize, height: usize, ramp_of: &[u8]) -> ColorImage {
-    let rgb: Vec<u8> = ramp_of.iter().flat_map(|&k| RAMP_COLORS[usize::from(k) % RAMP_COLORS.len()]).collect();
+    // Where no ramp is printed (a cutout's border and what it cuts away)
+    // the map is dark, as empty space is elsewhere.
+    let rgb: Vec<u8> = ramp_of
+        .iter()
+        .flat_map(|&k| if k == NO_RAMP { [48; 3] } else { RAMP_COLORS[usize::from(k) % RAMP_COLORS.len()] })
+        .collect();
     ColorImage::from_rgb([width, height], &rgb)
 }
 
