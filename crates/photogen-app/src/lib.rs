@@ -14,6 +14,7 @@ pub mod library;
 pub mod pictures;
 pub mod report;
 pub mod schedule;
+pub mod solid;
 pub mod suggestions;
 pub mod view;
 

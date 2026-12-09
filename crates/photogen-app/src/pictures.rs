@@ -14,6 +14,8 @@ use photogen_core::plan::Plan;
 use photogen_core::raster::LinearImage;
 use photogen_core::recipe::EMPTY;
 
+use crate::solid::Solid;
+
 /// Color error shown as full scale (white) in the error map.
 pub const ERROR_FULL_SCALE: f32 = 30.0;
 
@@ -55,10 +57,12 @@ pub enum Picture {
     Cutout,
     /// The filament of every cell of one printed layer.
     Layer,
+    /// The print as a solid to turn and look at from any side.
+    Solid,
 }
 
 impl Picture {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Source,
         Self::Predicted,
         Self::Shaded,
@@ -68,6 +72,7 @@ impl Picture {
         Self::Ramps,
         Self::Cutout,
         Self::Layer,
+        Self::Solid,
     ];
 
     pub fn name(self) -> &'static str {
@@ -81,6 +86,7 @@ impl Picture {
             Self::Ramps => "Ramps",
             Self::Cutout => "Cutout",
             Self::Layer => "Printed layers",
+            Self::Solid => "3D",
         }
     }
 
@@ -98,6 +104,9 @@ impl Picture {
                     .into()
             }
             Self::Layer => "The filament in each cell of one printed layer; the checkerboard is empty".into(),
+            Self::Solid => {
+                "The print as a solid, tops in their predicted colors and sides in their filaments: drag to turn".into()
+            }
         }
     }
 }
@@ -113,6 +122,7 @@ pub struct Pictures {
     pub height: Option<ColorImage>,
     pub ramps: Option<ColorImage>,
     pub cutout: Option<ColorImage>,
+    pub solid: Solid,
 }
 
 impl Pictures {
@@ -134,9 +144,11 @@ impl Pictures {
         // What a cutout cuts away is not printed, whatever the picture.
         let parts = planned.cutout.as_deref();
         let clear = |image: ColorImage| cut_away(image, parts);
+        let predicted = planned.predicted();
+        let colors: Vec<[u8; 3]> = set.iter().map(|f| f.color).collect();
         Self {
             source: color_image(&planned.source),
-            predicted: clear(color_image(&planned.predicted())),
+            predicted: clear(color_image(&predicted)),
             shaded: planned.shaded().as_ref().map(|s| clear(color_image(s))),
             errors: clear(error_map(width, height, &planned.errors())),
             measured: clear(color_image(&planned.measured())),
@@ -146,6 +158,7 @@ impl Pictures {
                 let color = set.get(border).map_or([255, 0, 255], |f| f.color);
                 cutout_map(&planned.source, parts, color)
             }),
+            solid: Solid::of(&planned.volume(), &predicted, &colors),
         }
     }
 
@@ -162,6 +175,7 @@ impl Pictures {
             Picture::Ramps => self.ramps.as_ref(),
             Picture::Cutout => self.cutout.as_ref(),
             Picture::Layer => None,
+            Picture::Solid => Some(&self.solid.surface),
         }
     }
 
@@ -344,7 +358,7 @@ pub(crate) mod tests {
         let (image, set) = (image(60, 45), filaments());
         let small = Settings { width_mm: 16.0, ..Settings::default() };
         let flat = Pictures::of(&run(&image, &Maps::default(), &set, &SNAPMAKER_U1, &small).unwrap(), &set, 1);
-        assert!(flat.has(Picture::Predicted) && flat.has(Picture::Layer));
+        assert!(flat.has(Picture::Predicted) && flat.has(Picture::Layer) && flat.has(Picture::Solid));
         assert!(!flat.has(Picture::Shaded) && !flat.has(Picture::Height) && !flat.has(Picture::Ramps));
         assert!(!flat.has(Picture::Cutout));
         assert_eq!(flat.predicted.resolution(), [40, 30]);

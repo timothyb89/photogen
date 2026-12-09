@@ -1026,3 +1026,29 @@ four) was exported again with the smooth outline. Snapmaker Orca reads it
 as manifold, 100.0 x 49.2 x 1.0 mm, 3,322.8 mm³ in 154,824 facets; the
 file grew from 0.69 to 1.16 MB. Its plan is unchanged: 3.3 mean color
 error, 660 regions, 12 small. Not printed.
+
+## 2026-12-09: how fast the 3D view is
+
+Measurements on this desktop, release build, from the ignored test
+`crates/photogen-app/tests/screenshots.rs` run three times while other
+builds shared the machine; ranges are over the runs. The frog at 180 mm
+(450 x 300 columns) with the four charted filaments and the calibration;
+texture from its depth map at the screen's default 0.80 mm; relief at the
+defaults. Each frame is the solid turned a further 0.1 rad, heights 3
+times true, in an 800 x 600 point pane. "egui" is its tessellation of the
+mesh; drawing on the graphics card is not included, because the test
+draws with a software renderer.
+
+| Print | Faces | Built | Triangles a frame, at most | Projected | egui |
+|---|---|---|---|---|---|
+| Textured frog | 8,474 | 5.1 to 6.3 ms | 11,170 | 0.06 to 0.16 ms | 0.02 to 0.03 ms |
+| Frog in relief | 64,160 | 6.6 to 9.6 ms | 87,232 | 1.9 to 5.8 ms | 0.7 to 2.5 ms |
+| Made up: 450 x 350, every column a different height and filament from its neighbours | 1,801,987 | 65 to 238 ms | 1,952,474 | 59 to 201 ms | 20 to 75 ms |
+
+A whole pass of the screen's interface with the solid turning, without
+tessellation or drawing, took 0.6 to 0.8 ms textured and 2.4 to 9.3 ms in
+relief. The pictures it took, looked at by the agent that built the view
+(`out/app/textured-3d*.png`, `cutout-3d.png`, `relief-3d.png`), show no
+holes or columns out of order; before each face was drawn half a point
+larger, the background showed through in dots where one long top met
+several short ones.

@@ -3,9 +3,9 @@
 A graphical front end for desktop and the browser.
 
 **Status:** a desktop planning screen works: it plans, shows and exports
-what `simulate` does, with the same numbers. The user has tried it and
-found it useful for experimenting; four of their six layout points are
-built. Nothing is built for the browser.
+what `simulate` does, with the same numbers, and shows the print in 3D.
+The user has tried it and found it useful for experimenting; five of
+their six layout points are built. Nothing is built for the browser.
 **Code:** the `photogen-app` crate (egui); `job.rs` (`Settings`, `run`,
 `Planned`, `Exported`) and `watch.rs` (`Stage`) in the core; the
 `photogen-io` crate for files.
@@ -51,10 +51,32 @@ or `--settings FILE` to start ready-loaded.
   the core refused and why.
 - **Pictures, in the middle.** Two panes, each showing any of: source,
   predicted print, shaded surface, color error, as measured, height, ramps,
-  the cutout, and the printed layers one at a time. They zoom and pan together, and
+  the cutout, the printed layers one at a time, and 3D. They zoom and pan together, and
   magnified pixels are drawn as blocks, one per nozzle width. Where
   nothing is printed (what a cutout cuts away, a layer's empty cells) a
   gray checkerboard shows through, its squares a fixed size on screen.
+- **3D** (`solid.rs`) draws the print as a solid, as a slicer's preview
+  would: every column at its height from the print volume, its top in the
+  predicted color of its pixel, its exposed sides in the filament printed
+  at each layer there, and nothing where the print is absent, so a cutout
+  stands alone. Light comes from the upper left of the image and mostly
+  from above, as on the shaded picture: tops keep their predicted color
+  and sides turned from the light are darker. Drag turns it, a drag with
+  the right or middle button moves it, scroll zooms about the pointer and
+  a double-click or "Front view" goes back to the first view, from in front
+  and a little to the left. A slider stretches heights from true scale up
+  to 10 times, and the caption says which. The view fits what is printed,
+  not the rectangle it was cut from.
+  The solid is built once per plan, on the planning thread: level runs of
+  each row become one top whose colors come from a picture of the
+  prediction, and sides are merged where they stand on the same height
+  with the same bands. Each frame projects its corners in parallel
+  projection and hands egui one mesh of triangles drawn far side first;
+  for a height field drawn row by row and run by run from the far corner
+  that order is exact, so no depth buffer or GPU code of its own is
+  needed, and it draws the same way in a browser. Each face is drawn half
+  a point larger than it is, to close the cracks where one long top meets
+  several short ones.
 - **Statistics, on the right.** What `simulate` prints, in its words, in a
   panel that starts closed. The status line always carries the headline:
   the print's size, its color error and its tool changes.
@@ -88,6 +110,11 @@ From [findings](../findings.md), 2026-12-09:
   experimenting, and it makes the need for depth and subject maps made in
   the app, and filament recommendations, more apparent. Their six layout
   points are recorded in findings.
+- The 3D view of the 180 mm frog (450 x 300 columns), measured on this
+  desktop: built in 5 to 10 ms; each frame projected and passed through
+  egui in under 0.2 ms with texture and 2.6 to 8.3 ms in relief. A
+  made-up 450 x 350 print with nothing to merge takes 0.08 to 0.28 s a
+  frame. Drawing on the graphics card is not included.
 
 ## Idea
 
@@ -239,6 +266,17 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - Making depth maps and subject masks in the app waits on the models
   running in Rust ([depth and texture](depth-and-texture.md)); today they
   come from the Python helpers.
+- **The 3D view** is a parallel projection, not a perspective one. Sides
+  show each filament's library color, not the light that a translucent
+  layer lets through. Columns stand on the pixel lattice, so a cutout's
+  outline is stepped even when the export smooths it; that would move the
+  corners of the outermost tops and sides in `Solid::of`, and the
+  far-side-first order would then need checking. It cannot look from
+  below the bed. A print with no level runs to merge, every column a
+  different height and filament from its neighbours, takes 0.08 to 0.28 s
+  a frame; real plans of the frog take a few milliseconds.
+  Its time on a graphics card and in a browser has not been measured, and
+  turning it by hand has not been tried in a live window.
 
 ## Tasks
 
@@ -260,7 +298,7 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - [x] Unprinted pixels shown over a checkerboard of fixed on-screen size
 - [x] The split between filaments and settings, and the left column's width, dragged and remembered
 - [x] Export in a toolbar, statistics in a right-hand panel that starts closed, their headline in the status line
-- [ ] A 3D view of the print's mesh beside the predicted print
+- [x] A 3D view of the planned print that can be turned and zoomed
 - [ ] A depth map or subject mask dropped on its own row of the window
 - [ ] Dedicated controls for settings that want more than a slider
 - [ ] Library management in the app, with a HueForge library as one thing to import
