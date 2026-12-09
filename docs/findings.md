@@ -760,3 +760,14 @@ U²-Net's license their code under Apache-2.0 and state no licence for
 their weights, and the copies fetched are third parties' conversions
 tagged Apache-2.0. Models found under AGPL, OpenRAIL or non-commercial
 licences (BRIA's RMBG among them) were left out.
+
+## 2026-12-09: where a browser page could fetch a model from
+
+Response headers for a download requested as a page on another site would
+request it (`curl -I` with an `Origin` header):
+
+- Hugging Face, the 115 MB BiRefNet lite file: the redirect and the file
+  itself both carry `Access-Control-Allow-Origin`, and ranges are
+  accepted. A browser page can fetch it.
+- A GitHub release download (another project's, as a sample): no such
+  header on the redirect or the file. A browser page cannot.

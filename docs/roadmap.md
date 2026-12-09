@@ -201,15 +201,14 @@ Made by the user:
 | 2026-12-09 | Models: no preference among them, and more than one may be evaluated. Weights must be under licenses that allow redistribution, so the browser tool can ship them and users do not fetch them by hand. |
 | 2026-12-09 | The first feature panel on the next sheet is depth texture; the agent may change that for a reason. |
 | 2026-12-09 | Work may be committed directly to master. |
+| 2026-12-09 | A model published under a permissive licence may be shipped with the desktop app even if its training data's terms are narrower (BiRefNet lite, trained on DIS5K): the user does not expect weights to inherit a dataset's terms. A compelling model with a less ambiguous licence may be evaluated, without urgency. |
+| 2026-12-09 | In a browser, models may be fetched from a host that serves them to browser pages, or supplied by the user. |
 | 2026-12-09 | The next print stays at 0.4 mm: a 0.2 mm nozzle is expected to lengthen prints substantially. It is the depth texture sheet. |
 
 Open, waiting on the user:
 
 - How the depth texture sheet looks once printed, and which height, if
   any, is worth its time.
-- Whether a subject model trained on DIS5K (BiRefNet lite, IS-Net) may be
-  shipped with the tool, given that dataset's non-commercial terms
-  ([depth and texture](features/depth-and-texture.md)).
 - Whether to commit the test images (36 MB).
 - Copyright holder for the license files.
 - Whether an LGPL raw-decoding dependency is acceptable in the main tool.

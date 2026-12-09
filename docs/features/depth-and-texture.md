@@ -154,16 +154,22 @@ Today a Python helper runs the depth model and fetches its file, about
 100 MB, from Hugging Face on first use. That is a stopgap for the command
 line.
 
-Models are to run in the front ends, on the user's machine, from files
-shipped with the tool. The user decided on 2026-12-09 that weights must be
-under licenses that allow redistribution, so that the browser tool can
-serve them and nobody has to fetch weights by hand. There is no preference
-among models yet, and more than one may need evaluating.
+Models are to run in the front ends, on the user's machine. The user
+decided on 2026-12-09 that weights must be under licenses that allow
+redistribution, and that a model published under such a license may be
+shipped with the desktop app even where its training data's terms are
+narrower. There is no preference among models, and more than one may need
+evaluating.
+
+A browser page cannot carry a model of this size itself, so it fetches
+one or is given one by the user. Hugging Face serves model files to pages
+on other sites (checked 2026-12-09, [findings](../findings.md)); GitHub's
+release downloads are not served that way.
 
 | Target | Runtime |
 |---|---|
 | CLI and desktop | An inference library in the front end, with the model files beside the program. |
-| Browser | The same model files, served with the page. |
+| Browser | The same model files, fetched from a host that serves them to pages, or picked from disk by the user. |
 
 Candidates, with licenses to confirm before anything is added:
 
@@ -176,9 +182,9 @@ Candidates, with licenses to confirm before anything is added:
   is 115 MB. **It was trained on DIS5K, whose terms of use allow
   non-commercial research and educational use only** and prohibit
   commercial use "even after copying, editing, processing or any
-  operations". Whether that reaches weights trained on it is not settled
-  here, so shipping this model is the user's decision. IS-Net was trained
-  on the same data. U²-Net's and IS-Net's authors state no licence for
+  operations". The terms do not mention trained models, and the user does
+  not expect weights to inherit them: it may be shipped (2026-12-09).
+  IS-Net was trained on the same data. U²-Net's and IS-Net's authors state no licence for
   their weights, only for their code (Apache-2.0).
 - Objects: a promptable segmentation model under Apache-2.0, which lets the
   user click the thing they mean.
@@ -234,7 +240,7 @@ Maps:
 - [ ] Depth map from a local model in the CLI itself, from a model file shipped with it
 - [ ] Depth map read from phone photos that carry one
 - [x] Subject mask from a local model through a helper script (`tools/subject_mask.py`)
-- [ ] A subject model whose weights can be shipped, settled with the user
+- [x] A subject model whose weights can be shipped, settled with the user (BiRefNet lite)
 - [ ] Object map from a local model
 - [ ] Depth and object models running in the browser
 
@@ -278,3 +284,5 @@ Objects on planes:
 - Can a framed test print hold a cutout, so that `compare` still works?
 - Which inference library runs the candidate models on both targets, and
   how long does each take in a browser?
+- Is there a subject model as good as BiRefNet lite whose training data
+  carries no terms of its own? Worth a look, without urgency.
