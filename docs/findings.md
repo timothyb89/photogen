@@ -1066,3 +1066,49 @@ the best is Translucent Cyan as the base with Translucent Yellow, Army
 Dark Green and Cotton White. The scores come from a 32-pixel sample, so
 they run below a plan's color error (3.5 for the charted four on the same
 photo).
+
+## 2026-12-09: the depth and subject models run by the tool itself
+
+`photogen depth` and `photogen mask` (the `photogen-models` crate, tract
+0.23.11) on the frog photo, 5221 x 3480, against `tools/depth_map.py` and
+`tools/subject_mask.py` run the same day; the helpers' outputs were
+identical to those made earlier (`out/third-print/depth/frog.png`,
+`out/cutouts/frog-mask.png`). Measurements on this desktop (16 threads),
+release build, model files already in the cache.
+
+| | Depth Anything V2 Small | BiRefNet lite (16-bit file) |
+|---|---|---|
+| Mean difference from the helper, 0..1 | 0.00024 | 0.00021 |
+| Largest difference | 0.032 | 0.38 |
+| Pixels on the other side of 0.5 | | 0.020% (3,701), subject 22.16% against 22.18% |
+| Model file to written map, first photo | 1.9 to 3.0 s | 23.6 to 25.3 s |
+| Of which preparing the model for the size | 0.3 s | about 10 s |
+| Next photo, model kept (a small test picture; the model always sees 1024 x 1024) | | 14.1 s |
+| Peak memory of the whole run | 0.76 GB | 4.7 GB |
+
+- The whole command, photo decoding and the model file's checksum
+  included, takes about 0.5 s more. Fetching both files took a few seconds
+  on this connection; both arrived with the pinned size and SHA-256.
+- Resizing as Pillow does but without its rounding to 8-bit levels after
+  each pass gave 0.00033 and 0.038 for depth and 0.024% of mask pixels
+  across one half; the rounding was kept.
+- By eye, at a sixth of full size, the tool's maps and the helpers' cannot
+  be told apart.
+
+**Runtimes compared**, same photo and files, outside the project in a
+scratch program:
+
+- ONNX Runtime 1.31 through `ort` 2.0.0-rc.15: depth 0.6 s, BiRefNet lite
+  8 s (3.3 s loading, 4.1 s running) at 8.3 GB peak. Its build downloads a
+  360 MB static library from pyke's server, and that library contains
+  Eigen (MPL-2.0, per ONNX Runtime's third-party notices) among others.
+  The program ran without the DirectML library the download also brings.
+- tract 0.23.11: the depth model as above. BiRefNet's 16-bit file worked
+  in 16-bit arithmetic took 246 s with 8 threads and gave different
+  logits (largest 85 against ONNX Runtime's 101, mean -5.4 against -4.5).
+  Converted to 32 bits on loading, as the tool now does, it agrees with
+  the helper as in the table; the 32-bit file gave largest 100.9 and mean
+  -4.54.
+- tract was chosen: it and all it pulls in are MIT, Apache-2.0 or as
+  permissive, it needs nothing beside the program, and the crate compiles
+  for the browser. The command-line program grew from 3.9 to 32.1 MB.

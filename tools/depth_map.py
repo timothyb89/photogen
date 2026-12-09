@@ -6,6 +6,10 @@
 
 Usage: uv run tools/depth_map.py PHOTO OUT.png [--size 518]
 
+`photogen depth PHOTO OUT.png` now does this itself (crates/photogen-models).
+This script remains as the reference for how the model is fed and what is
+made of its answer, and to check the tool against.
+
 Runs Depth Anything V2 Small (Apache-2.0) on this machine. The model file,
 about 100 MB, is fetched from Hugging Face the first time and kept in its
 cache; the photo never leaves the machine.

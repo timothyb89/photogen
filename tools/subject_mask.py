@@ -6,6 +6,11 @@
 
 Usage: uv run tools/subject_mask.py PHOTO OUT.png [--model birefnet-lite]
 
+`photogen mask PHOTO OUT.png` now runs BiRefNet lite itself
+(crates/photogen-models). This script remains as the reference for how the
+model is fed and what is made of its answer, to check the tool against, and
+to try the other models listed here.
+
 Runs a salient-object model on this machine. The model file is fetched from
 Hugging Face the first time and kept in its cache; the photo never leaves the
 machine. The default, BiRefNet lite (published as MIT, about 115 MB), gave

@@ -140,7 +140,8 @@ In order, cheapest and least dependent first
   judge it (laid out, not yet printed).
 - Cutouts: prints with the subject's outline, from a mask a model makes
   (done; none printed yet).
-- Object maps, and models run by the tool itself.
+- Models run by the tool itself (done on the desktop; the app's button and
+  the browser to come), then object maps.
 - Objects on planes with a hiding slab, then a printed panel; a filament
   set per plane once [manual swaps](features/manual-swaps.md) exist.
 
@@ -204,6 +205,7 @@ Made by the user:
 | 2026-12-09 | Work may be committed directly to master. |
 | 2026-12-09 | A model published under a permissive licence may be shipped with the desktop app even if its training data's terms are narrower (BiRefNet lite, trained on DIS5K): the user does not expect weights to inherit a dataset's terms. A compelling model with a less ambiguous licence may be evaluated, without urgency. |
 | 2026-12-09 | In a browser, models may be fetched from a host that serves them to browser pages, or supplied by the user. |
+| 2026-12-09 | Depth Anything V2 Small and BiRefNet lite may be shipped with the desktop app and fetched from Hugging Face on first use. |
 | 2026-12-09 | The next print stays at 0.4 mm: a 0.2 mm nozzle is expected to lengthen prints substantially. It is the depth texture sheet. |
 
 Open, waiting on the user:
@@ -224,6 +226,25 @@ Open, waiting on the user:
   Panchroma Purple and Translucent Magenta, then Panchroma Yellow. No new
   filament is recommended
   ([filament library](features/filament-library.md)).
+- Optional: whether the subject model's speed is worth switching the
+  runtime to ONNX Runtime (about 8 s a mask against tract's 24 s), which
+  brings in Eigen under MPL-2.0 and a prebuilt native library fetched at
+  build time. Not recommended for now: tract is fast enough to use and
+  wholly permissive ([depth and texture](features/depth-and-texture.md)).
+
+## Dependencies
+
+What the project takes from others, beyond the small common crates, and
+under what licence. Each was checked from its crate's metadata and its
+dependency tree.
+
+- **tract** (`tract-onnx`, `tract-linalg`, 0.23), MIT OR Apache-2.0: runs
+  the image models in `photogen-models`. Everything it pulls in is MIT,
+  Apache-2.0, BSD, Zlib or Unicode, or offers one of them.
+- **ureq** 3 with **native-tls**, MIT OR Apache-2.0: fetches model files,
+  through the system's TLS (SChannel on Windows, OpenSSL elsewhere,
+  Apache-2.0).
+- **sha2** 0.11, MIT OR Apache-2.0: checks model files.
 
 ## Prior art to learn from, not copy
 

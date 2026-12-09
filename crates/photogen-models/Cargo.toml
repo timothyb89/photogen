@@ -1,0 +1,21 @@
+[package]
+name = "photogen-models"
+description = "Depth maps and subject masks for photogen from image models run on the user's machine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["fetch"]
+# Fetching model files over the network into a per-user cache. Off for the
+# browser, which fetches with the page's own means.
+fetch = ["dep:ureq", "dep:sha2"]
+
+[dependencies]
+photogen-core = { path = "../photogen-core", default-features = false }
+anyhow = "1"
+thiserror = "2"
+tract-onnx = { version = "0.23.11", default-features = false }
+tract-linalg = { version = "0.23.11", features = ["multithread-mm"] }
+sha2 = { version = "0.11", optional = true }
+ureq = { version = "3", default-features = false, features = ["native-tls-no-default"], optional = true }

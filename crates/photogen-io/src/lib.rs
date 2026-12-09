@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use image::{DynamicImage, ImageDecoder, ImageReader, RgbImage};
+use image::{DynamicImage, GrayImage, ImageBuffer, ImageDecoder, ImageFormat, ImageReader, Luma, RgbImage};
 use photogen_core::cutout::SubjectMask;
 use photogen_core::filament::Library;
 use photogen_core::frame::PrintFile;
@@ -139,6 +139,38 @@ pub fn load_mask(path: &Path) -> Result<SubjectMask> {
     Ok(SubjectMask::new(gray.width() as usize, gray.height() as usize, coverage)?)
 }
 
+/// A share from 0 to 1 as a whole number from 0 to `top`, rounded to the
+/// nearest.
+fn quantise(value: f32, top: f32) -> f32 {
+    (value.clamp(0.0, 1.0) * top + 0.5).floor()
+}
+
+fn create_parent(path: &Path) -> Result<()> {
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    }
+    Ok(())
+}
+
+/// Writes a depth map as a 16-bit grayscale PNG, lighter nearer, the form
+/// [`load_depth`] reads. Values are taken as shares from 0 to 1.
+pub fn save_depth(map: &DepthMap, path: &Path) -> Result<()> {
+    let values = map.nearness.iter().map(|&v| quantise(v, 65535.0) as u16).collect();
+    let gray = ImageBuffer::<Luma<u16>, Vec<u16>>::from_raw(map.width as u32, map.height as u32, values)
+        .expect("buffer matches dimensions");
+    create_parent(path)?;
+    gray.save_with_format(path, ImageFormat::Png).with_context(|| format!("writing {}", path.display()))
+}
+
+/// Writes a subject mask as an 8-bit grayscale PNG, white where the subject
+/// is, the form [`load_mask`] reads.
+pub fn save_mask(mask: &SubjectMask, path: &Path) -> Result<()> {
+    let values = mask.coverage.iter().map(|&v| quantise(v, 255.0) as u8).collect();
+    let gray = GrayImage::from_raw(mask.width as u32, mask.height as u32, values).expect("buffer matches dimensions");
+    create_parent(path)?;
+    gray.save_with_format(path, ImageFormat::Png).with_context(|| format!("writing {}", path.display()))
+}
+
 /// A linear-light picture as 8-bit sRGB, ready to save or show.
 pub fn to_rgb_image(image: &LinearImage) -> RgbImage {
     RgbImage::from_raw(image.width as u32, image.height as u32, image.to_srgb8()).expect("buffer matches dimensions")
@@ -146,9 +178,7 @@ pub fn to_rgb_image(image: &LinearImage) -> RgbImage {
 
 /// Writes a 3MF's bytes, making the folder if it is not there.
 pub fn write_3mf_file(bytes: &[u8], path: &Path) -> Result<()> {
-    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
-    }
+    create_parent(path)?;
     std::fs::write(path, bytes).with_context(|| format!("writing {}", path.display()))
 }
 
@@ -215,5 +245,38 @@ mod tests {
         assert!(save_library(&library, &theirs).is_err());
         assert_eq!(std::fs::read_to_string(&theirs).unwrap(), HUEFORGE);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("photogen-io-test-{}-{name}", std::process::id()))
+    }
+
+    #[test]
+    fn depth_maps_are_written_as_16_bit_and_read_back() {
+        let map = DepthMap::new(3, 2, vec![0.0, 0.5, 1.0, 0.25, 1.5, -0.1]).unwrap();
+        let path = scratch("depth").join("map.png");
+        save_depth(&map, &path).unwrap();
+        assert_eq!(image::open(&path).unwrap().color(), image::ColorType::L16);
+        let back = load_depth(&path).unwrap();
+        // 0.5 is 32767.5, which rounds up; values outside 0..1 are held to it.
+        let expected = [0.0, 32768.0 / 65535.0, 1.0, 16384.0 / 65535.0, 1.0, 0.0];
+        for (got, want) in back.nearness.iter().zip(expected) {
+            assert!((got - want).abs() < 1e-7, "{got} {want}");
+        }
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn masks_are_written_as_8_bit_and_read_back() {
+        let mask = SubjectMask::new(2, 2, vec![0.0, 1.0, 0.5, 0.2]).unwrap();
+        let path = scratch("mask").join("mask.png");
+        save_mask(&mask, &path).unwrap();
+        assert_eq!(image::open(&path).unwrap().color(), image::ColorType::L8);
+        let back = load_mask(&path).unwrap();
+        let expected = [0.0, 1.0, 128.0 / 255.0, 51.0 / 255.0];
+        for (got, want) in back.coverage.iter().zip(expected) {
+            assert!((got - want).abs() < 1e-6, "{got} {want}");
+        }
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 }

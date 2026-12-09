@@ -6,12 +6,14 @@ to a subject's outline.
 
 **Status:** texture from depth works in flat mode and its sheet of four
 panels is printing; cutouts work from a subject mask and none is printed
-yet. Objects on planes are planned. After the first relief print, this is where the user
-sees relief becoming worthwhile.
+yet. The tool makes both maps itself on the desktop; the app's button and
+the browser are to come. Objects on planes are planned. After the first
+relief print, this is where the user sees relief becoming worthwhile.
 **Code:** `texture.rs`, `cutout.rs`, `job.rs` (`Maps`, `Settings`),
-`export.rs` (`CornerShift`), `tools/depth_map.py`,
-`tools/subject_mask.py`, CLI `simulate --depth --texture` and `--keep
---border --fit-subject --stepped-outline`.
+`export.rs` (`CornerShift`), the `photogen-models` crate, CLI `depth`,
+`mask`, `simulate --depth --texture` and `--keep --border --fit-subject
+--stepped-outline`; `tools/depth_map.py` and `tools/subject_mask.py` as
+the reference.
 
 ## Why
 
@@ -26,14 +28,34 @@ interesting ([findings](../findings.md)).
 What is built: a depth map beside the image with texture from it under
 flat color, and a subject mask beside the image with cutouts from it.
 
-- **Depth map.** `uv run tools/depth_map.py PHOTO OUT.png` runs Depth
-  Anything V2 Small on this machine and writes a grayscale picture in which
-  lighter is nearer. Any picture of that kind will do, at any resolution,
-  so long as it shows the same view as the image.
-- **Subject mask.** `uv run tools/subject_mask.py PHOTO OUT.png` runs
-  BiRefNet lite on this machine and writes a grayscale picture that is
-  white where the photo's subject is and black elsewhere, soft at the
-  edges.
+- **Depth map.** `photogen depth PHOTO OUT.png` runs Depth Anything V2
+  Small on this machine and writes a 16-bit grayscale PNG the size of the
+  photo in which lighter is nearer, stretched to use the whole range. The
+  model sees the photo with its shorter side at 518 pixels. Any picture of
+  that kind will do, at any resolution, so long as it shows the same view
+  as the image.
+- **Subject mask.** `photogen mask PHOTO OUT.png` runs BiRefNet lite on
+  this machine and writes an 8-bit grayscale PNG that is white where the
+  photo's subject is and black elsewhere, soft at the edges. The model
+  sees the photo squeezed to 1024 x 1024.
+- **The models.** Both run in the `photogen-models` crate, which the
+  command line uses and the desktop app is to use, through
+  [tract](https://github.com/sonos/tract), an ONNX runtime written in
+  Rust. Its calls take a decoded photo and a model file, report each step
+  (checking, fetching, loading, running, finishing) and stop between
+  operations when asked; a loaded model is kept for the next photo.
+  Photos are resized and normalised as Pillow does in the Python helpers,
+  which remain the reference: the same bicubic weights, rounded to 8-bit
+  levels after each pass. BiRefNet's 16-bit weights are worked in 32 bits.
+- **Model files.** Each is pinned in the source by repository, commit,
+  size and SHA-256. On first use it is fetched from Hugging Face into
+  `photogen/models` in the user's cache folder (`%LOCALAPPDATA%` on
+  Windows; `PHOTOGEN_MODELS` names another folder), to a temporary name
+  that is renamed only once size and digest agree. A file already there is
+  checked before each use and fetched again if it fails. Requests carry a
+  generic user agent and nothing else; offline, the error names the file,
+  its URL and where to save it by hand. `--model FILE` uses a file as it
+  is.
 - **Into the job.** `simulate --depth FILE` hands the map to the planning
   job with the image. The job crops and resizes it with the image, so a
   crop has its own farthest and nearest points.
@@ -142,6 +164,13 @@ the frog crop; nothing is printed yet.
   gave the cleanest masks: the frog without its leaf, the bird with legs
   and beak, the flower whole, and nothing at all for the stream, which has
   no subject. It takes about 4 s a photo.
+- Run by the tool itself on the frog, both maps agree with the Python
+  helpers': the depth map to 0.0002 on average (worst pixel 0.03, on a 0..1
+  scale), the mask to 0.0002 with 0.02% of pixels on the other side of
+  one half. Measured on this desktop, a depth map takes about 2 to 3 s
+  from the model file to the written map, and a mask about 24 s, of which
+  about 10 s prepares the model; a second photo with the model kept takes
+  14 s. The mask peaks at 4.7 GB of memory.
 
 ## Idea
 
@@ -209,50 +238,49 @@ works". Still to come: a way to compare a printed cutout with its plan.
 
 ## Where the models run
 
-Today a Python helper runs the depth model and fetches its file, about
-100 MB, from Hugging Face on first use. That is a stopgap for the command
-line.
-
-Models are to run in the front ends, on the user's machine. The user
-decided on 2026-12-09 that weights must be under licenses that allow
-redistribution, and that a model published under such a license may be
-shipped with the desktop app even where its training data's terms are
-narrower. There is no preference among models, and more than one may need
-evaluating.
-
-A browser page cannot carry a model of this size itself, so it fetches
-one or is given one by the user. Hugging Face serves model files to pages
-on other sites (checked 2026-12-09, [findings](../findings.md)); GitHub's
-release downloads are not served that way.
+Models run on the user's machine, in the `photogen-models` crate (see "How
+it works"). The user decided on 2026-12-09 that weights must be under
+licenses that allow redistribution, and that a model published under such
+a license may be shipped with the desktop app even where its training
+data's terms are narrower, and fetched from Hugging Face on first use.
 
 | Target | Runtime |
 |---|---|
-| CLI and desktop | An inference library in the front end, with the model files beside the program. |
-| Browser | The same model files, fetched from a host that serves them to pages, or picked from disk by the user. |
+| CLI and desktop | tract, compiled into the program; nothing ships beside it. Model files are fetched into the user's cache on first use. |
+| Browser | Planned: the same crate built without its fetching, with the same files fetched by the page from Hugging Face or picked from disk by the user. |
 
-Candidates, with licenses to confirm before anything is added:
+**Choice of runtime** ([findings](../findings.md), 2026-12-09). tract is
+pure Rust under MIT OR Apache-2.0, as is everything it pulls in, and the
+crate builds for `wasm32-unknown-unknown` without its fetching. The
+alternative, ONNX Runtime through the `ort` crate, ran BiRefNet lite three
+times as fast and the depth model four times, but it links a 360 MB prebuilt library that `ort`'s build
+downloads from its own server, and ONNX Runtime contains Eigen, which is
+under MPL-2.0: outside the licences the project takes without the user's
+say. It stays a possible swap behind the crate's own API.
 
-- Depth: Depth Anything V2 Small, in use through the helper. Its model
-  card and that of the ONNX copy the helper fetches both state Apache-2.0
-  (read 2026-12-09). The larger sizes are understood to be non-commercial,
-  which was not checked.
-- Subject for cutouts: BiRefNet lite, in use through its helper. Its code
-  and weights are published as MIT (read 2026-12-09), and the 16-bit file
-  is 115 MB. **It was trained on DIS5K, whose terms of use allow
+**For the browser**, still to do: build the crate with
+`--no-default-features` (checked to compile), fetch the model bytes in the
+page and hand them to the runtime from memory rather than a path, and run
+with rayon threads through `wasm-bindgen-rayon`, which needs the page
+served cross-origin isolated; without threads it runs on one. How long the
+models take there is not measured. If tract is too slow in a browser, the
+fallback is a web inference library called from the page.
+
+Models in use:
+
+- Depth: Depth Anything V2 Small. Its model card and that of the ONNX
+  copy fetched both state Apache-2.0 (read 2026-12-09). The larger sizes
+  are understood to be non-commercial, which was not checked.
+- Subject for cutouts: BiRefNet lite. Its code and weights are published
+  as MIT (read 2026-12-09), and the 16-bit file is 115 MB. **It was trained on DIS5K, whose terms of use allow
   non-commercial research and educational use only** and prohibit
   commercial use "even after copying, editing, processing or any
   operations". The terms do not mention trained models, and the user does
   not expect weights to inherit them: it may be shipped (2026-12-09).
   IS-Net was trained on the same data. U²-Net's and IS-Net's authors state no licence for
   their weights, only for their code (Apache-2.0).
-- Objects: a promptable segmentation model under Apache-2.0, which lets the
-  user click the thing they mean.
-
-The front ends are Rust on both targets ([UI](ui.md)), so an inference
-library written in Rust that also builds for the browser would serve both
-with one implementation. Whether one runs these models fast enough in a
-browser is to be measured; the fallback there is a web inference library
-called from the page.
+- Objects, planned: a promptable segmentation model under Apache-2.0,
+  which lets the user click the thing they mean.
 
 ## Dependencies
 
@@ -303,6 +331,14 @@ called from the page.
   frame.
 - Depth from a single photo is relative and can be wrong about thin and
   reflective things.
+- **The subject model is slow and large in memory under tract**: about
+  24 s and 4.7 GB for a photo, against 8 s through ONNX Runtime (see
+  "Choice of runtime"). The depth model takes 2 to 3 s against 0.6 s.
+- A stop takes effect between the model's operations, not while tract
+  prepares a model for a size (about 10 s for BiRefNet, 0.3 s for depth).
+- The first use of each model needs the network: about 100 and 115 MB.
+- Adding the models made the command-line program 28 MB larger (3.9 to
+  32.1 MB), nearly all of it tract.
 
 ## Tasks
 
@@ -315,12 +351,13 @@ Maps:
 - [x] CLI reads a subject mask from an image file (`--keep`)
 - [ ] CLI reads an object map from an image file
 - [x] Depth map from a local model through a helper script (`tools/depth_map.py`)
-- [ ] Depth map from a local model in the CLI itself, from a model file shipped with it
+- [x] Depth map and subject mask from local models run by the tool itself on the desktop (`photogen depth`, `photogen mask`), with model files fetched on first use and checked
+- [ ] A button in the desktop app that makes the depth map and the subject mask for the open photo
 - [ ] Depth map read from phone photos that carry one
 - [x] Subject mask from a local model through a helper script (`tools/subject_mask.py`)
 - [x] A subject model whose weights can be shipped, settled with the user (BiRefNet lite)
 - [ ] Object map from a local model
-- [ ] Depth and object models running in the browser
+- [ ] Depth, subject and object models running in the browser
 
 Cutouts:
 
@@ -366,7 +403,10 @@ Objects on planes:
   that thin white over black hides less than the fitted curve
   ([optical model](optical-model.md))?
 - Can a framed test print hold a cutout, so that `compare` still works?
-- Which inference library runs the candidate models on both targets, and
-  how long does each take in a browser?
+- How long do the models take under tract in a browser, with and without
+  threads?
+- Is ONNX Runtime's speed (three times tract's for the subject model) worth
+  taking in Eigen's MPL-2.0 and a prebuilt native library? The user's
+  call; tract stands until then.
 - Is there a subject model as good as BiRefNet lite whose training data
   carries no terms of its own? Worth a look, without urgency.

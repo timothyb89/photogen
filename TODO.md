@@ -4,7 +4,7 @@ The state of each area in one line. Details, task lists and open questions
 are in the linked plan. The order of work is in
 [docs/roadmap.md](docs/roadmap.md).
 
-Last updated: 2026-12-09. Overall: 100 of 161 tasks done.
+Last updated: 2026-12-09. Overall: 101 of 162 tasks done.
 
 ## Areas
 
@@ -19,9 +19,9 @@ Last updated: 2026-12-09. Overall: 100 of 161 tasks done.
 | Filament library | Hold filament data and suggest sets for an image. | 7 / 10 | The tool keeps its own library, managed from the CLI or the desktop screen, with HueForge as an import; suggestions cover flat mode only, rank the frog's sets in 0.5 s in the screen, and predict the charted four turn skin green | [plan](docs/features/filament-library.md) |
 | Export and printers | Hand the slicer a file that prints as planned. | 7 / 9 | 2 charts, 1 photo and a four-panel test sheet printed; 1 printer profile | [plan](docs/features/export.md) |
 | Manual swaps | Use more filaments than toolheads through planned swaps. | 0 / 3 | Not started | [plan](docs/features/manual-swaps.md) |
-| Depth and texture | Shape prints by the scene's depth and objects: texture, objects on planes, cutouts. | 20 / 36 | Texture from depth works in flat mode and its sheet is printing; cutouts work from a model's mask, sized by the subject, with an optional border and a smooth printed outline; neither is printed yet | [plan](docs/features/depth-and-texture.md) |
+| Depth and texture | Shape prints by the scene's depth and objects: texture, objects on planes, cutouts. | 21 / 37 | Texture from depth works in flat mode and its sheet is printing; cutouts work from a mask, sized by the subject, with a border and a smooth printed outline; the tool makes both maps itself on the desktop (a mask in 24 s); nothing cut out is printed yet | [plan](docs/features/depth-and-texture.md) |
 | User interface | Offer the tool on desktop and in the browser. | 18 / 33 | A desktop planning screen plans, shows and exports what `simulate` does, with the same numbers, shows the print in 3D, suggests filament sets and manages the library; the user tried it, and all six of their layout points are built; nothing for the browser | [plan](docs/features/ui.md) |
-| Infrastructure | Keep the repository checked, licensed and documented. | 3 / 5 | 206 tests pass; committed; no license files | [plan](docs/features/infrastructure.md) |
+| Infrastructure | Keep the repository checked, licensed and documented. | 3 / 5 | 227 tests pass; committed; no license files | [plan](docs/features/infrastructure.md) |
 
 ## Now
 
@@ -48,4 +48,5 @@ Last updated: 2026-12-09. Overall: 100 of 161 tasks done.
 - Whether to commit the 36 MB of test images. ([infrastructure](docs/features/infrastructure.md))
 - A copyright holder for the license files. ([infrastructure](docs/features/infrastructure.md))
 - Whether an LGPL raw decoder is acceptable in the main tool; recommended yes, as an optional feature outside the core. ([calibration](docs/features/calibration.md))
+- Optional: whether a mask in about 8 s instead of 24 s is worth moving the models to ONNX Runtime, which brings Eigen's MPL-2.0 and a prebuilt native library; not recommended for now. ([depth and texture](docs/features/depth-and-texture.md))
 - TD1S readings of the four charted filaments, once it arrives. ([filament library](docs/features/filament-library.md))
