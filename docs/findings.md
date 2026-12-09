@@ -584,3 +584,35 @@ named above read 0.076 (green) in the first photo and 0.091 to 0.114 in
 the second, which alone is about 8 in lightness once the black level is
 taken out. Comparisons "as seen" across photos taken differently are not
 to be trusted in the dark tones.
+
+## 2026-12-09: would another Polymaker filament help?
+
+A prediction from the model on vendor values, not a print. Polymaker's
+sheet of hex colors and TDs (`Hex and TD Info.xlsx`, the user's copy) lists
+101 plain PLA colors with a TD once duplicates and effect filaments (silk,
+starlight, marble, glow and the like) are left out. The user owns 22 of
+them. Each of the other 79 was added to the owned 22 in turn, and
+`photogen suggest` (flat mode, five layers, no calibration, so that every
+filament is judged from the same sheet) found the best set of four that
+includes it, for each of the four test images.
+
+| Image | Best owned set, mean error | Best gain from one more filament |
+|---|---|---|
+| Amaryllis | 4.2 | 0.3 (2.0 from Neon Yellow, which fluoresces and is outside the model) |
+| Francolin | 2.4 | 0.2 |
+| Panixersee | 2.5 | 0.3 |
+| Frog | 3.9 | 0.5 (Translucent Grey) |
+
+- Neon Yellow aside, no filament gains more than 0.5 on any image, and
+  none gains on average across the four. Translucent Grey is the only translucent color Polymaker
+  lists that the user does not own.
+- Polymaker's sheet offers nothing between its translucent line (TD 7.8 to
+  21) and its ordinary colors (TD 4.3 and under), and no white more
+  translucent than Cotton White.
+- The sheet and the user's HueForge library disagree about the same
+  filaments: Cotton White 4.1 against 2.5, Translucent Cyan 8 against 5.3,
+  Translucent Yellow 14 against 9.2, Translucent Natural 21 against 35.
+- Vendor values predicted the four charted filaments poorly (see the
+  entries above), so this ranks candidates loosely at best. What it does
+  support is that the library is not short of colors; it is short of
+  measurements, with 4 of 22 charted.

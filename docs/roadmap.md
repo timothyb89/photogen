@@ -210,7 +210,10 @@ Open, waiting on the user:
   Recommended: yes, as an optional feature of the front ends and never of
   the core, so that the core and a default build stay MIT OR Apache-2.0
   ([calibration](features/calibration.md)).
-- Which filaments to order ([filament library](features/filament-library.md)).
+- Which owned filaments to chart next. Suggested: Translucent Magenta,
+  Translucent Natural, Panchroma Black and Panchroma Yellow. No new
+  filament is recommended
+  ([filament library](features/filament-library.md)).
 
 ## Prior art to learn from, not copy
 

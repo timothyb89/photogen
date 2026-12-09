@@ -41,7 +41,7 @@ Last updated: 2026-12-09. Overall: 61 of 122 tasks done.
 ## Waiting on the user
 
 - What the next print is: a 0.2 mm nozzle trial, which needs no new features, or the next 0.4 mm sheet, which waits on depth texture. ([roadmap](docs/roadmap.md))
-- Which filaments to order. ([filament library](docs/features/filament-library.md))
+- Which owned filaments to chart next; suggested: Translucent Magenta, Translucent Natural, Panchroma Black and Panchroma Yellow. No new filament is recommended. ([filament library](docs/features/filament-library.md))
 - Optional: a photo of the first print with the new setup, to tell how much of its larger error was the old photo. ([validation](docs/features/validation.md))
 - Whether to commit the 36 MB of test images. ([infrastructure](docs/features/infrastructure.md))
 - A copyright holder for the license files. ([infrastructure](docs/features/infrastructure.md))

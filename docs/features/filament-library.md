@@ -23,7 +23,13 @@ management and TD1S support are planned.
 
 ## Results
 
-- The user's library has 21 owned PLA filaments; 4 are measured.
+- The user's library has 22 owned PLA filaments; 4 are measured.
+- By the model on Polymaker's published values, and leaving aside a
+  fluorescent yellow it cannot judge, no other plain Polymaker PLA color
+  would improve the best set of four for any of the four test
+  images by more than 0.5 ([findings](../findings.md), 2026-12-09). This is
+  a prediction from vendor values, which are a weak guide. The library is
+  short of measurements, not colors.
 - Library values are a weak guide: from them alone the model misses a
   printed chart by 18% reflectance ([findings](../findings.md)).
 
