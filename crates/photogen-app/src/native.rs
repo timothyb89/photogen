@@ -80,7 +80,7 @@ impl Host for Native {
             FileKind::Image => dialog.set_title("Open an image").add_filter("Pictures", PICTURES),
             FileKind::Depth => dialog.set_title("Open a depth map").add_filter("Pictures", PICTURES),
             FileKind::Mask => dialog.set_title("Open a subject mask").add_filter("Pictures", PICTURES),
-            FileKind::Library => dialog.set_title("Open a HueForge filament library").add_filter("JSON", &["json"]),
+            FileKind::Library => dialog.set_title("Open a filament library").add_filter("JSON", &["json"]),
             FileKind::Calibration => dialog.set_title("Open a calibration").add_filter("JSON", &["json"]),
             FileKind::Settings => dialog.set_title("Load settings").add_filter("JSON", &["json"]),
         };

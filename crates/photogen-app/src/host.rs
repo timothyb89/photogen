@@ -132,7 +132,7 @@ pub trait Host {
     fn load_image(&mut self, path: PathBuf);
     fn load_depth(&mut self, path: PathBuf);
     fn load_mask(&mut self, path: PathBuf);
-    /// Reads a library, HueForge's own when `library` is `None`, with a
+    /// Reads a library, the user's own or failing that HueForge's when `library` is `None`, with a
     /// calibration laid over it.
     fn load_library(&mut self, library: Option<PathBuf>, calibration: Option<PathBuf>);
     fn load_settings(&mut self, path: PathBuf);

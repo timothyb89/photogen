@@ -70,6 +70,18 @@ impl View {
     }
 }
 
+/// Side, in screen points, of one square of the checkerboard shown where
+/// nothing is printed. It stays this size however far a picture is zoomed.
+pub const CHECK_POINTS: f32 = 8.0;
+
+/// The texture coordinates that cover `rect` with a two-by-two checkerboard
+/// texture repeated, so that its squares are [`CHECK_POINTS`] wide and
+/// fixed to the screen rather than to the picture.
+pub fn checker_uv(rect: Rect) -> Rect {
+    let tile = 2.0 * CHECK_POINTS;
+    Rect::from_min_max((rect.min.to_vec2() / tile).to_pos2(), (rect.max.to_vec2() / tile).to_pos2())
+}
+
 /// Two panes for pictures of `size` pixels in `area`, side by side or one
 /// above the other, whichever shows them larger, `gap` points apart.
 pub fn arrange(area: Rect, gap: f32, size: [usize; 2]) -> [Rect; 2] {
@@ -159,6 +171,21 @@ mod tests {
         assert_eq!((first.width(), first.height()), (797.0, 500.0));
         assert_eq!(second.min, pos2(803.0, 0.0));
         assert_eq!(second.max, wide.max);
+    }
+
+    #[test]
+    fn the_checkerboard_keeps_its_size_and_place_on_screen() {
+        let small = Rect::from_min_max(pos2(32.0, 16.0), pos2(64.0, 48.0));
+        let uv = checker_uv(small);
+        // Two squares per texture repeat: 32 points is two repeats.
+        assert_eq!(uv.size(), vec2(2.0, 2.0));
+        assert_eq!(uv.min, pos2(2.0, 1.0));
+        // A picture zoomed to twice the size covers twice the repeats, so the
+        // squares stay the same size; the same screen point has the same
+        // coordinate, so they stay in place.
+        let big = Rect::from_min_max(pos2(32.0, 16.0), pos2(96.0, 80.0));
+        assert_eq!(checker_uv(big).size(), vec2(4.0, 4.0));
+        assert_eq!(checker_uv(big).min, uv.min);
     }
 
     #[test]

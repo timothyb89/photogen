@@ -940,3 +940,34 @@ personal library, and `photogen filaments` with `calibration.json` then
 listed the same 22 lines from either file. HueForge's file was only read.
 The user's real library has not been made: until `photogen library
 import` is run without `--file`, every command still reads HueForge's.
+
+## 2026-12-09: the user's first try of the desktop screen
+
+The user's judgement, after driving the live window, its dialogs and the
+basic workflow themselves: "App: seems to work well for the basic
+workflow, though it does make the need for additional in-app features
+(depth/subject map generation, filament recommendations) more apparent.
+It's useful for experimentation." Their points, in their words:
+
+1. "For cutouts, a grey checkerboard pattern (as usual for showing
+   transparency) might be a helpful visual cue vs white-on-black"
+2. "A 3d view of the generated mesh would be useful, in addition to the
+   predicted print"
+3. "Would be useful to be able to resize vertical stack panels (filaments
+   vs settings)"
+4. "Export could potentially live in the top toolbar with statistics in a
+   collapsible (collapsed by default) right-side panel"
+5. "Various settings should have dedicated tools beyond numeric sliders,
+   e.g. cropping"
+6. "Not UI specific, but we should probably expose library management and
+   brand HueForge as an 'import' option, I wouldn't expect most users to
+   have a HueForge license or library prepped"
+
+Points 1, 3, 4 and 5 (for the crop) were built the same day, as the
+screen's screenshot test shows: unprinted pixels over a gray checkerboard
+of fixed on-screen size, a draggable split between the filaments and the
+settings, export in a toolbar with the statistics in a right-hand panel
+that starts closed and their headline (size, color error, tool changes) in
+the status line, and a crop drawn as a rectangle on the whole image. With
+these changes the frog's numbers on screen are unchanged: 180 x 120 mm,
+color error 3.5 mean, 95% under 7.9, 20 tool changes.

@@ -61,7 +61,7 @@ desktop screen, a library to start from and TD1S support are planned.
 
 - Suggestions score flat mode only, and mostly from unmeasured filaments.
 - The library is managed from the command line only; the desktop screen
-  reads it but cannot change it. The user asked on 2026-12-09 for library
+  reads it but cannot change it (a task in the [UI plan](ui.md)). The user asked on 2026-12-09 for library
   management in the tool with HueForge as one thing to import from,
   expecting most people to have neither a HueForge license nor a library
   prepared.
@@ -72,7 +72,8 @@ desktop screen, a library to start from and TD1S support are planned.
   filament's measured optics still live apart, in `calibration.json`.
 - Suggestions do not explain themselves (why this set, what it gives up).
 - Suggestions are reached only from the command line; the user asked for
-  them in the desktop screen (2026-12-09).
+  them in the desktop screen (2026-12-09), where they are part of the
+  filament screen in the [UI plan](ui.md).
 - A suggestion's score comes from a 32-pixel sample with no smoothing, so
   it runs below what `simulate` reports for the same set (3.1 against 4.6
   on one photo).
@@ -104,8 +105,6 @@ thick-sample color.
 - [x] photogen's own library file, so filaments can be added, changed and removed without HueForge
 - [x] HueForge's library as something to import from, never written to
 - [ ] A library to start from for someone with no files, if makers' published values may be shipped
-- [ ] Library management in the desktop screen: add, change, remove, import
-- [ ] Suggestions in the desktop screen, for the image, crop and mask in use
 - [ ] Import TD1S readings and record them per spool
 - [ ] Have suggestions explain trade-offs (for example CMY with a black or white key against a set picked for the image)
 

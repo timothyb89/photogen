@@ -8,6 +8,7 @@
 
 pub mod app;
 pub mod choice;
+pub mod crop;
 pub mod host;
 pub mod pictures;
 pub mod report;

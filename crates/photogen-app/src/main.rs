@@ -22,7 +22,8 @@ struct Args {
     /// elsewhere
     #[arg(long, value_name = "FILE")]
     keep: Option<PathBuf>,
-    /// HueForge filament library JSON [default: HueForge's personal library]
+    /// Filament library, photogen's own or a HueForge library JSON
+    /// [default: your own library, or HueForge's personal one if you have not made one]
     #[arg(long, value_name = "FILE")]
     library: Option<PathBuf>,
     /// Measured filament optics to use in place of estimates from color and

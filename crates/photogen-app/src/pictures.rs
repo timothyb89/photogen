@@ -1,6 +1,8 @@
 //! The pictures of a planned print the screen can show: the core's
 //! previews, and maps of error, height, ramps and each printed layer drawn
-//! the way `photogen simulate` writes them.
+//! the way `photogen simulate` writes them. Where nothing is printed (what
+//! a cutout cuts away, the empty cells of a layer) a picture is
+//! transparent, and the screen shows a checkerboard through it.
 
 use eframe::egui::{Color32, ColorImage};
 use photogen_core::color::linear_to_srgb8;
@@ -27,9 +29,9 @@ pub const RAMP_COLORS: [[u8; 3]; 8] = [
     [120, 120, 120],
 ];
 
-/// The two grays of the hatch that marks empty cells in a layer, so that
-/// empty space cannot pass for a filament.
-const HATCH: [u8; 2] = [96, 48];
+/// What a picture shows where nothing is printed, so that empty space
+/// cannot pass for a filament or for paper.
+pub const UNPRINTED: Color32 = Color32::TRANSPARENT;
 
 /// What the screen can show of a plan.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -49,7 +51,7 @@ pub enum Picture {
     /// Which ramp each pixel of a relief uses.
     Ramps,
     /// For a cutout: the subject as in the image, the border in its
-    /// filament, and what is cut away hatched.
+    /// filament, and what is cut away left clear.
     Cutout,
     /// The filament of every cell of one printed layer.
     Layer,
@@ -92,10 +94,10 @@ impl Picture {
             Self::Height => "How high each pixel stands above the base: white is the tallest".into(),
             Self::Ramps => "Which filament ramp each pixel of the relief uses".into(),
             Self::Cutout => {
-                "What is printed: the subject as in the image, its border in the border's filament; hatching is cut away"
+                "What is printed: the subject as in the image, its border in the border's filament; the checkerboard is cut away"
                     .into()
             }
-            Self::Layer => "The filament in each cell of one printed layer; hatching is empty".into(),
+            Self::Layer => "The filament in each cell of one printed layer; the checkerboard is empty".into(),
         }
     }
 }
@@ -129,15 +131,18 @@ impl Pictures {
             }
             (None, Detail::Flat { .. }) => (None, None),
         };
+        // What a cutout cuts away is not printed, whatever the picture.
+        let parts = planned.cutout.as_deref();
+        let clear = |image: ColorImage| cut_away(image, parts);
         Self {
             source: color_image(&planned.source),
-            predicted: color_image(&planned.predicted()),
-            shaded: planned.shaded().as_ref().map(color_image),
-            errors: error_map(width, height, &planned.errors()),
-            measured: color_image(&planned.measured()),
-            height: height_map,
-            ramps,
-            cutout: planned.cutout.as_ref().map(|parts| {
+            predicted: clear(color_image(&planned.predicted())),
+            shaded: planned.shaded().as_ref().map(|s| clear(color_image(s))),
+            errors: clear(error_map(width, height, &planned.errors())),
+            measured: clear(color_image(&planned.measured())),
+            height: height_map.map(clear),
+            ramps: ramps.map(clear),
+            cutout: parts.map(|parts| {
                 let color = set.get(border).map_or([255, 0, 255], |f| f.color);
                 cutout_map(&planned.source, parts, color)
             }),
@@ -166,25 +171,34 @@ impl Pictures {
     }
 }
 
-/// The hatch's gray for cell `i` of a grid `width` wide: lighter diagonal
-/// lines every fourth cell over the darker gray.
-fn hatch(i: usize, width: usize) -> [u8; 3] {
-    if (i % width + i / width).is_multiple_of(4) { [HATCH[0]; 3] } else { [HATCH[1]; 3] }
+/// `image` with what a cutout's `parts` cut away made unprinted.
+pub fn cut_away(mut image: ColorImage, parts: Option<&[Part]>) -> ColorImage {
+    if let Some(parts) = parts {
+        for (pixel, _) in image.pixels_mut().iter_mut().zip(parts).filter(|&(_, &p)| p == Part::Discarded) {
+            *pixel = UNPRINTED;
+        }
+    }
+    image
+}
+
+fn opaque([r, g, b]: [u8; 3]) -> Color32 {
+    Color32::from_rgb(r, g, b)
 }
 
 /// What a cutout prints, as `simulate` writes `cutout.png`: the subject as
-/// it is in `source`, the border in `border`, and what is cut away hatched.
+/// it is in `source` and the border in `border`; what is cut away is left
+/// unprinted.
 pub fn cutout_map(source: &LinearImage, parts: &[Part], border: [u8; 3]) -> ColorImage {
-    let rgb: Vec<u8> = parts
+    let pixels = parts
         .iter()
         .enumerate()
-        .flat_map(|(i, part)| match part {
-            Part::Kept => linear_to_srgb8(source.pixels[i]),
-            Part::Border => border,
-            Part::Discarded => hatch(i, source.width),
+        .map(|(i, part)| match part {
+            Part::Kept => opaque(linear_to_srgb8(source.pixels[i])),
+            Part::Border => opaque(border),
+            Part::Discarded => UNPRINTED,
         })
         .collect();
-    ColorImage::from_rgb([source.width, source.height], &rgb)
+    ColorImage::new([source.width, source.height], pixels)
 }
 
 /// Width and depth, in cells, of the part of `volume` that is printed: for
@@ -248,18 +262,17 @@ pub fn ramp_map(width: usize, height: usize, ramp_of: &[u8]) -> ColorImage {
 }
 
 /// One printed layer, bottom first from 0: each cell in its filament's
-/// color, and empty cells hatched.
+/// color, and empty cells unprinted.
 pub fn layer(plan: &Plan, layer: usize, set: &[Filament]) -> ColorImage {
-    let rgb: Vec<u8> = plan
+    let pixels = plan
         .layer(layer)
         .iter()
-        .enumerate()
-        .flat_map(|(i, &f)| match f {
-            EMPTY => hatch(i, plan.width),
-            f => set.get(usize::from(f)).map_or([255, 0, 255], |f| f.color),
+        .map(|&f| match f {
+            EMPTY => UNPRINTED,
+            f => opaque(set.get(usize::from(f)).map_or([255, 0, 255], |f| f.color)),
         })
         .collect();
-    ColorImage::from_rgb([plan.width, plan.height], &rgb)
+    ColorImage::new([plan.width, plan.height], pixels)
 }
 
 #[cfg(test)]
@@ -311,7 +324,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_layer_shows_filament_colors_and_hatches_what_is_empty() {
+    fn a_layer_shows_filament_colors_and_leaves_what_is_empty_clear() {
         let set = filaments();
         let plan = Plan { width: 4, height: 2, depth: 2, stacks: vec![0, 1, 2, EMPTY, 3, EMPTY, 1, EMPTY, EMPTY, EMPTY, 0, 0, 0, 0, 0, 0], target: Vec::new() };
         let bottom = layer(&plan, 0, &set);
@@ -320,11 +333,10 @@ pub(crate) mod tests {
         assert_eq!(bottom.pixels()[1], Color32::from_rgb(240, 220, 40));
         let top = layer(&plan, 1, &set);
         assert_eq!(top.pixels()[0], Color32::from_rgb(240, 240, 240));
-        assert_eq!(top.pixels()[1], Color32::from_gray(48));
-        // Empty cells are a dark gray crossed by lighter diagonals.
-        let empty = layer(&Plan { stacks: vec![EMPTY; 8], depth: 1, ..plan.clone() }, 0, &set);
-        let grays: Vec<u8> = empty.pixels().iter().map(|p| p.r()).collect();
-        assert_eq!(grays, [96, 48, 48, 48, 48, 48, 48, 96]);
+        // Empty cells are clear, for the screen's checkerboard to show through.
+        assert_eq!(top.pixels()[1], UNPRINTED);
+        assert_eq!(bottom.pixels()[4], UNPRINTED);
+        assert!(bottom.pixels()[..4].iter().all(|p| p.a() == 255));
     }
 
     #[test]
@@ -377,12 +389,20 @@ pub(crate) mod tests {
         assert_eq!(parts[centre], Part::Kept);
         let [r, g, b] = linear_to_srgb8(planned.source.pixels[centre]);
         assert_eq!(cutout.pixels()[centre], Color32::from_rgb(r, g, b));
-        // Its border in the border's filament, and the corner cut away and hatched.
+        // Its border in the border's filament, and the corner cut away and clear.
         let ring = parts.iter().position(|&p| p == Part::Border).unwrap();
         assert_eq!(cutout.pixels()[ring], Color32::from_rgb(240, 240, 240));
         assert_eq!(parts[width + 1], Part::Discarded);
-        assert_eq!(cutout.pixels()[0], Color32::from_gray(96));
-        assert_eq!(cutout.pixels()[1], Color32::from_gray(48));
+        assert_eq!((cutout.pixels()[0], cutout.pixels()[width + 1]), (UNPRINTED, UNPRINTED));
+        // Every picture of the print leaves what is cut away clear, and keeps
+        // the subject and its border.
+        for picture in [Picture::Predicted, Picture::Measured, Picture::Errors] {
+            let shown = pictures.get(picture).unwrap();
+            assert_eq!(shown.pixels()[0], UNPRINTED, "{picture:?}");
+            assert_eq!((shown.pixels()[centre].a(), shown.pixels()[ring].a()), (255, 255), "{picture:?}");
+        }
+        // The source is the photo as it is.
+        assert!(pictures.source.pixels().iter().all(|p| p.a() == 255));
 
         // What is printed is the subject and its border, not the rectangle.
         let [w, h] = printed_extent(&planned.volume());
