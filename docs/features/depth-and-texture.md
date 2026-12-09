@@ -9,8 +9,9 @@ panels is printing; cutouts work from a subject mask and none is printed
 yet. Objects on planes are planned. After the first relief print, this is where the user
 sees relief becoming worthwhile.
 **Code:** `texture.rs`, `cutout.rs`, `job.rs` (`Maps`, `Settings`),
-`tools/depth_map.py`, `tools/subject_mask.py`, CLI `simulate --depth
---texture` and `--keep --border`.
+`export.rs` (`CornerShift`), `tools/depth_map.py`,
+`tools/subject_mask.py`, CLI `simulate --depth --texture` and `--keep
+--border --fit-subject --stepped-outline`.
 
 ## Why
 
@@ -91,6 +92,22 @@ Cutouts, with `simulate --keep MASK`:
   marks pixels where nothing is, base included. A cutout cannot take a
   frame, join a sheet or be read by `compare`; each refuses it and says
   why.
+- **Printed outline.** The 3MF's outline is a smooth curve, not the
+  pixels' stair steps. The corners of the pixel grid along the cut, and
+  along the line between the subject and its border, are moved before the
+  meshes are made (`export::CornerShift`), the same at every height and
+  for every filament, so every part stays closed and meets its neighbours
+  exactly. Each of 30 passes takes a corner half way toward the middle of
+  its two neighbours and then gives back half of its own move and half of
+  its neighbours' (HC smoothing), which straightens staircases without
+  shrinking the piece. Corners on the image's edge and where more than two
+  lines meet stay put, lines between colors inside the subject stay as
+  they are, and no corner moves more than 0.45 of a pixel along either
+  axis, so the printed edge lies within half a pixel of the planned one.
+  Pixels with a moved corner are built one at a time (still merged up the
+  layers), so no longer box runs past a moved corner. The plan, the
+  pictures, the statistics and the saved description stay pixel by pixel.
+  `--stepped-outline` (`Settings::smooth_outline` false) prints the steps.
 
 ## Results
 
@@ -114,6 +131,10 @@ the frog crop; nothing is printed yet.
 - Sized by its subject at 100 mm wide, the same cutout is a piece of
   100.0 x 49.2 mm, predicted at 3.3 in 660 regions (12 small), and
   3.3 cm³ on a 0.6 mm base.
+- With its outline smoothed, the 100 mm cutout reads in the slicer as a
+  manifold solid of the same volume to 0.01% (4,651.9 against 4,651.4
+  mm³), in 154,824 facets against 92,424 and a 1.16 MB 3MF against
+  0.69 MB.
 - Textured and relief cutouts had rough outlines: 175 and 57 small regions
   against 22 for a level one. Levelling within the subject brings them to
   56 and 3, and the textured cutout's worst pixel from 59 to 30.
@@ -268,6 +289,15 @@ called from the page.
   two print pixels the tests hold it to.
 - Narrow slits in an outline are not closed, and a border stops at the
   image's edge where the subject touches it.
+- The printed outline differs from the pixel outline that was planned,
+  predicted and described by up to half a pixel (0.2 mm at 0.4 mm). A
+  piece a few pixels across loses up to 4% of its area to the smoothing,
+  and a shallow staircase (steps eight pixels long) keeps about 40% of its
+  jag. Where the outline meets the image's edge, as a piece sized by its
+  subject does at its extremes, the last corner stays put and leaves a
+  small flat.
+- A smoothed outline makes the 3MF about 70% larger, since every pixel
+  along it is built on its own.
 - No cutout has been printed.
 - A cutout cannot be read by `compare`, which relies on the rectangular
   frame.
@@ -302,6 +332,7 @@ Cutouts:
 - [x] A cutout sized by its subject: cropped to the mask, with the subject's printed width given
 - [x] Clean outlines on textured and relief cutouts
 - [x] Relief details that describe only what is printed
+- [x] A cutout's printed outline is a smooth curve, not pixel steps, checked manifold in the slicer
 - [x] Cutouts in the desktop screen: mask, border and the cut shown
 
 Texture from depth:

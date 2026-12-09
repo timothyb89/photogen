@@ -8,6 +8,7 @@
 
 use crate::Error;
 use crate::color::Rgb;
+use crate::export::{CornerShift, MAX_CORNER_SHIFT};
 use crate::plan::{Plan, label_regions};
 use crate::raster::LinearImage;
 use crate::recipe::EMPTY;
@@ -244,6 +245,83 @@ pub fn parts(kept: &[bool], border: &[Option<usize>]) -> Vec<Part> {
 /// right and bottom pixels, right and bottom exclusive.
 pub fn piece_bounds(parts: &[Part], width: usize) -> Option<[usize; 4]> {
     bounds((0..parts.len()).filter(|&p| parts[p] != Part::Discarded), width)
+}
+
+/// Passes of smoothing a cutout's printed outline gets. Thirty straighten
+/// staircases of steps one to three pixels long, take more than half the
+/// jag out of those of eight, and leave a disc 2.5 pixels across within 4%
+/// of its area (larger shapes within 1%).
+const OUTLINE_PASSES: usize = 30;
+
+/// How far each pass first takes a corner toward its neighbours' middle:
+/// half way, which undoes a staircase of single steps in one pass.
+const OUTLINE_STEP: f64 = 0.5;
+
+/// How much of that move each corner then gives back, against how much of
+/// its neighbours' moves it gives back (the HC smoothing of Vollmer,
+/// Mencl and Müller, 1999). Taking corners toward their neighbours alone
+/// shrinks every curve, a small piece by a quarter of its area in ten
+/// passes; giving back what the neighbours moved undoes the shrinking and
+/// keeps the smoothing.
+const OUTLINE_GIVE_BACK: f64 = 0.5;
+
+/// How the corners of a cutout's pixels move so that its printed outline
+/// is a smooth curve instead of a staircase: along every line between what
+/// is printed and what is cut away, and between the subject and its
+/// border. Lines between colors within the subject stay where they are.
+///
+/// Corners on the image's edge stay put, so a subject cut off by the
+/// edge keeps a straight side, and so do corners where more than two
+/// lines meet. No corner moves more than [`MAX_CORNER_SHIFT`] along either
+/// axis, so the printed edge lies within half a pixel of the pixel edge.
+pub fn smooth_outline(parts: &[Part], width: usize, height: usize) -> CornerShift {
+    let across = width + 1;
+    let part = |x: usize, y: usize| parts[y * width + x];
+    // Each corner's neighbours along a line between two kinds of pixel.
+    let mut joined: Vec<Vec<usize>> = vec![Vec::new(); across * (height + 1)];
+    let mut join = |a: usize, b: usize| {
+        joined[a].push(b);
+        joined[b].push(a);
+    };
+    for y in 1..height {
+        for x in (0..width).filter(|&x| part(x, y - 1) != part(x, y)) {
+            join(y * across + x, y * across + x + 1);
+        }
+    }
+    for y in 0..height {
+        for x in (1..width).filter(|&x| part(x - 1, y) != part(x, y)) {
+            join(y * across + x, (y + 1) * across + x);
+        }
+    }
+    let inside = |c: usize| {
+        let (x, y) = (c % across, c / across);
+        x > 0 && x < width && y > 0 && y < height
+    };
+    let movable: Vec<usize> = (0..joined.len()).filter(|&c| inside(c) && joined[c].len() == 2).collect();
+    let lattice = |c: usize| [(c % across) as f64, (c / across) as f64];
+    let mut outline = CornerShift::none(width, height);
+    for _ in 0..OUTLINE_PASSES {
+        let before = outline.shift.clone();
+        let at = |c: usize| {
+            let ([x, y], [dx, dy]) = (lattice(c), before[c]);
+            [x + dx, y + dy]
+        };
+        // Each corner toward the middle of its neighbours...
+        let mut toward = before.clone();
+        for &c in &movable {
+            let ([ax, ay], [bx, by], [x, y]) = (at(joined[c][0]), at(joined[c][1]), at(c));
+            let [hx, hy] = lattice(c);
+            toward[c] = [x + OUTLINE_STEP * ((ax + bx) / 2.0 - x) - hx, y + OUTLINE_STEP * ((ay + by) / 2.0 - y) - hy];
+        }
+        // ...then back by part of its own move and part of its neighbours'.
+        let step: Vec<[f64; 2]> = toward.iter().zip(&before).map(|(t, b)| [t[0] - b[0], t[1] - b[1]]).collect();
+        for &c in &movable {
+            let (a, b) = (joined[c][0], joined[c][1]);
+            let back = |i: usize| OUTLINE_GIVE_BACK * step[c][i] + (1.0 - OUTLINE_GIVE_BACK) * (step[a][i] + step[b][i]) / 2.0;
+            outline.shift[c] = [0, 1].map(|i| (toward[c][i] - back(i)).clamp(-MAX_CORNER_SHIFT, MAX_CORNER_SHIFT));
+        }
+    }
+    outline
 }
 
 /// Separate pieces a cutout prints as: groups of printed pixels joined

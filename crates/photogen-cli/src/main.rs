@@ -184,6 +184,10 @@ struct SimulateArgs {
     /// --width-mm is the width of the piece itself (within --crop if given)
     #[arg(long, requires = "keep")]
     fit_subject: bool,
+    /// With --keep: print the outline as the pixels' stair steps instead
+    /// of a smooth curve
+    #[arg(long, requires = "keep")]
+    stepped_outline: bool,
     /// Also write the print as a 3MF for the slicer, with a description
     /// beside it for comparing a photo of the print with the plan later
     #[arg(long, value_name = "FILE")]
@@ -574,6 +578,7 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
         border_mm: args.border,
         border_filament,
         fit_to_subject: args.fit_subject,
+        smooth_outline: !args.stepped_outline,
     };
     if args.depth.is_some() && matches!(args.mode, Mode::Relief) {
         bail!("--depth applies to flat prints; a relief's height already carries its tones");

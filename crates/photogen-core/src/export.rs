@@ -65,6 +65,64 @@ impl Mesh {
         ];
         self.triangles.extend(FACES.iter().map(|f| f.map(|i| first + i)));
     }
+
+    /// A column standing on a four-sided footprint, its corners
+    /// counter-clockwise seen from above, from height `z[0]` to `z[1]`.
+    /// The footprint need not be convex: top and bottom are cut along
+    /// whichever diagonal leaves both halves facing the right way.
+    fn push_prism(&mut self, corners: [[f64; 2]; 4], z: [f64; 2]) {
+        let first = self.vertices.len() as u32;
+        for z in z {
+            self.vertices.extend(corners.map(|[x, y]| [x, y, z]));
+        }
+        let area = |a: usize, b: usize, c: usize| {
+            let ([ax, ay], [bx, by], [cx, cy]) = (corners[a], corners[b], corners[c]);
+            (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+        };
+        let across_0_2 = area(0, 1, 2) > 0.0 && area(0, 2, 3) > 0.0;
+        let caps: [[u32; 3]; 4] = if across_0_2 {
+            [[0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7]]
+        } else {
+            [[0, 3, 1], [1, 3, 2], [4, 5, 7], [5, 6, 7]]
+        };
+        const SIDES: [[u32; 3]; 8] = [[0, 1, 5], [0, 5, 4], [1, 2, 6], [1, 6, 5], [2, 3, 7], [2, 7, 6], [3, 0, 4], [3, 4, 7]];
+        self.triangles.extend(caps.iter().chain(&SIDES).map(|f| f.map(|i| first + i)));
+    }
+}
+
+/// The most a corner of the pixel grid may move along either axis, in
+/// pixels: under half, so that no pixel's footprint folds over.
+pub const MAX_CORNER_SHIFT: f64 = 0.45;
+
+/// How far each corner of a print's pixel grid is moved when it is made
+/// into meshes, the same at every height and for every filament, so that a
+/// cut outline can be a smooth curve while every part stays closed and
+/// meets its neighbours exactly. What a corner touches still prints as
+/// planned; only the shape of its pixels' footprints changes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CornerShift {
+    /// Pixels across and down; the grid has one more corner each way.
+    pub width: usize,
+    pub height: usize,
+    /// For every corner, row by row from the top left, how far it moves
+    /// right and down, in pixels, each within [`MAX_CORNER_SHIFT`].
+    pub shift: Vec<[f64; 2]>,
+}
+
+impl CornerShift {
+    /// No corner moved.
+    pub fn none(width: usize, height: usize) -> Self {
+        Self { width, height, shift: vec![[0.0; 2]; (width + 1) * (height + 1)] }
+    }
+
+    fn at(&self, x: usize, y: usize) -> [f64; 2] {
+        self.shift[y * (self.width + 1) + x]
+    }
+
+    /// Whether any corner of pixel `(x, y)` moves.
+    fn touches_moved(&self, x: usize, y: usize) -> bool {
+        [(x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1)].iter().any(|&(cx, cy)| self.at(cx, cy) != [0.0; 2])
+    }
 }
 
 /// A box of one filament in pixel and layer units; upper bounds exclusive.
@@ -100,7 +158,9 @@ impl PrintVolume {
 
     /// Covers one filament's cells with boxes: runs along each row, merged
     /// down rows and then up layers wherever the footprint repeats exactly.
-    fn cuboids(&self, filament: u8) -> Vec<Cuboid> {
+    /// Pixels for which `alone` is true are left out, to be built a pixel
+    /// at a time.
+    fn cuboids(&self, filament: u8, alone: &dyn Fn(usize, usize) -> bool) -> Vec<Cuboid> {
         let mut done = Vec::new();
         let mut below: HashMap<([usize; 2], [usize; 2]), usize> = HashMap::new();
         for (z, layer) in self.layers.iter().enumerate() {
@@ -111,12 +171,12 @@ impl PrintVolume {
                 let mut still_open = HashMap::new();
                 let mut x = 0;
                 while x < self.width {
-                    if row[x] != filament {
+                    if row[x] != filament || alone(x, y) {
                         x += 1;
                         continue;
                     }
                     let start = x;
-                    while x < self.width && row[x] == filament {
+                    while x < self.width && row[x] == filament && !alone(x, y) {
                         x += 1;
                     }
                     let span = [start, x];
@@ -154,17 +214,52 @@ impl PrintVolume {
     /// A closed mesh of everything printed in one filament, in millimetres
     /// with the image upright when viewed from above. Empty if unused.
     pub fn mesh(&self, filament: u8) -> Mesh {
+        self.mesh_with(filament, None)
+    }
+
+    /// As [`mesh`](Self::mesh), with the corners of the pixel grid moved by
+    /// `shift`. Pixels with a moved corner are built one at a time, so no
+    /// longer box runs past a moved corner and leaves a gap or an overlap
+    /// beside it; layers above one another still merge.
+    pub fn mesh_with(&self, filament: u8, shift: Option<&CornerShift>) -> Mesh {
+        if let Some(shift) = shift {
+            assert_eq!((shift.width, shift.height), (self.width, self.height), "one shift per corner of the print");
+        }
+        let alone = |x: usize, y: usize| shift.is_some_and(|shift| shift.touches_moved(x, y));
         let mut heights = vec![0.0];
         for layer in &self.layers {
             heights.push(heights[heights.len() - 1] + layer.thickness_mm);
         }
         let mut mesh = Mesh::default();
-        for c in self.cuboids(filament) {
+        for c in self.cuboids(filament, &alone) {
             let y = [self.height - c.y[1], self.height - c.y[0]];
             mesh.push_box(
                 [c.x[0] as f64 * self.pixel_mm, y[0] as f64 * self.pixel_mm, heights[c.z[0]]],
                 [c.x[1] as f64 * self.pixel_mm, y[1] as f64 * self.pixel_mm, heights[c.z[1]]],
             );
+        }
+        let Some(shift) = shift else { return mesh };
+        // A corner in millimetres, seen from above with the image upright.
+        let corner = |x: usize, y: usize| {
+            let [dx, dy] = shift.at(x, y);
+            [(x as f64 + dx) * self.pixel_mm, (self.height as f64 - (y as f64 + dy)) * self.pixel_mm]
+        };
+        for y in 0..self.height {
+            for x in (0..self.width).filter(|&x| alone(x, y)) {
+                let footprint = [corner(x, y + 1), corner(x + 1, y + 1), corner(x + 1, y), corner(x, y)];
+                let mut z = 0;
+                while z < self.layers.len() {
+                    if self.layers[z].cells[y * self.width + x] != filament {
+                        z += 1;
+                        continue;
+                    }
+                    let start = z;
+                    while z < self.layers.len() && self.layers[z].cells[y * self.width + x] == filament {
+                        z += 1;
+                    }
+                    mesh.push_prism(footprint, [heights[start], heights[z]]);
+                }
+            }
         }
         mesh
     }
@@ -200,6 +295,12 @@ const RELATIONSHIPS: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 /// per-part settings file read by Bambu Studio, OrcaSlicer and their forks;
 /// other software sees a plain multi-part 3MF.
 pub fn write_3mf(volume: &PrintVolume, names: &[String], title: &str) -> Result<Vec<u8>, Error> {
+    write_3mf_with(volume, names, title, None)
+}
+
+/// As [`write_3mf`], with the corners of the pixel grid moved by `shift`
+/// (see [`PrintVolume::mesh_with`]).
+pub fn write_3mf_with(volume: &PrintVolume, names: &[String], title: &str, shift: Option<&CornerShift>) -> Result<Vec<u8>, Error> {
     let failed = |e: &dyn std::fmt::Display| Error::Export(e.to_string());
     let mut model = String::from(concat!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
@@ -211,7 +312,7 @@ pub fn write_3mf(volume: &PrintVolume, names: &[String], title: &str) -> Result<
     let mut settings = String::new();
     let mut components = String::new();
     for (filament, name) in names.iter().enumerate() {
-        let mesh = volume.mesh(filament as u8);
+        let mesh = volume.mesh_with(filament as u8, shift);
         if mesh.triangles.is_empty() {
             continue;
         }
@@ -314,7 +415,7 @@ mod tests {
     #[test]
     fn identical_footprints_merge_into_one_box() {
         let v = volume(2, &[(1.0, &[0, 0, 0, 0]), (0.1, &[0, 0, 0, 0]), (0.1, &[0, 0, 0, 1])]);
-        assert_eq!(v.cuboids(0), [
+        assert_eq!(v.cuboids(0, &|_, _| false), [
             Cuboid { x: [0, 2], y: [0, 2], z: [0, 2] },
             Cuboid { x: [0, 2], y: [0, 1], z: [2, 3] },
             Cuboid { x: [0, 1], y: [1, 2], z: [2, 3] },
@@ -356,6 +457,140 @@ mod tests {
         assert!(!settings.contains("Unused"));
         assert!(read("[Content_Types].xml").contains("3dmanufacturing-3dmodel+xml"));
         assert!(read("_rels/.rels").contains("/3D/3dmodel.model"));
+    }
+
+    use crate::cutout::{Part, smooth_outline};
+
+    /// Signed area seen from above of a horizontal triangle, or `None` for
+    /// one that is not horizontal.
+    fn area_from_above(mesh: &Mesh, t: &[u32; 3]) -> Option<(f64, f64)> {
+        let [a, b, c] = t.map(|i| mesh.vertices[i as usize]);
+        (a[2] == b[2] && b[2] == c[2]).then(|| (a[2], ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) / 2.0))
+    }
+
+    #[test]
+    fn a_prism_on_a_bent_footprint_is_closed_and_faces_outward() {
+        // A dart: the fourth corner pushed in past the first-to-third diagonal.
+        let footprint = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.7, 0.3]];
+        let mut mesh = Mesh::default();
+        mesh.push_prism(footprint, [0.0, 0.5]);
+        assert!(is_closed(&mesh));
+        let shoelace: f64 = (0..4).map(|i| { let ([ax, ay], [bx, by]) = (footprint[i], footprint[(i + 1) % 4]); ax * by - bx * ay }).sum::<f64>() / 2.0;
+        assert!((mesh.volume() - shoelace * 0.5).abs() < 1e-12);
+        for t in &mesh.triangles {
+            if let Some((z, area)) = area_from_above(&mesh, t) {
+                assert!(if z > 0.0 { area > 0.0 } else { area < 0.0 }, "a cap faces the wrong way at {z}: {area}");
+            }
+        }
+    }
+
+    /// The corners of pixel `(x, y)` as the mesh places them, counter-clockwise from above.
+    fn footprint(v: &PrintVolume, shift: &CornerShift, x: usize, y: usize) -> [[f64; 2]; 4] {
+        let corner = |cx: usize, cy: usize| {
+            let [dx, dy] = shift.shift[cy * (v.width + 1) + cx];
+            [(cx as f64 + dx) * v.pixel_mm, (v.height as f64 - (cy as f64 + dy)) * v.pixel_mm]
+        };
+        [corner(x, y + 1), corner(x + 1, y + 1), corner(x + 1, y), corner(x, y)]
+    }
+
+    /// A blob of two filaments in one layer on a base, cut out of a 16 x 12
+    /// print, with its outline smoothed.
+    fn smoothed_blob() -> (PrintVolume, CornerShift, Vec<bool>) {
+        let (width, height) = (16, 12);
+        let printed: Vec<bool> = (0..width * height)
+            .map(|p| {
+                let (x, y) = ((p % width) as f64 - 7.5, (p / width) as f64 - 5.5);
+                x * x / 36.0 + y * y / 16.0 < 1.0
+            })
+            .collect();
+        let base: Vec<u8> = printed.iter().map(|&k| if k { 0 } else { EMPTY }).collect();
+        let top: Vec<u8> = (0..width * height).map(|p| if !printed[p] { EMPTY } else if p % width < 8 { 1 } else { 2 }).collect();
+        let v = PrintVolume { width, height, pixel_mm: 0.4, layers: vec![VolumeLayer { thickness_mm: 1.0, cells: base }, VolumeLayer { thickness_mm: 0.08, cells: top }] };
+        let parts: Vec<Part> = printed.iter().map(|&k| if k { Part::Kept } else { Part::Discarded }).collect();
+        let shift = smooth_outline(&parts, width, height);
+        (v, shift, printed)
+    }
+
+    #[test]
+    fn a_smoothed_outline_keeps_every_part_closed_and_the_parts_tiling() {
+        let (v, shift, printed) = smoothed_blob();
+        assert!(shift.shift.iter().any(|&s| s != [0.0; 2]), "the outline moved");
+        assert!(shift.shift.iter().flatten().all(|d| d.abs() <= MAX_CORNER_SHIFT));
+        let meshes: Vec<Mesh> = (0..3).map(|f| v.mesh_with(f, Some(&shift))).collect();
+        for mesh in &meshes {
+            assert!(is_closed(mesh));
+            // Caps at the very bottom face down and those at the very top face up.
+            for t in &mesh.triangles {
+                if let Some((z, area)) = area_from_above(mesh, t) {
+                    if z == 0.0 {
+                        assert!(area < 0.0);
+                    } else if (z - 1.08).abs() < 1e-9 {
+                        assert!(area > 0.0);
+                    }
+                }
+            }
+        }
+        // The parts fill the smoothed outline once over: the base is its
+        // prism, and the two filaments above it share it between them.
+        let mut outline = 0.0;
+        for (p, _) in printed.iter().enumerate().filter(|&(_, &k)| k) {
+            let (x, y) = (p % v.width, p / v.width);
+            let corners = footprint(&v, &shift, x, y);
+            let beyond = [(0isize, 1isize), (1, 0), (0, -1), (-1, 0)];
+            for (side, (dx, dy)) in beyond.iter().enumerate() {
+                let (nx, ny) = (x as isize + dx, y as isize + dy);
+                let outside = nx < 0 || ny < 0 || nx >= v.width as isize || ny >= v.height as isize || !printed[ny as usize * v.width + nx as usize];
+                if outside {
+                    let ([ax, ay], [bx, by]) = (corners[side], corners[(side + 1) % 4]);
+                    outline += (ax * by - bx * ay) / 2.0;
+                }
+            }
+        }
+        assert!((meshes[0].volume() - outline * 1.0).abs() < 1e-9, "{} {}", meshes[0].volume(), outline);
+        assert!((meshes[1].volume() + meshes[2].volume() - outline * 0.08).abs() < 1e-9);
+        // And hardly differ in volume from the pixels.
+        let pixels = printed.iter().filter(|&&k| k).count() as f64 * 0.16;
+        assert!((outline - pixels).abs() < 0.02 * pixels, "{outline} {pixels}");
+    }
+
+    #[test]
+    fn a_staircase_outline_comes_out_nearly_straight() {
+        // Printed to the right of the diagonal of a 24 x 24 print.
+        let n = 24;
+        let printed: Vec<bool> = (0..n * n).map(|p| p % n > p / n).collect();
+        let parts: Vec<Part> = printed.iter().map(|&k| if k { Part::Kept } else { Part::Discarded }).collect();
+        let shift = smooth_outline(&parts, n, n);
+        // The staircase's corners lie on two lines, x = y and x = y + 1;
+        // the straight edge it stands for runs half way between.
+        let off = |cx: usize, cy: usize, [dx, dy]: [f64; 2]| ((cx as f64 + dx) - (cy as f64 + dy) - 0.5).abs() / 2f64.sqrt();
+        let mut before: f64 = 0.0;
+        let mut after: f64 = 0.0;
+        for k in 6..n - 6 {
+            for (cx, cy) in [(k, k), (k + 1, k)] {
+                before = before.max(off(cx, cy, [0.0; 2]));
+                after = after.max(off(cx, cy, shift.shift[cy * (n + 1) + cx]));
+            }
+        }
+        assert!((before - 0.354).abs() < 0.001);
+        assert!(after < 0.02, "{after}");
+        // Corners on the print's edge stay where they are.
+        for c in 0..=n {
+            for corner in [c, n * (n + 1) + c, c * (n + 1), c * (n + 1) + n] {
+                assert_eq!(shift.shift[corner], [0.0; 2]);
+            }
+        }
+    }
+
+    #[test]
+    fn an_unmoved_grid_makes_the_same_mesh() {
+        let (v, ..) = smoothed_blob();
+        let still = CornerShift::none(v.width, v.height);
+        for f in 0..3 {
+            assert_eq!(v.mesh_with(f, Some(&still)), v.mesh(f));
+            assert_eq!(v.mesh_with(f, None), v.mesh(f));
+        }
+        let names = ["A".to_string(), "B".to_string(), "C".to_string()];
+        assert_eq!(write_3mf_with(&v, &names, "t", None).unwrap(), write_3mf(&v, &names, "t").unwrap());
     }
 
     #[test]

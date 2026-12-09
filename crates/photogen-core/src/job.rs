@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::Error;
 use crate::color::{Lab, linear_to_oklab};
 use crate::cutout::{self, Part, SubjectMask};
-use crate::export::{PrintVolume, write_3mf};
+use crate::export::{CornerShift, PrintVolume, write_3mf_with};
 use crate::filament::Filament;
 use crate::frame::{FrameConfig, FrameFilaments, PrintFile, frame, neutral_extremes};
 use crate::optics::{EstimateParams, Optics};
@@ -136,6 +136,10 @@ pub struct Settings {
     /// Cutout: crop to the subject, outline and border, so that `width_mm`
     /// is the width of the piece itself. Within `crop` when there is one.
     pub fit_to_subject: bool,
+    /// Cutout: print the outline, and the line between the subject and its
+    /// border, as smooth curves rather than the pixels' stair steps. The
+    /// printed edge then lies within half a pixel of the planned one.
+    pub smooth_outline: bool,
 }
 
 impl Default for Settings {
@@ -166,6 +170,7 @@ impl Default for Settings {
             border_mm: 0.0,
             border_filament: None,
             fit_to_subject: false,
+            smooth_outline: true,
         }
     }
 }
@@ -308,6 +313,9 @@ pub struct Planned {
     /// For a cutout, what each pixel is: the subject, its border, or cut
     /// away.
     pub cutout: Option<Vec<Part>>,
+    /// For a cutout with a smooth outline, how the corners of its pixels
+    /// move when it is made into meshes.
+    pub outline: Option<CornerShift>,
 }
 
 impl Planned {
@@ -423,7 +431,7 @@ impl Planned {
             (volume, image_px, swatches_px) = (framed.volume, framed.image_px, framed.swatches_px);
         }
         let labels: Vec<String> = filaments.iter().map(Filament::label).collect();
-        let threemf = write_3mf(&volume, &labels, title)?;
+        let threemf = write_3mf_with(&volume, &labels, title, self.outline.as_ref())?;
         let description = PrintFile::new(labels, &volume, base_layers, self.base, image_px, swatches_px);
         let optics: Vec<Optics> = filaments.iter().map(|f| f.optics(&EstimateParams::default())).collect();
         let preview = proof::preview(&description, &optics);
@@ -759,6 +767,10 @@ pub fn run_watched(
         stats,
         detail,
         texture,
+        outline: parts
+            .as_ref()
+            .filter(|_| settings.smooth_outline)
+            .map(|parts| cutout::smooth_outline(parts, size.width_px, size.height_px)),
         cutout: parts,
     })
 }
@@ -767,6 +779,7 @@ pub fn run_watched(
 mod tests {
     use super::*;
     use crate::color::srgb8_to_linear;
+    use crate::export::write_3mf;
     use crate::printer::SNAPMAKER_U1;
 
     fn filaments() -> Vec<Filament> {
@@ -1159,6 +1172,28 @@ mod tests {
         let whole = run(&image, &Maps::default(), &filaments, &SNAPMAKER_U1, &small()).unwrap();
         let ignored = run(&image, &subject, &filaments, &SNAPMAKER_U1, &small()).unwrap();
         assert_eq!((ignored.plan, ignored.cutout), (whole.plan, None));
+    }
+
+    #[test]
+    fn a_cutout_prints_a_smooth_outline_unless_told_not_to() {
+        let (image, filaments) = (image(120, 90), filaments());
+        let names: Vec<String> = filaments.iter().map(Filament::label).collect();
+        let settings = Settings { width_mm: 80.0, border_mm: 0.8, ..cut() };
+        let smooth = run(&image, &with_subject(Maps::default()), &filaments, &SNAPMAKER_U1, &settings).unwrap();
+        let outline = smooth.outline.as_ref().expect("smooth by default");
+        assert!(outline.shift.iter().any(|&s| s != [0.0; 2]));
+        let exported = smooth.export(&filaments, "test", false).unwrap();
+        assert_eq!(exported.threemf, write_3mf_with(&exported.volume, &names, "test", Some(outline)).unwrap());
+        assert_ne!(exported.threemf, write_3mf(&exported.volume, &names, "test").unwrap());
+        // The plan, its pictures and its description stay pixel by pixel.
+        let stepped = Settings { smooth_outline: false, ..settings };
+        let stepped = run(&image, &with_subject(Maps::default()), &filaments, &SNAPMAKER_U1, &stepped).unwrap();
+        assert!(stepped.outline.is_none());
+        assert_eq!((&stepped.plan, &stepped.cutout), (&smooth.plan, &smooth.cutout));
+        let plain = stepped.export(&filaments, "test", false).unwrap();
+        assert_eq!((&plain.threemf, &plain.description), (&write_3mf(&plain.volume, &names, "test").unwrap(), &exported.description));
+        // A print that is not cut has no outline to smooth.
+        assert!(run(&image, &Maps::default(), &filaments, &SNAPMAKER_U1, &small()).unwrap().outline.is_none());
     }
 
     #[test]
