@@ -24,7 +24,8 @@ measurements.
 
 ## Constraints
 
-- **Local and offline.** No processing leaves the machine.
+- **Local and offline.** No processing leaves the machine. The only
+  network use is fetching a model file on its first use.
 - **Rust core, two targets.** The core library must build for desktop and for
   the browser (`wasm32-unknown-unknown`). It does no file or network I/O.
 - **License.** MIT OR Apache-2.0. Nothing is copied from AGPL, GPL or
@@ -63,7 +64,8 @@ filament library ──► optics per filament ──► stack model ──► p
    them. See [features/tone-and-detail.md](features/tone-and-detail.md).
 6. **Texture**, optionally, raises the base under a flat print's colors by
    the scene's depth, so the surface follows the scene, and a **cutout**
-   prints only the image's subject, with its outline. See
+   prints only the image's subject, with its outline. The depth map and
+   subject mask come from image models the tool runs itself. See
    [features/depth-and-texture.md](features/depth-and-texture.md).
 7. **Output** is a set of preview images and a 3MF file with one part per
    filament. See [features/export.md](features/export.md).
@@ -78,11 +80,12 @@ See [features/validation.md](features/validation.md).
 |---|---|
 | `crates/photogen-core` | The library: model, planners, charts, photo reading, export. No I/O. |
 | `crates/photogen-io` | The files the front ends share: reading libraries, images and depth maps, writing exported prints. |
+| `crates/photogen-models` | Depth maps and subject masks from image models run on this machine (tract), and fetching and checking their files. |
 | `crates/photogen-cli` | The `photogen` command-line tool. |
 | `crates/photogen-app` | The desktop planning screen, in egui: `cargo run --release -p photogen-app`. |
 | `tools/develop_raw.py` | Develops a camera raw file to linear data and finds a chart's corners. Run with `uv run`. |
-| `tools/depth_map.py` | Estimates a depth map for a photo with a model run on this machine. Run with `uv run`. |
-| `tools/subject_mask.py` | Finds a photo's subject with a model run on this machine, as a mask for cutting it out. Run with `uv run`. |
+| `tools/depth_map.py` | The reference for `photogen depth`: the same depth map through onnxruntime. Run with `uv run`. |
+| `tools/subject_mask.py` | The reference for `photogen mask`, and a way to try other subject models. Run with `uv run`. |
 | `test-images/` | Four CC BY-SA photos used for experiments (sources in `IMAGES.md`). |
 | `docs/` | This documentation. |
 | `calibration.json` | Measured optics for the filaments calibrated so far. |
@@ -126,6 +129,8 @@ See [features/validation.md](features/validation.md).
 | `fit` | Fits optics to the saved readings of several charts at once. |
 | `sheet` | Lays several exported prints out as one framed print, to try several plans in one run. |
 | `compare` | Compares a photo of a framed print or sheet with what was planned. |
+| `depth` | Makes a photo's depth map with a model run on this machine, fetching the model the first time. |
+| `mask` | Makes a mask of a photo's subject the same way. |
 
 `photogen <command> --help` lists every option.
 

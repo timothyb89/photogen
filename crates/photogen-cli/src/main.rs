@@ -20,7 +20,10 @@ use photogen_core::raster::LinearImage;
 use photogen_core::recipe::{EMPTY, StackConfig};
 use photogen_core::suggest::{SuggestOptions, suggest};
 use photogen_core::cutout::Part;
-use photogen_io::{load_depth, load_image, load_mask, to_rgb_image, write_3mf_file};
+use photogen_io::{load_depth, load_image, load_mask, save_depth, save_mask, to_rgb_image, write_3mf_file};
+use photogen_models::{ModelFile, Step};
+use std::sync::Mutex;
+use std::time::Instant;
 use photogen_core::validation::{
     self, ChartFile, ReadingFile, Validation, ValidationConfig, anchor, misplaced_tools, validate,
 };
@@ -55,6 +58,24 @@ enum Command {
     Sheet(SheetArgs),
     /// Compare a photo of a framed print with what was planned
     Compare(CompareArgs),
+    /// Estimate a photo's depth map with a model run on this machine, for
+    /// `simulate --depth`
+    Depth(ModelArgs),
+    /// Find a photo's subject with a model run on this machine, as a mask
+    /// for `simulate --keep`
+    Mask(ModelArgs),
+}
+
+#[derive(Args)]
+struct ModelArgs {
+    /// The photo
+    image: PathBuf,
+    /// Where to write the map, as a grayscale PNG the size of the photo
+    out: PathBuf,
+    /// A model file to use as it is, in place of the one kept for this user
+    /// (fetched from Hugging Face the first time)
+    #[arg(long, value_name = "FILE")]
+    model: Option<PathBuf>,
 }
 
 #[derive(Args)]
@@ -1780,5 +1801,56 @@ fn main() -> Result<()> {
         Command::Fit(args) => fit(args),
         Command::Sheet(args) => sheet_prints(args),
         Command::Compare(args) => compare(args),
+        Command::Depth(args) => run_model(args, &photogen_models::DEPTH),
+        Command::Mask(args) => run_model(args, &photogen_models::SUBJECT),
     }
+}
+
+/// Makes a depth map or a subject mask for a photo, fetching the model the
+/// first time, and says on the error stream how far it has got.
+fn run_model(args: &ModelArgs, model: &ModelFile) -> Result<()> {
+    let started = Instant::now();
+    let last = Mutex::new(None::<String>);
+    let watch = |step: Step| {
+        let line = match step {
+            Step::Checking => format!("checking {}", model.name),
+            Step::Fetching { done, total } => {
+                format!("fetching {} ({} of {} MB)", model.name, done >> 20, total >> 20)
+            }
+            Step::Loading => format!("loading {}", model.name),
+            Step::Running { done, total } => format!("running {} ({}%)", model.name, done * 100 / total.max(1)),
+            Step::Finishing => "finishing".into(),
+        };
+        let mut last = last.lock().unwrap();
+        if last.as_deref() != Some(&line) {
+            eprint!("\r{line:<60}");
+            *last = Some(line);
+        }
+        true
+    };
+    let image = load_image(&args.image)?;
+    let path = match &args.model {
+        Some(path) => path.clone(),
+        None => photogen_models::fetch::ensure(model, &photogen_models::fetch::models_dir()?, &watch)?,
+    };
+    let loaded = Instant::now();
+    if model == &photogen_models::DEPTH {
+        let map = photogen_models::depth(&image, &path, &watch)?;
+        save_depth(&map, &args.out)?;
+    } else {
+        let mask = photogen_models::subject(&image, &path, &watch)?;
+        save_mask(&mask, &args.out)?;
+    }
+    eprintln!();
+    println!(
+        "Wrote {}: {} x {}, {} ({}: {:.1} s to load and run, {:.1} s in all)",
+        args.out.display(),
+        image.width,
+        image.height,
+        if model == &photogen_models::DEPTH { "lighter is nearer" } else { "white is subject" },
+        model.name,
+        loaded.elapsed().as_secs_f64(),
+        started.elapsed().as_secs_f64(),
+    );
+    Ok(())
 }

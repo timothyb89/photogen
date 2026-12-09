@@ -164,8 +164,10 @@ What this gives up, and how the plan guards against it:
 - **A browser has no threads by default**, so planning there needs a worker
   and a message boundary. Stage 1's job, with settings and results that
   serialize, is that boundary.
-- **Models in a browser** need an inference library that builds for it, or
-  a call out to a web one ([depth and texture](depth-and-texture.md)).
+- **Models in a browser** run through `photogen-models`, whose runtime
+  (tract) compiles for the browser; its speed there is unmeasured, and a
+  web inference library is the fallback
+  ([depth and texture](depth-and-texture.md)).
 - **If the browser build disappoints**, a web front end can replace it over
   the same job without touching the core or the desktop UI.
 

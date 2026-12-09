@@ -8,13 +8,18 @@ no license file, remote or CI.
 ## What exists
 
 - A Cargo workspace (edition 2024) with `photogen-core`, `photogen-io`,
-  `photogen-cli` and `photogen-app`.
-- Tests: 132 unit tests in the core, 29 in the app and six end-to-end tests that run the
-  real binary on simulated photos of charts and prints. All pass; clippy is clean; the core
-  builds for `wasm32-unknown-unknown` without default features.
+  `photogen-models`, `photogen-cli` and `photogen-app`.
+- Tests: 132 unit tests in the core, 29 in the app, 19 in the models crate,
+  2 in the file crate and six end-to-end tests that run the real binary on
+  simulated photos of charts and prints. All pass; clippy is clean; the
+  core builds for `wasm32-unknown-unknown` without default features, and
+  so does `photogen-models`. Three more tests run the real models and are
+  ignored unless asked for (`cargo test --release -p photogen-models --
+  --ignored`), since they need the model files.
 - Three Python helpers run with `uv` (`tools/develop_raw.py`,
   `tools/depth_map.py`, `tools/subject_mask.py`), which declare their own
-  dependencies.
+  dependencies. The last two are now the reference for `photogen depth`
+  and `photogen mask`.
 - This documentation, with upkeep rules in [../../AGENTS.md](../../AGENTS.md).
 
 ## Decisions waiting on the user
