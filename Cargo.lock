@@ -393,6 +393,7 @@ dependencies = [
  "clap",
  "image",
  "photogen-core",
+ "photogen-io",
 ]
 
 [[package]]
@@ -404,6 +405,15 @@ dependencies = [
  "serde_json",
  "thiserror",
  "zip",
+]
+
+[[package]]
+name = "photogen-io"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "image",
+ "photogen-core",
 ]
 
 [[package]]

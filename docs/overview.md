@@ -76,7 +76,8 @@ See [features/validation.md](features/validation.md).
 | Path | What it holds |
 |---|---|
 | `crates/photogen-core` | The library: model, planners, charts, photo reading, export. No I/O. |
-| `crates/photogen-cli` | The `photogen` command-line tool, which does all file handling. |
+| `crates/photogen-io` | The files the front ends share: reading libraries, images and depth maps, writing exported prints. |
+| `crates/photogen-cli` | The `photogen` command-line tool. |
 | `tools/develop_raw.py` | Develops a camera raw file to linear data and finds a chart's corners. Run with `uv run`. |
 | `tools/depth_map.py` | Estimates a depth map for a photo with a model run on this machine. Run with `uv run`. |
 | `test-images/` | Four CC BY-SA photos used for experiments (sources in `IMAGES.md`). |
@@ -92,7 +93,7 @@ See [features/validation.md](features/validation.md).
 | `optics` | Layer reflectance and transmittance; estimating optics from color and TD. |
 | `filament` | Library import, lookup, and the calibration overlay. |
 | `recipe` | The stack model and the palette of all stacks for flat mode. |
-| `job` | One planning run from image, filaments and settings to a plan, its statistics and previews; what every front end calls. |
+| `job` | One planning run from image, filaments and settings to a plan, its statistics and previews, and its export for the slicer; what every front end calls. |
 | `plan` | Flat planner, tone fitting, per-layer clean-up, plan statistics. |
 | `relief` | Relief planner. |
 | `segment` | Edge-following pieces and graph-cut labelling, used by relief. |

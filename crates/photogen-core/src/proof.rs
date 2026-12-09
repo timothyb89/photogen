@@ -3,6 +3,7 @@
 //! what a photo shows each column to be.
 
 use crate::calibration::{Layout, Patch, PatchKind, predict_patch};
+use crate::color::as_viewed;
 use crate::frame::PrintFile;
 use crate::optics::Optics;
 use crate::raster::LinearImage;
@@ -65,6 +66,19 @@ pub fn expected(print: &PrintFile, optics: &[Optics], behind: f64) -> Vec<[f64; 
             predict_patch(optics, &layout, &patch, behind)
         })
         .collect()
+}
+
+/// How a print should look from above, frame and all, with its darkest
+/// tone taken for black.
+pub fn preview(print: &PrintFile, optics: &[Optics]) -> LinearImage {
+    let reflectances = expected(print, optics, 0.0);
+    let black = black_level(&reflectances);
+    let colors: Vec<_> = reflectances.iter().map(|&r| as_viewed(r, black)).collect();
+    LinearImage {
+        width: print.width,
+        height: print.height,
+        pixels: print.column_of.iter().map(|&c| colors[c as usize]).collect(),
+    }
 }
 
 /// What the darkest of a print's columns still reflects in its darkest

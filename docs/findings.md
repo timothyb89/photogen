@@ -703,3 +703,15 @@ with the frog so that texture is the only thing that varies.
 **Prints without texture are unchanged.** The five runs of the entry above
 wrote 79 of their 81 files byte for byte as before; the two that differ
 are what the relief runs print, which now also name a `shaded.png`.
+
+## 2026-12-09: the texture sheet sent to the printer
+
+The user sliced `frog-texture-plate.3mf` and started it: about 5 hours by
+the slicer's estimate, for 3,835 cm² of layer area. With the job sent,
+the user finds the depth map "translated well to the print". The finished
+print is still to come.
+
+Moving export into the planning job and file handling into `photogen-io`
+changed no output: the five `simulate` runs wrote the same 83 files byte
+for byte, and `sheet` rebuilt the plate's 3MF, description and preview
+byte for byte.

@@ -1,0 +1,11 @@
+[package]
+name = "photogen-io"
+description = "The files photogen's front ends read and write: libraries, images, depth maps, exported prints"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+photogen-core = { path = "../photogen-core" }
+anyhow = "1"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }

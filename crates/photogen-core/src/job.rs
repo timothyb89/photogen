@@ -7,10 +7,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::Error;
 use crate::color::{Lab, linear_to_oklab};
-use crate::export::PrintVolume;
+use crate::export::{PrintVolume, write_3mf};
 use crate::filament::Filament;
-use crate::optics::EstimateParams;
+use crate::frame::{FrameConfig, FrameFilaments, PrintFile, frame, neutral_extremes};
+use crate::optics::{EstimateParams, Optics};
 use crate::plan::{self, Plan, PlanOptions, PlanStats};
+use crate::proof;
 use crate::printer::{PrintSize, Printer};
 use crate::raster::LinearImage;
 use crate::recipe::{EMPTY, Palette, StackConfig, StackModel};
@@ -86,6 +88,9 @@ pub struct Settings {
     pub layer_height_mm: f64,
     /// Thickness of the base slab in mm.
     pub base_thickness_mm: f64,
+    /// First layer height the slicer will use, in mm. The base slab has to
+    /// end on one of the slicer's layer boundaries.
+    pub first_layer_mm: f64,
     /// Compress the image's tones into what the filaments can print instead
     /// of clipping them.
     pub fit_lightness: bool,
@@ -126,6 +131,7 @@ impl Default for Settings {
             layers: None,
             layer_height_mm: stack.layer_height_mm,
             base_thickness_mm: stack.base_thickness_mm,
+            first_layer_mm: 0.2,
             fit_lightness: true,
             dither: 0.0,
             smoothness: None,
@@ -165,6 +171,28 @@ pub struct Maps {
     pub depth: Option<DepthMap>,
 }
 
+/// A planned print made ready for the slicer.
+#[derive(Clone, Debug)]
+pub struct Exported {
+    /// The print as a grid of filament choices, with its frame if it has one.
+    pub volume: PrintVolume,
+    /// The 3MF file, with one part per filament.
+    pub threemf: Vec<u8>,
+    /// What was planned, column by column. Kept beside the 3MF, it is what
+    /// a photo of the print is later compared with.
+    pub description: PrintFile,
+    /// How the print should look from above, frame and all.
+    pub preview: LinearImage,
+}
+
+/// Whether a base slab ends on one of the slicer's layer boundaries: a
+/// first layer and then whole layers. The slicer cuts at its own heights,
+/// so a base that does not would be printed at another thickness.
+pub fn base_fits_layers(base_thickness_mm: f64, first_layer_mm: f64, layer_height_mm: f64) -> bool {
+    let layers = (base_thickness_mm - first_layer_mm) / layer_height_mm;
+    layers >= -1e-6 && (layers - layers.round()).abs() <= 1e-6
+}
+
 /// What is particular to the mode a print was planned in.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Detail {
@@ -191,6 +219,8 @@ pub enum Detail {
 pub struct Planned {
     pub size: PrintSize,
     pub config: StackConfig,
+    /// First layer height the slicer will use, in mm.
+    pub first_layer_mm: f64,
     /// Which of the filaments makes the base slab.
     pub base: usize,
     /// The image, cropped and at the print's resolution.
@@ -233,6 +263,37 @@ impl Planned {
         };
         let heights_mm: Vec<f32> = heights.iter().map(|h| h * self.config.layer_height_mm as f32).collect();
         Some(texture::shaded(&self.predicted(), &heights_mm, self.size.pixel_mm))
+    }
+
+    /// Makes the print ready for the slicer under the name `title`.
+    /// `filaments` are those it was planned with. With `framed`, the print
+    /// is surrounded by a dark outline, a light band and a strip of tool
+    /// swatches, so that a photo of it can be found, evenly lit and checked
+    /// against the plan.
+    pub fn export(&self, filaments: &[Filament], title: &str, framed: bool) -> Result<Exported, Error> {
+        if !base_fits_layers(self.config.base_thickness_mm, self.first_layer_mm, self.config.layer_height_mm) {
+            return Err(Error::InvalidPrint(format!(
+                "a {} mm base is not a {} mm first layer plus whole {} mm layers",
+                self.config.base_thickness_mm, self.first_layer_mm, self.config.layer_height_mm
+            )));
+        }
+        let mut volume = self.volume();
+        let base_layers = usize::from(self.config.base_thickness_mm > 0.0);
+        let mut image_px = [0, 0, volume.width, volume.height];
+        let mut swatches_px = Vec::new();
+        if framed {
+            let (dark, light) = neutral_extremes(filaments)
+                .ok_or_else(|| Error::InvalidPrint("a frame needs filaments to draw it with".into()))?;
+            let with = FrameFilaments { base: self.base, dark, light, count: filaments.len() };
+            let framed = frame(&volume, base_layers, with, &FrameConfig::default())?;
+            (volume, image_px, swatches_px) = (framed.volume, framed.image_px, framed.swatches_px);
+        }
+        let labels: Vec<String> = filaments.iter().map(Filament::label).collect();
+        let threemf = write_3mf(&volume, &labels, title)?;
+        let description = PrintFile::new(labels, &volume, base_layers, self.base, image_px, swatches_px);
+        let optics: Vec<Optics> = filaments.iter().map(|f| f.optics(&EstimateParams::default())).collect();
+        let preview = proof::preview(&description, &optics);
+        Ok(Exported { volume, threemf, description, preview })
     }
 
     /// The print as a grid of filament choices, base slab included.
@@ -384,7 +445,18 @@ pub fn run(
         None => (plan, None),
     };
     let stats = plan::stats(&plan, &model, &source, area_px(SMALL_REGION_MM2));
-    Ok(Planned { size, config, base: settings.base, source, plan, model, stats, detail, texture })
+    Ok(Planned {
+        size,
+        config,
+        first_layer_mm: settings.first_layer_mm,
+        base: settings.base,
+        source,
+        plan,
+        model,
+        stats,
+        detail,
+        texture,
+    })
 }
 
 #[cfg(test)]
@@ -558,6 +630,39 @@ mod tests {
         // A depth map with no texture asked for changes nothing.
         let level = run(&image, &Maps::default(), &filaments, &SNAPMAKER_U1, &small()).unwrap();
         assert_eq!(run(&image, &slope(60, 45), &filaments, &SNAPMAKER_U1, &small()).unwrap().plan, level.plan);
+    }
+
+    #[test]
+    fn an_export_is_what_was_planned_with_a_frame_if_asked() {
+        let (image, filaments) = (image(120, 90), filaments());
+        let planned = run(&image, &Maps::default(), &filaments, &SNAPMAKER_U1, &small()).unwrap();
+
+        let bare = planned.export(&filaments, "test", false).unwrap();
+        assert_eq!(bare.volume, planned.volume());
+        assert_eq!(bare.threemf, write_3mf(&bare.volume, &["Test Black".into(), "Test White".into(), "Test Yellow".into(), "Test Cyan".into()], "test").unwrap());
+        assert_eq!((bare.description.width, bare.description.height), (40, 30));
+        // The description holds the plan: each pixel's column is its stack.
+        assert_eq!(bare.description.column(7, 9), &planned.plan.stacks[(9 * 40 + 7) * 5..(9 * 40 + 8) * 5]);
+        // Its picture is the predicted print, seen as the description alone tells it.
+        assert_eq!((bare.preview.width, bare.preview.height), (40, 30));
+        let predicted = planned.predicted();
+        for (shown, planned) in bare.preview.pixels.iter().zip(&predicted.pixels) {
+            assert!(crate::color::delta_e(linear_to_oklab(*shown), linear_to_oklab(*planned)) < 3.0);
+        }
+
+        // A frame needs a print wide enough for its strip of tool swatches.
+        assert!(planned.export(&filaments, "test", true).is_err());
+        let wide = Settings { width_mm: 80.0, ..Settings::default() };
+        let wide = run(&image, &Maps::default(), &filaments, &SNAPMAKER_U1, &wide).unwrap();
+        let framed = wide.export(&filaments, "test", true).unwrap();
+        assert!(framed.volume.width > 200 && framed.volume.height > 150);
+        assert_eq!((framed.preview.width, framed.preview.height), (framed.volume.width, framed.volume.height));
+        assert_eq!(framed.description.swatches_px.len(), 4);
+
+        // A 1 mm base is a 0.2 mm first layer and ten layers of 0.08 mm, not a 0.25 mm one and some.
+        assert!(base_fits_layers(1.0, 0.2, 0.08) && base_fits_layers(0.6, 0.2, 0.08) && base_fits_layers(0.2, 0.2, 0.08));
+        assert!(!base_fits_layers(1.0, 0.25, 0.08) && !base_fits_layers(0.1, 0.2, 0.08));
+        assert!(Planned { first_layer_mm: 0.25, ..planned }.export(&filaments, "test", false).is_err());
     }
 
     #[test]

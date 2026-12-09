@@ -2,24 +2,24 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use image::{DynamicImage, ImageDecoder, ImageReader, RgbImage};
+use image::RgbImage;
 use photogen_core::calibration::{
     Chart, ChartConfig, Layout, Patch, PatchKind, PatchMeasurement, Reading, chart, fit_optics, fit_optics_together,
     predict_chart, predict_patch,
 };
 use photogen_core::capture::{CaptureOptions, ChartReading, Corners, read_chart, rectify};
-use photogen_core::color::{as_viewed, delta_e, linear_to_oklab, linear_to_srgb8, srgb8_to_linear, to_hex};
+use photogen_core::color::{as_viewed, delta_e, linear_to_oklab, linear_to_srgb8, to_hex};
 use photogen_core::export::{PrintVolume, write_3mf};
 use photogen_core::filament::{Filament, Library, calibration_json};
-use photogen_core::frame::{FrameConfig, FrameFilaments, Panel, PrintFile, frame, sheet};
-use photogen_core::job::{self, Detail, Maps, Planned, SMALL_REGION_MM2, Settings};
+use photogen_core::frame::{self, FrameConfig, FrameFilaments, Panel, PrintFile, frame, sheet};
+use photogen_core::job::{self, Detail, Maps, Planned, SMALL_REGION_MM2, Settings, base_fits_layers};
 use photogen_core::optics::{EstimateParams, Optics};
 use photogen_core::printer::SNAPMAKER_U1;
-use photogen_core::proof::{ColumnReading, black_level, expected, read_columns, reading_layout};
+use photogen_core::proof::{self, ColumnReading, black_level, expected, read_columns, reading_layout};
 use photogen_core::raster::LinearImage;
 use photogen_core::recipe::{EMPTY, StackConfig};
 use photogen_core::suggest::{SuggestOptions, suggest};
-use photogen_core::texture::DepthMap;
+use photogen_io::{load_depth, load_image, to_rgb_image, write_3mf_file};
 use photogen_core::validation::{
     self, ChartFile, ReadingFile, Validation, ValidationConfig, anchor, misplaced_tools, validate,
 };
@@ -360,56 +360,11 @@ struct SuggestArgs {
 }
 
 fn load_library(args: &LibraryArgs) -> Result<Library> {
-    let path = match &args.library {
-        Some(path) => path.clone(),
-        None => {
-            let appdata = std::env::var_os("APPDATA").context(
-                "no --library given and APPDATA is not set, so HueForge's library cannot be located",
-            )?;
-            PathBuf::from(appdata).join("HueForge/Filaments/personal_library.json")
-        }
-    };
-    let json = std::fs::read_to_string(&path)
-        .with_context(|| format!("reading filament library {}", path.display()))?;
-    let mut library = Library::from_hueforge_json(&json)?;
-    if let Some(path) = &args.calibration {
-        let json = std::fs::read_to_string(path)
-            .with_context(|| format!("reading calibration {}", path.display()))?;
-        for label in library.apply_calibration(&json)? {
-            println!("note: calibration for {label} matches no filament in the library");
-        }
+    let (library, unmatched) = photogen_io::load_library(args.library.as_deref(), args.calibration.as_deref())?;
+    for label in unmatched {
+        println!("note: calibration for {label} matches no filament in the library");
     }
     Ok(library)
-}
-
-fn load_image(path: &Path) -> Result<LinearImage> {
-    let open = || format!("reading image {}", path.display());
-    let mut decoder =
-        ImageReader::open(path).with_context(open)?.with_guessed_format()?.into_decoder().with_context(open)?;
-    let orientation = decoder.orientation()?;
-    let mut image = DynamicImage::from_decoder(decoder).with_context(open)?;
-    image.apply_orientation(orientation);
-    let rgb = image.into_rgb16();
-    Ok(LinearImage::from_srgb16(rgb.width() as usize, rgb.height() as usize, rgb.as_raw()))
-}
-
-/// Reads a depth map: a picture whose brightness is nearness, taken as it
-/// is stored, with no tone curve undone.
-fn load_depth(path: &Path) -> Result<DepthMap> {
-    let open = || format!("reading depth map {}", path.display());
-    let mut decoder =
-        ImageReader::open(path).with_context(open)?.with_guessed_format()?.into_decoder().with_context(open)?;
-    let orientation = decoder.orientation()?;
-    let mut image = DynamicImage::from_decoder(decoder).with_context(open)?;
-    image.apply_orientation(orientation);
-    let gray = image.into_luma16();
-    let nearness = gray.as_raw().iter().map(|&v| f32::from(v) / 65535.0).collect();
-    Ok(DepthMap::new(gray.width() as usize, gray.height() as usize, nearness)?)
-}
-
-fn to_rgb_image(image: &LinearImage) -> RgbImage {
-    RgbImage::from_raw(image.width as u32, image.height as u32, image.to_srgb8())
-        .expect("buffer matches dimensions")
 }
 
 fn describe(f: &Filament) -> String {
@@ -446,10 +401,6 @@ const CHECK_SCALE: usize = 4;
 /// Color of the sampled-area outlines in the calibration check image.
 const OUTLINE: [u8; 3] = [255, 0, 255];
 
-/// How much one unit of Oklab chroma counts against a filament when picking
-/// the calibration chart's black and white backings by lightness.
-const NEUTRALITY_WEIGHT: f32 = 2.0;
-
 /// Resolves filament queries against the library, in the order given.
 fn select_filaments(library: &Library, queries: &[String]) -> Result<Vec<Filament>> {
     let printer = SNAPMAKER_U1;
@@ -479,11 +430,10 @@ fn position_in(library: &Library, set: &[Filament], query: &str, flag: &str) -> 
 }
 
 /// Writes a print as 3MF and says how the slicer must be set up for it.
-fn export_print(volume: &PrintVolume, set: &[Filament], title: &str, path: &Path, stack: &StackArgs) -> Result<()> {
-    // The slicer cuts at its own layer heights, so the base slab has to end
-    // exactly on one of its layer boundaries.
-    let base_layers = (stack.base_thickness - stack.first_layer) / stack.layer_height;
-    if base_layers < -1e-6 || (base_layers - base_layers.round()).abs() > 1e-6 {
+/// The slicer cuts at its own layer heights, so the base slab has to end
+/// exactly on one of its layer boundaries.
+fn check_base(stack: &StackArgs) -> Result<()> {
+    if !base_fits_layers(stack.base_thickness, stack.first_layer, stack.layer_height) {
         bail!(
             "a {} mm base is not a {} mm first layer plus whole {} mm layers; adjust --base-thickness, --first-layer or --layer-height",
             stack.base_thickness,
@@ -491,12 +441,12 @@ fn export_print(volume: &PrintVolume, set: &[Filament], title: &str, path: &Path
             stack.layer_height
         );
     }
-    let names: Vec<String> = set.iter().map(Filament::label).collect();
-    let bytes = write_3mf(volume, &names, title)?;
-    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
-    }
-    std::fs::write(path, &bytes).with_context(|| format!("writing {}", path.display()))?;
+    Ok(())
+}
+
+/// Writes a print's 3MF and says how to slice it.
+fn write_print(volume: &PrintVolume, bytes: &[u8], set: &[Filament], path: &Path, stack: &StackArgs) -> Result<()> {
+    write_3mf_file(bytes, path)?;
     println!(
         "Wrote {} ({:.0} x {:.0} x {:.2} mm, {:.1} MB)",
         path.display(),
@@ -513,6 +463,12 @@ fn export_print(volume: &PrintVolume, set: &[Filament], title: &str, path: &Path
         println!("  filament {}: {}", i + 1, f.label());
     }
     Ok(())
+}
+
+fn export_print(volume: &PrintVolume, set: &[Filament], title: &str, path: &Path, stack: &StackArgs) -> Result<()> {
+    check_base(stack)?;
+    let names: Vec<String> = set.iter().map(Filament::label).collect();
+    write_print(volume, &write_3mf(volume, &names, title)?, set, path, stack)
 }
 
 fn simulate(args: &SimulateArgs) -> Result<()> {
@@ -558,6 +514,7 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
         layers: args.stack.layers,
         layer_height_mm: args.stack.layer_height,
         base_thickness_mm: args.stack.base_thickness,
+        first_layer_mm: args.stack.first_layer,
         fit_lightness: !args.no_fit_lightness,
         dither: args.dither,
         smoothness: args.smoothness,
@@ -757,22 +714,10 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
 
     if let Some(path) = &args.export {
         let title = args.image.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        let mut volume = planned.volume();
-        let base_layers = usize::from(config.base_thickness_mm > 0.0);
-        let mut image_px = [0, 0, volume.width, volume.height];
-        let mut swatches_px = Vec::new();
-        if args.frame {
-            let (dark, light) = neutral_extremes(&set)?;
-            let filaments = FrameFilaments { base, dark, light, count: set.len() };
-            let framed = frame(&volume, base_layers, filaments, &FrameConfig::default())?;
-            (volume, image_px, swatches_px) = (framed.volume, framed.image_px, framed.swatches_px);
-        }
-        export_print(&volume, &set, &title, path, &args.stack)?;
-
-        let labels = set.iter().map(Filament::label).collect();
-        let file = PrintFile::new(labels, &volume, base_layers, base, image_px, swatches_px);
-        let optics: Vec<Optics> = set.iter().map(|f| f.optics(&EstimateParams::default())).collect();
-        write_description(&file, &optics, path)?;
+        check_base(&args.stack)?;
+        let exported = planned.export(&set, &title, args.frame)?;
+        write_print(&exported.volume, &exported.threemf, &set, path, &args.stack)?;
+        report_description(&exported.description, &exported.preview, path)?;
     }
     Ok(())
 }
@@ -780,16 +725,11 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
 /// Writes a print's description beside its 3MF, and a picture of the print
 /// as the model expects it to look from above, frame and all.
 fn write_description(file: &PrintFile, optics: &[Optics], path: &Path) -> Result<()> {
-    let description = path.with_extension("print.json");
-    std::fs::write(&description, file.to_json()).with_context(|| format!("writing {}", description.display()))?;
-    let reflectances = expected(file, optics, 0.0);
-    let black = black_level(&reflectances);
-    let colors: Vec<_> = reflectances.iter().map(|&r| as_viewed(r, black)).collect();
-    let pixels = file.column_of.iter().map(|&c| colors[c as usize]).collect();
-    let preview = path.with_extension("preview.png");
-    to_rgb_image(&LinearImage { width: file.width, height: file.height, pixels })
-        .save(&preview)
-        .with_context(|| format!("writing {}", preview.display()))?;
+    report_description(file, &proof::preview(file, optics), path)
+}
+
+fn report_description(file: &PrintFile, preview: &LinearImage, path: &Path) -> Result<()> {
+    let (preview, description) = photogen_io::write_description(file, preview, path)?;
     println!(
         "Wrote {} (how the print should look from above) and {} (keep it: a photo of the print is compared with it)",
         preview.display(),
@@ -850,14 +790,7 @@ fn sheet_prints(args: &SheetArgs) -> Result<()> {
 /// Each should be neutral as well as dark or light, so that a saturated
 /// yellow does not pass for white: colorfulness counts against both.
 fn neutral_extremes(set: &[Filament]) -> Result<(usize, usize)> {
-    let lab: Vec<_> = set.iter().map(|f| linear_to_oklab(srgb8_to_linear(f.color))).collect();
-    let chroma = |i: usize| lab[i][1].hypot(lab[i][2]);
-    let whiteness = |i: &usize| lab[*i][0] - NEUTRALITY_WEIGHT * chroma(*i);
-    let blackness = |i: &usize| -lab[*i][0] - NEUTRALITY_WEIGHT * chroma(*i);
-    let best = |score: &dyn Fn(&usize) -> f32| {
-        (0..set.len()).max_by(|a, b| score(a).total_cmp(&score(b))).context("no filaments")
-    };
-    Ok((best(&blackness)?, best(&whiteness)?))
+    frame::neutral_extremes(set).context("no filaments")
 }
 
 /// The filaments a chart is made for and the scale it is drawn at.

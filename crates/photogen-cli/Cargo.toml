@@ -11,6 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 photogen-core = { path = "../photogen-core" }
+photogen-io = { path = "../photogen-io" }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }

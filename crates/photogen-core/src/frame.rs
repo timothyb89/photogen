@@ -11,7 +11,9 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 use crate::Error;
+use crate::color::{linear_to_oklab, srgb8_to_linear};
 use crate::export::{EMPTY, PrintVolume, VolumeLayer};
+use crate::filament::Filament;
 use crate::validation::DIGITS;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -45,6 +47,22 @@ pub struct FrameFilaments {
     pub light: usize,
     /// How many tools the strip shows, starting from the first.
     pub count: usize,
+}
+
+/// How much one unit of Oklab chroma counts against a filament when the
+/// darkest and lightest of a set are picked by lightness.
+const NEUTRALITY_WEIGHT: f32 = 2.0;
+
+/// The darkest and the lightest of a set of filaments, by library color.
+/// Each should be neutral as well as dark or light, so that a saturated
+/// yellow is not taken for white. `None` for an empty set.
+pub fn neutral_extremes(set: &[Filament]) -> Option<(usize, usize)> {
+    let lab: Vec<_> = set.iter().map(|f| linear_to_oklab(srgb8_to_linear(f.color))).collect();
+    let chroma = |i: usize| lab[i][1].hypot(lab[i][2]);
+    let whiteness = |i: &usize| lab[*i][0] - NEUTRALITY_WEIGHT * chroma(*i);
+    let blackness = |i: &usize| -lab[*i][0] - NEUTRALITY_WEIGHT * chroma(*i);
+    let best = |score: &dyn Fn(&usize) -> f32| (0..set.len()).max_by(|a, b| score(a).total_cmp(&score(b)));
+    Some((best(&blackness)?, best(&whiteness)?))
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -7,8 +7,9 @@ command-line tool only.
 the core, and `simulate` runs through it. The core has no I/O and compiles
 for `wasm32-unknown-unknown` with the `parallel` feature off. The UI will
 be all-Rust, in egui, desktop first.
-**Code:** `job.rs` (`Settings`, `run`, `Planned`); CLI `simulate` is its
-first caller.
+**Code:** `job.rs` (`Settings`, `run`, `Planned`, `Exported`) in the core
+and the `photogen-io` crate for files; CLI `simulate` is their first
+caller.
 
 ## Idea
 
@@ -58,6 +59,10 @@ hybrid. The UI is built so that none of that reaches it:
   preview improves without the UI knowing.
 - **Filaments and calibration are data.** New measurements arrive as a new
   `calibration.json`.
+- **One way to files.** `Planned::export` makes the 3MF, the description
+  kept for `compare` and the preview, framed or not, and `photogen-io`
+  reads libraries, images and depth maps and writes exports. The CLI and
+  the app share both, so they leave the same files behind.
 
 ### Stages
 
@@ -133,8 +138,7 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
   which a browser cannot run ([calibration](calibration.md)).
 - A planning job cannot report progress or be stopped, and its result
   holds the stack model, which is not plain data.
-- The frame, the 3MF's slicing instructions and the print's description
-  file are still put together in `photogen-cli`.
+- Sheets and charts are still put together in `photogen-cli`.
 
 ## Tasks
 
@@ -143,7 +147,7 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - [x] One planning job in the core, with settings that serialize, used by `simulate` with unchanged output
 - [ ] Progress reporting and stopping for a planning job
 - [ ] A planning result that crosses a worker boundary as plain data: summary, pictures and 3MF
-- [ ] Framed export and the print's description through the job, not the CLI
+- [x] Framed export and the print's description through the job, and file handling shared in `photogen-io`
 - [ ] Desktop planning screen: image, filaments, mode, controls, source beside prediction, statistics, 3MF out
 - [ ] Fast preview while a control moves, with reuse of palette, ramps and pieces between runs
 - [ ] The planning screen running in a browser, with planning in a worker
