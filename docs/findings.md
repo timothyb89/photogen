@@ -826,3 +826,17 @@ subagent that built cutouts ran these, on a 1 mm base):
 
 **Prints that are not cut out are unchanged**: four `simulate` runs wrote
 the same 76 files byte for byte before and after.
+
+## 2026-12-09: the desktop screen with texture and cutouts
+
+The screen's statistics against `simulate`'s for the frog, as reported by
+the subagent that built it and seen in its screenshots for the first and
+third rows:
+
+| Case | Both give |
+|---|---|
+| Default flat | 224 stacks; error 3.5 / 3.1 / 7.9 / 30.4; 3,019 regions, 71 small; 20 tool changes |
+| With the depth map | texture up to 0.80 mm, 0.37 mm on average; 1,075 stacks; error 3.6 / 3.1 / 8.2 / 36.6; 3,381 regions, 76 small; 59 tool changes |
+| Cut out, 2 mm border | subject 22.2% of the image, 1 piece; 188 stacks; error 3.4 / 2.9 / 8.2 / 30.3; 923 regions, 22 small; 20 tool changes |
+
+Planning took 0.3 s flat, 0.6 s textured and 0.4 s cut out.

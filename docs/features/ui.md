@@ -15,8 +15,11 @@ Run it with `cargo run --release -p photogen-app`, optionally followed by
 an image and `--depth`, `--library`, `--calibration`, `--filaments "a,b,c,d"`
 or `--settings FILE` to start ready-loaded.
 
-- **Inputs, on the left.** An image, opened or dropped on the window, and
-  an optional depth map. The library (HueForge's own unless another is
+- **Inputs, on the left.** An image, opened or dropped on the window, an
+  optional depth map and an optional subject mask. A depth map brings
+  texture with it, at the height the core starts from; a mask turns the
+  cutout on, with controls for its narrowest part, border and border
+  filament. The library (HueForge's own unless another is
   opened) and a calibration file (`calibration.json` in the working folder
   if there is one). The owned filaments with swatch, TD and a mark for
   measured ones: up to one per tool is chosen, one of them as the base,
@@ -27,17 +30,18 @@ or `--settings FILE` to start ready-loaded.
   shows the value in force. Controls that do not apply in the current mode
   are hidden. Settings can be saved, loaded and reset.
 - **Planning.** A change is planned 0.4 s after the last one, off the
-  screen's thread, one plan at a time; a change made meanwhile is planned
-  when the running plan finishes. The status line says planning, how long
-  it took, or what the core refused and why.
+  screen's thread, one plan at a time. A change made while a plan runs
+  stops that plan at its next stage and is planned instead. The status
+  line names the stage a plan has reached, then how long it took, or what
+  the core refused and why.
 - **Pictures, in the middle.** Two panes, each showing any of: source,
   predicted print, shaded surface, color error, as measured, height, ramps,
-  and the printed layers one at a time. They zoom and pan together, and
+  the cutout, and the printed layers one at a time. They zoom and pan together, and
   magnified pixels are drawn as blocks, one per nozzle width.
 - **Statistics, on the right.** What `simulate` prints, in its words.
 - **Export.** A 3MF, framed for photographing or not, written with its
   description and preview by the same code as the CLI's, followed by the
-  slicing instructions.
+  slicing instructions. A cutout cannot be framed, and the screen says why.
 - **Between runs** it remembers the library, calibration, filaments and
   settings.
 
@@ -51,8 +55,9 @@ writes to `out/app/`.
 
 From [findings](../findings.md), 2026-12-09:
 
-- For the default frog the screen's statistics match `simulate`'s line for
-  line.
+- For the default frog, for the frog with a depth map, and for the frog
+  cut out with a 2 mm border, the screen's statistics match `simulate`'s
+  line for line.
 - Planning alone, without reading the photo, takes 0.3 s for the default
   flat frog, 0.5 to 0.7 s with texture and 3.4 to 5.6 s in relief.
 
@@ -186,21 +191,15 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - A planning job stops only between its stages, not within one, and its
   result holds the stack model, which is not plain data.
 - Sheets and charts are still put together in `photogen-cli`.
-- **The screen does not yet use what the job reports.** It shows no stage,
-  and a running plan is not stopped when the inputs change: a relief plan
-  finishes before a newer change is planned.
-- **A depth map does nothing until texture height is raised** from 0,
-  where `simulate --depth` starts at 0.8 mm.
-- **Untried by hand.** The file dialogs, dropping a file and remembering
-  between runs are wired up but were exercised only through tests that
-  stand in for them. The screen was looked at as rendered pictures, not as
-  a live window.
+- **Untried by hand.** The file dialogs, dropping a file, remembering
+  between runs and stopping a long plan are wired up but were exercised
+  only through tests that stand in for them. The screen was looked at as
+  rendered pictures, not as a live window.
 - The crop is four numbers, not a rectangle drawn on the picture. Only an
-  image can be dropped on the window, not a depth map.
+  image can be dropped on the window, not a depth map or a mask.
+- The status line names a plan's stage and shows no progress within it.
 - The statistics' wording and the error, height, ramps and layer pictures
   are written twice, in the CLI and in the app.
-- Some controls have hover text but no label, so screen readers cannot
-  name them.
 
 ## Tasks
 
@@ -214,10 +213,10 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - [x] Desktop planning screen: image, filaments, mode, controls, source beside prediction, statistics, 3MF out
 - [x] Settings saved, loaded and remembered between runs
 - [ ] The user tries the screen on their own photo and says what is missing or awkward
-- [ ] The screen shows the stage a plan has reached and stops a plan whose inputs have changed
-- [ ] A depth map brings its texture with it, from one default shared with the CLI
+- [x] The screen shows the stage a plan has reached and stops a plan whose inputs have changed
+- [x] A depth map brings its texture with it, from one default shared with the CLI
 - [ ] One source for the statistics' wording and the diagnostic pictures, shared by CLI and app
-- [ ] Every control labelled for screen readers
+- [x] Every control labelled for screen readers
 - [ ] The crop drawn as a rectangle on the picture
 - [ ] Fast preview while a control moves, with reuse of palette, ramps and pieces between runs
 - [ ] The planning screen running in a browser, with planning in a worker

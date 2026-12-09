@@ -294,7 +294,7 @@ Cutouts:
 - [ ] A cutout sized by its subject: cropped to the mask, with the subject's printed width given
 - [ ] Clean outlines on textured and relief cutouts
 - [ ] Relief details that describe only what is printed
-- [ ] Cutouts in the desktop screen: mask, border and the cut shown
+- [x] Cutouts in the desktop screen: mask, border and the cut shown
 
 Texture from depth:
 
