@@ -1,0 +1,1723 @@
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, bail};
+use clap::{Args, Parser, Subcommand, ValueEnum};
+use image::{DynamicImage, ImageDecoder, ImageReader, RgbImage};
+use photogen_core::calibration::{
+    Chart, ChartConfig, Layout, Patch, PatchKind, PatchMeasurement, Reading, chart, fit_optics, fit_optics_together,
+    predict_chart, predict_patch,
+};
+use photogen_core::capture::{CaptureOptions, ChartReading, Corners, read_chart, rectify};
+use photogen_core::color::{as_viewed, delta_e, linear_to_oklab, linear_to_srgb8, srgb8_to_linear, to_hex};
+use photogen_core::export::{PrintVolume, write_3mf};
+use photogen_core::filament::{Filament, Library, calibration_json};
+use photogen_core::frame::{FrameConfig, FrameFilaments, Panel, PrintFile, frame, sheet};
+use photogen_core::optics::{EstimateParams, Optics};
+use photogen_core::plan::{self, PlanOptions};
+use photogen_core::printer::SNAPMAKER_U1;
+use photogen_core::proof::{ColumnReading, black_level, expected, read_columns, reading_layout};
+use photogen_core::raster::LinearImage;
+use photogen_core::recipe::{EMPTY, Palette, StackConfig};
+use photogen_core::relief::{ReliefOptions, plan_relief};
+use photogen_core::suggest::{SuggestOptions, suggest};
+use photogen_core::validation::{
+    self, ChartFile, ReadingFile, Validation, ValidationConfig, anchor, misplaced_tools, validate,
+};
+
+#[derive(Parser)]
+#[command(name = "photogen", version, about = "Plan multi-filament photo prints")]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// List the filaments in a library
+    Filaments(LibraryArgs),
+    /// Predict how an image prints with a chosen filament set
+    Simulate(SimulateArgs),
+    /// Rank filament sets from the library for an image
+    Suggest(SuggestArgs),
+    /// Write a printable chart for measuring how filaments really look when layered
+    Calibration(CalibrationArgs),
+    /// Measure filaments from a photo of a printed calibration chart
+    Calibrate(CalibrateArgs),
+    /// Write a printable chart of mixed stacks for checking measured filaments
+    Validation(ValidationArgs),
+    /// Compare a photo of a printed validation chart with what the model predicts
+    Validate(ValidateArgs),
+    /// Measure filaments from several chart photos at once
+    Fit(FitArgs),
+    /// Lay several exported prints out as one framed print, to try several
+    /// ways of planning a picture in one run of the printer
+    Sheet(SheetArgs),
+    /// Compare a photo of a framed print with what was planned
+    Compare(CompareArgs),
+}
+
+#[derive(Args)]
+struct LibraryArgs {
+    /// HueForge filament library JSON [default: HueForge's personal library]
+    #[arg(long)]
+    library: Option<PathBuf>,
+    /// Measured filament optics to use in place of estimates from color and TD
+    #[arg(long, value_name = "FILE")]
+    calibration: Option<PathBuf>,
+}
+
+#[derive(Args)]
+struct StackArgs {
+    /// Thin color layers above the base; in relief mode, the tallest a column
+    /// may be [default: 5 flat, 20 relief]
+    #[arg(long)]
+    layers: Option<usize>,
+    /// Height of each color layer in mm
+    #[arg(long, default_value_t = 0.08)]
+    layer_height: f64,
+    /// Thickness of the base slab in mm
+    #[arg(long, default_value_t = 1.0)]
+    base_thickness: f64,
+    /// First layer height the slicer will use, in mm
+    #[arg(long, default_value_t = 0.2)]
+    first_layer: f64,
+}
+
+impl StackArgs {
+    fn config(&self, default_layers: usize) -> StackConfig {
+        StackConfig {
+            layer_height_mm: self.layer_height,
+            color_layers: self.layers.unwrap_or(default_layers),
+            base_thickness_mm: self.base_thickness,
+            ..StackConfig::default()
+        }
+    }
+}
+
+#[derive(Args)]
+struct SimulateArgs {
+    image: PathBuf,
+    #[command(flatten)]
+    library: LibraryArgs,
+    #[command(flatten)]
+    stack: StackArgs,
+    /// Filaments to print with, comma separated; each must match one library entry
+    #[arg(long, value_delimiter = ',', required = true)]
+    filaments: Vec<String>,
+    /// Filament for the base slab [default: the first of --filaments]
+    #[arg(long)]
+    base: Option<String>,
+    /// Print only part of the image: its left, top, right and bottom edges
+    /// as fractions of the image's width and height
+    #[arg(long, value_name = "L,T,R,B")]
+    crop: Option<String>,
+    /// Printed width in mm
+    #[arg(long, default_value_t = 180.0)]
+    width_mm: f64,
+    /// Size of one printed pixel in mm [default: the nozzle diameter]
+    #[arg(long)]
+    pixel_mm: Option<f64>,
+    /// Flat: a level top with color mixed through a few layers. Relief:
+    /// height follows the image's tones, with a filament ramp per region
+    #[arg(long, value_enum, default_value_t = Mode::Flat)]
+    mode: Mode,
+    /// Relief: how many filament ramps the image may be divided between
+    #[arg(long, default_value_t = 3)]
+    ramps: usize,
+    /// Flat: error-diffusion strength from 0 (off) to 1
+    #[arg(long, default_value_t = 0.0)]
+    dither: f32,
+    /// Flat: how filaments may be arranged within a stack
+    #[arg(long, value_enum, default_value_t = Order::Free)]
+    order: Order,
+    /// Flat: filaments never to be a stack's top layer, comma separated. An
+    /// opaque filament on top shows only its own matte surface; under a
+    /// layer of a translucent one it keeps the depth of the rest of the print
+    #[arg(long, value_delimiter = ',')]
+    cover: Vec<String>,
+    /// Color error traded for coherence: what a pixel accepts per layer to
+    /// match a neighbour's stack when flat, or what a pixel of border
+    /// between regions on different ramps costs in relief (0 = off)
+    /// [default: 1 flat, 4 relief]
+    #[arg(long)]
+    smoothness: Option<f32>,
+    /// Relief: color error a pixel accepts per layer of height closer to a neighbour
+    #[arg(long, default_value_t = 0.5)]
+    height_smoothness: f32,
+    /// Absorb regions smaller than this area in mm²: of one filament in a
+    /// layer when flat, of one ramp in relief (0 = off) [default: 1 flat, 4 relief]
+    #[arg(long)]
+    min_region: Option<f64>,
+    /// Also write the print as a 3MF for the slicer, with a description
+    /// beside it for comparing a photo of the print with the plan later
+    #[arg(long, value_name = "FILE")]
+    export: Option<PathBuf>,
+    /// Surround the exported print with a dark outline, a light band and a
+    /// strip of tool swatches, so that a photo of it can be found, evenly
+    /// lit and checked against the preview
+    #[arg(long, requires = "export")]
+    frame: bool,
+    /// Clip tones the filaments cannot reach instead of compressing the range
+    #[arg(long)]
+    no_fit_lightness: bool,
+    /// Directory for the output images [default: out/<image name>]
+    #[arg(long)]
+    out: Option<PathBuf>,
+}
+
+/// What defines a chart. Reading a calibration chart back needs exactly the
+/// options it was written with.
+#[derive(Args)]
+struct ChartArgs {
+    #[command(flatten)]
+    library: LibraryArgs,
+    #[command(flatten)]
+    stack: StackArgs,
+    /// Filaments to measure, comma separated, in tool order
+    #[arg(long, value_delimiter = ',', required = true)]
+    filaments: Vec<String>,
+    /// Filament for the dark backing [default: the darkest of --filaments]
+    #[arg(long)]
+    black: Option<String>,
+    /// Filament for the light backing and base [default: the lightest of --filaments]
+    #[arg(long)]
+    white: Option<String>,
+    /// Side of each patch in mm
+    #[arg(long, default_value_t = 8.0)]
+    patch_mm: f64,
+    /// Size of one printed pixel in mm [default: the nozzle diameter]
+    #[arg(long)]
+    pixel_mm: Option<f64>,
+}
+
+#[derive(Args)]
+struct CalibrationArgs {
+    #[command(flatten)]
+    chart: ChartArgs,
+    /// Output file
+    #[arg(long, default_value = "out/calibration.3mf")]
+    out: PathBuf,
+}
+
+#[derive(Args)]
+struct CalibrateArgs {
+    #[command(flatten)]
+    chart: ChartArgs,
+    /// Photo of the printed chart, taken from above on white paper. A
+    /// camera's JPEG has a contrast curve that skews the readings: develop
+    /// a raw file with tools/develop_raw.py instead
+    photo: PathBuf,
+    /// The chart's four outer corners in the photo, in pixels, as
+    /// "x,y x,y x,y x,y": top-left, top-right, bottom-right, bottom-left
+    /// of the chart as laid out (first filament's row at the top)
+    #[arg(long, required = true, num_args = 4, value_name = "X,Y")]
+    corners: Vec<String>,
+    /// Reflectance assumed for the white paper under the chart
+    #[arg(long, default_value_t = 0.85)]
+    paper_reflectance: f64,
+    /// Calibration file to write; measurements already in it are kept
+    #[arg(long, default_value = "calibration.json")]
+    out: PathBuf,
+    /// Directory for images that show how the photo was read
+    #[arg(long, default_value = "out/calibrate")]
+    check: PathBuf,
+}
+
+#[derive(Args)]
+struct ValidationArgs {
+    #[command(flatten)]
+    chart: ChartArgs,
+    /// Output file; the chart's description is written beside it
+    #[arg(long, default_value = "out/validation.3mf")]
+    out: PathBuf,
+}
+
+#[derive(Args)]
+struct ValidateArgs {
+    /// Photo of the printed chart, taken from above on white paper with the
+    /// strip of tool numbers at the bottom. Develop a raw file with
+    /// tools/develop_raw.py rather than using a camera's JPEG
+    photo: PathBuf,
+    #[command(flatten)]
+    library: LibraryArgs,
+    /// Chart description written by `photogen validation`
+    #[arg(long, default_value = "out/validation.chart.json")]
+    chart: PathBuf,
+    /// The chart's four outer corners in the photo, in pixels, as
+    /// "x,y x,y x,y x,y": top-left, top-right, bottom-right, bottom-left
+    #[arg(long, required = true, num_args = 4, value_name = "X,Y")]
+    corners: Vec<String>,
+    /// Reflectance assumed for the white paper under the chart
+    #[arg(long, default_value_t = 0.85)]
+    paper_reflectance: f64,
+    /// Directory for images that show how the photo was read
+    #[arg(long, default_value = "out/validate")]
+    check: PathBuf,
+}
+
+#[derive(Args)]
+struct SheetArgs {
+    /// The prints to lay out, left to right and top to bottom: the
+    /// .print.json that `simulate --export` writes beside each 3MF. Export
+    /// them without --frame; the sheet gets one frame around them all
+    #[arg(required = true, num_args = 1.., value_name = "PRINT")]
+    prints: Vec<PathBuf>,
+    #[command(flatten)]
+    library: LibraryArgs,
+    /// Prints per row
+    #[arg(long, default_value_t = 2)]
+    columns: usize,
+    /// First layer height the slicer will use, in mm
+    #[arg(long, default_value_t = 0.2)]
+    first_layer: f64,
+    /// Output file; the sheet's description and preview are written beside it
+    #[arg(long, default_value = "out/sheet.3mf")]
+    out: PathBuf,
+}
+
+#[derive(Args)]
+struct CompareArgs {
+    /// Photo of the print, taken from above on white paper with the strip
+    /// of tool numbers at the bottom. Develop a raw file with
+    /// tools/develop_raw.py rather than using a camera's JPEG
+    photo: PathBuf,
+    #[command(flatten)]
+    library: LibraryArgs,
+    /// The print's description, written beside its 3MF by
+    /// `simulate --export --frame` or `sheet`
+    #[arg(long, value_name = "FILE")]
+    print: PathBuf,
+    /// The print's four outer corners in the photo, in pixels, as
+    /// "x,y x,y x,y x,y": top-left, top-right, bottom-right, bottom-left
+    #[arg(long, required = true, num_args = 4, value_name = "X,Y")]
+    corners: Vec<String>,
+    /// Reflectance assumed for the white paper under the print
+    #[arg(long, default_value_t = 0.85)]
+    paper_reflectance: f64,
+    /// Directory for images and tables that show how the photo compares
+    #[arg(long, default_value = "out/compare")]
+    check: PathBuf,
+}
+
+#[derive(Args)]
+struct FitArgs {
+    /// Readings to fit together: the reading.json that `calibrate` and
+    /// `validate` each write beside their check images. The first sets the
+    /// brightness scale, so list the best-lit photo first
+    #[arg(required = true, num_args = 1.., value_name = "READING")]
+    readings: Vec<PathBuf>,
+    /// HueForge filament library JSON [default: HueForge's personal library]
+    #[arg(long)]
+    library: Option<PathBuf>,
+    /// Calibration file to write; measurements already in it for other
+    /// filaments are kept
+    #[arg(long, default_value = "calibration.json")]
+    out: PathBuf,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Mode {
+    Flat,
+    Relief,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Order {
+    /// Any filament in any layer: the most colors, the most fragmented layers
+    Free,
+    /// Each filament forms one slab per pixel, in the best single order for the image
+    Slabs,
+}
+
+#[derive(Args)]
+struct SuggestArgs {
+    image: PathBuf,
+    #[command(flatten)]
+    library: LibraryArgs,
+    #[command(flatten)]
+    stack: StackArgs,
+    /// Filaments per set [default: the printer's tool count]
+    #[arg(long)]
+    count: Option<usize>,
+    /// Filaments every set must include, comma separated
+    #[arg(long, value_delimiter = ',')]
+    require: Vec<String>,
+    /// Consider filaments not marked as owned
+    #[arg(long)]
+    include_unowned: bool,
+    /// Number of sets to show
+    #[arg(long, default_value_t = 5)]
+    top: usize,
+}
+
+fn load_library(args: &LibraryArgs) -> Result<Library> {
+    let path = match &args.library {
+        Some(path) => path.clone(),
+        None => {
+            let appdata = std::env::var_os("APPDATA").context(
+                "no --library given and APPDATA is not set, so HueForge's library cannot be located",
+            )?;
+            PathBuf::from(appdata).join("HueForge/Filaments/personal_library.json")
+        }
+    };
+    let json = std::fs::read_to_string(&path)
+        .with_context(|| format!("reading filament library {}", path.display()))?;
+    let mut library = Library::from_hueforge_json(&json)?;
+    if let Some(path) = &args.calibration {
+        let json = std::fs::read_to_string(path)
+            .with_context(|| format!("reading calibration {}", path.display()))?;
+        for label in library.apply_calibration(&json)? {
+            println!("note: calibration for {label} matches no filament in the library");
+        }
+    }
+    Ok(library)
+}
+
+fn load_image(path: &Path) -> Result<LinearImage> {
+    let open = || format!("reading image {}", path.display());
+    let mut decoder =
+        ImageReader::open(path).with_context(open)?.with_guessed_format()?.into_decoder().with_context(open)?;
+    let orientation = decoder.orientation()?;
+    let mut image = DynamicImage::from_decoder(decoder).with_context(open)?;
+    image.apply_orientation(orientation);
+    let rgb = image.into_rgb16();
+    Ok(LinearImage::from_srgb16(rgb.width() as usize, rgb.height() as usize, rgb.as_raw()))
+}
+
+fn to_rgb_image(image: &LinearImage) -> RgbImage {
+    RgbImage::from_raw(image.width as u32, image.height as u32, image.to_srgb8())
+        .expect("buffer matches dimensions")
+}
+
+fn describe(f: &Filament) -> String {
+    let source = if f.measured.is_some() { "  measured" } else { "" };
+    format!("{:<34} {}  TD {:<5} {}{source}", f.label(), to_hex(f.color), f.td_mm, f.material)
+}
+
+fn filaments(args: &LibraryArgs) -> Result<()> {
+    for f in &load_library(args)?.filaments {
+        println!("{}{}", describe(f), if f.owned { "" } else { "  (not owned)" });
+    }
+    Ok(())
+}
+
+/// Maps a color error to a heat color: black at 0, through red and yellow,
+/// to white at `full_scale` and beyond.
+fn heat(error: f32, full_scale: f32) -> [u8; 3] {
+    let t = (error / full_scale).clamp(0.0, 1.0) * 3.0;
+    [t, t - 1.0, t - 2.0].map(|v| (v.clamp(0.0, 1.0) * 255.0) as u8)
+}
+
+/// Color error shown as full scale in the error image.
+const ERROR_FULL_SCALE: f32 = 30.0;
+
+/// Regions below this area are reported as small, in mm².
+const SMALL_ISLAND_MM2: f64 = 1.0;
+
+/// Colors for the map of which ramp each pixel uses.
+const RAMP_COLORS: [[u8; 3]; 8] = [
+    [230, 159, 0], [86, 180, 233], [0, 158, 115], [240, 228, 66],
+    [0, 114, 178], [213, 94, 0], [204, 121, 167], [120, 120, 120],
+];
+
+/// Photo samples per chart pixel in the calibration check images.
+const CHECK_SCALE: usize = 4;
+
+/// Color of the sampled-area outlines in the calibration check image.
+const OUTLINE: [u8; 3] = [255, 0, 255];
+
+/// How much one unit of Oklab chroma counts against a filament when picking
+/// the calibration chart's black and white backings by lightness.
+const NEUTRALITY_WEIGHT: f32 = 2.0;
+
+/// Pixels sampled from the image when choosing a slab order.
+const ORDER_SEARCH_SAMPLES: usize = 4000;
+
+/// Resolves filament queries against the library, in the order given.
+fn select_filaments(library: &Library, queries: &[String]) -> Result<Vec<Filament>> {
+    let printer = SNAPMAKER_U1;
+    let mut set: Vec<Filament> = Vec::new();
+    for query in queries {
+        let filament = &library.filaments[library.find(query)?];
+        if set.contains(filament) {
+            bail!("{} is listed twice", filament.label());
+        }
+        set.push(filament.clone());
+    }
+    if set.len() > printer.tools {
+        println!(
+            "note: {} filaments but the {} has {} tools, so this needs manual swaps",
+            set.len(),
+            printer.name,
+            printer.tools
+        );
+    }
+    Ok(set)
+}
+
+/// Position within `set` of the filament a query names.
+fn position_in(library: &Library, set: &[Filament], query: &str, flag: &str) -> Result<usize> {
+    let wanted = &library.filaments[library.find(query)?];
+    set.iter().position(|f| f == wanted).with_context(|| format!("{flag} must be one of --filaments"))
+}
+
+/// Writes a print as 3MF and says how the slicer must be set up for it.
+fn export_print(volume: &PrintVolume, set: &[Filament], title: &str, path: &Path, stack: &StackArgs) -> Result<()> {
+    // The slicer cuts at its own layer heights, so the base slab has to end
+    // exactly on one of its layer boundaries.
+    let base_layers = (stack.base_thickness - stack.first_layer) / stack.layer_height;
+    if base_layers < -1e-6 || (base_layers - base_layers.round()).abs() > 1e-6 {
+        bail!(
+            "a {} mm base is not a {} mm first layer plus whole {} mm layers; adjust --base-thickness, --first-layer or --layer-height",
+            stack.base_thickness,
+            stack.first_layer,
+            stack.layer_height
+        );
+    }
+    let names: Vec<String> = set.iter().map(Filament::label).collect();
+    let bytes = write_3mf(volume, &names, title)?;
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    }
+    std::fs::write(path, &bytes).with_context(|| format!("writing {}", path.display()))?;
+    println!(
+        "Wrote {} ({:.0} x {:.0} x {:.2} mm, {:.1} MB)",
+        path.display(),
+        volume.width as f64 * volume.pixel_mm,
+        volume.height as f64 * volume.pixel_mm,
+        volume.thickness_mm(),
+        bytes.len() as f64 / 1e6
+    );
+    println!(
+        "Slice with layer height {} mm, first layer height {} mm and 100% infill, and load:",
+        stack.layer_height, stack.first_layer
+    );
+    for (i, f) in set.iter().enumerate() {
+        println!("  filament {}: {}", i + 1, f.label());
+    }
+    Ok(())
+}
+
+fn simulate(args: &SimulateArgs) -> Result<()> {
+    let library = load_library(&args.library)?;
+    let printer = SNAPMAKER_U1;
+    let set = select_filaments(&library, &args.filaments)?;
+    let base = match &args.base {
+        Some(query) => position_in(&library, &set, query, "--base")?,
+        None => 0,
+    };
+
+    let mut source = load_image(&args.image)?;
+    if let Some(crop) = &args.crop {
+        let usage = "--crop takes left,top,right,bottom as fractions of the image, such as 0.2,0.2,0.7,0.7";
+        let edges: Vec<f64> = crop.split(',').map(|v| v.trim().parse()).collect::<Result<_, _>>().context(usage)?;
+        let &[left, top, right, bottom] = edges.as_slice() else { bail!(usage) };
+        if !(0.0 <= left && left < right && right <= 1.0 && 0.0 <= top && top < bottom && bottom <= 1.0) {
+            bail!(usage);
+        }
+        let (width, height) = (source.width as f64, source.height as f64);
+        let px = |fraction: f64, size: f64| (fraction * size).round() as usize;
+        let rect = [px(left, width), px(top, height), px(right, width).max(px(left, width) + 1), px(bottom, height).max(px(top, height) + 1)];
+        source = source.crop(rect);
+    }
+    let covered = args.cover.iter().map(|query| position_in(&library, &set, query, "--cover")).collect::<Result<Vec<_>>>()?;
+    if !covered.is_empty() && matches!(args.mode, Mode::Relief) {
+        bail!("--cover applies to flat prints; a relief's columns stop at every height, so any layer can be on top");
+    }
+    let pixel_mm = args.pixel_mm.unwrap_or(printer.nozzle_mm);
+    let size = printer.print_size(source.width, source.height, args.width_mm, pixel_mm)?;
+    let scaled = source.resize(size.width_px, size.height_px);
+    let source_lab: Vec<_> = scaled.pixels.iter().map(|&p| linear_to_oklab(p)).collect();
+
+    let params = EstimateParams::default();
+    let area_px = |mm2: f64| (mm2 / (pixel_mm * pixel_mm)).ceil() as usize;
+    let describe_print = |config: &StackConfig, layers: &str| {
+        println!(
+            "Print: {:.0} x {:.0} mm, {} x {} px at {} mm, {layers} of {} mm on a {} mm base",
+            size.width_mm(),
+            size.height_mm(),
+            size.width_px,
+            size.height_px,
+            pixel_mm,
+            config.layer_height_mm,
+            config.base_thickness_mm
+        );
+        println!("Filaments:");
+        for (i, f) in set.iter().enumerate() {
+            println!("  {}{}", describe(f), if i == base { "  (base)" } else { "" });
+        }
+    };
+
+    let (plan, model, config, extra_images) = match args.mode {
+        Mode::Flat => {
+            let config = args.stack.config(5);
+            let (palette, order) = match args.order {
+                Order::Free => (Palette::build_limited(&set, base, &config, &params, None, &covered)?, None),
+                Order::Slabs => {
+                    let stride = (source_lab.len() / ORDER_SEARCH_SAMPLES).max(1);
+                    let sample: Vec<_> = source_lab.iter().step_by(stride).copied().collect();
+                    let (palette, order) = Palette::build_best_ordered(&set, base, &config, &params, &sample, &covered)?;
+                    (palette, Some(order))
+                }
+            };
+            let options = PlanOptions {
+                fit_lightness: !args.no_fit_lightness,
+                dither: args.dither,
+                smoothness: args.smoothness.unwrap_or(1.0),
+                min_region_px: area_px(args.min_region.unwrap_or(1.0)),
+            };
+            let plan = plan::plan(&scaled, &palette, &options);
+            describe_print(&config, &format!("{} color layers", config.color_layers));
+            if let Some(order) = &order {
+                let names: Vec<&str> = order.iter().map(|&f| set[f].name.as_str()).collect();
+                println!("Slab order, bottom to top: {}", names.join(", "));
+            }
+            if !covered.is_empty() {
+                let names: Vec<&str> = covered.iter().map(|&f| set[f].name.as_str()).collect();
+                println!("Never on top: {}", names.join(", "));
+            }
+            let [dark, light] = palette.lightness_range();
+            println!(
+                "Printable colors: {} distinct, lightness {:.0}-{:.0} of 100 as seen",
+                palette.len(),
+                dark * 100.0,
+                light * 100.0
+            );
+            (plan, palette.model, config, Vec::new())
+        }
+        Mode::Relief => {
+            let config = args.stack.config(20);
+            let options = ReliefOptions {
+                ramps: args.ramps,
+                region_smoothness: args.smoothness.unwrap_or(ReliefOptions::default().region_smoothness),
+                height_smoothness: args.height_smoothness,
+                min_region_px: area_px(args.min_region.unwrap_or(4.0)),
+                min_island_px: area_px(SMALL_ISLAND_MM2),
+                fit_lightness: !args.no_fit_lightness,
+                ..ReliefOptions::default()
+            };
+            let (relief, model) = plan_relief(&scaled, &set, base, &config, &params, &options)?;
+            describe_print(&config, &format!("relief of up to {} layers", config.color_layers));
+            println!("Ramps, bottom to top, up to the tallest column that uses each:");
+            for (r, ramp) in relief.ramps.iter().enumerate() {
+                let members = relief.ramp_of.iter().filter(|&&k| k as usize == r).count();
+                let tallest = relief
+                    .ramp_of
+                    .iter()
+                    .zip(&relief.heights)
+                    .filter(|&(&k, _)| k as usize == r)
+                    .map(|(_, &h)| h as usize)
+                    .max()
+                    .unwrap_or(0);
+                let mut slabs: Vec<(u8, usize)> = Vec::new();
+                for &f in &ramp[..tallest] {
+                    match slabs.last_mut() {
+                        Some((last, n)) if *last == f => *n += 1,
+                        _ => slabs.push((f, 1)),
+                    }
+                }
+                let text: Vec<String> = slabs.iter().map(|&(f, n)| format!("{n} x {}", set[f as usize].name)).collect();
+                println!(
+                    "  {}: {:.0}% of the image; {}",
+                    r + 1,
+                    100.0 * members as f64 / relief.ramp_of.len() as f64,
+                    if text.is_empty() { "bare base".to_string() } else { text.join(", ") }
+                );
+            }
+            let mean_height = relief.heights.iter().map(|&h| f64::from(h)).sum::<f64>() / relief.heights.len() as f64;
+            println!(
+                "Relief height: mean {:.2} mm, tallest {:.2} mm above the base",
+                mean_height * config.layer_height_mm,
+                f64::from(relief.heights.iter().copied().max().unwrap_or(0)) * config.layer_height_mm
+            );
+            let dims = (relief.plan.width as u32, relief.plan.height as u32);
+            let height_map: Vec<u8> =
+                relief.heights.iter().map(|&h| (255 * usize::from(h) / config.color_layers) as u8).collect();
+            let ramp_map: Vec<u8> =
+                relief.ramp_of.iter().flat_map(|&k| RAMP_COLORS[k as usize % RAMP_COLORS.len()]).collect();
+            let images = vec![
+                ("height.png", image::DynamicImage::ImageLuma8(image::GrayImage::from_raw(dims.0, dims.1, height_map).expect("buffer matches dimensions"))),
+                ("ramps.png", image::DynamicImage::ImageRgb8(RgbImage::from_raw(dims.0, dims.1, ramp_map).expect("buffer matches dimensions"))),
+            ];
+            (relief.plan, model, config, images)
+        }
+    };
+    let stats = plan::stats(&plan, &model, &scaled, area_px(SMALL_ISLAND_MM2));
+    println!(
+        "Colors are judged as the print is seen: the {:.1}% that its darkest tone reflects is taken for black",
+        100.0 * model.black_level()
+    );
+    println!("Distinct stacks used by this image: {}", stats.stacks_used);
+    for (name, e) in [("source image", &stats.vs_source), ("fitted target", &stats.vs_target)] {
+        println!(
+            "Color error vs {name}: mean {:.1}, median {:.1}, 95% under {:.1}, worst {:.1}",
+            e.mean, e.median, e.p95, e.max
+        );
+    }
+    println!("Layers, bottom to top (regions under {SMALL_ISLAND_MM2} mm² count as small):");
+    for (i, layer) in stats.layers.iter().enumerate() {
+        let total = plan.width * plan.height;
+        let printed: usize = layer.pixels.iter().sum();
+        let mut shares: Vec<String> = set
+            .iter()
+            .zip(&layer.pixels)
+            .filter(|&(_, &n)| n > 0)
+            .map(|(f, &n)| format!("{} {:.0}%", f.name, 100.0 * n as f64 / total as f64))
+            .collect();
+        if printed < total {
+            shares.push(format!("empty {:.0}%", 100.0 * (total - printed) as f64 / total as f64));
+        }
+        println!(
+            "  {}: {} regions, {} small; {}",
+            i + 1,
+            layer.regions,
+            layer.small_regions,
+            shares.join(", ")
+        );
+    }
+    println!(
+        "Total: {} regions, {} small; {} tool changes in color layers",
+        stats.regions(),
+        stats.small_regions(),
+        stats.tool_changes()
+    );
+
+    let out = match &args.out {
+        Some(dir) => dir.clone(),
+        None => Path::new("out").join(args.image.file_stem().context("image path has no file name")?),
+    };
+    std::fs::create_dir_all(&out).with_context(|| format!("creating {}", out.display()))?;
+
+    let predicted = plan.predicted(&model);
+    to_rgb_image(&predicted).save(out.join("predicted.png"))?;
+
+    let mut compare = RgbImage::new(2 * scaled.width as u32, scaled.height as u32);
+    image::imageops::replace(&mut compare, &to_rgb_image(&scaled), 0, 0);
+    image::imageops::replace(&mut compare, &to_rgb_image(&predicted), scaled.width as i64, 0);
+    compare.save(out.join("compare.png"))?;
+    // What a calibrated photo of the print should show, for setting beside one.
+    to_rgb_image(&plan.measured(&model)).save(out.join("measured.png"))?;
+
+    let errors = plan::pixel_errors(&plan.predicted_lab(&model), &source_lab);
+    let error_rgb: Vec<u8> = errors.iter().flat_map(|&e| heat(e, ERROR_FULL_SCALE)).collect();
+    RgbImage::from_raw(plan.width as u32, plan.height as u32, error_rgb)
+        .expect("buffer matches dimensions")
+        .save(out.join("error.png"))?;
+
+    for (name, image) in &extra_images {
+        image.save(out.join(name))?;
+    }
+    for layer in 0..config.color_layers {
+        // Empty space is drawn as a hatch so it cannot pass for a filament.
+        let rgb: Vec<u8> = plan
+            .layer(layer)
+            .iter()
+            .enumerate()
+            .flat_map(|(i, &f)| match f {
+                EMPTY if (i % plan.width + i / plan.width) % 4 == 0 => [96; 3],
+                EMPTY => [48; 3],
+                f => set[f as usize].color,
+            })
+            .collect();
+        RgbImage::from_raw(plan.width as u32, plan.height as u32, rgb)
+            .expect("buffer matches dimensions")
+            .save(out.join(format!("layer_{}.png", layer + 1)))?;
+    }
+    println!(
+        "Wrote compare.png (source | the print as it should look), predicted.png, measured.png (as a calibrated photo should show it), error.png (white = {ERROR_FULL_SCALE}+){} \
+         and layer_1..{}.png to {}",
+        extra_images.iter().map(|(name, _)| format!(", {name}")).collect::<String>(),
+        config.color_layers,
+        out.display()
+    );
+
+    if let Some(path) = &args.export {
+        let title = args.image.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let mut volume = PrintVolume::from_plan(&plan, base, &config, pixel_mm);
+        let base_layers = usize::from(config.base_thickness_mm > 0.0);
+        let mut image_px = [0, 0, volume.width, volume.height];
+        let mut swatches_px = Vec::new();
+        if args.frame {
+            let (dark, light) = neutral_extremes(&set)?;
+            let filaments = FrameFilaments { base, dark, light, count: set.len() };
+            let framed = frame(&volume, base_layers, filaments, &FrameConfig::default())?;
+            (volume, image_px, swatches_px) = (framed.volume, framed.image_px, framed.swatches_px);
+        }
+        export_print(&volume, &set, &title, path, &args.stack)?;
+
+        let labels = set.iter().map(Filament::label).collect();
+        let file = PrintFile::new(labels, &volume, base_layers, base, image_px, swatches_px);
+        let optics: Vec<Optics> = set.iter().map(|f| f.optics(&params)).collect();
+        write_description(&file, &optics, path)?;
+    }
+    Ok(())
+}
+
+/// Writes a print's description beside its 3MF, and a picture of the print
+/// as the model expects it to look from above, frame and all.
+fn write_description(file: &PrintFile, optics: &[Optics], path: &Path) -> Result<()> {
+    let description = path.with_extension("print.json");
+    std::fs::write(&description, file.to_json()).with_context(|| format!("writing {}", description.display()))?;
+    let reflectances = expected(file, optics, 0.0);
+    let black = black_level(&reflectances);
+    let colors: Vec<_> = reflectances.iter().map(|&r| as_viewed(r, black)).collect();
+    let pixels = file.column_of.iter().map(|&c| colors[c as usize]).collect();
+    let preview = path.with_extension("preview.png");
+    to_rgb_image(&LinearImage { width: file.width, height: file.height, pixels })
+        .save(&preview)
+        .with_context(|| format!("writing {}", preview.display()))?;
+    println!(
+        "Wrote {} (how the print should look from above) and {} (keep it: a photo of the print is compared with it)",
+        preview.display(),
+        description.display()
+    );
+    Ok(())
+}
+
+/// A print's name, from the path of its description.
+fn print_name(path: &Path) -> String {
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    name.strip_suffix(".print.json").or(name.strip_suffix(".json")).unwrap_or(&name).to_string()
+}
+
+fn sheet_prints(args: &SheetArgs) -> Result<()> {
+    let mut prints = Vec::with_capacity(args.prints.len());
+    for path in &args.prints {
+        let json = std::fs::read_to_string(path).with_context(|| format!("reading print {}", path.display()))?;
+        prints.push(PrintFile::from_json(&json).with_context(|| format!("reading print {}", path.display()))?);
+    }
+    let names: Vec<String> = args.prints.iter().map(|path| print_name(path)).collect();
+    let library = load_library(&args.library)?;
+    let set = select_filaments(&library, &prints[0].filaments)?;
+    let (dark, light) = neutral_extremes(&set)?;
+    let base = prints[0].base;
+    let config = FrameConfig::default();
+
+    let laid = sheet(&prints, args.columns, light, &config)?;
+    let base_layers = usize::from(prints[0].base_thickness_mm > 0.0);
+    let framed = frame(&laid.volume, base_layers, FrameFilaments { base, dark, light, count: set.len() }, &config)?;
+    let stack = StackArgs {
+        layers: None,
+        layer_height: prints[0].layer_height_mm,
+        base_thickness: prints[0].base_thickness_mm,
+        first_layer: args.first_layer,
+    };
+    let title = args.out.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    export_print(&framed.volume, &set, &title, &args.out, &stack)?;
+
+    let [left, top, ..] = framed.image_px;
+    let labels = set.iter().map(Filament::label).collect();
+    let mut file = PrintFile::new(labels, &framed.volume, base_layers, base, framed.image_px, framed.swatches_px);
+    file.panels = names
+        .iter()
+        .zip(&laid.panels_px)
+        .map(|(name, &[l, t, r, b])| Panel { name: name.clone(), rect_px: [l + left, t + top, r + left, b + top] })
+        .collect();
+    println!("Laid out with the strip of tool numbers at the bottom:");
+    for (row, names) in names.chunks(args.columns).enumerate() {
+        println!("  row {}: {}", row + 1, names.join(" | "));
+    }
+    let params = EstimateParams::default();
+    let optics: Vec<Optics> = set.iter().map(|f| f.optics(&params)).collect();
+    write_description(&file, &optics, &args.out)
+}
+
+/// The darkest and the lightest of a set of filaments, by library color.
+/// Each should be neutral as well as dark or light, so that a saturated
+/// yellow does not pass for white: colorfulness counts against both.
+fn neutral_extremes(set: &[Filament]) -> Result<(usize, usize)> {
+    let lab: Vec<_> = set.iter().map(|f| linear_to_oklab(srgb8_to_linear(f.color))).collect();
+    let chroma = |i: usize| lab[i][1].hypot(lab[i][2]);
+    let whiteness = |i: &usize| lab[*i][0] - NEUTRALITY_WEIGHT * chroma(*i);
+    let blackness = |i: &usize| -lab[*i][0] - NEUTRALITY_WEIGHT * chroma(*i);
+    let best = |score: &dyn Fn(&usize) -> f32| {
+        (0..set.len()).max_by(|a, b| score(a).total_cmp(&score(b))).context("no filaments")
+    };
+    Ok((best(&blackness)?, best(&whiteness)?))
+}
+
+/// The filaments a chart is made for and the scale it is drawn at.
+struct ChartSetup {
+    library: Library,
+    set: Vec<Filament>,
+    black: usize,
+    white: usize,
+    pixel_mm: f64,
+    patch_px: usize,
+}
+
+fn chart_setup(args: &ChartArgs) -> Result<ChartSetup> {
+    let library = load_library(&args.library)?;
+    let printer = SNAPMAKER_U1;
+    let set = select_filaments(&library, &args.filaments)?;
+    let (darkest, lightest) = neutral_extremes(&set)?;
+    let black = match &args.black {
+        Some(query) => position_in(&library, &set, query, "--black")?,
+        None => darkest,
+    };
+    let white = match &args.white {
+        Some(query) => position_in(&library, &set, query, "--white")?,
+        None => lightest,
+    };
+    let pixel_mm = args.pixel_mm.unwrap_or(printer.nozzle_mm);
+    let patch_px = ((args.patch_mm / pixel_mm).round() as usize).max(1);
+    Ok(ChartSetup { library, set, black, white, pixel_mm, patch_px })
+}
+
+fn calibration_chart(setup: &ChartSetup, stack: &StackArgs) -> Result<(ChartConfig, Chart)> {
+    let config = ChartConfig {
+        patch_px: setup.patch_px,
+        layer_height_mm: stack.layer_height,
+        base_thickness_mm: stack.base_thickness,
+        pixel_mm: setup.pixel_mm,
+        ..ChartConfig::default()
+    };
+    let chart = chart(setup.set.len(), setup.black, setup.white, &config)?;
+    Ok((config, chart))
+}
+
+fn calibration(args: &CalibrationArgs) -> Result<()> {
+    let setup = chart_setup(&args.chart)?;
+    let (config, chart) = calibration_chart(&setup, &args.chart.stack)?;
+    let ChartSetup { set, black, white, .. } = &setup;
+    export_print(&chart.volume, set, "photogen calibration chart", &args.out, &args.chart.stack)?;
+
+    let steps: Vec<String> = config.steps.iter().map(|n| n.to_string()).collect();
+    println!("Chart rows, top to bottom (each {} mm tall):", args.chart.patch_mm);
+    for f in set {
+        for backing in [*black, *white] {
+            println!("  {} over {}", f.label(), set[backing].label());
+        }
+    }
+    println!("Columns, left to right: bare backing, then {} layers of the row's filament", steps.join(", "));
+    Ok(())
+}
+
+fn parse_corners(values: &[String]) -> Result<Corners> {
+    let mut corners = [[0.0; 2]; 4];
+    for (corner, text) in corners.iter_mut().zip(values) {
+        let (x, y) = text.split_once(',').with_context(|| format!("corner {text:?} is not \"x,y\""))?;
+        *corner = [x.trim().parse()?, y.trim().parse()?];
+    }
+    Ok(corners)
+}
+
+/// Lighting across the chart dimmer than this fraction of its brightest
+/// point, or patch variation above this fraction of paper white, earns a
+/// warning: the measurements are then less trustworthy.
+const MIN_EVENNESS: f64 = 0.8;
+const MAX_PATCH_NOISE: f64 = 0.03;
+
+/// How much of what lies beneath it one layer of a filament hides, judged in
+/// the green channel: 0 is clear, 1 is opaque.
+fn hiding(optics: &Optics, thickness_mm: f64) -> f64 {
+    let layer = optics.layer(thickness_mm);
+    1.0 - layer.t[1] * layer.t[1] / (1.0 - layer.r[1])
+}
+
+fn reflectance_hex(reflectance: [f64; 3]) -> String {
+    to_hex(linear_to_srgb8(reflectance.map(|v| v as f32)))
+}
+
+/// Reads a chart from a photo and reports how well the photo served.
+/// Returns the reading and the paper reflectance it settled on.
+fn read_photo(photo: &LinearImage, corners: &Corners, layout: &Layout, options: &CaptureOptions) -> Result<ChartReading> {
+    let paper_reflectance = options.paper_reflectance;
+    let reading = read_chart(photo, corners, layout, options)?;
+    println!(
+        "Read {} patches; lighting evenness {:.0}%, patch variation {:.1}% of paper white",
+        reading.measurements.len(),
+        reading.evenness * 100.0,
+        reading.patch_noise * 100.0
+    );
+    if reading.overexposed_patches > 0 || reading.overexposed_paper > 0.0 {
+        println!(
+            "warning: {} patches and {:.0}% of the paper are at the photo's maximum brightness, so they read too dark              and everything else too bright against them; expose less, or develop the raw file again",
+            reading.overexposed_patches,
+            reading.overexposed_paper * 100.0
+        );
+    }
+    if reading.evenness < MIN_EVENNESS {
+        println!("warning: lighting is uneven across the chart; it is corrected for, but flatter light measures better");
+    }
+    if reading.paper_reflectance < paper_reflectance {
+        println!(
+            "note: a patch is brighter than paper reflecting {paper_reflectance} would allow, so the paper is taken to reflect {:.2}",
+            reading.paper_reflectance
+        );
+    }
+    if reading.patch_noise > MAX_PATCH_NOISE {
+        println!("warning: patches are not uniform; check the corner positions and look for glare");
+    }
+    Ok(reading)
+}
+
+/// A patch's layers in words, bottom to top.
+fn describe_stack(patch: &Patch, set: &[Filament]) -> String {
+    let runs: Vec<String> = patch.runs().iter().map(|&(f, layers)| format!("{layers} {}", set[f].name)).collect();
+    runs.join(" | ")
+}
+
+fn kind_name(kind: PatchKind) -> &'static str {
+    match kind {
+        PatchKind::Step => "step",
+        PatchKind::Reference => "reference",
+        PatchKind::Swatch => "swatch",
+        PatchKind::Flat => "flat",
+        PatchKind::Tall => "relief",
+    }
+}
+
+/// A patch as measured and as a model has it, for the check files.
+struct Compared {
+    patch: Patch,
+    measured: [f64; 3],
+    model: [f64; 3],
+}
+
+/// Writes the files that show how a photo was read: the photo flattened
+/// onto the chart with the sampled areas outlined, each patch as measured
+/// (top half) against the model (bottom half), and the numbers as a table.
+fn write_check(
+    dir: &Path,
+    photo: &LinearImage,
+    corners: &Corners,
+    layout: &Layout,
+    set: &[Filament],
+    compared: &[Compared],
+    comparison: &str,
+) -> Result<()> {
+    std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    let core = CaptureOptions::default().patch_core;
+    let mut flat = to_rgb_image(&rectify(photo, corners, layout, CHECK_SCALE)?);
+    let mut compare = RgbImage::from_pixel(flat.width(), flat.height(), image::Rgb([128, 128, 128]));
+    let mut table = String::from("kind,stack bottom to top,measured_r,measured_g,measured_b,model_r,model_g,model_b,color_difference\n");
+    let lab = |v: [f64; 3]| linear_to_oklab(v.map(|c| c.max(0.0) as f32));
+    for c in compared {
+        let [left, top, right, bottom] = c.patch.rect_px.map(|v| (v * CHECK_SCALE) as u32);
+        let inset = ((right - left) as f64 * 0.5 * (1.0 - core)) as u32;
+        for x in left + inset..right - inset {
+            for y in [top + inset, bottom - inset - 1] {
+                flat.put_pixel(x, y, image::Rgb(OUTLINE));
+            }
+        }
+        for y in top + inset..bottom - inset {
+            for x in [left + inset, right - inset - 1] {
+                flat.put_pixel(x, y, image::Rgb(OUTLINE));
+            }
+        }
+        let middle = (top + bottom) / 2;
+        for y in top..bottom {
+            let color = if y < middle { c.measured } else { c.model };
+            for x in left..right {
+                compare.put_pixel(x, y, image::Rgb(linear_to_srgb8(color.map(|v| v as f32))));
+            }
+        }
+        let numbers: Vec<String> = c.measured.iter().chain(&c.model).map(|v| format!("{v:.4}")).collect();
+        table += &format!(
+            "{},{},{},{:.2}\n",
+            kind_name(c.patch.kind),
+            describe_stack(&c.patch, set),
+            numbers.join(","),
+            delta_e(lab(c.measured), lab(c.model))
+        );
+    }
+    flat.save(dir.join("sampled.png"))?;
+    compare.save(dir.join(format!("{comparison}.png")))?;
+    std::fs::write(dir.join("measurements.csv"), table)?;
+    println!(
+        "Wrote sampled.png (photo flattened, sampled areas outlined), {comparison}.png \
+         (each patch: measured above, model below) and measurements.csv to {}",
+        dir.display()
+    );
+    Ok(())
+}
+
+/// What fitting changed about each filament: its color when thick and how
+/// much one layer of it hides.
+fn describe_measured(set: &[Filament], estimates: &[Optics], measured: &[Optics], layer_height_mm: f64) {
+    println!("Thick-sample color and how much one {layer_height_mm} mm layer hides, library -> measured:");
+    for ((f, estimate), measured) in set.iter().zip(estimates).zip(measured) {
+        println!(
+            "  {:<34} {} -> {}   {:>3.0}% -> {:>3.0}%",
+            f.label(),
+            reflectance_hex(estimate.r_inf()),
+            reflectance_hex(measured.r_inf()),
+            hiding(estimate, layer_height_mm) * 100.0,
+            hiding(measured, layer_height_mm) * 100.0
+        );
+    }
+}
+
+/// Records measured optics for `set` in the library and writes every
+/// measured filament to the calibration file.
+fn write_calibration(library: &mut Library, set: &[Filament], optics: &[Optics], out: &Path) -> Result<()> {
+    for (f, &optics) in set.iter().zip(optics) {
+        for entry in library.filaments.iter_mut().filter(|e| e.brand == f.brand && e.name == f.name) {
+            entry.measured = Some(optics);
+        }
+    }
+    if let Some(dir) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    }
+    std::fs::write(out, calibration_json(&library.filaments)).with_context(|| format!("writing {}", out.display()))?;
+    let measured = library.filaments.iter().filter(|f| f.measured.is_some()).count();
+    println!("Wrote {} ({measured} filaments measured); pass it with --calibration", out.display());
+    Ok(())
+}
+
+/// Saves what a photo measured, so `photogen fit` can combine it with other
+/// charts without the photo.
+fn write_reading(dir: &Path, set: &[Filament], layout: &Layout, reading: &ChartReading) -> Result<()> {
+    let file = ReadingFile {
+        filaments: set.iter().map(Filament::label).collect(),
+        layout: layout.clone(),
+        paper_reflectance: reading.paper_reflectance,
+        reflectance: reading.measurements.iter().map(|m| m.reflectance).collect(),
+    };
+    std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    let path = dir.join("reading.json");
+    std::fs::write(&path, file.to_json()).with_context(|| format!("writing {}", path.display()))?;
+    println!("Wrote {}: the measurements, for `photogen fit` to combine with other charts", path.display());
+    Ok(())
+}
+
+fn fit(args: &FitArgs) -> Result<()> {
+    let mut library = load_library(&LibraryArgs { library: args.library.clone(), calibration: None })?;
+    // Every filament any reading used, once, and where each reading's
+    // filaments sit in that list.
+    let mut set: Vec<Filament> = Vec::new();
+    let mut files = Vec::new();
+    for path in &args.readings {
+        let json = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+        let file = ReadingFile::from_json(&json).with_context(|| format!("in {}", path.display()))?;
+        let mut places = Vec::new();
+        for label in &file.filaments {
+            let filament = &library.filaments[library.find(label)?];
+            let place = set.iter().position(|f| f == filament).unwrap_or_else(|| {
+                set.push(filament.clone());
+                set.len() - 1
+            });
+            places.push(place);
+        }
+        let measurements = file.measurements();
+        files.push((path, file, places, measurements));
+    }
+    let readings: Vec<Reading> = files
+        .iter()
+        .map(|(_, file, places, measurements)| Reading {
+            layout: &file.layout,
+            filaments: places,
+            behind: file.paper_reflectance,
+            measurements,
+        })
+        .collect();
+
+    let params = EstimateParams::default();
+    let estimates: Vec<Optics> = set.iter().map(|f| f.estimated_optics(&params)).collect();
+    let fitted = fit_optics_together(&estimates, &readings)?;
+
+    println!("Model vs each photo after fitting them together (color difference is 100 x Oklab distance):");
+    println!("  {:<40} {:>7} {:>9} {:>6} {:>10}  exposure", "", "patches", "rms refl.", "mean", "95% under");
+    let lab = |v: [f64; 3]| linear_to_oklab(v.map(|c| c.max(0.0) as f32));
+    for (i, ((path, ..), reading)) in files.iter().zip(&readings).enumerate() {
+        let optics: Vec<Optics> = reading.filaments.iter().map(|&f| fitted.optics[f]).collect();
+        let exposure = fitted.exposure[i];
+        let differences: Vec<f32> = reading
+            .measurements
+            .iter()
+            .map(|m| {
+                let seen: [f64; 3] = std::array::from_fn(|c| m.reflectance[c] * exposure[c]);
+                delta_e(lab(seen), lab(predict_patch(&optics, reading.layout, &m.patch, reading.behind)))
+            })
+            .collect();
+        let (n, mean, _, most, _) = spread(differences).context("a reading has no patches")?;
+        println!(
+            "  {:<40} {n:>7} {:>9.3} {mean:>6.1} {most:>10.1}  {:.3} / {:.3} / {:.3}",
+            path.display().to_string(),
+            fitted.rms_error[i],
+            exposure[0],
+            exposure[1],
+            exposure[2]
+        );
+    }
+    let layer_height = readings[0].layout.layer_height_mm;
+    describe_measured(&set, &estimates, &fitted.optics, layer_height);
+
+    // Keep what the file already holds for filaments these charts lack.
+    if args.out.exists() {
+        let json = std::fs::read_to_string(&args.out)
+            .with_context(|| format!("reading calibration {}", args.out.display()))?;
+        library.apply_calibration(&json)?;
+    }
+    write_calibration(&mut library, &set, &fitted.optics, &args.out)
+}
+
+fn calibrate(args: &CalibrateArgs) -> Result<()> {
+    let mut setup = chart_setup(&args.chart)?;
+    let (config, chart) = calibration_chart(&setup, &args.chart.stack)?;
+    let layout = &chart.layout;
+    // Keep what earlier charts measured for other filaments.
+    if args.chart.library.calibration.is_none() && args.out.exists() {
+        let json = std::fs::read_to_string(&args.out)
+            .with_context(|| format!("reading calibration {}", args.out.display()))?;
+        setup.library.apply_calibration(&json)?;
+    }
+    let ChartSetup { mut library, set, .. } = setup;
+
+    let photo = load_image(&args.photo)?;
+    let corners = parse_corners(&args.corners)?;
+    let options = CaptureOptions { paper_reflectance: args.paper_reflectance, ..CaptureOptions::default() };
+    let reading = read_photo(&photo, &corners, layout, &options)?;
+    let paper = reading.paper_reflectance;
+
+    let params = EstimateParams::default();
+    let estimates: Vec<Optics> = set.iter().map(|f| f.estimated_optics(&params)).collect();
+    let fit = fit_optics(&estimates, layout, paper, &reading.measurements);
+    let residual = |optics: &[Optics]| {
+        let total: f64 = reading
+            .measurements
+            .iter()
+            .flat_map(|m| {
+                let predicted = predict_patch(optics, layout, &m.patch, paper);
+                (0..3).map(move |c| (predicted[c] - m.reflectance[c]).powi(2))
+            })
+            .sum();
+        (total / (3 * reading.measurements.len()) as f64).sqrt()
+    };
+    println!(
+        "Model vs photo, rms reflectance error: {:.3} from color and TD alone, {:.3} after fitting",
+        residual(&estimates),
+        fit.rms_error
+    );
+    describe_measured(&set, &estimates, &fit.optics, config.layer_height_mm);
+    write_calibration(&mut library, &set, &fit.optics, &args.out)?;
+    write_reading(&args.check, &set, layout, &reading)?;
+
+    let compared: Vec<Compared> = reading
+        .measurements
+        .iter()
+        .map(|m| Compared {
+            patch: m.patch.clone(),
+            measured: m.reflectance,
+            model: predict_patch(&fit.optics, layout, &m.patch, paper),
+        })
+        .collect();
+    write_check(&args.check, &photo, &corners, layout, &set, &compared, "measured-vs-fitted")
+}
+
+fn validation(args: &ValidationArgs) -> Result<()> {
+    let ChartSetup { set, black, white, pixel_mm, patch_px, .. } = chart_setup(&args.chart)?;
+    let params = EstimateParams::default();
+    let optics: Vec<Optics> = set.iter().map(|f| f.optics(&params)).collect();
+    for f in set.iter().filter(|f| f.measured.is_none()) {
+        println!("note: {} has not been calibrated; its patches are chosen from its library color and TD", f.label());
+    }
+    let config = ValidationConfig {
+        patch_px,
+        layer_height_mm: args.chart.stack.layer_height,
+        base_thickness_mm: args.chart.stack.base_thickness,
+        pixel_mm,
+        ..ValidationConfig::default()
+    };
+    let chart = validation::chart(&optics, black, white, &config)?;
+    export_print(&chart.volume, &set, "photogen validation chart", &args.out, &args.chart.stack)?;
+
+    let count = |kind| chart.layout.patches.iter().filter(|p| p.kind == kind).count();
+    let whites = chart.layout.patches.iter().filter(|p| p.kind == PatchKind::Reference && p.uniform() == Some(white)).count();
+    println!(
+        "{} flat-style and {} relief-style mixes, with {} white and {} black reference patches among them",
+        count(PatchKind::Flat),
+        count(PatchKind::Tall),
+        whites,
+        count(PatchKind::Reference) - whites
+    );
+    // What the model expects the print to look like, as a picture to check
+    // the print and the photo against.
+    let preview = predict_chart(&optics, &chart, PREVIEW_BEHIND);
+    let preview = preview.resize(preview.width * CHECK_SCALE, preview.height * CHECK_SCALE);
+    let preview_path = args.out.with_extension("preview.png");
+    to_rgb_image(&preview).save(&preview_path).with_context(|| format!("writing {}", preview_path.display()))?;
+    println!("Wrote {}: how the model expects the print to look from above", preview_path.display());
+
+    let file = ChartFile { filaments: set.iter().map(Filament::label).collect(), layout: chart.layout };
+    let description = args.out.with_extension("chart.json");
+    std::fs::write(&description, file.to_json()).with_context(|| format!("writing {}", description.display()))?;
+    println!("Wrote {}: keep it, `photogen validate` reads a photo of the print with it", description.display());
+    println!("Photograph the print from above on white paper, with the strip of tool numbers at the bottom");
+    Ok(())
+}
+
+/// Reflectance of the surface a chart is pictured lying on in its preview.
+const PREVIEW_BEHIND: f64 = 0.8;
+
+/// Count, mean, median, 95th percentile and worst of some color differences.
+fn spread(mut values: Vec<f32>) -> Option<(usize, f32, f32, f32, f32)> {
+    values.sort_by(f32::total_cmp);
+    let (&worst, n) = (values.last()?, values.len());
+    let mean = values.iter().sum::<f32>() / n as f32;
+    Some((n, mean, values[n / 2], values[(n * 95 / 100).min(n - 1)], worst))
+}
+
+const WORST_SHOWN: usize = 8;
+
+fn validate_photo(args: &ValidateArgs) -> Result<()> {
+    let library = load_library(&args.library)?;
+    let json = std::fs::read_to_string(&args.chart).with_context(|| format!("reading chart {}", args.chart.display()))?;
+    let ChartFile { filaments: labels, layout } = ChartFile::from_json(&json)?;
+    let set = select_filaments(&library, &labels)?;
+
+    let photo = load_image(&args.photo)?;
+    let corners = parse_corners(&args.corners)?;
+    let options = CaptureOptions { paper_reflectance: args.paper_reflectance, ..CaptureOptions::default() };
+    let reading = read_photo(&photo, &corners, &layout, &options)?;
+    let (paper, measurements) = (reading.paper_reflectance, &reading.measurements);
+
+    let params = EstimateParams::default();
+    let optics: Vec<Optics> = set.iter().map(|f| f.optics(&params)).collect();
+    let estimates: Vec<Optics> = set.iter().map(|f| f.estimated_optics(&params)).collect();
+    for f in set.iter().filter(|f| f.measured.is_none()) {
+        println!("note: {} has not been calibrated; its library color and TD stand in", f.label());
+    }
+
+    let anchored = anchor(&optics, &layout, measurements, paper);
+    let result = validate(&optics, &layout, measurements, paper, anchored);
+    println!(
+        "Measurements scaled by {:.3} / {:.3} / {:.3} (red / green / blue) to match the white references",
+        anchored[0], anchored[1], anchored[2]
+    );
+    let misplaced = misplaced_tools(&optics, &layout, &result, paper);
+    for &(tool, other) in &misplaced {
+        println!(
+            "warning: tool {}'s patch looks like {}, not {}",
+            tool + 1,
+            set[other].label(),
+            set[tool].label()
+        );
+    }
+    if !misplaced.is_empty() {
+        println!("warning: the filaments seem to have been loaded in a different order from the chart's; the figures below assume the chart's order");
+    }
+
+    // The same photo judged three ways: with the optics as calibrated, with
+    // the uncalibrated estimates, and with optics refitted to this chart
+    // (the best this kind of model can do for these patches).
+    let from_estimates = validate(&estimates, &layout, measurements, paper, anchor(&estimates, &layout, measurements, paper));
+    let scaled: Vec<PatchMeasurement> = measurements
+        .iter()
+        .map(|m| PatchMeasurement { patch: m.patch.clone(), reflectance: std::array::from_fn(|c| m.reflectance[c] * anchored[c]) })
+        .collect();
+    let refit = fit_optics(&optics, &layout, paper, &scaled);
+    let refitted = validate(&refit.optics, &layout, measurements, paper, anchored);
+
+    let differences = |v: &Validation, kinds: &[PatchKind]| -> Vec<f32> {
+        v.results.iter().filter(|r| kinds.contains(&r.patch.kind)).map(|r| r.delta_e).collect()
+    };
+    let mixes = [PatchKind::Flat, PatchKind::Tall];
+    println!("Predicted vs printed color of the mixed stacks (100 x Oklab distance; about 2 is just noticeable):");
+    println!("  {:<38} {:>7} {:>6} {:>7} {:>10} {:>6}", "", "patches", "mean", "median", "95% under", "worst");
+    let rows: [(&str, Vec<f32>); 5] = [
+        ("flat-style, calibrated", differences(&result, &[PatchKind::Flat])),
+        ("relief-style, calibrated", differences(&result, &[PatchKind::Tall])),
+        ("all mixes, calibrated", differences(&result, &mixes)),
+        ("all mixes, from color and TD alone", differences(&from_estimates, &mixes)),
+        ("all mixes, refitted to this chart", differences(&refitted, &mixes)),
+    ];
+    for (label, values) in rows {
+        if let Some((n, mean, median, most, worst)) = spread(values) {
+            println!("  {label:<38} {n:>7} {mean:>6.1} {median:>7.1} {most:>10.1} {worst:>6.1}");
+        }
+    }
+    if let Some((_, mean, ..)) = spread(differences(&result, &[PatchKind::Reference])) {
+        println!("  (reference patches, which should all agree: mean {mean:.1})");
+    }
+
+    let mut worst: Vec<_> = result.results.iter().filter(|r| mixes.contains(&r.patch.kind)).collect();
+    worst.sort_by(|a, b| b.delta_e.total_cmp(&a.delta_e));
+    println!("Worst-predicted mixes (layers bottom to top; printed -> predicted):");
+    for r in worst.iter().take(WORST_SHOWN) {
+        println!(
+            "  {:>5.1}  {} -> {}  {}",
+            r.delta_e,
+            reflectance_hex(r.measured),
+            reflectance_hex(r.predicted),
+            describe_stack(&r.patch, &set)
+        );
+    }
+
+    let compared: Vec<Compared> =
+        result.results.iter().map(|r| Compared { patch: r.patch.clone(), measured: r.measured, model: r.predicted }).collect();
+    write_reading(&args.check, &set, &layout, &reading)?;
+    write_check(&args.check, &photo, &corners, &layout, &set, &compared, "printed-vs-predicted")
+}
+
+/// The paper around a print is sampled this far from its edge, in mm. A
+/// print fills more of the frame than a chart does and is thin enough to
+/// cast next to no shadow, so the band sits closer in.
+const PRINT_PAPER_BAND_MM: [f64; 2] = [5.0, 12.0];
+/// A column of layers is measured only this many pixels clear of any other,
+/// since light bleeds sideways and the photo is never placed to the pixel.
+const COLUMN_INSET: usize = 2;
+/// Columns with less than this much measurable area are left out, in mm².
+const COLUMN_MIN_MM2: f64 = 4.0;
+/// How much larger than the print's pixels the comparison images are drawn.
+const COMPARE_SCALE: usize = 2;
+/// The whole image is also compared after smoothing both the prediction
+/// and the photo by this much, in mm, which takes out the light that
+/// bleeds between neighbouring stacks and small errors in placing the photo.
+const COMPARE_BLUR_MM: f64 = 1.0;
+
+/// A Gaussian blur in linear light.
+fn blurred(image: &LinearImage, sigma_px: f32) -> LinearImage {
+    let raw: Vec<f32> = image.pixels.iter().flatten().copied().collect();
+    let buffer = image::Rgb32FImage::from_raw(image.width as u32, image.height as u32, raw).expect("buffer matches dimensions");
+    let pixels = image::imageops::blur(&buffer, sigma_px).pixels().map(|p| p.0).collect();
+    LinearImage { width: image.width, height: image.height, pixels }
+}
+
+/// A reflectance image as someone looking at the print sees it.
+fn image_as_viewed(image: &LinearImage, black_level: f64) -> LinearImage {
+    let pixels = image.pixels.iter().map(|p| as_viewed(p.map(f64::from), black_level)).collect();
+    LinearImage { width: image.width, height: image.height, pixels }
+}
+
+/// Mean, median, 95th percentile and worst of values that each stand for a
+/// number of pixels.
+fn weighted_spread(mut values: Vec<(f32, usize)>) -> Option<(f32, f32, f32, f32)> {
+    values.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let total: usize = values.iter().map(|v| v.1).sum();
+    let worst = values.last()?.0;
+    let mean = values.iter().map(|&(v, n)| f64::from(v) * n as f64).sum::<f64>() / total as f64;
+    let at = |share: f64| {
+        let mut seen = 0;
+        values.iter().find(|&&(_, n)| { seen += n; seen as f64 >= share * total as f64 }).map_or(worst, |v| v.0)
+    };
+    Some((mean as f32, at(0.5), at(0.95), worst))
+}
+
+/// A measured stack as printed and as predicted, with the pixels it was
+/// measured on.
+type Judged = ([f64; 3], [f64; 3], usize);
+
+fn compare(args: &CompareArgs) -> Result<()> {
+    let library = load_library(&args.library)?;
+    let json = std::fs::read_to_string(&args.print).with_context(|| format!("reading print {}", args.print.display()))?;
+    let print = PrintFile::from_json(&json)?;
+    let set = select_filaments(&library, &print.filaments)?;
+    let layout = reading_layout(&print);
+    if !layout.patches.iter().any(|p| p.kind == PatchKind::Reference) {
+        bail!("this print has no frame to read a photo by; export it with --frame");
+    }
+
+    let photo = load_image(&args.photo)?;
+    let corners = parse_corners(&args.corners)?;
+    let options = CaptureOptions {
+        paper_reflectance: args.paper_reflectance,
+        paper_band_mm: PRINT_PAPER_BAND_MM,
+        ..CaptureOptions::default()
+    };
+    let reading = read_photo(&photo, &corners, &layout, &options)?;
+    let paper = reading.paper_reflectance;
+    let seen = reading.light.flatten(&photo, &corners, &layout)?;
+    let min_px = (COLUMN_MIN_MM2 / (print.pixel_mm * print.pixel_mm)).ceil() as usize;
+    let columns = read_columns(&print, &seen, print.image_px, COLUMN_INSET, min_px);
+    if columns.is_empty() {
+        bail!("no part of the print is large enough to measure");
+    }
+    let [left, top, right, bottom] = print.image_px;
+    let measured_px: usize = columns.iter().map(|c| c.pixels).sum();
+    println!(
+        "Measured {} of the print's {} distinct stacks, on {:.0}% of the image (the rest is within {:.1} mm of an edge between stacks)",
+        columns.len(),
+        print.columns.len(),
+        100.0 * measured_px as f64 / ((right - left) * (bottom - top)) as f64,
+        COLUMN_INSET as f64 * print.pixel_mm
+    );
+
+    let params = EstimateParams::default();
+    let optics: Vec<Optics> = set.iter().map(|f| f.optics(&params)).collect();
+    let estimates: Vec<Optics> = set.iter().map(|f| f.estimated_optics(&params)).collect();
+    for f in set.iter().filter(|f| f.measured.is_none()) {
+        println!("note: {} has not been calibrated; its library color and TD stand in", f.label());
+    }
+
+    // The photo's exposure is settled on the frame's light band: the factor
+    // per channel that makes its measured patches match what a set of
+    // optics predicts for them.
+    let band_anchor = |optics: &[Optics]| -> [f64; 3] {
+        std::array::from_fn(|c| {
+            let mut ratios: Vec<f64> = reading
+                .measurements
+                .iter()
+                .filter(|m| m.patch.kind == PatchKind::Reference && m.reflectance[c] > 0.0)
+                .map(|m| predict_patch(optics, &layout, &m.patch, paper)[c] / m.reflectance[c])
+                .collect();
+            ratios.sort_by(f64::total_cmp);
+            ratios.get(ratios.len() / 2).copied().unwrap_or(1.0)
+        })
+    };
+    let lab = |v: [f64; 3]| linear_to_oklab(v.map(|c| c.max(0.0) as f32));
+    // Each measured column as printed and as predicted, with its pixels.
+    let judge = |optics: &[Optics], anchor: [f64; 3]| -> Vec<Judged> {
+        let predicted = expected(&print, optics, paper);
+        columns
+            .iter()
+            .map(|c| (std::array::from_fn(|i| c.reflectance[i] * anchor[i]), predicted[c.column], c.pixels))
+            .collect()
+    };
+    let differences = |judged: &[Judged]| -> Vec<(f32, usize)> {
+        judged.iter().map(|&(printed, predicted, pixels)| (delta_e(lab(printed), lab(predicted)), pixels)).collect()
+    };
+
+    let anchor = band_anchor(&optics);
+    println!(
+        "Measurements scaled by {:.3} / {:.3} / {:.3} (red / green / blue) to match the frame's light band",
+        anchor[0], anchor[1], anchor[2]
+    );
+    let frame_check = validate(&optics, &layout, &reading.measurements, paper, anchor);
+    let misplaced = misplaced_tools(&optics, &layout, &frame_check, paper);
+    for &(tool, other) in &misplaced {
+        println!("warning: tool {}'s swatch looks like {}, not {}", tool + 1, set[other].label(), set[tool].label());
+    }
+    if !misplaced.is_empty() {
+        println!("warning: the filaments seem to have been loaded in a different order from the print's; the figures below assume the print's order");
+    }
+
+    let judged = judge(&optics, anchor);
+    let from_estimates = judge(&estimates, band_anchor(&estimates));
+    // Optics refitted to this print: the best this kind of model can do
+    // for it, the frame's patches included.
+    let column_patch = |c: &ColumnReading| Patch {
+        kind: PatchKind::Flat,
+        stack: print.columns[c.column].clone(),
+        rect_px: [c.example_px[0], c.example_px[1], c.example_px[0] + 1, c.example_px[1] + 1],
+    };
+    let mut everything: Vec<PatchMeasurement> = reading.measurements.clone();
+    everything.extend(columns.iter().map(|c| PatchMeasurement { patch: column_patch(c), reflectance: c.reflectance }));
+    let scaled: Vec<PatchMeasurement> = everything
+        .iter()
+        .map(|m| PatchMeasurement { patch: m.patch.clone(), reflectance: std::array::from_fn(|c| m.reflectance[c] * anchor[c]) })
+        .collect();
+    let refit = fit_optics(&optics, &layout, paper, &scaled);
+    let refitted = judge(&refit.optics, anchor);
+
+    println!("Predicted vs printed color of the measured stacks (100 x Oklab distance; about 2 is just noticeable):");
+    println!("  {:<26} {:>6} {:>6} {:>7} {:>10} {:>6} {:>13}", "", "stacks", "mean", "median", "95% under", "worst", "mean by area");
+    for (label, judged) in [
+        ("calibrated", &judged),
+        ("from color and TD alone", &from_estimates),
+        ("refitted to this print", &refitted),
+    ] {
+        let by_area = weighted_spread(differences(judged)).map_or(0.0, |s| s.0);
+        if let Some((n, mean, median, most, worst)) = spread(differences(judged).iter().map(|d| d.0).collect()) {
+            println!("  {label:<26} {n:>6} {mean:>6.1} {median:>7.1} {most:>10.1} {worst:>6.1} {by_area:>13.1}");
+        }
+    }
+
+    let total = measured_px as f64;
+    let mut worst: Vec<(f32, &ColumnReading, &Judged)> =
+        differences(&judged).iter().zip(&columns).zip(&judged).map(|((d, c), j)| (d.0, c, j)).collect();
+    worst.sort_by(|a, b| (b.0 * b.1.pixels as f32).total_cmp(&(a.0 * a.1.pixels as f32)));
+    println!("Stacks that cost the most (difference x area; layers bottom to top; printed -> predicted):");
+    for (difference, column, (printed, predicted, _)) in worst.iter().take(WORST_SHOWN) {
+        println!(
+            "  {:>5.1}  {:>4.1}% of the measured area  {} -> {}  {}",
+            difference,
+            100.0 * column.pixels as f64 / total,
+            reflectance_hex(*printed),
+            reflectance_hex(*predicted),
+            describe_stack(&column_patch(column), &set)
+        );
+    }
+
+    // Check files: the print as photographed beside the prediction, where
+    // they differ, the table, and the measurements for `photogen fit`.
+    std::fs::create_dir_all(&args.check).with_context(|| format!("creating {}", args.check.display()))?;
+    let predicted_colors = expected(&print, &optics, paper);
+    let predicted = LinearImage {
+        width: print.width,
+        height: print.height,
+        pixels: print.column_of.iter().map(|&c| predicted_colors[c as usize].map(|v| v as f32)).collect(),
+    };
+    let printed = LinearImage {
+        width: seen.width,
+        height: seen.height,
+        pixels: seen.pixels.iter().map(|p| std::array::from_fn(|c| p[c] * anchor[c] as f32)).collect(),
+    };
+    let enlarge = |image: &LinearImage| to_rgb_image(&image.resize(image.width * COMPARE_SCALE, image.height * COMPARE_SCALE));
+    let (printed_rgb, predicted_rgb) = (enlarge(&printed), enlarge(&predicted));
+    printed_rgb.save(args.check.join("printed.png"))?;
+    let mut side_by_side = RgbImage::new(2 * printed_rgb.width(), printed_rgb.height());
+    image::imageops::replace(&mut side_by_side, &predicted_rgb, 0, 0);
+    image::imageops::replace(&mut side_by_side, &printed_rgb, i64::from(printed_rgb.width()), 0);
+    side_by_side.save(args.check.join("predicted-vs-printed.png"))?;
+    let pixel_errors: Vec<f32> = printed
+        .pixels
+        .iter()
+        .zip(&predicted.pixels)
+        .map(|(&a, &b)| delta_e(linear_to_oklab(a.map(|v| v.max(0.0))), linear_to_oklab(b)))
+        .collect();
+    let heat_rgb: Vec<u8> = pixel_errors.iter().flat_map(|&e| heat(e, ERROR_FULL_SCALE)).collect();
+    RgbImage::from_raw(print.width as u32, print.height as u32, heat_rgb)
+        .expect("buffer matches dimensions")
+        .save(args.check.join("difference.png"))?;
+    // The same after smoothing both, and how the print differs in tone.
+    let sigma = (COMPARE_BLUR_MM / print.pixel_mm) as f32;
+    let (smooth_printed, smooth_predicted) = (blurred(&printed, sigma), blurred(&predicted, sigma));
+    let labs = |image: &LinearImage| -> Vec<_> { image.pixels.iter().map(|&p| linear_to_oklab(p.map(|v| v.max(0.0)))).collect() };
+    let (printed_lab, predicted_lab) = (labs(&smooth_printed), labs(&smooth_predicted));
+    let smooth_errors: Vec<f32> = printed_lab.iter().zip(&predicted_lab).map(|(&a, &b)| delta_e(a, b)).collect();
+    let lightness: Vec<f32> = printed_lab.iter().zip(&predicted_lab).map(|(a, b)| 100.0 * (a[0] - b[0])).collect();
+    let colorfulness: Vec<f32> =
+        printed_lab.iter().zip(&predicted_lab).map(|(a, b)| 100.0 * (a[1].hypot(a[2]) - b[1].hypot(b[2]))).collect();
+    // The same again as someone looking at the print sees it, with what the
+    // darkest stack reflects shown as black. That is the color a plan aims
+    // at, and it makes more of differences in the dark tones.
+    let black = black_level(&predicted_colors);
+    let viewed_labs = |image: &LinearImage| -> Vec<_> {
+        image.pixels.iter().map(|&p| linear_to_oklab(as_viewed(p.map(f64::from), black))).collect()
+    };
+    let (printed_seen, predicted_seen) = (viewed_labs(&smooth_printed), viewed_labs(&smooth_predicted));
+    let seen_errors: Vec<f32> = printed_seen.iter().zip(&predicted_seen).map(|(&a, &b)| delta_e(a, b)).collect();
+    let seen_lightness: Vec<f32> = printed_seen.iter().zip(&predicted_seen).map(|(a, b)| 100.0 * (a[0] - b[0])).collect();
+    let seen_colorfulness: Vec<f32> =
+        printed_seen.iter().zip(&predicted_seen).map(|(a, b)| 100.0 * (a[1].hypot(a[2]) - b[1].hypot(b[2]))).collect();
+    // A sheet is judged print by print; anything else as one image.
+    let parts: Vec<(String, [usize; 4])> = if print.panels.is_empty() {
+        vec![("Whole image".to_string(), print.image_px)]
+    } else {
+        print.panels.iter().map(|panel| (format!("Panel {}", panel.name), panel.rect_px)).collect()
+    };
+    for (name, rect) in &parts {
+        let [left, top, right, bottom] = *rect;
+        let within = |values: &[f32]| -> Vec<f32> {
+            (top..bottom).flat_map(|y| (left..right).map(move |x| y * print.width + x)).map(|i| values[i]).collect()
+        };
+        if !print.panels.is_empty() {
+            let own = read_columns(&print, &seen, *rect, COLUMN_INSET, min_px);
+            let own_px: usize = own.iter().map(|c| c.pixels).sum();
+            let differences: Vec<(f32, usize)> = own
+                .iter()
+                .map(|c| {
+                    let printed: [f64; 3] = std::array::from_fn(|i| c.reflectance[i] * anchor[i]);
+                    (delta_e(lab(printed), lab(predicted_colors[c.column])), c.pixels)
+                })
+                .collect();
+            let by_area = weighted_spread(differences.clone()).map_or(0.0, |s| s.0);
+            match spread(differences.iter().map(|d| d.0).collect()) {
+                Some((n, mean, median, most, _)) => println!(
+                    "{name}, its {n} measured stacks ({:.0}% of it): mean {mean:.1}, median {median:.1}, 95% under {most:.1}, mean by area {by_area:.1}",
+                    100.0 * own_px as f64 / ((right - left) * (bottom - top)) as f64
+                ),
+                None => println!("{name}: no stack in it is large enough to measure"),
+            }
+        }
+        if let Some((_, mean, median, most, _)) = spread(within(&pixel_errors)) {
+            println!("{name}, pixel by pixel, edges between stacks included: mean {mean:.1}, median {median:.1}, 95% under {most:.1}");
+        }
+        if let Some((n, mean, median, most, _)) = spread(within(&smooth_errors)) {
+            println!("{name}, both smoothed over {COMPARE_BLUR_MM} mm: mean {mean:.1}, median {median:.1}, 95% under {most:.1}");
+            println!(
+                "{name}, the print against its prediction, on average: lightness {:+.1}, colorfulness {:+.1} (both of 100)",
+                within(&lightness).iter().sum::<f32>() / n as f32,
+                within(&colorfulness).iter().sum::<f32>() / n as f32
+            );
+        }
+        if let Some((n, mean, median, most, _)) = spread(within(&seen_errors)) {
+            println!(
+                "{name}, as it is seen, smoothed likewise: mean {mean:.1}, median {median:.1}, 95% under {most:.1}; lightness {:+.1}, colorfulness {:+.1}",
+                within(&seen_lightness).iter().sum::<f32>() / n as f32,
+                within(&seen_colorfulness).iter().sum::<f32>() / n as f32
+            );
+        }
+    }
+    let mut viewed = RgbImage::new(2 * printed_rgb.width(), printed_rgb.height());
+    image::imageops::replace(&mut viewed, &enlarge(&image_as_viewed(&predicted, black)), 0, 0);
+    image::imageops::replace(&mut viewed, &enlarge(&image_as_viewed(&printed, black)), i64::from(printed_rgb.width()), 0);
+    viewed.save(args.check.join("as-viewed.png"))?;
+
+    let mut table = String::from("stack bottom to top,share of measured area,printed_r,printed_g,printed_b,predicted_r,predicted_g,predicted_b,color_difference\n");
+    for ((printed, predicted, pixels), column) in judged.iter().zip(&columns) {
+        let numbers: Vec<String> = printed.iter().chain(predicted).map(|v| format!("{v:.4}")).collect();
+        table += &format!(
+            "{},{:.4},{},{:.2}\n",
+            describe_stack(&column_patch(column), &set),
+            *pixels as f64 / total,
+            numbers.join(","),
+            delta_e(lab(*printed), lab(*predicted))
+        );
+    }
+    std::fs::write(args.check.join("stacks.csv"), table)?;
+    let file = ReadingFile {
+        filaments: print.filaments.clone(),
+        layout: Layout { patches: everything.iter().map(|m| m.patch.clone()).collect(), ..layout.clone() },
+        paper_reflectance: paper,
+        reflectance: everything.iter().map(|m| m.reflectance).collect(),
+    };
+    std::fs::write(args.check.join("reading.json"), file.to_json())?;
+    println!(
+        "Wrote predicted-vs-printed.png (prediction | photo, as measured), as-viewed.png (the same with the print's black shown as black), \
+         printed.png, difference.png (white = {ERROR_FULL_SCALE}+), stacks.csv and reading.json (for `photogen fit`) to {}",
+        args.check.display()
+    );
+    Ok(())
+}
+
+fn suggest_sets(args: &SuggestArgs) -> Result<()> {
+    let library = load_library(&args.library)?;
+    let printer = SNAPMAKER_U1;
+    let required = args.require.iter().map(|q| library.find(q)).collect::<Result<Vec<_>, _>>()?;
+    let candidates: Vec<usize> = (0..library.filaments.len())
+        .filter(|&i| args.include_unowned || library.filaments[i].owned || required.contains(&i))
+        .collect();
+    if candidates.is_empty() {
+        bail!("the library has no owned filaments; pass --include-unowned to consider all of it");
+    }
+    let image = load_image(&args.image)?;
+    let options = SuggestOptions {
+        set_size: args.count.unwrap_or(printer.tools),
+        results: args.top,
+        required,
+        ..SuggestOptions::default()
+    };
+    let found = suggest(
+        &library.filaments,
+        &candidates,
+        &image,
+        &args.stack.config(5),
+        &EstimateParams::default(),
+        &options,
+    )?;
+    println!(
+        "Best sets of {} from {} filaments (mean color error, lower is better):",
+        options.set_size,
+        candidates.len()
+    );
+    for s in &found {
+        let names: Vec<String> = s
+            .filaments
+            .iter()
+            .map(|&i| {
+                let label = library.filaments[i].label();
+                if i == s.base { format!("{label} (base)") } else { label }
+            })
+            .collect();
+        println!("  {:5.1}  {}", s.mean_error, names.join(", "));
+    }
+    Ok(())
+}
+
+fn main() -> Result<()> {
+    match &Cli::parse().command {
+        Command::Filaments(args) => filaments(args),
+        Command::Simulate(args) => simulate(args),
+        Command::Suggest(args) => suggest_sets(args),
+        Command::Calibration(args) => calibration(args),
+        Command::Calibrate(args) => calibrate(args),
+        Command::Validation(args) => validation(args),
+        Command::Validate(args) => validate_photo(args),
+        Command::Fit(args) => fit(args),
+        Command::Sheet(args) => sheet_prints(args),
+        Command::Compare(args) => compare(args),
+    }
+}

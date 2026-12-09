@@ -1,0 +1,16 @@
+[package]
+name = "photogen-cli"
+description = "Command-line front end for photogen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "photogen"
+path = "src/main.rs"
+
+[dependencies]
+photogen-core = { path = "../photogen-core" }
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }

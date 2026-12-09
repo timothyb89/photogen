@@ -1,0 +1,132 @@
+# photogen: overview
+
+photogen turns a photo into a multi-filament 3D print that reproduces the
+photo's colors when viewed from the front. It is built for printers with
+several toolheads, which can change filament within a layer, and it plans
+prints from a physical model of how thin layers of filament look when stacked.
+
+This document describes what exists today. For what is planned, see
+[roadmap.md](roadmap.md); for the current state of each area, see
+[../TODO.md](../TODO.md).
+
+## Why it exists
+
+HueForge, the established tool for this, was designed around manual filament
+swaps: one filament per layer, so a print is a single stack shared by the
+whole image. A toolchanger can instead put different filaments side by side in
+the same layer, so each part of the image can have its own stack. photogen
+plans for that directly.
+
+It keeps HueForge's two descriptive numbers per filament (a color and a
+transmission distance, TD) as a starting point, but it does not trust them.
+Filaments are measured from a printed chart, and plans are made from the
+measurements.
+
+## Constraints
+
+- **Local and offline.** No processing leaves the machine.
+- **Rust core, two targets.** The core library must build for desktop and for
+  the browser (`wasm32-unknown-unknown`). It does no file or network I/O.
+- **License.** MIT OR Apache-2.0. Nothing is copied from AGPL, GPL or
+  non-commercial sources; see [../AGENTS.md](../AGENTS.md) for the boundary.
+- **Default printer.** Snapmaker U1: four toolheads, 0.4 mm nozzle, 270 mm
+  bed. Other printers and nozzles are planned, not built.
+
+## The pipeline
+
+```
+filament library ──► optics per filament ──► stack model ──► planner ──► preview
+ (HueForge JSON)     (estimated from color    (color of any    (flat or      │
+                      and TD, or measured      stack of         relief)      ▼
+                      from a printed chart)    layers)                    3MF for
+                                                                         the slicer
+```
+
+1. **Filaments** come from a HueForge library file. Each has a color, a TD
+   and, once calibrated, measured optics.
+   See [features/filament-library.md](features/filament-library.md).
+2. **Optics** are an absorption and a scattering coefficient per color
+   channel. They are estimated from color and TD, or fitted to a photo of a
+   printed chart. See [features/optical-model.md](features/optical-model.md)
+   and [features/calibration.md](features/calibration.md).
+3. **The stack model** predicts the color of any sequence of thin layers over
+   a base.
+4. **A planner** chooses a stack for every pixel. There are two:
+   - [flat mode](features/flat-mode.md): a level top, with color mixed
+     through a few thin layers;
+   - [relief mode](features/relief-mode.md): height follows the image's
+     tones, as in a lithophane, with regions of the image built from
+     different filament sequences.
+5. **Tone fitting** bends the image's shadows and highlights into the range
+   the filaments can print. Colors are planned and judged as the print is
+   seen, with its darkest tone taken for black, not as a photo measures
+   them. See [features/tone-and-detail.md](features/tone-and-detail.md).
+6. **Output** is a set of preview images and a 3MF file with one part per
+   filament. See [features/export.md](features/export.md).
+
+Whether the model's predictions hold for real prints is tested with a second
+printed chart of mixed stacks, which is then fitted together with the first.
+See [features/validation.md](features/validation.md).
+
+## Repository layout
+
+| Path | What it holds |
+|---|---|
+| `crates/photogen-core` | The library: model, planners, charts, photo reading, export. No I/O. |
+| `crates/photogen-cli` | The `photogen` command-line tool, which does all file handling. |
+| `tools/develop_raw.py` | Develops a camera raw file to linear data and finds a chart's corners. Run with `uv run`. |
+| `test-images/` | Four CC BY-SA photos used for experiments (sources in `IMAGES.md`). |
+| `docs/` | This documentation. |
+| `calibration.json` | Measured optics for the filaments calibrated so far. |
+| `out/` | Generated files: charts, photos, previews. Not tracked by git. |
+
+### Core modules
+
+| Module | Role |
+|---|---|
+| `color` | sRGB, linear RGB and Oklab conversions; color difference. |
+| `optics` | Layer reflectance and transmittance; estimating optics from color and TD. |
+| `filament` | Library import, lookup, and the calibration overlay. |
+| `recipe` | The stack model and the palette of all stacks for flat mode. |
+| `plan` | Flat planner, tone fitting, per-layer clean-up, plan statistics. |
+| `relief` | Relief planner. |
+| `segment` | Edge-following pieces and graph-cut labelling, used by relief. |
+| `suggest` | Ranks filament sets from the library for an image. |
+| `calibration` | Chart types, the calibration chart, and the optics fit for one chart or several together. |
+| `validation` | The validation chart, the comparison of photo with model, and saved chart readings. |
+| `capture` | Reading a chart from a photo: perspective, lighting, patch values. |
+| `export` | Print volume, meshes and 3MF. |
+| `frame` | The surround that makes a photo of a print readable, the saved description of a print, and sheets of several prints. |
+| `proof` | Reading a photo of a print against its plan: references, expected colors, measured stacks. |
+| `printer`, `raster`, `par` | Printer facts, image buffer, optional parallelism. |
+
+## The command-line tool
+
+| Command | What it does |
+|---|---|
+| `filaments` | Lists a library, marking measured filaments. |
+| `simulate` | Plans an image with a filament set; writes previews and optionally a 3MF with a frame and a description. |
+| `suggest` | Ranks filament sets from the library for an image (flat mode only). |
+| `calibration` | Writes a printable calibration chart. |
+| `calibrate` | Fits optics from a photo of a printed calibration chart. |
+| `validation` | Writes a printable chart of mixed stacks, with its description file. |
+| `validate` | Compares a photo of a printed validation chart with the model. |
+| `fit` | Fits optics to the saved readings of several charts at once. |
+| `sheet` | Lays several exported prints out as one framed print, to try several plans in one run. |
+| `compare` | Compares a photo of a framed print or sheet with what was planned. |
+
+`photogen <command> --help` lists every option.
+
+## Terms
+
+- **TD (transmission distance):** HueForge's measure of how far light gets
+  through a filament, in mm. Higher is more translucent.
+- **Stack:** the filaments of one pixel's thin layers, bottom to top.
+- **Base:** the thick slab under every stack (1 mm by default).
+- **Ramp:** in relief mode, a fixed sequence of filament slabs. A pixel on a
+  ramp chooses only how tall to be.
+- **Hiding:** how much of what lies beneath it one layer conceals.
+- **Color difference:** 100 times the Oklab distance between two colors.
+  About 2 is just noticeable side by side.
+- **Region:** a connected area of one filament within one layer. Fewer and
+  larger regions print faster and more cleanly.

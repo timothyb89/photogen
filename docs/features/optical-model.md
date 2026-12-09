@@ -1,0 +1,86 @@
+# Optical model
+
+Predicts the color of any stack of thin filament layers. Everything else
+(planning, previews, chart design) depends on it.
+
+**Status:** working and checked against a printed chart of mixes; its form
+is kept as built.
+**Code:** `optics.rs`, `recipe.rs` (`StackModel`), `filament.rs`.
+
+## How it works
+
+- Each filament has an absorption `k` and a scattering `s` per mm, for each
+  of the three linear sRGB channels (a two-flux Kubelka-Munk model).
+- A layer of given thickness has a reflectance `r` and transmittance `t` per
+  channel. A layer over a backing of reflectance `Rg` shows
+  `r + t² Rg / (1 - r Rg)`. A stack is that rule applied layer by layer from
+  the surface the print lies on, through the base, upward.
+- **Estimated optics** come from a filament's library color and TD. The color
+  is taken as the reflectance of a thick sample, which fixes `k/s`; TD sets
+  the scale, by requiring a layer of 0.1 x TD to hide a set share of what is
+  beneath it. Both constants (`hiding_fraction` 0.1, `hiding_contrast` 0.2)
+  are guesses.
+- **Measured optics** from [calibration](calibration.md) replace the estimate
+  when a filament has them.
+
+## Results
+
+From [findings](../findings.md), 2026-12-07:
+
+- Estimated optics miss a printed chart by 18% reflectance (rms); fitted
+  optics by 1.9%.
+- The estimate was close for Cyan's hiding (21% guessed, 18% measured) and
+  far off for Yellow's (25% guessed, 7% measured).
+- On 68 printed mixes the model predicts color to 2.3 on average when its
+  optics come from both charts (about 2.5 held out), against 14.0 from
+  library values. Fitted to those mixes alone it reaches 2.3, which is its
+  floor and about as well as two photos agree.
+- Adding a surface-reflection term (one, or one per filament) or an
+  internal-reflection term improved the floor by at most 0.1. None was
+  adopted.
+
+## Known limits
+
+- **Surface reflection.** Light bouncing off the top surface adds 5 to 10%
+  reflectance, depending on the lighting and the position in the photo. The
+  model has no term for it, so it is folded into each filament's color.
+  Black comes out as dark gray (lightness 40 as measured). A term in the
+  model does not help, because the amount belongs to the lighting, not the
+  filament. Plans and previews instead take the darkest printable tone for
+  black (see [tone and detail](tone-and-detail.md)).
+- **Color space.** Channels are linear sRGB. Saturated filaments sit at its
+  edge, and mixing by channel in sRGB is a known weak point for combinations
+  such as blue over yellow.
+- **First layers.** Thin white over black hides less than the fitted curve
+  allows.
+- **Clear filament on top of black** is the least certain kind of stack.
+  On the validation chart it printed lighter and grayer than predicted (by
+  up to 8 after the joint fit); on the first photo print one layer of yellow
+  over black printed darker than predicted (by 5). The photos disagree,
+  which points at glare rather than the filament.
+- **Light bleeding sideways** between neighbouring stacks is not modelled.
+  It matters for photo prints, where most of the image is within a
+  millimetre of an edge between stacks.
+- **Fluorescence.** Translucent Yellow reads brighter than the white beneath
+  it. Not representable; accepted as an error of 6 to 8% on thin yellow over
+  white.
+
+## Tasks
+
+- [x] Layer and stack model per linear sRGB channel
+- [x] Optics estimated from library color and TD
+- [x] Measured optics override estimates per filament
+- [x] Decide from validation data whether to model surface reflection in the stack model (no: at most 0.1 better)
+- [x] Decide from validation data whether to change color space now (no: the floor is at the photos' own repeatability)
+- [ ] Account for thin first layers hiding less than the curve predicts
+- [ ] Tune the color-and-TD conversion against the charted filaments (needs TD1S readings; see [filament library](filament-library.md))
+
+## Open questions
+
+- How well does taking the black level out of every stack describe what is
+  seen? The user finds it substantially closer than measured color, with
+  surface sheen the remaining difference. See
+  [tone and detail](tone-and-detail.md).
+- Three-channel mixing was good enough for greens from cyan and yellow on
+  this chart. Whether it holds for magenta and for more saturated sets is
+  untested.

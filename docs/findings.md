@@ -1,0 +1,501 @@
+# Findings
+
+A dated record of what was measured and what it showed. Feature documents
+cite this file for their numbers. Add to it; do not rewrite history. When a
+later result supersedes an earlier one, say so in the new entry.
+
+Unless noted, experiments use the tree frog test image at the default print
+size (180 mm wide, 450 x 300 pixels at 0.4 mm) and "error" is mean color
+difference (100 x Oklab distance) between the predicted print and a
+reference.
+
+## 2026-12-07: first planning experiments, library values only
+
+Filaments: Charcoal Black, Translucent Cyan, Translucent Yellow, Army Dark
+Green, with optics estimated from library color and TD.
+
+- Choosing each pixel's nearest stack with no smoothing gave 71,444 regions,
+  64,307 of them under 1 mm², at error 2.5.
+- Flat mode's default smoothing and clean-up brought that to 4,495 regions
+  (121 small) at error 2.9.
+- Restricting stacks to one slab per filament, with 10 layers, gave 3,769
+  regions (51 small) at error 3.0.
+- Translucent cyan, magenta and yellow with white, in a 0.4 mm stack, could
+  only reach lightness 77 to 92: unusable.
+- A hue-preserving gamut compression was tried and removed. It made results
+  worse (error 2.9 to 4.8; flower petals turned olive, the frog grayed).
+- Relief mode's first version, same filaments, three ramps: error 4.9 against
+  flat's 2.9; with Translucent Natural in place of cyan, 3.4.
+
+All of this rested on guessed optics and was overturned in part by the
+measurements below.
+
+## 2026-12-07: calibration chart, two photos
+
+Chart: Charcoal Black, Cotton White, Translucent Yellow, Translucent Cyan;
+76 x 68 x 2.6 mm; printed with black as the base because the tools were
+loaded in a different order from the chart's. Photographed twice with a Canon
+EOS M6 Mark II.
+
+| | Photo 1 (`IMG_0808`) | Photo 2 (`IMG_0809`) |
+|---|---|---|
+| Light | warm, uneven, glare hotspot | 5000 K, uneven, shadow below chart |
+| Paper level, share of sensor range | 4.7% | 15% |
+| Lighting evenness across chart | 73% | 64% |
+| Fit error (rms reflectance) | 1.7% | 1.9% |
+| Error from color and TD alone | 18% | 18% |
+
+`calibration.json` is from photo 2.
+
+**Filaments, measured (photo 1 / photo 2):**
+
+| Filament | One 0.08 mm layer hides: guessed | measured | Thick-sample color: library | measured (photo 2) |
+|---|---|---|---|---|
+| Charcoal Black | 99% | 100% / 99% | #1c1c1c | #454546 |
+| Cotton White | 46% | 36% / 36% | #e6dddb | #fefaf1 |
+| Translucent Yellow | 25% | 5% / 6% | #f6ff4f | #fcc236 |
+| Translucent Cyan | 21% | 20% / 17% | #08abfb | #3b82c7 |
+
+**What the photos showed about measuring:**
+
+- A camera JPEG is unusable. Its contrast curve read black patches at 1.5%
+  reflectance where the raw file gives 5.9%, and shifted mid-tones by 30 to
+  60%.
+- Desk lighting that looks flat is not. Brightness fell 35 to 40% across the
+  chart in both photos. A plane fitted to the surrounding paper left the
+  twelve identical white patches spread by 1.9%; a quadratic, 1.05%; a spline
+  that also uses those patches as references removes the spread, and predicts
+  a left-out patch to about 1%.
+- White PLA is brighter than the paper it lay on, by about 6 to 10%.
+- The two photos disagree by 3% reflectance (rms), mostly on the saturated
+  filaments, because of the difference in light color.
+
+**What the photos showed about the model:**
+
+- Black reads 5 to 7% reflectance in both photos, hotspot or not. Most of
+  that is light reflected off the top surface, which the model has no term
+  for and folds into black's color.
+- Thin white over black hides less than the model's curve allows (one layer
+  measures 0.30 to 0.34; the fit says 0.37 to 0.38).
+- Translucent Yellow reads brighter than the white beneath it at one or two
+  layers, which suggests it fluoresces. The model cannot represent that
+  (6 to 8% error on those patches).
+- The saturated filaments sit at the edge of what sRGB can represent (the
+  absorbed channel reads about 0.01).
+
+## 2026-12-07: planning with measured filaments
+
+Filaments: the four calibrated ones, black base.
+
+- Flat mode can print lightness 39 to 90 (it was 23 to 89 from library
+  values). The floor of 39 is the measured black.
+- The filament set of the first experiments (black, cyan, yellow, dark
+  green), with measured optics for the three that have them, can only print
+  lightness 39 to 58: translucent filaments are far too clear to lighten a
+  black base in five layers. The natural-looking prediction from library
+  values (`out/frog/compare.png`) would not have printed as shown.
+- With the library's black in place of the measured one, the prediction's
+  darkest tones match the source (lightness 25 against 23.5) and error
+  against the source is 3.7. The measured black's floor of 39 is therefore
+  the main source of low contrast in previews.
+
+## 2026-12-07: relief segmentation
+
+Relief mode, three ramps, measured filaments.
+
+| | Regions | Under 1 mm² | Error vs fitted target |
+|---|---|---|---|
+| Per-pixel ramp choice (before) | 2,938 | 1,454 | 3.7 |
+| Speck removal only | 1,480 | 0 | 3.8 |
+| Segmentation and speck removal | 823 | 0 | 3.8 |
+
+On the mountain lake image the same change took regions from 4,023 to 3,285
+at unchanged error; most of its regions come from height contours in fine
+detail.
+
+Per-pixel smoothing by iterated local improvement had no measurable effect at
+any strength, because it cannot move a whole blob. Graph cuts can.
+
+## 2026-12-07: tone fitting
+
+Scaling the image's whole lightness range into the printable range lifted
+every mid-tone: the predicted median lightness was 66 against the source's
+57. Bending only the out-of-range end (a toe and shoulder) gives a median of
+55.
+
+| | Error vs source, before | after |
+|---|---|---|
+| Flat | 8.7 | 5.0 |
+| Relief | 9.0 | 5.4 |
+
+After the change, flat mode on the frog has 2,965 regions (34 small) and
+relief 910 (none small). Shadows still stop at lightness 39.
+
+The user's assessment of the result: mid-tones are better but contrast is
+still poor, and the earlier library-value render reads more natural, partly
+for contrast and partly because smoothing removes organic texture.
+
+## 2026-12-07: validation chart
+
+Chart: 112 x 74 x 2.6 mm; 41 flat-style and 27 relief-style mixes; 15 white
+and 8 black reference patches; the slicer's estimate matched the 2.5 hour
+guess. In a simulated print, predictions match to 0.1. Real results pending.
+
+## 2026-12-07: validation chart, printed and read
+
+Photo: `IMG_0816`, raw, 5000 K. Paper at 9.5% of the sensor's range;
+lighting evenness 53%. The tool strip confirmed the tools were loaded in the
+chart's order.
+
+**A reading bug came first.** `tools/develop_raw.py` put the typical paper
+at 80% of the file's range. In this photo the brightest area was 1.64 times
+the typical paper, so 18% of the developed image, including the white
+reference patches, was cut off at white. The whites read too dark and every
+mix too bright against them: the first read gave a mean predicted-against-
+printed difference of 6.1, which was wrong. The helper now puts the
+brightest part of the chart and its surroundings at 85%, and the reader
+reports patches at the file's maximum. The two calibration photos had been
+clipped as well (2.6% and 3.1% of the image); developed again, photo 2's fit
+is still 1.9% and no measured thick color moved by more than 4 in 255.
+
+**Predicted against printed color of the 68 mixes** (measurements from the
+photo, predictions from optics fitted to the step chart alone):
+
+| | Mean | Median | 95% under | Worst |
+|---|---|---|---|---|
+| Flat-style (41) | 2.4 | 1.6 | 5.7 | 10.0 |
+| Relief-style (27) | 3.8 | 2.6 | 10.5 | 11.0 |
+| All mixes | 3.0 | 2.3 | 9.7 | 11.0 |
+| All, from library color and TD alone | 14.0 | 12.5 | 24.7 | 30.8 |
+| All, optics refitted to this chart | 2.3 | 1.9 | 5.2 | 7.2 |
+
+- The white references had to be scaled by 1.05 to 1.07 to match the
+  calibrated white. Two photos on the same paper differ in scale by about
+  5%, so the paper is not a dependable absolute reference.
+- The worst mixes are all clear filament on top of black, printed lighter
+  and grayer than predicted: for example 15 black, 2 yellow, 3 cyan printed
+  #738d86 against a predicted #447472.
+- The eight black references read 6.8 to 10.2% reflectance depending on
+  position (highest at the left and right edges), against 5.9% calibrated.
+  Light reflected off the top surface is real, varies with where the lights
+  are, and differs between photos.
+
+**Model variants.** Tried in a scratch port of the model (not in the
+repository), each fitted to the step chart and scored on the mixes (mean
+difference), then fitted to the mixes themselves:
+
+| Variant | Step chart to mixes | Fitted to mixes |
+|---|---|---|
+| As built | 2.98 | 2.27 |
+| One surface-reflection term | 2.97 | 2.27 |
+| A surface term per top filament | 2.85 | 2.18 |
+| Internal reflection (Saunderson) | 2.84 | 2.25 |
+| Both of the last two | 2.74 | 2.17 |
+
+No variant earns its extra parameters. The model as built is within 0.1 of
+the best of them, and its floor of about 2.3 is close to how well two photos
+of one chart agree. Matching the black references as well as the white ones
+when reading (no model change) takes the mean to 2.75 and relief-style mixes
+from 3.85 to 3.19, so part of the remaining error is glare in this photo
+rather than the model.
+
+**Fitting both charts together** (`photogen fit`, step chart first, each
+later photo given its own exposure):
+
+| Reading | Patches | Fit error (rms reflectance) | Mean difference | 95% under | Exposure (r / g / b) |
+|---|---|---|---|---|---|
+| Step chart, `IMG_0809` | 72 | 2.4% | 2.0 | 4.8 | 1 |
+| Validation chart, `IMG_0816` | 95 | 3.5% | 2.1 | 5.9 | 1.042 / 1.031 / 1.028 |
+
+The step chart alone fitted to 1.9%; sharing optics with the mixes costs it
+0.5%. With the joint optics the validation mixes read:
+
+| | Mean | Median | 95% under | Worst |
+|---|---|---|---|---|
+| Flat-style | 2.1 | 1.8 | 4.7 | 6.8 |
+| Relief-style | 2.6 | 1.7 | 7.7 | 7.9 |
+| All mixes | 2.3 | 1.8 | 6.2 | 7.9 |
+
+Those mixes were part of the fit, so the table flatters it. A held-out
+estimate (scratch analysis: fit the step chart plus half the mixes, score
+the other half, twelve splits) gives mean 2.5 against 3.0 for the step chart
+alone, 95% under 6.4 against 8.1, relief-style 2.9 against 3.8, flat-style
+2.3 against 2.4.
+
+What moved: the clear filaments scatter more than the step chart alone
+suggested, so they are lighter over black, and one layer of black hides
+completely.
+
+| Filament | One 0.08 mm layer hides | Thick-sample color |
+|---|---|---|
+| Charcoal Black | 100% | #484649 |
+| Cotton White | 37% | #fef8f0 |
+| Translucent Yellow | 7% | #fac248 |
+| Translucent Cyan | 18% | #4a8bc9 |
+
+`calibration.json` is now this joint fit, superseding the photo-2 values in
+the calibration entry above.
+
+Against the bar proposed in the roadmap (mean under 3, 95% under 6):
+flat-style mixes pass; relief-style mixes pass on the mean and miss on the
+tail; all mixes together are at 2.3 and 6.2 in-sample, about 2.5 and 6.4
+held out.
+
+## 2026-12-07: planning with the jointly fitted filaments
+
+Frog, the four measured filaments, black base. These supersede the region
+counts and errors in the tone fitting entry.
+
+| | Regions | Under 1 mm² | Error vs source | Error vs fitted target |
+|---|---|---|---|---|
+| Flat | 2,580 | 20 | 5.3 | 3.7 |
+| Relief | 956 | 2 | 5.6 | 3.9 |
+
+Flat mode's printable lightness is 40 to 90. The floor is unchanged: black
+has now measured 5 to 10% reflectance in three photos.
+
+## 2026-12-07: choosing the first photo prints
+
+Frog, the four measured filaments (joint calibration), default settings.
+Predictions, not measurements.
+
+| Mode | Base | Regions (under 1 mm²) | Error vs source | Note |
+|---|---|---|---|---|
+| Flat | black | 2,580 (20) | 5.3 | lightness 40 to 90 |
+| Flat | white | 2,197 (21) | 5.5 | lightness 40 to 96 |
+| Relief | black | 956 (2) | 5.6 | mean height 0.34 mm, tallest 1.44 mm |
+| Relief | white | 1,049 (0) | 8.3 | mean height 1.13 mm; 40 tool changes against 27 |
+
+A black base was chosen for both. Relief on white needs three times the
+material and is much worse, because this image is mostly dark and mid-toned.
+Relief on black builds its tones from clear filament over black, which is
+the kind of stack the validation chart predicted least well, so this print
+tests it directly.
+
+Exported with `--frame` to `out/first-print/frog-flat.3mf` and
+`frog-relief.3mf`: 188 x 138 mm, tools 1 black, 2 white, 3 yellow, 4 cyan.
+The slicer reads both as manifold solids of the expected size.
+
+## 2026-12-07: print time of the first photo prints
+
+The slicer estimated a little over 4 hours for the 188 x 138 mm print on a
+1 mm base (reported by the user; the guess had been 2.5 to 3). With a
+0.2 mm first layer and 0.08 mm layers, a 1 mm base is ten thin solid layers
+under five color layers, so two thirds of a flat print's layers are base.
+
+A 0.6 mm base (first layer plus five thin layers) removes five of them. The
+base is black, which hides completely in one layer, so the plan and its
+predicted error are identical (flat 5.3, relief 5.6). Printed volume falls
+from 36.3 to 25.9 cm³ for flat and 35.0 to 24.6 cm³ for relief.
+
+At 150 mm wide (375 x 250 pixels) the predicted error is unchanged and
+regions fall with the area: flat 1,903, relief 651; volume 18.6 and 17.7 cm³.
+
+Exported as `frog-{flat,relief}-{180,150}-thin.3mf` in `out/first-print/`.
+Slicer times for these are not yet known.
+
+## 2026-12-08: first photo print (flat frog)
+
+Print: `frog-flat-180-thin.3mf`, 188 x 138 x 1.0 mm, black base, the four
+measured filaments, default smoothing. Photo: `IMG_0819`, raw; paper at
+10.7% of the sensor's range; lighting evenness 42%.
+
+**The user's assessment (of the print in hand):**
+
+- The greens are much truer than the preview suggested, with far better
+  contrast and none of its washed-out look.
+- The highlights, where opaque white is the top layer, look as predicted,
+  but they jar against the rest because the shadows and mid-tones came out
+  so much better than expected. Cotton White's low TD may be the wrong
+  white for this.
+- Apart from the highlights the print has a pleasant oil-painting look. A
+  0.2 mm nozzle would probably move it toward a photograph. A worthwhile
+  first result.
+
+**Two reading faults found and fixed first.**
+
+- The camera corrects lens distortion in its JPEGs but not in raw files. The
+  print nearly fills the frame, and its straight sides bowed by 2.6 pixels
+  (rms, in the developed image); the charts, small and central, bowed by 0.6
+  and 1.0. `tools/develop_raw.py` now measures the bow of the outline and
+  straightens the photo (to 0.3 to 0.4 pixels). Re-reading both charts from
+  straightened photos changed their results by 0.1 at most.
+- The corner finder took the median of the photo for paper, which fails
+  when the print fills the frame, and fitted its lines on full-resolution
+  noise. It now works on the shrunk image and falls back to rough corners if
+  the sides are not straight.
+
+**Printed against predicted** (`photogen compare`; measurement from the
+photo, prediction from the joint calibration):
+
+| | Mean | Median | 95% under |
+|---|---|---|---|
+| 24 stacks with enough area to measure cleanly (21% of the image) | 5.1 | 4.3 | 16.2 |
+| The same from library color and TD | 16.3 | 16.5 | 28.5 |
+| Whole image, pixel by pixel | 5.2 | 4.5 | 12.2 |
+| Whole image, both smoothed over 1 mm | 4.7 | 4.1 | 9.9 |
+
+- Measured on paper, the print is 1.6 darker and 0.7 less colorful than
+  predicted, on average. The preview's colors were about right as
+  measurements.
+- The largest stack, one layer of yellow over black, printed darker than
+  predicted (#4a4e3d against #585b49). On the validation chart, clear
+  filament over black had printed lighter than predicted. The two photos
+  disagree about these stacks, which supports glare as the cause there.
+- White-topped stacks matched to 1 to 2.
+- Fitting the print's measurements together with both charts did not
+  predict the print better (stacks 4.9, whole image 4.9), so
+  `calibration.json` stays a fit of the two charts (re-read from the
+  straightened photos).
+- Only a fifth of the image is far enough from an edge between stacks to
+  measure a stack on its own. The rest is where light bleeds between
+  neighbours, which the model does not describe.
+
+**Why the preview looked washed out.** The model and the measurement agree,
+and the user and the camera's JPEG agree with each other, so the difference
+is in how a measurement is shown. Black filament reflects about 6% measured
+against white paper, most of it off the surface. Drawn literally on a
+screen, that is a dark gray and every color above it is diluted. A person
+holding the print takes its black for black. Subtracting the print's
+darkest tone before display (`as-viewed.png`) turns the same prediction
+into deep, saturated greens much like the photo. Whether that rendering
+matches the print in hand is for the user to judge.
+
+**Seen in the photo, not yet measured:** single thin white layers over dark
+show the diagonal print lines, with the dark showing between them.
+
+## 2026-12-08: planning in as-viewed color, and a four-panel test sheet
+
+**The user's judgment.** With the print in hand, the as-viewed rendering is
+"substantially closer to the real result" than the measured-color preview.
+The main remaining difference is surface sheen, which they call minor.
+
+**What changed.** The stack model now gives every stack a color as viewed:
+its reflectance with the black level taken out. Planning, tone fitting and
+error against the source all use it. The black level is the least any
+printable stack reflects in any channel, 6.2% for Charcoal Black, Cotton
+White, Translucent Yellow and Translucent Cyan on a black base (the same
+value in both modes). The rendering the user judged subtracted the darkest
+stack channel by channel; this subtracts one level from all channels, which
+differs by well under 1% reflectance for this black.
+
+**Predictions** (model, not prints), frog at 180 mm, those filaments,
+0.6 mm black base, defaults otherwise:
+
+| Plan | Judged as measured | Judged as viewed | Regions |
+|---|---|---|---|
+| Flat, planned in measured color (the first print) | 5.4 | 6.9 | 2,580 |
+| Flat, planned as viewed | | 4.0 | 3,003 (64 under 1 mm²) |
+| Relief, planned as viewed | | 4.8 | 768 (2 under 1 mm²) |
+
+- Printable lightness is 10 to 90 as viewed against 40 to 83 as measured;
+  the source runs from 22 to 85. Shadows are no longer compressed, and the
+  blurred dark background keeps its tones where the first print's went to
+  solid black.
+- The first row's figures come from re-deriving the first print's colors
+  from its saved description and `calibration.json` in a script; the tool
+  had reported 5.3 for the same plan.
+- Re-running `compare` on the first print's photo after these changes gives
+  the same figures as before (stacks 5.1, whole image 5.2, smoothed 4.7).
+
+**The test sheet.** Four prints of one crop of the frog (its head and the
+leaf behind it; `--crop 0.18,0.2,0.68,0.7 --width-mm 90`, so the scale is
+that of the first print), laid out by `photogen sheet` as
+`out/second-print/frog-plate.3mf`, 190 x 140 x 2.2 mm:
+
+| Panel | Differs from the control by | Predicted error as viewed | Regions |
+|---|---|---|---|
+| control (top left) | flat, defaults | 3.7 | 1,029 (18 under 1 mm²) |
+| covered (top right) | `--cover "cotton white"` | 4.1 | 788 (18) |
+| detail (bottom left) | `--smoothness 0.25 --min-region 0.32` | 3.4 | 3,792 (2,494) |
+| relief (bottom right) | `--mode relief`, up to 1.6 mm | 4.3 | 352 (0) |
+
+- Covering white lowers the lightest printable tone from lightness 90 to
+  86, and the leaf's highlights take a cyan tint in the preview.
+- The relief panel's ramps use no black filament and end in opaque white.
+- **Print time is a guess.** The slicer gave a little over 4 hours for the
+  first flat frog on a 1 mm base, which is 4,151 cm² of layer area; the
+  0.6 mm version that was printed is 2,854 and the sheet is 2,954, of which
+  95 is relief above the flat prints' height. By area that is about 3 hours;
+  the relief panel's 15 extra layers and the detail panel's small regions
+  will add to it. The slicer's figure is the one to trust.
+
+## 2026-12-08: the four-panel sheet printed and read
+
+Photo `out/IMG_0821.CR3` of the sheet above, taken a new way: camera on a
+tripod with a ring light, where earlier photos were hand-held from above
+with light from the side. Read with `photogen compare` against
+`out/second-print/frog-plate.print.json` and the joint calibration.
+
+**The photo method**, by the reader's own figures (0819 is the first
+print's photo, the old way):
+
+| | IMG_0821 (tripod, ring light) | IMG_0819 (hand-held, side light) |
+|---|---|---|
+| Lighting evenness across the references | 82% | 42% |
+| Variation among identical patches, of paper white | 1.7% | 2.7% |
+| Scale to match the frame's white band (red / green / blue) | 1.183 / 1.147 / 1.104 | 1.055 / 1.049 / 1.009 |
+| Black tool swatch (calibrated black is 6.2 to 6.8%) | 6.2% | 5.5% |
+| Blue reflected by yellow-topped stacks (the model says 6.6%) | 8.0 to 12.6% | 5.8 to 9.5% |
+| Yellow and cyan tool swatches against prediction | 0.03 to 0.07 lighter in every channel | within 0.03 |
+| Paper, of the sensor's range | 17.5% | |
+| Print's width in the frame | 42% | 75% |
+
+- The white gutters inside the image read within 1% of the frame's band on
+  average once the lighting is flattened, and within 3% everywhere. This is
+  the first check that lighting estimated from a print's edge holds in its
+  middle.
+- The ring light puts a little more glare on glossy translucent filament
+  (the blue under yellow, and the two swatches) and none to speak of on the
+  matte black and white.
+- The stack of one yellow layer over black is in both prints. It read
+  0.100 / 0.109 / 0.083 here and 0.068 / 0.076 / 0.047 in the first photo;
+  the model says 0.098 / 0.105 / 0.067. The print and the photo method both
+  changed between the two, so which one moved it is not known.
+- The white band reads 9% darker against the paper than in the first photo,
+  and the scale differs by channel. The band, not the paper, sets the
+  scale, so the readings do not depend on it.
+
+**Printed against predicted**, in measured color unless marked:
+
+| | Measured stacks | Mean | Pixel by pixel | Smoothed over 1 mm | As seen, smoothed |
+|---|---|---|---|---|---|
+| Whole sheet | 33 | 1.7 (15.2 from library values) | | | |
+| control | 13 | 2.3 | 3.1 | 2.0 | 2.8 |
+| covered | 15 | 1.9 | 3.1 | 2.3 | 3.1 |
+| detail | 9 | 3.2 | 4.5 | 3.0 | 4.2 |
+| relief | 12 | 2.5 | 3.1 | 2.3 | 3.4 |
+| First print (IMG_0819), for comparison | 24 | 5.1 | 5.2 | 4.7 | 8.1 |
+
+- "As seen" takes the black level out of both before comparing, which is
+  the color plans now aim at. `compare` reports it from this date.
+- The detail panel printed 1.4 lighter and 1.0 less colorful than
+  predicted; the others 0.5 to 1.0 darker. Its regions are mostly too small
+  for the model, which knows nothing of light spreading sideways.
+- A quarter of the relief panel is measurable stack by stack, against an
+  eighth of the flat control.
+- Optics refitted to this print alone reach 1.3, so the calibration is
+  close to the best this model can do here.
+
+**Printed against the source photo**, as seen and smoothed over 1 mm
+(a script outside the tool; the first print is its matching crop, from the
+other photo):
+
+| | Mean | 95% under | Lightness | Colorfulness |
+|---|---|---|---|---|
+| First print, same crop | 12.5 | 24.1 | -12.3 | 0.0 |
+| control | 3.5 | 9.0 | -0.9 | -0.6 |
+| covered | 3.9 | 7.5 | -0.5 | -0.2 |
+| detail | 4.8 | 13.8 | +2.6 | -1.4 |
+| relief | 3.4 | 7.0 | +0.1 | -1.1 |
+
+- The model had predicted 3.7, 4.1, 3.4 and 4.3 for the four panels
+  (pixel by pixel, unsmoothed).
+- By this measure planning in as-viewed color moved the print far closer
+  to the source, nearly all of it in lightness: the first print is much
+  darker than the source once its black is taken for black. The measure
+  assumes the as-viewed rendering is right, and the user liked the first
+  print's contrast, so their eye on the control panel beside the first
+  print is the real test.
+- In the camera's JPEG the covered panel's highlights are plainly light
+  blue, as its preview showed.

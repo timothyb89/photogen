@@ -1,0 +1,36 @@
+# Project infrastructure
+
+The repository, its checks, its license and its documentation.
+
+**Status:** code, tests and docs are committed (from 2026-12-08); there is
+no license file, remote or CI.
+
+## What exists
+
+- A Cargo workspace (edition 2024) with `photogen-core` and `photogen-cli`.
+- Tests: 97 unit tests in the core and four end-to-end tests that run the
+  real binary on simulated photos of charts and prints. All pass; clippy is clean; the core
+  builds for `wasm32-unknown-unknown` without default features.
+- A Python helper run with `uv` (`tools/develop_raw.py`), which declares its
+  own dependencies.
+- This documentation, with upkeep rules in [../../AGENTS.md](../../AGENTS.md).
+
+## Decisions waiting on the user
+
+- **The test images.** `test-images/` holds 36 MB of CC BY-SA photos. They
+  are not committed; `IMAGES.md`, which lists their sources, is.
+- **License files.** The manifest says MIT OR Apache-2.0; the files need a
+  copyright holder.
+- **What to track.** `calibration.json`, the user's measurement data at the
+  repository root, is committed so that the documented commands run. Chart
+  photos live in `out/`, which is ignored.
+- **Raw decoding in Rust.** The known Rust raw decoders are LGPL (not
+  verified). Using one is a license decision.
+
+## Tasks
+
+- [x] Workspace, tests, lint and browser-target check
+- [x] Design docs, task tracking and agent instructions
+- [x] First commit (2026-12-08); work is committed as it is finished
+- [ ] License files
+- [ ] Continuous integration running tests, clippy and the browser-target check

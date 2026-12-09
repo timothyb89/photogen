@@ -1,0 +1,161 @@
+# Roadmap
+
+The order of work and why. For the state of each area see
+[../TODO.md](../TODO.md); for what exists today see [overview.md](overview.md).
+
+## Where the project is
+
+The pipeline runs end to end in software: library, optical model, two
+planners, previews, 3MF export, chart calibration and a validation chart.
+Two charts and one photo (the frog, flat mode) have been printed and read.
+
+The model's predictions for mixed stacks have been checked against a real
+print: 2.3 mean color difference over 68 mixes with optics fitted from both
+charts, against 14.0 from library values ([findings](findings.md)). The
+first printed photo matches its prediction to 4.7 over the whole image, and
+the user judges it a worthwhile first result: good greens and contrast, an
+oil-painting look, and jarring opaque-white highlights. It also showed that
+the preview, not the print, was what looked washed out. Plans and previews
+now use as-viewed color, which the user judges substantially closer to the
+print. A sheet of four small prints of one crop, each changing one thing,
+has been printed and read: all four match their predictions to 2 to 3, and
+the one planned as the first print was, but in as-viewed color, measures
+far closer to the source. The user's judgment of the four is awaited.
+
+## Phases
+
+### 1. A color model that can be trusted (done for now)
+
+Print and read the validation chart, then fix what it shows. Done: the
+model's form was kept, and calibration now fits both charts together.
+
+- Read the validation photo and report predicted against printed color for
+  the 68 mixes ([validation](features/validation.md)).
+- Decide the model changes from the result: separate surface reflection,
+  change color space, or neither ([optical model](features/optical-model.md)).
+- Re-fit from both charts if calibration data is the gap
+  ([calibration](features/calibration.md)).
+
+**Done when:** predicted against printed color difference for the mixes is
+low enough to plan from. Proposed bar: mean under 3 and 95% under 6. The bar
+is a proposal to be set against what the first results look like.
+
+**Result:** mean 2.3 and 95% under 6.2 (about 2.5 and 6.4 held out).
+Flat-style mixes pass (2.1, 4.7); relief-style mixes pass on the mean and
+miss on the tail (2.6, 7.7), where clear filament sits on top of black and
+glare in the photo is the likely cause. The recommendation is to move on:
+a printed photo now tells more than another chart would.
+
+### 2. A first real photo print (current)
+
+Print one photo in flat mode and one in relief, photograph them, and compare
+with the predictions.
+
+- This is the first test of the planners, the slicer hand-off and the look,
+  as opposed to the model.
+- Settle the black level and contrast question with a real print in hand
+  ([tone and detail](features/tone-and-detail.md)).
+
+**Done when:** a printed photo matches its preview closely enough that the
+preview can be used to make decisions, and the user judges the print worth
+iterating on.
+
+**So far:** the flat print met both conditions once the preview was drawn
+as viewed. Relief is untested on a real print. Rather than a second full
+print, the next run is a sheet of four 90 x 60 mm prints of the frog's head:
+flat as now planned (the control), flat with white covered, flat with more
+detail, and relief. It checks as-viewed planning and starts phase 3's
+questions in one run of about the same length. It printed and reads well
+([findings](findings.md)); what it means for the look is the user's call.
+
+### 3. Look and control
+
+Make the output look the way the user wants, with controls to match.
+
+- A single detail control, tuned on real prints, so texture survives
+  ([tone and detail](features/tone-and-detail.md)).
+- Relief against the flat-plus-texture hybrid, decided by prints
+  ([relief mode](features/relief-mode.md)).
+- Flat stacks that suit translucent filaments ([flat mode](features/flat-mode.md)).
+- Suggestions that score relief and explain themselves
+  ([filament library](features/filament-library.md)).
+
+### 4. More filaments
+
+- TD1S readings for the whole library, with the conversion to optics tuned
+  against charted filaments ([filament library](features/filament-library.md)).
+- An improved calibration chart and more charted filaments
+  ([calibration](features/calibration.md)).
+- Manual swap planning for more than four filaments per print
+  ([manual swaps](features/manual-swaps.md)).
+
+### 5. Depth and texture
+
+- Depth maps from a local model or the phone, depth-aware regions, Z-ordered
+  segments and color reset planes
+  ([depth and texture](features/depth-and-texture.md)).
+
+### 6. A user interface
+
+- Desktop and browser front ends over the same core, with live preview and
+  the calibration workflow ([UI](features/ui.md)).
+- Requires corner finding and raw reading to move out of the Python helper.
+
+### Throughout
+
+- Filament identity and settings in the 3MF, and more printer profiles
+  ([export](features/export.md)).
+- Commits, license files and CI ([infrastructure](features/infrastructure.md)).
+
+## Why this order
+
+- Phases 1 and 2 turn predictions into measurements. Work on look, filament
+  choice or UI before then would be tuned against a model that may be wrong.
+  The first natural-looking preview turned out to be one the measured
+  filaments could not print ([findings](findings.md)).
+- Phase 3 comes before more filaments because the controls and the look
+  decide what "a good filament set" means.
+- The UI comes late because its controls are still being discovered. The
+  core is kept ready for it in the meantime.
+
+Work that does not depend on the model (segmentation, export, docs) can run
+in parallel with phases 1 and 2, typically while a print is running.
+
+## Decisions
+
+Made by the user:
+
+| Date | Decision |
+|---|---|
+| 2026-12-07 | Rust core with desktop and browser targets; all processing local. |
+| 2026-12-07 | MIT OR Apache-2.0, unless code from OrcaSlicer is used in a way that requires AGPL. |
+| 2026-12-07 | Default to the Snapmaker U1 and a 0.4 mm nozzle; more printer profiles later. |
+| 2026-12-07 | Embedding filaments and settings in the 3MF is a later polish item. |
+| 2026-12-07 | A detail slider is wanted in the eventual UI. |
+| 2026-12-07 | The color model is good enough to move on to a first photo print (mean 2.3, 95% under 6.2). |
+| 2026-12-07 | The first photo print is the tree frog test image. |
+| 2026-12-08 | The flat frog print is a worthwhile first result; the direction stands. |
+| 2026-12-08 | The as-viewed rendering is substantially closer to the print than measured color; surface sheen is the remaining, minor difference. |
+| 2026-12-08 | Start committing. No preference about worktrees; one session changes the repository at a time. |
+| 2026-12-08 | Photos are now taken on a tripod with a ring light. |
+
+Open, waiting on the user:
+
+- How the four panels look: the control against the first print, the
+  covered highlights, the extra detail, and relief against flat.
+- Whether to commit the test images (36 MB).
+- Copyright holder for the license files.
+- Whether an LGPL raw-decoding dependency is acceptable in the main tool.
+
+## Prior art to learn from, not copy
+
+| Project | Relevance | License |
+|---|---|---|
+| HueForge | TD, filament libraries, single-stack relief prints | proprietary |
+| OrcaSlicer FullSpectrum fork | TD-based mixing in a slicer; maps images onto side walls | AGPL-3.0 |
+| Lumina Layers | Four colors by five layers with a photographed lookup table | GPL-3.0 |
+| AutoForge | Optimizing HueForge-style stacks | CC BY-NC-SA |
+| PIXEstL | Color lithophanes from layered filaments | see project |
+| Depth Anything V2 Small | Depth from a single photo, small enough for the browser | Apache-2.0 |
+
+The rule for reading these is in [../AGENTS.md](../AGENTS.md).
