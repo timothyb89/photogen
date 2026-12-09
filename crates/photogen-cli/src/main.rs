@@ -174,6 +174,10 @@ struct SimulateArgs {
     /// Filament for the border [default: the lightest of --filaments]
     #[arg(long, value_name = "NAME", requires = "keep")]
     border_filament: Option<String>,
+    /// With --keep: crop to the subject, outline and border, so that
+    /// --width-mm is the width of the piece itself (within --crop if given)
+    #[arg(long, requires = "keep")]
+    fit_subject: bool,
     /// Also write the print as a 3MF for the slicer, with a description
     /// beside it for comparing a photo of the print with the plan later
     #[arg(long, value_name = "FILE")]
@@ -554,6 +558,7 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
         cutout_min_width_mm: args.min_width,
         border_mm: args.border,
         border_filament,
+        fit_to_subject: args.fit_subject,
     };
     if args.depth.is_some() && matches!(args.mode, Mode::Relief) {
         bail!("--depth applies to flat prints; a relief's height already carries its tones");
@@ -574,16 +579,31 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
         Detail::Flat { .. } => format!("{} color layers", config.color_layers),
         Detail::Relief { .. } => format!("relief of up to {} layers", config.color_layers),
     };
-    println!(
-        "Print: {:.0} x {:.0} mm, {} x {} px at {} mm, {layers} of {} mm on a {} mm base",
-        size.width_mm(),
-        size.height_mm(),
-        size.width_px,
-        size.height_px,
-        pixel_mm,
-        config.layer_height_mm,
-        config.base_thickness_mm
-    );
+    match planned.piece_px() {
+        // A cutout's size is the piece's, not its rectangle's.
+        Some([left, top, right, bottom]) => println!(
+            "Print: a piece {:.1} x {:.1} mm, {} x {} px at {} mm, cut from {:.0} x {:.0} mm; {layers} of {} mm on a {} mm base",
+            (right - left) as f64 * pixel_mm,
+            (bottom - top) as f64 * pixel_mm,
+            right - left,
+            bottom - top,
+            pixel_mm,
+            size.width_mm(),
+            size.height_mm(),
+            config.layer_height_mm,
+            config.base_thickness_mm
+        ),
+        None => println!(
+            "Print: {:.0} x {:.0} mm, {} x {} px at {} mm, {layers} of {} mm on a {} mm base",
+            size.width_mm(),
+            size.height_mm(),
+            size.width_px,
+            size.height_px,
+            pixel_mm,
+            config.layer_height_mm,
+            config.base_thickness_mm
+        ),
+    }
     println!("Filaments:");
     for (i, f) in set.iter().enumerate() {
         println!("  {}{}", describe(f), if i == base { "  (base)" } else { "" });
@@ -658,16 +678,12 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
             );
         }
         Detail::Relief { ramps, ramp_of, heights } => {
+            // Counted over the image alone: a cutout's subject.
+            let usage = planned.relief_use().expect("a relief");
             println!("Ramps, bottom to top, up to the tallest column that uses each:");
             for (r, ramp) in ramps.iter().enumerate() {
-                let members = ramp_of.iter().filter(|&&k| k as usize == r).count();
-                let tallest = ramp_of
-                    .iter()
-                    .zip(heights)
-                    .filter(|&(&k, _)| k as usize == r)
-                    .map(|(_, &h)| h as usize)
-                    .max()
-                    .unwrap_or(0);
+                let (members, tallest) = usage.ramps[r];
+                let tallest = usize::from(tallest);
                 let mut slabs: Vec<(u8, usize)> = Vec::new();
                 for &f in &ramp[..tallest] {
                     match slabs.last_mut() {
@@ -679,19 +695,23 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
                 println!(
                     "  {}: {:.0}% of the image; {}",
                     r + 1,
-                    100.0 * members as f64 / ramp_of.len() as f64,
+                    100.0 * members as f64 / usage.pixels as f64,
                     if text.is_empty() { "bare base".to_string() } else { text.join(", ") }
                 );
             }
-            let mean_height = heights.iter().map(|&h| f64::from(h)).sum::<f64>() / heights.len() as f64;
             println!(
                 "Relief height: mean {:.2} mm, tallest {:.2} mm above the base",
-                mean_height * config.layer_height_mm,
-                f64::from(heights.iter().copied().max().unwrap_or(0)) * config.layer_height_mm
+                usage.mean_height * config.layer_height_mm,
+                f64::from(usage.tallest) * config.layer_height_mm
             );
             let dims = (plan.width as u32, plan.height as u32);
             let height_map: Vec<u8> = heights.iter().map(|&h| (255 * usize::from(h) / config.color_layers) as u8).collect();
-            let ramp_map: Vec<u8> = ramp_of.iter().flat_map(|&k| RAMP_COLORS[k as usize % RAMP_COLORS.len()]).collect();
+            // Pixels on no ramp, a cutout's border and what it cuts away, are
+            // drawn dark, as empty space is elsewhere.
+            let ramp_map: Vec<u8> = ramp_of
+                .iter()
+                .flat_map(|&k| if k == job::NO_RAMP { [48; 3] } else { RAMP_COLORS[k as usize % RAMP_COLORS.len()] })
+                .collect();
             extra_images.extend([
                 ("height.png", image::DynamicImage::ImageLuma8(image::GrayImage::from_raw(dims.0, dims.1, height_map).expect("buffer matches dimensions"))),
                 ("ramps.png", image::DynamicImage::ImageRgb8(RgbImage::from_raw(dims.0, dims.1, ramp_map).expect("buffer matches dimensions"))),

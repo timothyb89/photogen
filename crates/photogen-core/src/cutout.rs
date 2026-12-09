@@ -156,6 +156,78 @@ pub fn border(kept: &[bool], width: usize, height: usize, width_px: f64) -> Vec<
     nearest.iter().map(|n| n.map(|(from, _)| from)).collect()
 }
 
+/// What shapes a cutout's outline, in pixels of the print.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OutlineRules {
+    /// Parts narrower than this are dropped.
+    pub min_width_px: f64,
+    /// Loose pieces and holes smaller than this are dropped and filled.
+    pub speck_px: usize,
+    /// Width of the border around the outline.
+    pub border_px: f64,
+}
+
+/// Rounds of the search for a subject's bounds. Each finds the outline at
+/// the scale the last one implied; the scale settles in two or three.
+const BOUNDS_ROUNDS: usize = 3;
+
+/// Bounds of a set of pixels: left, top, right and bottom, right and bottom
+/// exclusive. `None` if there are none.
+fn bounds(set: impl Iterator<Item = usize>, width: usize) -> Option<[usize; 4]> {
+    set.fold(None, |b: Option<[usize; 4]>, i| {
+        let (x, y) = (i % width, i / width);
+        Some(match b {
+            None => [x, y, x + 1, y + 1],
+            Some([l, t, r, bottom]) => [l.min(x), t.min(y), r.max(x + 1), bottom.max(y + 1)],
+        })
+    })
+}
+
+/// The part of an image that a cutout of its subject fills, outline and
+/// border, when that part is printed `width_px` wide: its left, top, right
+/// and bottom edges as fractions of the image, found within `within`
+/// (given the same way). `image_size` is the image's in pixels, for their
+/// shape. `None` if the mask keeps nothing there.
+///
+/// The outline depends on the scale it is found at, and the scale on the
+/// outline's extent, so the search starts from `within` printed at that
+/// width and narrows to the piece, a few rounds over.
+pub fn subject_bounds(
+    mask: &SubjectMask,
+    within: [f64; 4],
+    image_size: (usize, usize),
+    width_px: usize,
+    rules: &OutlineRules,
+) -> Option<[f64; 4]> {
+    let (iw, ih) = (image_size.0 as f64, image_size.1 as f64);
+    let mut region = within;
+    let mut piece_px = (within[2] - within[0]) * iw;
+    let mut found = None;
+    for _ in 0..BOUNDS_ROUNDS {
+        // Print pixels per image pixel, were the piece `width_px` wide.
+        let scale = width_px as f64 / piece_px;
+        let [l, t, r, b] = region;
+        let (w, h) = ((((r - l) * iw * scale).round() as usize).max(1), (((b - t) * ih * scale).round() as usize).max(1));
+        let kept = outline(&mask.fitted(Some(region), w, h), rules.min_width_px, rules.speck_px);
+        let ring = border(&kept, w, h, rules.border_px);
+        let [x0, y0, x1, y1] = bounds((0..w * h).filter(|&p| kept[p] || ring[p].is_some()), w)?;
+        let (fx, fy) = (|x: usize| l + (r - l) * x as f64 / w as f64, |y: usize| t + (b - t) * y as f64 / h as f64);
+        let piece = [fx(x0), fy(y0), fx(x1), fy(y1)];
+        piece_px = (piece[2] - piece[0]) * iw;
+        found = Some(piece);
+        // Look next time within a margin wide enough for the border, and a
+        // little more, at the scale this piece implies.
+        let slack = (rules.border_px + 2.0) * piece_px / width_px as f64;
+        region = [
+            (piece[0] - slack / iw).max(within[0]),
+            (piece[1] - slack / ih).max(within[1]),
+            (piece[2] + slack / iw).min(within[2]),
+            (piece[3] + slack / ih).min(within[3]),
+        ];
+    }
+    found
+}
+
 /// What each pixel of a cutout is, from its kept pixels and its border.
 pub fn parts(kept: &[bool], border: &[Option<usize>]) -> Vec<Part> {
     kept.iter()
@@ -166,6 +238,12 @@ pub fn parts(kept: &[bool], border: &[Option<usize>]) -> Vec<Part> {
             (false, None) => Part::Discarded,
         })
         .collect()
+}
+
+/// The extent of what a cutout prints, subject and border: left, top,
+/// right and bottom pixels, right and bottom exclusive.
+pub fn piece_bounds(parts: &[Part], width: usize) -> Option<[usize; 4]> {
+    bounds((0..parts.len()).filter(|&p| parts[p] != Part::Discarded), width)
 }
 
 /// Separate pieces a cutout prints as: groups of printed pixels joined
@@ -183,6 +261,8 @@ pub fn pieces(parts: &[Part], width: usize, height: usize) -> usize {
 /// The image to plan a cutout from: the kept pixels as they are, and the
 /// discarded ones in the kept pixels' mean color, so that what is cut away
 /// neither stretches the tones fitted to the subject nor colors its edges.
+/// (Continuing the subject's own colors past the outline instead left more
+/// slivers along it once cut, on the frog.)
 pub fn fill_outside(image: &LinearImage, kept: &[bool]) -> LinearImage {
     let count = kept.iter().filter(|&&k| k).count().max(1) as f32;
     let mut mean: Rgb = [0.0; 3];
@@ -341,11 +421,19 @@ mod tests {
     }
 
     #[test]
-    fn what_is_cut_away_takes_the_subjects_mean_color() {
-        let image = LinearImage { width: 3, height: 1, pixels: vec![[0.2; 3], [0.4; 3], [0.9; 3]] };
-        let filled = fill_outside(&image, &[true, true, false]);
-        assert_eq!(filled.pixels[..2], image.pixels[..2]);
-        assert!(filled.pixels[2].iter().all(|&v| (v - 0.3).abs() < 1e-6));
+    fn what_is_cut_away_takes_the_subjects_mean_color_and_continues_its_depth() {
+        // Two kept pixels, then six cut away. Their color is the subject's
+        // mean; their depth continues the subject's edge for four pixels,
+        // and is its mean beyond.
+        let mut pixels = vec![[0.9; 3]; 8];
+        (pixels[0], pixels[1]) = ([0.2; 3], [0.4; 3]);
+        let image = LinearImage { width: 8, height: 1, pixels };
+        let kept = [true, true, false, false, false, false, false, false];
+        let filled = fill_outside(&image, &kept);
+        assert_eq!(filled.pixels[..2], [[0.2; 3], [0.4; 3]]);
+        assert!(filled.pixels[2..].iter().flatten().all(|&v| (v - 0.3).abs() < 1e-6));
+        let depth = DepthMap::new(8, 1, vec![1.0, 3.0, 9.0, 9.0, 9.0, 9.0, 9.0, 9.0]).unwrap();
+        assert_eq!(fill_depth_outside(&depth, &kept).nearness, [1.0, 3.0, 3.0, 3.0, 3.0, 3.0, 2.0, 2.0]);
 
         let mut plan = Plan { width: 2, height: 1, depth: 2, stacks: vec![0, 1, 2, 3], target: vec![[0.0; 3]; 2] };
         empty_outside(&mut plan, &[true, false]);

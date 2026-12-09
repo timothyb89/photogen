@@ -102,11 +102,28 @@ pub(crate) fn blur(values: &[f32], width: usize, height: usize, sigma: f32) -> V
 /// layer at a time, until what remains at every level is large enough to
 /// print as more than a speck.
 pub(crate) fn level_islands(heights: &mut [u8], width: usize, height: usize, depth: usize, min_px: usize) {
+    level_within(heights, None, width, height, depth, min_px, true);
+}
+
+/// As [`level_islands`], counting only the pixels `within`: a bump or pit
+/// is measured by the part of it that is printed, so one the outline of a
+/// cutout cuts down to a speck is levelled too. With `fill_pits` false,
+/// bumps alone are shaved, which never adds material.
+pub(crate) fn level_within(
+    heights: &mut [u8],
+    within: Option<&[bool]>,
+    width: usize,
+    height: usize,
+    depth: usize,
+    min_px: usize,
+    fill_pits: bool,
+) {
     if min_px < 2 {
         return;
     }
+    let counts = |p: usize| within.is_none_or(|within| within[p]);
     let pass = |heights: &mut [u8], level: u8, pits: bool| {
-        let inside: Vec<u8> = heights.iter().map(|&h| u8::from((h < level) == pits)).collect();
+        let inside: Vec<u8> = heights.iter().enumerate().map(|(p, &h)| u8::from(counts(p) && (h < level) == pits)).collect();
         let (regions, sizes) = label_regions(&inside, width, height);
         for (p, &region) in regions.iter().enumerate() {
             if inside[p] == 1 && sizes[region as usize] < min_px {
@@ -114,8 +131,10 @@ pub(crate) fn level_islands(heights: &mut [u8], width: usize, height: usize, dep
             }
         }
     };
-    for level in 1..=depth as u8 {
-        pass(heights, level, true);
+    if fill_pits {
+        for level in 1..=depth as u8 {
+            pass(heights, level, true);
+        }
     }
     for level in (1..=depth as u8).rev() {
         pass(heights, level, false);
@@ -246,6 +265,28 @@ mod tests {
         assert_eq!(kept[10 * 40 + 10], 4);
         assert_eq!(kept[9 * 40 + 30], 0);
         assert!(heights(&scene, 4, 0)[9 * 40 + 30] > 0);
+    }
+
+    #[test]
+    fn a_bump_cut_down_to_a_speck_is_levelled_within_what_is_printed() {
+        // A ridge two layers up along the left of a 10 x 4 field, three
+        // pixels wide; all but its last column is cut away.
+        let (width, height) = (10, 4);
+        let mut heights: Vec<u8> = (0..width * height).map(|p| if p % width < 3 { 3 } else { 1 }).collect();
+        let within: Vec<bool> = (0..width * height).map(|p| p % width >= 2).collect();
+        let whole = heights.clone();
+        level_islands(&mut heights, width, height, 4, 6);
+        assert_eq!(heights, whole, "across the whole field the ridge is large enough");
+        // Within the printed part it is four pixels, and goes; with pits
+        // left alone, a low strip cut short stays.
+        level_within(&mut heights, Some(&within), width, height, 4, 6, false);
+        assert!((0..height).all(|y| heights[y * width + 2] == 1));
+        let mut low: Vec<u8> = (0..width * height).map(|p| if p % width < 3 { 0 } else { 2 }).collect();
+        let before = low.clone();
+        level_within(&mut low, Some(&within), width, height, 4, 6, false);
+        assert_eq!(low, before);
+        level_within(&mut low, Some(&within), width, height, 4, 6, true);
+        assert!((0..height).all(|y| low[y * width + 2] == 2));
     }
 
     #[test]
