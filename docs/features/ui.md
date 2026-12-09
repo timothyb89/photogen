@@ -1,16 +1,60 @@
 # User interface
 
-A graphical front end for desktop and the browser. Today photogen is a
-command-line tool only.
+A graphical front end for desktop and the browser.
 
-**Status:** no UI yet. The planning job every front end will call is in
-the core, and `simulate` runs through it. The core has no I/O and compiles
-for `wasm32-unknown-unknown` with the `parallel` feature off. The UI will
-be all-Rust, in egui, desktop first.
-**Code:** `job.rs` (`Settings`, `run`, `Planned`, `Exported`) and
-`watch.rs` (`Stage`) in the core
-and the `photogen-io` crate for files; CLI `simulate` is their first
-caller.
+**Status:** a desktop planning screen works: it plans, shows and exports
+what `simulate` does, with the same numbers. The user has not yet tried
+it. Nothing is built for the browser.
+**Code:** the `photogen-app` crate (egui); `job.rs` (`Settings`, `run`,
+`Planned`, `Exported`) and `watch.rs` (`Stage`) in the core; the
+`photogen-io` crate for files.
+
+## How it works
+
+Run it with `cargo run --release -p photogen-app`, optionally followed by
+an image and `--depth`, `--library`, `--calibration`, `--filaments "a,b,c,d"`
+or `--settings FILE` to start ready-loaded.
+
+- **Inputs, on the left.** An image, opened or dropped on the window, and
+  an optional depth map. The library (HueForge's own unless another is
+  opened) and a calibration file (`calibration.json` in the working folder
+  if there is one). The owned filaments with swatch, TD and a mark for
+  measured ones: up to one per tool is chosen, one of them as the base,
+  and in flat mode any of them as never on top.
+- **Settings.** One control for each field of the core's `Settings`,
+  starting from `Settings::default()`. Layers, smoothness, smallest region
+  and pixel size have an "auto" box that leaves the choice to the core and
+  shows the value in force. Controls that do not apply in the current mode
+  are hidden. Settings can be saved, loaded and reset.
+- **Planning.** A change is planned 0.4 s after the last one, off the
+  screen's thread, one plan at a time; a change made meanwhile is planned
+  when the running plan finishes. The status line says planning, how long
+  it took, or what the core refused and why.
+- **Pictures, in the middle.** Two panes, each showing any of: source,
+  predicted print, shaded surface, color error, as measured, height, ramps,
+  and the printed layers one at a time. They zoom and pan together, and
+  magnified pixels are drawn as blocks, one per nozzle width.
+- **Statistics, on the right.** What `simulate` prints, in its words.
+- **Export.** A 3MF, framed for photographing or not, written with its
+  description and preview by the same code as the CLI's, followed by the
+  slicing instructions.
+- **Between runs** it remembers the library, calibration, filaments and
+  settings.
+
+Inside, everything that touches the machine (files, dialogs, the planning
+thread) is behind one interface, `Host`, with one implementation,
+`native.rs`. The screen is tested against a stand-in for it, and pictures
+of the screen are made by an ignored test, `tests/screenshots.rs`, which
+writes to `out/app/`.
+
+## Results
+
+From [findings](../findings.md), 2026-12-09:
+
+- For the default frog the screen's statistics match `simulate`'s line for
+  line.
+- Planning alone, without reading the photo, takes 0.3 s for the default
+  flat frog, 0.5 to 0.7 s with texture and 3.4 to 5.6 s in relief.
 
 ## Idea
 
@@ -72,10 +116,9 @@ hybrid. The UI is built so that none of that reaches it:
    the same files as before. `job::run_watched` tells a front end each
    stage as the run reaches it and stops the run when told to. Still to
    come: a result that can cross a worker boundary as plain data.
-2. **A planning screen on desktop.** Image in, filament set, mode, the
-   controls that exist, source beside predicted print, statistics, 3MF out.
-   Planning runs off the UI thread. Enough to replace `simulate` for
-   everyday use.
+2. **A planning screen on desktop.** Done, pending the user's trial of
+   it: image in, filament set, mode, the controls that exist, source beside
+   predicted print, statistics, 3MF out, with planning off the UI thread.
 3. **A fast preview.** Plan a reduced image while a control moves and the
    full one when it stops; keep what does not depend on the control
    (palette, ramps, pieces) between runs.
@@ -143,6 +186,21 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - A planning job stops only between its stages, not within one, and its
   result holds the stack model, which is not plain data.
 - Sheets and charts are still put together in `photogen-cli`.
+- **The screen does not yet use what the job reports.** It shows no stage,
+  and a running plan is not stopped when the inputs change: a relief plan
+  finishes before a newer change is planned.
+- **A depth map does nothing until texture height is raised** from 0,
+  where `simulate --depth` starts at 0.8 mm.
+- **Untried by hand.** The file dialogs, dropping a file and remembering
+  between runs are wired up but were exercised only through tests that
+  stand in for them. The screen was looked at as rendered pictures, not as
+  a live window.
+- The crop is four numbers, not a rectangle drawn on the picture. Only an
+  image can be dropped on the window, not a depth map.
+- The statistics' wording and the error, height, ramps and layer pictures
+  are written twice, in the CLI and in the app.
+- Some controls have hover text but no label, so screen readers cannot
+  name them.
 
 ## Tasks
 
@@ -153,7 +211,14 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - [ ] Stopping within a long stage, if the browser's timings call for it
 - [ ] A planning result that crosses a worker boundary as plain data: summary, pictures and 3MF
 - [x] Framed export and the print's description through the job, and file handling shared in `photogen-io`
-- [ ] Desktop planning screen: image, filaments, mode, controls, source beside prediction, statistics, 3MF out
+- [x] Desktop planning screen: image, filaments, mode, controls, source beside prediction, statistics, 3MF out
+- [x] Settings saved, loaded and remembered between runs
+- [ ] The user tries the screen on their own photo and says what is missing or awkward
+- [ ] The screen shows the stage a plan has reached and stops a plan whose inputs have changed
+- [ ] A depth map brings its texture with it, from one default shared with the CLI
+- [ ] One source for the statistics' wording and the diagnostic pictures, shared by CLI and app
+- [ ] Every control labelled for screen readers
+- [ ] The crop drawn as a rectangle on the picture
 - [ ] Fast preview while a control moves, with reuse of palette, ramps and pieces between runs
 - [ ] The planning screen running in a browser, with planning in a worker
 - [ ] Measure planning time in the browser for the default print

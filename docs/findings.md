@@ -771,3 +771,18 @@ request it (`curl -I` with an `Origin` header):
   accepted. A browser page can fetch it.
 - A GitHub release download (another project's, as a sample): no such
   header on the redirect or the file. A browser page cannot.
+
+## 2026-12-09: the desktop screen against the command line
+
+The egui planning screen, rendered to pictures by its screenshot test with
+the frog, the four charted filaments, the calibration and default
+settings. Its statistics are `simulate`'s line for line: 180 x 120 mm, 450
+x 300 px, 312 printable colors, lightness 11 to 86, black level 4.7%, 224
+stacks, error 3.5 mean, 3.1 median, 95% under 7.9, worst 30.4, and 3,019
+regions (71 small) with 20 tool changes.
+
+Planning alone, timed inside the screen's planning thread and so without
+reading the photo: 0.3 s for the default flat frog, 0.5 to 0.7 s with
+0.8 mm of texture, 3.4 to 5.6 s in relief. These were measured by the
+subagent that built the screen; the three screenshots checked afterwards
+show 0.3 s, 0.5 s and 3.4 s in their status lines.

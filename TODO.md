@@ -4,7 +4,7 @@ The state of each area in one line. Details, task lists and open questions
 are in the linked plan. The order of work is in
 [docs/roadmap.md](docs/roadmap.md).
 
-Last updated: 2026-12-09. Overall: 73 of 133 tasks done.
+Last updated: 2026-12-09. Overall: 75 of 140 tasks done.
 
 ## Areas
 
@@ -20,13 +20,13 @@ Last updated: 2026-12-09. Overall: 73 of 133 tasks done.
 | Export and printers | Hand the slicer a file that prints as planned. | 7 / 9 | 2 charts, 1 photo and a four-panel test sheet printed; 1 printer profile | [plan](docs/features/export.md) |
 | Manual swaps | Use more filaments than toolheads through planned swaps. | 0 / 3 | Not started | [plan](docs/features/manual-swaps.md) |
 | Depth and texture | Shape prints by the scene's depth and objects: texture, objects on planes, cutouts. | 9 / 28 | Texture from depth works in flat mode, predicted within 0.3 of the level print's color; a sheet of three heights is ready to print | [plan](docs/features/depth-and-texture.md) |
-| User interface | Offer the tool on desktop and in the browser. | 5 / 16 | Core builds for the browser; planning and export are one job in the core, which reports its stages; approach chosen (all-Rust, egui); no UI | [plan](docs/features/ui.md) |
-| Infrastructure | Keep the repository checked, licensed and documented. | 3 / 5 | 123 tests pass; committed; no license files | [plan](docs/features/infrastructure.md) |
+| User interface | Offer the tool on desktop and in the browser. | 7 / 23 | A desktop planning screen plans, shows and exports what `simulate` does, with the same numbers; untried by the user; nothing for the browser | [plan](docs/features/ui.md) |
+| Infrastructure | Keep the repository checked, licensed and documented. | 3 / 5 | 145 tests pass; committed; no license files | [plan](docs/features/infrastructure.md) |
 
 ## Now
 
 - The depth texture sheet, `out/third-print/frog-texture-plate.3mf`, is printing (sent 2026-12-09); photograph it and read it with `compare`. ([depth and texture](docs/features/depth-and-texture.md))
-- A desktop planning screen in egui over the planning job, begun while the sheet prints. ([UI](docs/features/ui.md))
+- Make the desktop screen use what the planning job reports: show the stage, stop a stale plan, and bring texture in with a depth map. ([UI](docs/features/ui.md))
 
 ## Next
 
@@ -40,6 +40,7 @@ Last updated: 2026-12-09. Overall: 73 of 133 tasks done.
 
 ## Waiting on the user
 
+- A try of the desktop screen on a photo of your own (`cargo run --release -p photogen-app`), and what is missing or awkward. ([UI](docs/features/ui.md))
 - A photo of the depth texture sheet on the tripod with the ring light once it is off the printer, and how its three heights look beside the level panel. ([depth and texture](docs/features/depth-and-texture.md))
 - Which owned filaments to chart next; suggested: Translucent Magenta, Translucent Natural, Panchroma Black and Panchroma Yellow. No new filament is recommended. ([filament library](docs/features/filament-library.md))
 - Optional: a photo of the first print with the new setup, to tell how much of its larger error was the old photo. ([validation](docs/features/validation.md))
