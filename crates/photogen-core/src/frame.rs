@@ -198,6 +198,9 @@ pub fn sheet(prints: &[PrintFile], columns: usize, light: usize, config: &FrameC
         if !whole {
             return invalid("prints go on a sheet without frames of their own; export them without --frame");
         }
+        if print.has_absent() {
+            return invalid("a cutout cannot go on a sheet: the sheet's base would fill in what was cut away");
+        }
         let alike = print.filaments == first.filaments
             && print.pixel_mm == first.pixel_mm
             && print.layer_height_mm == first.layer_height_mm
@@ -272,12 +275,18 @@ pub struct PrintFile {
     pub columns: Vec<Vec<u8>>,
     /// Which of `columns` each pixel is, row by row from the top left.
     pub column_of: Vec<u32>,
+    /// The column, empty, of pixels where nothing is printed, not even the
+    /// base: those cut away around a cutout. Every other pixel stands on
+    /// the base slab. `None` when the print covers its whole rectangle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub absent: Option<u32>,
 }
 
 impl PrintFile {
     /// Describes `volume`, whose first layer is a base slab of filament
     /// `base` when `base_layers` is 1. Without a frame, pass the whole
-    /// print as `image_px` and no swatches.
+    /// print as `image_px` and no swatches. A pixel with nothing in any of
+    /// its layers, base included, is described as absent.
     pub fn new(
         filaments: Vec<String>,
         volume: &PrintVolume,
@@ -289,11 +298,19 @@ impl PrintFile {
         let (slab, thin) = volume.layers.split_at(base_layers.min(volume.layers.len()));
         let mut columns: Vec<Vec<u8>> = Vec::new();
         let mut seen: HashMap<Vec<u8>, u32> = HashMap::new();
+        let mut absent = None;
         let column_of = (0..volume.width * volume.height)
             .map(|i| {
                 let mut column: Vec<u8> = thin.iter().map(|layer| layer.cells[i]).collect();
                 while column.last() == Some(&EMPTY) {
                     column.pop();
+                }
+                let unbased = !slab.is_empty() && slab.iter().all(|layer| layer.cells[i] == EMPTY);
+                if unbased && column.is_empty() {
+                    return *absent.get_or_insert_with(|| {
+                        columns.push(Vec::new());
+                        columns.len() as u32 - 1
+                    });
                 }
                 *seen.entry(column).or_insert_with_key(|column| {
                     columns.push(column.clone());
@@ -314,7 +331,14 @@ impl PrintFile {
             panels: Vec::new(),
             columns,
             column_of,
+            absent,
         }
+    }
+
+    /// Whether some of the print's rectangle is left unprinted, base and
+    /// all, as around a cutout.
+    pub fn has_absent(&self) -> bool {
+        self.absent.is_some_and(|absent| self.column_of.contains(&absent))
     }
 
     pub fn to_json(&self) -> String {
@@ -332,7 +356,8 @@ impl PrintFile {
             && file.base < file.filaments.len()
             && within(&file.image_px)
             && file.swatches_px.iter().all(within)
-            && file.panels.iter().all(|panel| within(&panel.rect_px));
+            && file.panels.iter().all(|panel| within(&panel.rect_px))
+            && file.absent.is_none_or(|absent| file.columns.get(absent as usize).is_some_and(Vec::is_empty));
         if !sound {
             return Err(invalid("its pixels, columns and filaments do not agree".into()));
         }
@@ -450,6 +475,49 @@ mod tests {
         assert_eq!(PrintFile::from_json(&panelled.to_json()).unwrap(), panelled);
         panelled.panels[0].rect_px[3] = 999;
         assert!(PrintFile::from_json(&panelled.to_json()).is_err());
+    }
+
+    #[test]
+    fn a_description_says_where_nothing_is_printed() {
+        // The print of two layers, with its right-hand two columns of pixels
+        // cut away through the base, and a column of bare base beside them.
+        let mut volume = print();
+        for layer in &mut volume.layers {
+            for y in 0..volume.height {
+                layer.cells[y * 60 + 58..y * 60 + 60].fill(EMPTY);
+            }
+        }
+        for layer in &mut volume.layers[1..] {
+            for y in 0..volume.height {
+                layer.cells[y * 60 + 57] = EMPTY;
+            }
+        }
+        let names: Vec<String> = ["A K", "A W", "A C", "A Y"].map(String::from).to_vec();
+        let file = PrintFile::new(names.clone(), &volume, 1, 0, [0, 0, 60, 8], Vec::new());
+        let absent = file.absent.expect("some of it is absent");
+        assert!(file.has_absent());
+        assert_eq!((file.column_of[59], file.column_of[58]), (absent, absent));
+        // Bare base and nothing at all are told apart, though both have no thin layers.
+        assert_ne!(file.column_of[57], absent);
+        assert!(file.column(57, 0).is_empty() && file.column(59, 0).is_empty());
+        assert_eq!(file.column(5, 3), [2, 2]);
+        assert_eq!(PrintFile::from_json(&file.to_json()).unwrap(), file);
+        let mut wrong = file.clone();
+        wrong.absent = Some(file.column_of[5]);
+        assert!(PrintFile::from_json(&wrong.to_json()).is_err(), "an absent column has no layers");
+        wrong.absent = Some(99);
+        assert!(PrintFile::from_json(&wrong.to_json()).is_err());
+
+        // A whole print says nothing of absence, so its file is as it was
+        // before cutouts, and a file from before them still loads.
+        let whole = PrintFile::new(names, &print(), 1, 0, [0, 0, 60, 8], Vec::new());
+        assert!(whole.absent.is_none() && !whole.has_absent());
+        assert!(!whole.to_json().contains("absent"));
+        assert_eq!(PrintFile::from_json(&whole.to_json()).unwrap(), whole);
+
+        // A sheet would lay its base under what was cut away.
+        let error = sheet(&[file], 1, 1, &SMALL).unwrap_err().to_string();
+        assert!(error.contains("cutout"), "{error}");
     }
 
     /// An unframed print of one stack throughout, on a 0.6 mm base.

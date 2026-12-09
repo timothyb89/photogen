@@ -19,7 +19,8 @@ use photogen_core::proof::{self, ColumnReading, black_level, expected, read_colu
 use photogen_core::raster::LinearImage;
 use photogen_core::recipe::{EMPTY, StackConfig};
 use photogen_core::suggest::{SuggestOptions, suggest};
-use photogen_io::{load_depth, load_image, to_rgb_image, write_3mf_file};
+use photogen_core::cutout::Part;
+use photogen_io::{load_depth, load_image, load_mask, to_rgb_image, write_3mf_file};
 use photogen_core::validation::{
     self, ChartFile, ReadingFile, Validation, ValidationConfig, anchor, misplaced_tools, validate,
 };
@@ -157,6 +158,22 @@ struct SimulateArgs {
     /// above the farthest, in mm
     #[arg(long, value_name = "MM", default_value_t = 0.8, requires = "depth")]
     texture: f64,
+    /// Print only the subject, cut to its outline: a grayscale picture of
+    /// the same view as the image, white where the subject is and black
+    /// elsewhere. Nothing is printed outside it, not even the base
+    #[arg(long, value_name = "FILE")]
+    keep: Option<PathBuf>,
+    /// With --keep: parts of the outline narrower than this, in mm, are
+    /// dropped, since they would not print or would snap off
+    #[arg(long, value_name = "MM", default_value_t = 1.2, requires = "keep")]
+    min_width: f64,
+    /// With --keep: a border this wide, in mm, of one filament around the
+    /// subject, as a sticker has
+    #[arg(long, value_name = "MM", default_value_t = 0.0, requires = "keep")]
+    border: f64,
+    /// Filament for the border [default: the lightest of --filaments]
+    #[arg(long, value_name = "NAME", requires = "keep")]
+    border_filament: Option<String>,
     /// Also write the print as a 3MF for the slicer, with a description
     /// beside it for comparing a photo of the print with the plan later
     #[arg(long, value_name = "FILE")]
@@ -447,11 +464,18 @@ fn check_base(stack: &StackArgs) -> Result<()> {
 /// Writes a print's 3MF and says how to slice it.
 fn write_print(volume: &PrintVolume, bytes: &[u8], set: &[Filament], path: &Path, stack: &StackArgs) -> Result<()> {
     write_3mf_file(bytes, path)?;
+    // The extent of what is printed, which for a cutout is less than its rectangle.
+    let printed = |i: usize| volume.layers.iter().any(|layer| layer.cells[i] != EMPTY);
+    let (mut xs, mut ys) = ([usize::MAX, 0], [usize::MAX, 0]);
+    for i in (0..volume.width * volume.height).filter(|&i| printed(i)) {
+        let (x, y) = (i % volume.width, i / volume.width);
+        (xs, ys) = ([xs[0].min(x), xs[1].max(x + 1)], [ys[0].min(y), ys[1].max(y + 1)]);
+    }
     println!(
         "Wrote {} ({:.0} x {:.0} x {:.2} mm, {:.1} MB)",
         path.display(),
-        volume.width as f64 * volume.pixel_mm,
-        volume.height as f64 * volume.pixel_mm,
+        xs[1].saturating_sub(xs[0]) as f64 * volume.pixel_mm,
+        ys[1].saturating_sub(ys[0]) as f64 * volume.pixel_mm,
         volume.thickness_mm(),
         bytes.len() as f64 / 1e6
     );
@@ -497,6 +521,10 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
     if !covered.is_empty() && matches!(args.mode, Mode::Relief) {
         bail!("--cover applies to flat prints; a relief's columns stop at every height, so any layer can be on top");
     }
+    let border_filament = match &args.border_filament {
+        Some(query) => Some(position_in(&library, &set, query, "--border-filament")?),
+        None => None,
+    };
     let settings = Settings {
         mode: match args.mode {
             Mode::Flat => job::Mode::Flat,
@@ -522,11 +550,21 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
         ramps: args.ramps,
         height_smoothness: args.height_smoothness,
         texture_mm: if args.depth.is_some() { args.texture } else { 0.0 },
+        cutout: args.keep.is_some(),
+        cutout_min_width_mm: args.min_width,
+        border_mm: args.border,
+        border_filament,
     };
     if args.depth.is_some() && matches!(args.mode, Mode::Relief) {
         bail!("--depth applies to flat prints; a relief's height already carries its tones");
     }
-    let maps = Maps { depth: args.depth.as_deref().map(load_depth).transpose()? };
+    if args.keep.is_some() && args.frame {
+        bail!("--frame cannot surround a cutout: the frame would be a loose ring around a loose piece");
+    }
+    let maps = Maps {
+        depth: args.depth.as_deref().map(load_depth).transpose()?,
+        keep: args.keep.as_deref().map(load_mask).transpose()?,
+    };
     let planned = job::run(&source, &maps, &set, &printer, &settings)?;
     let Planned { size, config, plan, model, stats, .. } = &planned;
     let scaled = &planned.source;
@@ -554,7 +592,12 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
     let mut extra_images = Vec::new();
     if let Some(rise) = &planned.texture {
         let tallest = rise.iter().copied().max().unwrap_or(0);
-        let mean = rise.iter().map(|&h| f64::from(h)).sum::<f64>() / rise.len() as f64;
+        // Averaged over the subject alone when the rest is cut away.
+        let subject: Vec<u8> = match &planned.cutout {
+            Some(parts) => rise.iter().zip(parts).filter(|&(_, &p)| p == Part::Kept).map(|(&h, _)| h).collect(),
+            None => rise.clone(),
+        };
+        let mean = subject.iter().map(|&h| f64::from(h)).sum::<f64>() / subject.len() as f64;
         println!(
             "Texture: the base rises up to {tallest} layers ({:.2} mm) under the colors, {:.2} mm on average",
             f64::from(tallest) * config.layer_height_mm,
@@ -566,6 +609,37 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
     }
     if let Some(shaded) = planned.shaded() {
         extra_images.push(("shaded.png", image::DynamicImage::ImageRgb8(to_rgb_image(&shaded))));
+    }
+    if let (Some(parts), Some((share, pieces))) = (&planned.cutout, planned.cutout_summary()) {
+        let border = match border_filament {
+            Some(f) => f,
+            None => neutral_extremes(&set)?.1,
+        };
+        let edge = if args.border > 0.0 {
+            format!("with a {} mm border of {}", args.border, set[border].name)
+        } else {
+            "with no border".to_string()
+        };
+        println!(
+            "Cutout: the subject is {:.1}% of the image, in {pieces} piece{}, {edge}; parts under {} mm wide dropped",
+            100.0 * share,
+            if pieces == 1 { "" } else { "s" },
+            args.min_width
+        );
+        // The subject as it is in the image, the border in its filament, and
+        // what is cut away hatched, as empty space is in the layer pictures.
+        let rgb: Vec<u8> = parts
+            .iter()
+            .enumerate()
+            .flat_map(|(i, part)| match part {
+                Part::Kept => linear_to_srgb8(planned.source.pixels[i]),
+                Part::Border => set[border].color,
+                Part::Discarded if (i % plan.width + i / plan.width) % 4 == 0 => [96; 3],
+                Part::Discarded => [48; 3],
+            })
+            .collect();
+        let map = RgbImage::from_raw(plan.width as u32, plan.height as u32, rgb).expect("buffer matches dimensions");
+        extra_images.push(("cutout.png", image::DynamicImage::ImageRgb8(map)));
     }
     match &planned.detail {
         Detail::Flat { colors, lightness: [dark, light], slab_order } => {
@@ -748,7 +822,11 @@ fn sheet_prints(args: &SheetArgs) -> Result<()> {
     let mut prints = Vec::with_capacity(args.prints.len());
     for path in &args.prints {
         let json = std::fs::read_to_string(path).with_context(|| format!("reading print {}", path.display()))?;
-        prints.push(PrintFile::from_json(&json).with_context(|| format!("reading print {}", path.display()))?);
+        let print = PrintFile::from_json(&json).with_context(|| format!("reading print {}", path.display()))?;
+        if print.has_absent() {
+            bail!("{} is a cutout, which cannot go on a sheet: the sheet's base would fill in what was cut away", path.display());
+        }
+        prints.push(print);
     }
     let names: Vec<String> = args.prints.iter().map(|path| print_name(path)).collect();
     let library = load_library(&args.library)?;
@@ -1360,6 +1438,12 @@ fn compare(args: &CompareArgs) -> Result<()> {
     let library = load_library(&args.library)?;
     let json = std::fs::read_to_string(&args.print).with_context(|| format!("reading print {}", args.print.display()))?;
     let print = PrintFile::from_json(&json)?;
+    if print.has_absent() {
+        bail!(
+            "{} is a cutout: compare reads a photo by the frame around a rectangular print, and a cutout has none",
+            args.print.display()
+        );
+    }
     let set = select_filaments(&library, &print.filaments)?;
     let layout = reading_layout(&print);
     if !layout.patches.iter().any(|p| p.kind == PatchKind::Reference) {
