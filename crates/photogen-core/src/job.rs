@@ -144,6 +144,28 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// The smoothness in force: the one set, or the mode's own.
+    pub fn smoothness_in_force(&self) -> f32 {
+        self.smoothness.unwrap_or(match self.mode {
+            Mode::Flat => 1.0,
+            Mode::Relief => ReliefOptions::default().region_smoothness,
+        })
+    }
+
+    /// The smallest region kept, in mm²: the one set, or the mode's own.
+    pub fn min_region_in_force(&self) -> f64 {
+        self.min_region_mm2.unwrap_or(match self.mode {
+            Mode::Flat => 1.0,
+            Mode::Relief => 4.0,
+        })
+    }
+
+    /// The size of a printed pixel in mm on `printer`: the one set, or the
+    /// nozzle's diameter.
+    pub fn pixel_in_force(&self, printer: &Printer) -> f64 {
+        self.pixel_mm.unwrap_or(printer.nozzle_mm)
+    }
+
     /// Layers the base rises under the nearest point of the scene.
     pub fn texture_layers(&self) -> usize {
         (self.texture_mm / self.layer_height_mm).round().max(0.0) as usize
@@ -374,7 +396,7 @@ pub fn run(
         }
         None => image,
     };
-    let pixel_mm = settings.pixel_mm.unwrap_or(printer.nozzle_mm);
+    let pixel_mm = settings.pixel_in_force(printer);
     let size = printer.print_size(image.width, image.height, settings.width_mm, pixel_mm)?;
     let source = image.resize(size.width_px, size.height_px);
 
@@ -406,8 +428,8 @@ pub fn run(
             let options = PlanOptions {
                 fit_lightness: settings.fit_lightness,
                 dither: settings.dither,
-                smoothness: settings.smoothness.unwrap_or(1.0),
-                min_region_px: area_px(settings.min_region_mm2.unwrap_or(1.0)),
+                smoothness: settings.smoothness_in_force(),
+                min_region_px: area_px(settings.min_region_in_force()),
             };
             let plan = plan::plan(&source, &palette, &options);
             let detail = Detail::Flat { colors: palette.len(), lightness: palette.lightness_range(), slab_order };
@@ -417,9 +439,9 @@ pub fn run(
             let defaults = ReliefOptions::default();
             let options = ReliefOptions {
                 ramps: settings.ramps,
-                region_smoothness: settings.smoothness.unwrap_or(defaults.region_smoothness),
+                region_smoothness: settings.smoothness_in_force(),
                 height_smoothness: settings.height_smoothness,
-                min_region_px: area_px(settings.min_region_mm2.unwrap_or(4.0)),
+                min_region_px: area_px(settings.min_region_in_force()),
                 min_island_px: area_px(SMALL_REGION_MM2),
                 fit_lightness: settings.fit_lightness,
                 ..defaults
@@ -503,6 +525,12 @@ mod tests {
         let settings: Settings = serde_json::from_str(r#"{"mode": "relief", "ramps": 2}"#).unwrap();
         assert_eq!(settings, Settings { mode: Mode::Relief, ramps: 2, ..Settings::default() });
         assert_eq!(settings.stack_config().color_layers, 20);
+        // What is left unset follows the mode, and what is set stays.
+        assert_eq!((settings.smoothness_in_force(), settings.min_region_in_force()), (4.0, 4.0));
+        let flat = Settings::default();
+        assert_eq!((flat.smoothness_in_force(), flat.min_region_in_force()), (1.0, 1.0));
+        assert_eq!(Settings { smoothness: Some(0.25), ..settings.clone() }.smoothness_in_force(), 0.25);
+        assert_eq!((flat.pixel_in_force(&SNAPMAKER_U1), Settings { pixel_mm: Some(0.2), ..flat }.pixel_in_force(&SNAPMAKER_U1)), (0.4, 0.2));
         assert_eq!(Settings::default().stack_config(), StackConfig::default());
     }
 
