@@ -111,7 +111,9 @@ rows were 14.0, 3.0 (95% under 9.7), 2.3 and 2.3.
 - **Dark tones vary within a photo too.** Identical dark stacks in
   different panels of the sheet differ by about 4, and its black outline
   reads from 5.6 to 8.2%. That is the limit on judging dark tones from one
-  photo, and it is larger than the model's remaining error.
+  photo, and it is larger than the model's remaining error. Two photos of
+  the texture sheet, one turned a quarter round, show it is glare by place
+  in the frame: the same dark patch read 0.056 and 0.092.
 - No chart tests the calibration independently any more. The texture
   sheet does, for one image and the same four filaments.
 - **Dark stacks differ between photos taken the same way.** Four black
@@ -131,7 +133,8 @@ rows were 14.0, 3.0 (95% under 9.7), 2.3 and 2.3.
 - [x] Print and photograph the chart
 - [x] Analyze the real results and decide the optical model changes
 - [x] Photograph the chart again under different, more even light to measure how much of the remaining error is glare (most of the tail: 95% under 9.7 became 3.8)
-- [ ] Find why identical dark stacks read differently across a photo, and remove it (mapped glare, polarized light or a scanner)
+- [x] Find why identical dark stacks read differently across a photo (glare by place in the frame: it stays put when the print is turned)
+- [ ] Remove glare by place from readings (mapped glare, polarized light or a scanner)
 - [x] Compare a photo of a framed print with its plan (`photogen compare`)
 - [x] Compare a sheet of prints print by print
 - [ ] Photograph the first print with the tripod and ring light, to tell the print's part of its larger error from the photo's

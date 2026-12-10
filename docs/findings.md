@@ -1284,3 +1284,73 @@ filaments, defaults unless said; times from the page's console
   the page is closed, so a visit cut short by killing the browser keeps
   the library but not the chosen filaments.
 - The desktop app's program is 46.5 MB before and after.
+
+## 2026-12-09: the texture sheet judged, and photographed a second way round
+
+**The user's judgment of the print in hand.**
+
+- They like the depth effect "quite a bit", and from trying their dog photo
+  in the desktop screen expect depth with a cutout to give a nice result.
+- 1.2 mm is, "if anything", the most interesting of the three heights.
+  They want to try larger ones, 3 mm or more, and think the frog only an
+  "okay" demonstration of the feature.
+- The 1.2 mm panel is "not especially paler": the color mix came out
+  "surprisingly accurately given the height variations".
+- The lines at the steps do not bother them much. They do see some color
+  carried across a step: Cotton White printed higher than the background
+  it belongs to. It does not take much from the effect.
+- They wonder whether a smoothing setting on the depth map could make the
+  transitions less abrupt, and expect it might carry more color across.
+
+**A second photo.** `out/IMG_0828.CR3`, the same sheet turned a quarter
+round (its strip at the photo's left), same tripod and ring light; read
+with `compare` with the corners given in the sheet's order, check files in
+`out/compare/0828`. Lighting evenness 82%, identical patches vary by 2.1%,
+scaled by 1.059 / 1.054 / 1.033.
+
+| | IMG_0827 | IMG_0828, turned |
+|---|---|---|
+| 38 measured stacks, mean | 2.3 | 1.9 |
+| level, smoothed over 1 mm | 2.0 | 2.0 |
+| 0.48 mm | 1.8 | 2.6 |
+| 0.8 mm | 1.9 | 1.9 |
+| 1.2 mm | 3.3 | 2.9 |
+| Four black layers under one of yellow, red reflectance, by panel (level / 0.48 / 0.8 / 1.2) | 0.056 / 0.056 / 0.060 / 0.061 | 0.070 / 0.092 / 0.054 / 0.063 |
+| Frog's body (raised 10 to 13 layers at 1.2 mm), lightness against prediction: level / 0.8 mm / 1.2 mm | -1.7 / +1.2 / +5.3 | -2.4 / -0.7 / +3.9 |
+| Frog's head (14 to 15 layers): level / 0.8 mm / 1.2 mm | -2.0 / +1.6 / +3.4 | -1.9 / -0.5 / +1.4 |
+| Black outline, least to most | 4.8% to 8.2% | 5.8% to 8.7% |
+
+- **Identical dark stacks differ because of the photo, not the print.**
+  The background of the 0.48 mm panel read 0.056 in one photo and 0.092 in
+  the other, and the black outline reads highest toward the frame's
+  bottom and right in both, whichever part of the sheet lies there. That
+  is glare by place in the frame, about 0.03 of reflectance at its worst.
+- **The 0.8 mm panel's lighter raised parts were the photo too**: turned,
+  they read as predicted.
+- **The frog's body in the 1.2 mm panel stays lighter in both photos**
+  (3.9 and 5.3 against prediction, about 6 lighter than the same part of
+  the level panel), with the same colorless addition (+0.06 in every
+  channel raised 11 to 13 layers). That belongs to the print: light off
+  that part's surface. The head, which stands higher, is nearer its
+  prediction (+1.4), so height alone is not the cause. The user does not
+  see it as paler.
+
+## 2026-12-09: what taller texture costs as the planner stands
+
+Predictions from the model, not prints. The sheet's frog crop and
+settings (90 mm wide, 0.6 mm base, the four charted filaments, the depth
+map of `out/third-print/depth/frog.png`), with `--texture` raised:
+
+| Texture | Layers above the base | Regions | Under 1 mm² | Error, mean / 95% under / worst | Tool changes |
+|---|---|---|---|---|---|
+| 1.2 mm (printed) | up to 20 | 1,280 | 64 | 3.7 / 9.7 / 42.8 | 75 |
+| 2.0 mm | up to 30 | 1,745 | 420 | 3.8 / 10.3 / 72.2 | 111 |
+| 3.0 mm | up to 43 | 2,578 | 1,142 | 4.0 / 10.8 / 72.1 | 163 |
+| 5.0 mm | up to 68 | 3,574 | 1,956 | 4.2 / 11.4 / 69.8 | 260 |
+
+- Above about 1.2 mm the slivers come back: absorbing them holds at 64
+  small regions for 1.2 mm and leaves 1,142 at 3 mm. On a slope each
+  printed layer cuts every neighbouring column's five color layers at a
+  different depth, and the steeper the slope the narrower the stripes.
+- Every printed layer can hold every filament, so tool changes grow with
+  the height: about four a layer.

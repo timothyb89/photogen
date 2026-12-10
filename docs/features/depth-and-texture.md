@@ -5,8 +5,9 @@ follows the scene, objects that sit on planes of their own, and prints cut
 to a subject's outline.
 
 **Status:** texture from depth works in flat mode and its sheet of four
-panels is printed: color holds up to 0.8 mm of texture, and the user's
-judgment of it is to come; cutouts work from a subject mask and none is
+panels is printed and judged: color holds, the user likes the effect,
+finds 1.2 mm the most interesting height and wants taller ones tried;
+cutouts work from a subject mask and none is
 printed yet. The tool makes both maps itself on the desktop, from the command line
 or with a button in the desktop screen; the browser is to come. Objects
 on planes are planned. After the first
@@ -148,11 +149,20 @@ frog crop.
   the printed panels differ from their predictions by 2.0 level, 1.8 at
   0.48 mm and 1.9 at 0.8 mm; against the source photo, as seen, by 3.5,
   3.2 and 3.2.
-- **At 1.2 mm the raised parts read lighter**: 3.3 from the prediction and
-  4.7 from the source, with the frog's body 5.3 lighter than predicted.
-  The added light is the same in every channel and on dark and light
-  stacks alike, so it comes off the surface. Whether the print or the
-  photo puts it there is not known.
+- **At 1.2 mm the frog's body reads lighter** in both of two photos (3.9
+  and 5.3 lighter than predicted; the panel 2.9 and 3.3 from its
+  prediction). The added light is the same in every channel, so it comes
+  off that part's surface. The user does not see the panel as paler: the
+  color mix came out "surprisingly accurately given the height
+  variations".
+- **The user's judgment:** they like the effect quite a bit. 1.2 mm is the
+  most interesting of the three heights, and 3 mm or more is worth
+  trying. The lines at the steps do not bother them much; some Cotton
+  White is carried above the background it belongs to. The frog is only
+  an "okay" demonstration.
+- **Taller texture fragments as the planner stands** (predictions): small
+  regions go from 64 at 1.2 mm to 420 at 2 mm, 1,142 at 3 mm and 1,956 at
+  5 mm, and tool changes from 75 to 111, 163 and 260.
 - **Steps show.** Within 0.8 mm of a one-layer step the print is 0.3 to
   0.4 further from its prediction, and about 2 further beside a step of
   two or three layers. In the photo the fastest changes of height carry
@@ -312,8 +322,7 @@ Models in use:
 ## Dependencies
 
 - **None on calibration** for maps as inputs and for cutouts.
-- **The user's eye** on the printed texture sheet: how much height reads
-  as texture, and whether stepped color layers look right at a slope.
+- **A print** of taller texture, once it plans cleanly.
 - **A print** for planes: whether the hiding slab resets color as
   calculated, and how plane edges look from the side.
 - [Manual swaps](manual-swaps.md) for planes with different filament sets.
@@ -322,10 +331,18 @@ Models in use:
 
 ## Known limits
 
-- **One print, one photo, no judgment by eye yet.** Whether the texture
-  reads as the scene is for the user to say.
-- **Tall texture reads lighter than planned** (1.2 mm on the sheet), for a
-  reason not yet found; up to 0.8 mm it does not.
+- **One print of one image.** The frog's depth is mostly steps between
+  things; an image with more shape of its own is untried.
+- **Texture above about 1.2 mm leaves slivers.** On a slope every printed
+  layer cuts the neighbouring columns' color layers at different depths,
+  and absorbing what is left no longer keeps up.
+- **A step in height need not lie on an edge in the picture**, so a strip
+  of one thing's color can stand on the other side of a step. The depth
+  map's edges are taken as the model gives them.
+- **The depth map's smoothing is fixed** at about one pixel.
+- One raised part of the 1.2 mm panel reflects more light off its surface
+  than the model expects, for a reason not found; the user does not see
+  it.
 - **Every step is a seam.** A change of one layer in height shifts all
   five color layers, so each contour of the height field is an edge in
   every layer, and it shows in the print as a thin line.
@@ -410,8 +427,12 @@ Texture from depth:
 - [x] Statistics and previews show the texture's cost in layers, regions and height
 - [x] A sheet of one crop level and at three texture heights, checked in the slicer
 - [x] Print the sheet and compare it with its prediction
-- [ ] The user's judgment of the printed sheet: which height is worth it, and how the steps look
-- [ ] Find why parts raised by 1.2 mm read lighter than predicted (the print's surface, or glare in the photo)
+- [x] The user's judgment of the printed sheet: which height is worth it, and how the steps look
+- [x] Tell the print from the photo where raised parts read lighter (a second photo, turned: the 0.8 mm panel's was glare, the 1.2 mm frog's body is the print's surface)
+- [ ] Texture of 3 mm and more that plans without slivers on its slopes
+- [ ] A setting for how gently the surface moves between heights
+- [ ] Steps in height placed on the picture's own edges, so color is not carried across a step
+- [ ] Print texture of 3 mm or more, on an image that suits it better than the frog
 - [ ] Keep one-layer contours of height from showing as lines across a surface
 - [ ] Texture limited to chosen objects, added where the scene's structure calls for it
 - [ ] Give a subject's own shape more of the height than the gaps between things
@@ -428,8 +449,8 @@ Objects on planes:
 ## Open questions
 
 - How much texture height is worth its print time? The sheet tries 0.48,
-  0.8 and 1.2 mm; by color the first two cost nothing, and the user has
-  yet to say how each looks.
+  0.8 and 1.2 mm; the user finds the tallest the most interesting and
+  wants 3 mm or more tried.
 - Should height follow true depth, or be reshaped so the subject stands
   out and has form? The frog's map argues for some reshaping.
 - Should a plane's edge be a clean wall of one filament, so that the side of

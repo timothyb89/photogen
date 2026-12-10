@@ -207,13 +207,10 @@ Made by the user:
 | 2026-12-09 | In a browser, models may be fetched from a host that serves them to browser pages, or supplied by the user. |
 | 2026-12-09 | Depth Anything V2 Small and BiRefNet lite may be shipped with the desktop app and fetched from Hugging Face on first use. |
 | 2026-12-09 | The next print stays at 0.4 mm: a 0.2 mm nozzle is expected to lengthen prints substantially. It is the depth texture sheet. |
+| 2026-12-09 | Texture from depth is worth pursuing: of 0.48, 0.8 and 1.2 mm the tallest is the most interesting, and 3 mm or more is to be tried. Its color is accurate enough and the lines at its steps are tolerable. The frog is only an "okay" demonstration; depth with a cutout (the user's dog photo) looks promising. |
 
 Open, waiting on the user:
 
-- How the printed depth texture sheet looks in hand, and which height, if
-  any, is worth its time. By its photo, color holds up to 0.8 mm and the
-  1.2 mm panel reads lighter where it is raised
-  ([depth and texture](features/depth-and-texture.md)).
 - Whether to commit the test images (36 MB).
 - Copyright holder for the license files.
 - Whether an LGPL raw-decoding dependency is acceptable in the main tool.
