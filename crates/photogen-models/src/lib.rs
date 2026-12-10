@@ -15,15 +15,20 @@
 
 use std::path::{Path, PathBuf};
 
+#[cfg(feature = "run")]
 use photogen_core::cutout::SubjectMask;
+#[cfg(feature = "run")]
 use photogen_core::raster::LinearImage;
+#[cfg(feature = "run")]
 use photogen_core::texture::DepthMap;
 
 #[cfg(feature = "fetch")]
 pub mod fetch;
 pub mod prepare;
+#[cfg(feature = "run")]
 mod runtime;
 
+#[cfg(feature = "run")]
 use prepare::{IMAGENET_MEAN, IMAGENET_STD};
 
 /// One model file, pinned: the repository and revision it is fetched from,
@@ -117,6 +122,7 @@ pub fn unwatched(_: Step) -> bool {
     true
 }
 
+#[cfg_attr(not(any(feature = "fetch", feature = "run")), allow(dead_code))]
 fn reached(watch: Watch, step: Step) -> Result<(), Error> {
     if watch(step) { Ok(()) } else { Err(Error::Stopped) }
 }
@@ -150,10 +156,12 @@ impl Error {
 }
 
 /// Depth Anything V2 Small, read from its file and ready for photos.
+#[cfg(feature = "run")]
 pub struct Depth {
     model: runtime::Model,
 }
 
+#[cfg(feature = "run")]
 impl Depth {
     /// Reads the model from `path`, a file already fetched and checked.
     pub fn load(path: &Path, watch: Watch) -> Result<Self, Error> {
@@ -180,10 +188,12 @@ impl Depth {
 }
 
 /// BiRefNet lite, read from its file and ready for photos.
+#[cfg(feature = "run")]
 pub struct Subject {
     model: runtime::Model,
 }
 
+#[cfg(feature = "run")]
 impl Subject {
     /// Reads the model from `path`, a file already fetched and checked.
     pub fn load(path: &Path, watch: Watch) -> Result<Self, Error> {
@@ -213,6 +223,7 @@ impl Subject {
 /// The photo as the models read it: resized to `width` by `height` as an
 /// 8-bit sRGB picture and normalised against their training photos,
 /// channel by channel.
+#[cfg(feature = "run")]
 fn model_input(image: &LinearImage, width: usize, height: usize) -> Vec<f32> {
     let srgb = prepare::srgb_values(image);
     let seen = prepare::resize_8bit(&srgb, image.width, image.height, width, height);
@@ -221,12 +232,14 @@ fn model_input(image: &LinearImage, width: usize, height: usize) -> Vec<f32> {
 
 /// A depth map for `image` from the model file at `model`: loads the model,
 /// runs it once and lets it go.
+#[cfg(feature = "run")]
 pub fn depth(image: &LinearImage, model: &Path, watch: Watch) -> Result<DepthMap, Error> {
     Depth::load(model, watch)?.estimate(image, watch)
 }
 
 /// A subject mask for `image` from the model file at `model`: loads the
 /// model, runs it once and lets it go.
+#[cfg(feature = "run")]
 pub fn subject(image: &LinearImage, model: &Path, watch: Watch) -> Result<SubjectMask, Error> {
     Subject::load(model, watch)?.find(image, watch)
 }
@@ -236,6 +249,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(feature = "run")]
     fn loaded_models_can_be_handed_to_a_background_thread() {
         fn shareable<T: Send + Sync>() {}
         shareable::<Depth>();
@@ -264,7 +278,7 @@ mod tests {
 /// ```sh
 /// cargo test --release -p photogen-models -- --ignored --nocapture
 /// ```
-#[cfg(all(test, feature = "fetch"))]
+#[cfg(all(test, feature = "fetch", feature = "run"))]
 mod with_models {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Instant;

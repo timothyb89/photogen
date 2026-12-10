@@ -6,16 +6,19 @@ edition.workspace = true
 license.workspace = true
 
 [features]
-default = ["fetch"]
+default = ["fetch", "run"]
 # Fetching model files over the network into a per-user cache. Off for the
 # browser, which fetches with the page's own means.
 fetch = ["dep:ureq", "dep:sha2"]
+# Running the models, through tract. Off where only the models' names and
+# steps are wanted, as in the app's browser page, which does not run them.
+run = ["dep:tract-onnx", "dep:tract-linalg"]
 
 [dependencies]
 photogen-core = { path = "../photogen-core", default-features = false }
 anyhow = "1"
 thiserror = "2"
-tract-onnx = { version = "0.23.11", default-features = false }
-tract-linalg = { version = "0.23.11", features = ["multithread-mm"] }
+tract-onnx = { version = "0.23.11", default-features = false, optional = true }
+tract-linalg = { version = "0.23.11", features = ["multithread-mm"], optional = true }
 sha2 = { version = "0.11", optional = true }
 ureq = { version = "3", default-features = false, features = ["native-tls-no-default"], optional = true }

@@ -1145,3 +1145,50 @@ already in the cache; from the ignored screenshot test and
   (a 250 ms sample can miss the true peak). The screen keeps it: 9 s saved on finding
   the subject again after a new crop, for 0.3 GB.
 - The app's program grew from 18.7 MB to 46.5 MB with the models' runtime.
+
+## 2026-12-09: the planning screen in a browser
+
+The same screen built for `wasm32-unknown-unknown` with eframe's WebGL
+renderer, planning on the page's one thread, served from `out/web/` by
+Python's static server on this desktop and opened in headless Chrome
+(drawing through SwiftShader, a software renderer), with a fresh profile
+each time. The frog as `dev/frog.jpg`, HueForge's personal library (22
+owned) and `calibration.json` named in the page's address, the four charted
+filaments, defaults unless said; times from the page's console
+(`performance.now()`), two to three runs each.
+
+| What | Browser | Desktop (earlier entries) |
+|---|---|---|
+| Reading the 5221 x 3480 photo | 1.6 to 2.7 s | not timed apart |
+| Planning, flat | 2.3 to 2.9 s | 0.3 s |
+| Planning, texture from its depth map (0.8 mm) | 2.7 to 3.1 s | 0.5 to 0.7 s |
+| Planning, relief | 3.5 to 4.1 s | 3.4 to 5.6 s |
+| Ranking suggestions (sets of 4 from 22) | 6.0 to 6.9 s | 0.4 to 0.5 s |
+| First frame after the page is opened | 0.15 to 0.46 s | |
+
+- The statistics equal the desktop's and the command line's line for line:
+  flat 224 stacks, 3.5 mean, 3.1 median, 7.9 95% under, 30.4 worst, 3019
+  regions, 71 small, 20 tool changes; texture 1075 stacks, 3.6, 3.1, 8.2,
+  36.6, 3381, 76, 59; relief 50 stacks, 4.2, 3.6, 9.1, 29.6, 769 regions,
+  2 small, 28 tool changes. The eight suggested sets and scores are the
+  desktop's.
+- The 3MF downloaded from the page (3,466,395 bytes) is byte for byte the
+  one `photogen simulate --export` writes for the same image file name.
+  Before the core marked archive entries as made on Unix, the two differed
+  only there: four bytes in the zip's central directory, where the zip
+  library names the system it runs on (Windows as DOS, the browser as
+  Unix).
+- Flat planning is about 8 times slower in the browser and relief about
+  the same: the desktop spreads the flat planner over its cores (rayon),
+  which a browser page without threads cannot, and relief gains little
+  from it. Suggestions are about 14 times slower for the same reason.
+- The page's program: 7.5 MB raw, 2.6 MB gzipped, and 85 KB of script.
+  With tract linked in (photogen-models built with its runtime though
+  never called) it was 23.9 MB; link-time optimisation across crates made
+  no difference (23.9 MB) and was dropped.
+- The user's own library in the browser's storage: importing HueForge's
+  file by address kept 3 KB; a later visit read the 22 filaments from
+  storage. The screen's own state is saved by eframe every 30 s and when
+  the page is closed, so a visit cut short by killing the browser keeps
+  the library but not the chosen filaments.
+- The desktop app's program is 46.5 MB before and after.

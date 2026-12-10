@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>photogen</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #1b1b1b; color: #ccc;
+               font-family: sans-serif; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #loading { position: absolute; top: 45%; width: 100%; text-align: center; }
+</style>
+</head>
+<body>
+<!-- The planning screen draws itself on this canvas. Everything it reads
+     stays in the page; it fetches nothing but its own files. -->
+<canvas id="photogen"></canvas>
+<p id="loading">Loading photogen…</p>
+<script type="module">
+  import init from "./photogen-app.js";
+  init().catch((e) => {
+    document.getElementById("loading").textContent = "photogen could not load: " + e;
+  });
+</script>
+</body>
+</html>

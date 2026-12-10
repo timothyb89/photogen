@@ -245,6 +245,14 @@ dependency tree.
   through the system's TLS (SChannel on Windows, OpenSSL elsewhere,
   Apache-2.0).
 - **sha2** 0.11, MIT OR Apache-2.0: checks model files.
+- For the browser page: **wasm-bindgen** 0.2, **js-sys** and **web-sys**
+  0.3, **wasm-bindgen-futures** 0.4 (all MIT OR Apache-2.0), and eframe's
+  WebGL renderer, **egui_glow** and **glow** (MIT OR Apache-2.0, glow also
+  Zlib). Everything the page is built from (248 crates) is MIT,
+  Apache-2.0, BSD, Zlib, Unicode-3.0, CC0, Unlicense or BlueOak, or offers
+  one of them, with the OFL and Ubuntu font licences for egui's built-in
+  fonts as on the desktop. The tool `wasm-bindgen-cli` 0.2.130 (MIT OR
+  Apache-2.0) writes the page's script.
 
 ## Prior art to learn from, not copy
 

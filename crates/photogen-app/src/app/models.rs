@@ -35,6 +35,10 @@ const FIND_HELP: &str = "Find the photo's subject with BiRefNet lite, run on thi
     It looks within the crop if one is set: cropping to the subject first gives a better mask, \
     since on a wider view the model may take in what the subject sits on or in";
 
+/// Why the buttons do nothing where the models cannot run.
+const NO_MODELS_HERE: &str = "The image models run in the desktop app only, for now. Open a map made there, \
+    or by `photogen depth` or `photogen mask`";
+
 const MAKE_HELP: &str = "Estimate how near each part of the photo is with Depth Anything V2 Small, run on this machine; \
     it takes a few seconds. The whole photo is used, whatever the crop";
 
@@ -42,7 +46,7 @@ impl App {
     /// Makes a depth map or finds the subject with a model, once the user
     /// has agreed to fetching the model if it is not on this machine yet.
     pub fn make_map(&mut self, kind: MapKind) {
-        if self.making.is_some() || self.image.is_none() {
+        if self.making.is_some() || self.image.is_none() || !self.host.can_run_models() {
             return;
         }
         if self.host.model_state(kind).cached {
@@ -200,6 +204,9 @@ impl App {
             self.map_row(ui, MapKind::Subject, "Subject mask", mask_help);
             ui.end_row();
         });
+        if !self.host.can_run_models() {
+            ui.add(egui::Label::new(RichText::new(NO_MODELS_HERE).weak()).wrap());
+        }
     }
 
     fn map_row(&mut self, ui: &mut Ui, kind: MapKind, what: &str, help: &str) {
@@ -221,8 +228,10 @@ impl App {
                     MapKind::Depth => ("Make", MAKE_HELP),
                     MapKind::Subject => ("Find", FIND_HELP),
                 };
-                let free = self.making.is_none() && self.image.is_some();
+                let models = self.host.can_run_models();
+                let free = models && self.making.is_none() && self.image.is_some();
                 let why_not = match (&self.making, &self.image) {
+                    _ if !models => NO_MODELS_HERE.to_string(),
                     (_, None) => "Open an image first".to_string(),
                     (Some(m), _) => format!("One model runs at a time: wait for the {} or stop it", m.kind.noun()),
                     _ => String::new(),
