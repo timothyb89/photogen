@@ -1354,3 +1354,166 @@ map of `out/third-print/depth/frog.png`), with `--texture` raised:
   different depth, and the steeper the slope the narrower the stripes.
 - Every printed layer can hold every filament, so tool changes grow with
   the height: about four a layer.
+
+## 2026-12-09: taller texture without slivers, and steps on the picture's edges
+
+Predictions from the model, not prints. The sheet's frog crop and
+settings (`--crop 0.18,0.2,0.68,0.7 --width-mm 90 --base-thickness 0.6`,
+the four charted filaments, the calibration, the depth map of
+`out/third-print/depth/frog.png`), with `--texture` at 1.2, 3 and 5 mm.
+"Layers" counts printed layers above the base; "small" is regions under
+1 mm². Steps are neighbouring pixels three layers or more apart; "on" is
+the share whose colors in the source differ by 10 or more (6% of all
+neighbouring pairs do), "near" the share of the rest within two pixels of
+such an edge, "off" the mean distance in pixels of those not on one. The
+level print: 5 layers, 1,053 regions, 30 small, 3.4 / 8.1 / 30.4, 20 tool
+changes.
+
+**Where the slivers come from** (a script outside the tool, reading the
+layer pictures). At 3 mm as slopes, 1,094 of the 1,142 small regions lie
+where neighbouring pixels differ by three layers or more, which is 5% of
+the print; neighbours one layer apart (20% of it) hold 33. They are the
+steep parts at the boundaries between near and far things, which the
+depth model gives as soft steps a few pixels wide: cut into layers, a
+step of 38 layers over a few pixels is a stack of bands a pixel wide, and
+each band carries five color layers. All of them are color regions, most
+in the top color layer. The earlier reading, that every slope cuts its
+neighbours' color layers at different depths, holds too but costs less:
+it shows as a few tenths of mean color error where a subject has gentle
+shape of its own (below).
+
+| Approach | Texture | Layers | Regions | Small | Error mean / 95% / worst | Tool changes | Steps | On | Near | Off, px |
+|---|---|---|---|---|---|---|---|---|---|---|
+| slope (today's) | 1.2 mm | 20 | 1,280 | 64 | 3.7 / 9.7 / 42.8 | 75 | 22 | 55% | 36% | 0.8 |
+| terraces of 5 | 1.2 mm | 20 | 1,255 | 34 | 3.5 / 8.5 / 30.4 | 73 | 1,119 | 35% | 44% | 1.7 |
+| cliff | 1.2 mm | 20 | 1,261 | 43 | 3.6 / 9.0 / 32.7 | 75 | 410 | 44% | 48% | 0.7 |
+| edge | 1.2 mm | 20 | 1,266 | 38 | 3.6 / 8.9 / 32.7 | 75 | 414 | 57% | 34% | 1.0 |
+| edge, terraces of 5 | 1.2 mm | 20 | 1,241 | 25 | 3.5 / 8.5 / 30.4 | 73 | 1,067 | 42% | 39% | 1.8 |
+| slope (today's) | 3 mm | 43 | 2,578 | 1,142 | 4.0 / 10.8 / 72.1 | 163 | 1,455 | 42% | 50% | 0.6 |
+| terraces of 5 | 3 mm | 45 | 1,686 | 328 | 3.6 / 9.0 / 37.0 | 166 | 2,596 | 23% | 52% | 2.2 |
+| cliff | 3 mm | 43 | 1,454 | 40 | 3.6 / 9.1 / 31.7 | 151 | 636 | 54% | 41% | 0.6 |
+| edge | 3 mm | 43 | 1,439 | 35 | 3.6 / 9.1 / 31.7 | 149 | 648 | 64% | 31% | 0.7 |
+| edge, terraces of 5 | 3 mm | 45 | 1,319 | 32 | 3.5 / 8.6 / 30.4 | 155 | 1,438 | 33% | 33% | 3.9 |
+| edge, terraces of 10 | 3 mm | 45 | 1,329 | 33 | 3.5 / 8.5 / 30.4 | 113 | 1,242 | 39% | 44% | 1.5 |
+| slope (today's) | 5 mm | 68 | 3,574 | 1,956 | 4.2 / 11.4 / 69.8 | 260 | 2,166 | 31% | 61% | 0.6 |
+| terraces of 5 | 5 mm | 70 | 2,252 | 723 | 3.7 / 9.6 / 37.0 | 252 | 3,883 | 19% | 58% | 1.7 |
+| cliff | 5 mm | 68 | 1,639 | 30 | 3.7 / 9.5 / 31.4 | 220 | 681 | 51% | 43% | 0.6 |
+| edge | 5 mm | 68 | 1,643 | 27 | 3.7 / 9.3 / 31.4 | 218 | 702 | 61% | 34% | 0.7 |
+| edge, terraces of 5 | 5 mm | 70 | 1,488 | 37 | 3.5 / 8.8 / 30.4 | 211 | 1,973 | 26% | 41% | 3.0 |
+| edge, terraces of 10 | 5 mm | 65 | 1,279 | 27 | 3.5 / 8.5 / 30.4 | 145 | 1,110 | 42% | 37% | 3.0 |
+
+- **Cliffs remove the slivers**: 1,142 small regions become 40 at 3 mm,
+  1,956 become 30 at 5 mm, and the worst pixel falls from about 70 to 32,
+  near the level print's 30. They help at 1.2 mm too (64 to 43).
+- **Terraces of five alone do not**: a steep part is still a run of
+  terraces a pixel wide (328 small at 3 mm). With cliffs they give the
+  best color of all, 3.5 mean and 30.4 worst, as level, because no two
+  neighbouring color stacks then share a printed layer.
+- **Terraces of ten save tool changes**: every other five printed layers
+  hold the base alone, so 3 mm takes 113 changes against 149 and 5 mm 145
+  against 218, at the same color. Terraces of ten round 5 mm (63 layers)
+  down to 60.
+- **Cliffs on edges** put 64% of steps at 3 mm on an edge in the picture,
+  against 54% for plain cliffs and 42% for slopes, and 61%, 51% and 31% at
+  5 mm. At 1.2 mm a slope has only 22 steps of three layers, so the
+  measure says little there. Terraces' contours inside one thing count as
+  off an edge though they carry no color across, which is why their
+  shares are low.
+- With the new settings at their defaults the planner is unchanged: the
+  level crop and the crop at 1.2, 3 and 5 mm wrote the same files byte
+  for byte as before the change (9, 26, 49 and 74 files).
+
+**Smoothing** (`--texture-smoothing`), as slopes unless marked:
+
+| Smoothing | Texture | Regions | Small | Error mean / 95% / worst | Tool changes | Steps |
+|---|---|---|---|---|---|---|
+| none | 1.2 mm | 1,435 | 208 | 3.6 / 9.0 / 53.5 | 74 | 580 |
+| 0.4 mm (one pixel, today's) | 1.2 mm | 1,280 | 64 | 3.7 / 9.7 / 42.8 | 75 | 22 |
+| 0.8 mm | 1.2 mm | 1,276 | 37 | 3.7 / 9.6 / 31.4 | 76 | 0 |
+| 1.6 mm | 1.2 mm | 1,295 | 31 | 3.6 / 9.0 / 30.4 | 76 | 0 |
+| 3.2 mm | 1.2 mm | 1,319 | 30 | 3.6 / 8.8 / 31.4 | 76 | 0 |
+| none | 3 mm | 1,960 | 577 | 3.7 / 9.7 / 60.4 | 164 | 1,144 |
+| 0.8 mm | 3 mm | 2,113 | 571 | 4.1 / 11.5 / 74.6 | 161 | 716 |
+| 1.6 mm | 3 mm | 1,693 | 113 | 4.3 / 12.7 / 42.8 | 165 | 0 |
+| 3.2 mm | 3 mm | 1,710 | 66 | 3.9 / 10.7 / 33.0 | 164 | 0 |
+| 1.6 mm, edge | 3 mm | 1,618 | 59 | 3.7 / 9.4 / 31.4 | 165 | 509 |
+| 3.2 mm, edge | 3 mm | 1,727 | 62 | 3.9 / 10.3 / 32.1 | 164 | 36 |
+
+- At 1.2 mm, 0.8 mm of smoothing halves the small regions and takes the
+  worst pixel from 43 to 31 at the same mean: by these numbers a better
+  default than one pixel. Not changed; the user's call.
+- At 3 mm a slope needs about 3 mm of smoothing before its layers are
+  wide enough to print cleanly, and its color is then worse than cliffs'
+  (3.9 mean and 10.7 at 95% against 3.6 and 9.1). Smooth transitions and
+  clean layers do not go together at this height.
+
+**Other ways tried to put steps on edges**, at 3 mm, measured against the
+source's edges as above:
+
+- A joint bilateral filter of the depth map, guided by the level plan's
+  colors (radius 3 or 4 pixels, color widths 3 to 8, one to three
+  passes), then slopes: 44% to 55% on an edge, and still 669 to 940 small
+  regions. Then cliffs: 60% to 62%, about what cliffs on edges give with
+  one mechanism instead of two. Dropped.
+- Guiding the cliffs by the source picture instead of the plan's colors:
+  about the same share (66% against 62%, before the line was
+  straightened), and the plan's colors carry less grain. Not kept.
+- Looking for steep parts three pixels around instead of two: no clear
+  gain. Without the two median passes, cliffs on edges were toothed along
+  the frog's back, following its speckle; with them the line is smooth and
+  the numbers are the same.
+
+**The whole frog, cut out** (`photogen depth` and `photogen mask` on the
+whole photo, `--keep --border 1.5 --fit-subject --width-mm 100
+--base-thickness 0.6`, 3 mm of texture: 38 layers, 2.24 mm above the base
+on average over the subject). The frog has shape of its own here: its
+head and legs are domes.
+
+| Approach | Layers | Regions | Small | Error mean / 95% / worst | Tool changes | Steps | On | Near | Off, px |
+|---|---|---|---|---|---|---|---|---|---|
+| level | 5 | 659 | 12 | 3.3 / 7.1 / 26.8 | 20 | | | | |
+| slope | 43 | 1,338 | 205 | 4.1 / 11.6 / 55.8 | 148 | 300 | 10% | 34% | 4.7 |
+| terraces of 5 | 45 | 1,185 | 83 | 3.4 / 8.0 / 38.3 | 154 | 2,323 | 8% | 39% | 3.3 |
+| cliff | 43 | 1,161 | 53 | 3.7 / 9.7 / 32.3 | 142 | 217 | 27% | 52% | 1.1 |
+| edge | 43 | 1,142 | 43 | 3.7 / 9.6 / 32.3 | 141 | 227 | 35% | 48% | 1.1 |
+| edge, terraces of 5 | 45 | 1,084 | 26 | 3.4 / 7.7 / 27.2 | 146 | 1,838 | 12% | 36% | 3.1 |
+
+- Here the slopes within the frog cost color: cliffs leave its domes as
+  slopes and are 0.4 worse than level on the mean, terraces 0.1.
+- Few of the cutout's steps lie on edges in the picture: within the frog
+  the depth model's steps (leg against body) run through green against
+  green.
+
+**Exports checked in the slicer.** `out/export/frog-crop-3mm-edge.3mf` and
+`out/export/frog-cutout-3mm-edge.3mf` (cliffs on edges), read with
+Snapmaker Orca's `--info`: the crop is a manifold solid 90 x 60 x
+4.04 mm, 14,339.6 mm³ in 176,316 facets; the cutout 100.0 x 49.2 x
+4.04 mm, 10,583.0 mm³ in 204,168 facets, also manifold.
+
+**Pictures**, in `out/texture-3mm/` of the worktree that made them:
+`shaded.png` and `texture.png` of each approach for the crop and the
+cutout, zooms of the crop with its steps drawn on the plan's colors, and
+the desktop screen's 3D view of the whole frog at 180 mm and 3 mm as
+slopes, cliffs and cliffs on edges. What they show, as seen by the agent:
+
+- As slopes, the frog's outline and the leaf's edge carry a fringe of dark
+  and light specks a pixel or two wide: slivers, some absorbed into the
+  black base. In 3D the walls are speckled with yellow, white and dark
+  dots.
+- As cliffs, each of those boundaries is one clean wall, its top edge a
+  thin band of the color layers, and the surfaces either side are as
+  smooth as before; the frog's domes are untouched. Cliffs and cliffs on
+  edges look alike at full size; close up, the cliff on edges hugs the
+  frog's green rim and jaw more often, and is a little more ragged along
+  the speckled back.
+- On the frog's head the depth map's step lies inside the green rim, so
+  a plain cliff leaves the rim, a strip one or two pixels wide, at the
+  leaf's height in places; on edges keeps more of it on the frog, not all.
+  This is the color carried across a step that the user saw, and it
+  remains in part.
+- Terraces give the stacked-paper look: the frog's head becomes one
+  plateau, and each terrace's edge draws a contour line across the leaf
+  and the legs. Their color is the closest to level of all.
+- The desktop screen's 3D view of the whole frog at 3 mm: 3.8 mean, 95%
+  under 8.9 and 167 tool changes as slopes; 3.6, 8.4 and 164 as cliffs and
+  as cliffs on edges.

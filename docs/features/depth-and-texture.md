@@ -6,17 +6,20 @@ to a subject's outline.
 
 **Status:** texture from depth works in flat mode and its sheet of four
 panels is printed and judged: color holds, the user likes the effect,
-finds 1.2 mm the most interesting height and wants taller ones tried;
-cutouts work from a subject mask and none is
+finds 1.2 mm the most interesting height and wants taller ones tried.
+Texture of 3 and 5 mm now plans cleanly by prediction when steep parts
+are made cliffs, optionally on the picture's edges or in terraces; the
+defaults are unchanged until the user chooses; none of it is printed.
+Cutouts work from a subject mask and none is
 printed yet. The tool makes both maps itself on the desktop, from the command line
 or with a button in the desktop screen; the browser is to come. Objects
 on planes are planned. After the first
 relief print, this is where the user sees relief becoming worthwhile.
 **Code:** `texture.rs`, `cutout.rs`, `job.rs` (`Maps`, `Settings`),
 `export.rs` (`CornerShift`), the `photogen-models` crate, CLI `depth`,
-`mask`, `simulate --depth --texture` and `--keep --border --fit-subject
---stepped-outline`; `tools/depth_map.py` and `tools/subject_mask.py` as
-the reference.
+`mask`, `simulate --depth --texture --texture-smoothing --texture-steps
+--texture-steep` and `--keep --border --fit-subject --stepped-outline`;
+`tools/depth_map.py` and `tools/subject_mask.py` as the reference.
 
 ## Why
 
@@ -70,18 +73,54 @@ flat color, and a subject mask beside the image with cutouts from it.
 - **Height field.** The map's range, less a hundredth of its pixels at
   each end, is spread over the texture's height (`--texture`, 0.8 mm
   unless given): none at the farthest point, all of it at the nearest. It
-  is blurred by one pixel and cut into layers, and bumps and pits under
-  1 mm² are levelled.
+  is blurred (`--texture-smoothing MM`, `Settings::texture_smoothing_mm`;
+  one printed pixel unless given, 0 for none), which sets how gently the
+  surface moves between heights, and cut into layers, and bumps and pits
+  under 1 mm² are levelled.
+- **Steep parts** are where the surface rises by more than a stack of
+  color layers (five) within two pixels: the boundaries between near and
+  far things, which a depth model gives as soft steps a few pixels wide.
+  `--texture-steep` (`Settings::texture_steep`, `texture::Steep`) says
+  what they become:
+  - `slope` (the default): a slope a layer at a time, as the map gives
+    it. Above about 1.2 mm each layer of it is a band a pixel wide, and
+    every band carries five color layers, so each printed layer holds
+    stripes too thin to print.
+  - `cliff`: every steep point takes the height of the nearest point that
+    is not steep (distance measured across the steep part, diagonals
+    counting 1.4), so the surface stays level up to one cliff half way
+    across. Two passes of a median over the steep part straighten the
+    cliff's line. Gentle slopes are left exactly as they were.
+  - `edge`: as `cliff`, except that crossing a difference in color costs
+    distance too, half a pixel for every unit of color difference in the
+    level plan's predicted colors, so the cliff follows the strongest edge
+    in the picture within the steep part. The picture only chooses where
+    a cliff lies within a steep part; elsewhere it changes no height, so
+    the grain within one thing is not printed into its surface.
+- **Terraces.** With `--texture-steps N` (`Settings::texture_step_layers`)
+  the surface rises N layers at a time, like stacked paper, and the
+  tallest point is rounded to whole steps (3 mm with steps of five is
+  3.2 mm). With N at least the five color layers, neighbouring terraces'
+  color layers never share a printed layer; with N of ten, every other
+  five printed layers hold the base alone, which saves tool changes.
+- **Steps against the picture.** For a textured print `simulate` reports
+  its steps of three layers or more between neighbouring pixels, the
+  share that lie on an edge in the picture (neighbours whose colors in
+  the source differ by 10 or more), the share within two pixels of one,
+  and how far the others are (`Planned::step_edges`).
 - **Under the color.** The image is planned as a level flat print. Each
   pixel's stack is then raised on that many layers of the base's own
   filament. Over a base that hides what is beneath it the stack looks the
   same however thick the base, and the model is asked again all the same,
   so the predicted colors account for the extra base.
 - **Slivers.** A printed layer now cuts each band of height through its
-  stacks at a different depth, which leaves slivers where bands meet.
-  Regions under 1 mm² within each printed layer join their surroundings,
-  at the least cost in color, unless that would cost more than 20 per
-  pixel or put a covered filament on top.
+  stacks at a different depth, which leaves slivers where bands meet,
+  most of all on steep parts. Regions under 1 mm² within each printed
+  layer join their surroundings, at the least cost in color, unless that
+  would cost more than 20 per pixel or put a covered filament on top.
+- **In the desktop screen**, beside the texture height (now up to 8 mm):
+  the smoothing in mm, "auto" for one pixel; the steps in layers; and
+  Slope, Cliff or Edge for steep parts.
 - **Pictures.** `texture.png` is the height field, and `shaded.png` the
   predicted print lit from the upper left so the surface shows. Relief
   prints get a `shaded.png` too. Statistics count the printed layers.
@@ -160,9 +199,36 @@ frog crop.
   trying. The lines at the steps do not bother them much; some Cotton
   White is carried above the background it belongs to. The frog is only
   an "okay" demonstration.
-- **Taller texture fragments as the planner stands** (predictions): small
-  regions go from 64 at 1.2 mm to 420 at 2 mm, 1,142 at 3 mm and 1,956 at
-  5 mm, and tool changes from 75 to 111, 163 and 260.
+- **Taller texture fragments on its steep parts as slopes** (predictions):
+  small regions go from 64 at 1.2 mm to 420 at 2 mm, 1,142 at 3 mm and
+  1,956 at 5 mm, and tool changes from 75 to 111, 163 and 260. At 3 mm,
+  1,094 of the 1,142 lie where neighbouring pixels differ by three layers
+  or more, which is 5% of the print; gentle slopes hold few.
+- **Cliffs cure it** (predictions, frog crop): at 3 mm small regions fall
+  from 1,142 to 40 as cliffs and 35 as cliffs on edges, the worst pixel
+  from 72 to 32, the mean from 4.0 to 3.6; at 5 mm from 1,956 to 30 and
+  27. At 1.2 mm they also help: 64 to 43 and 38, worst 43 to 33. Tool
+  changes fall a little (163 to 149 at 3 mm).
+- **Terraces of five layers** alone leave 328 small regions at 3 mm, since
+  a steep part is still several one-pixel terraces; with cliffs on edges
+  they give the fewest regions and the best color: 32 small, 3.5 mean,
+  worst 30, as level (3.4, 30). Terraces of ten also cut tool changes by a
+  quarter to a third (149 to 113 at 3 mm, 218 to 145 at 5 mm).
+- **Steps on the picture's edges**: of steps of three layers or more at
+  3 mm, 42% lie on an edge in the picture as slopes, 54% as cliffs and 64%
+  as cliffs on edges (edges are 6% of all neighbouring pairs); 31% more
+  lie within two pixels of one.
+- **Smoothing** at 1.2 mm, as slopes: 0.8 mm leaves 37 small regions
+  against 64 at one pixel (0.4 mm), worst 31 against 43, the same mean;
+  none leaves 208. At 3 mm a slope needs about 3 mm of smoothing to lose
+  its slivers (66 small), and its color is then worse than cliffs' (3.9
+  mean, 95% under 10.7, against 3.6 and 9.1).
+- **The whole frog cut out** at 100 mm with 3 mm of texture, where the
+  subject has shape of its own: 205 small regions as slopes, 53 as cliffs,
+  43 on edges and 26 on edges in terraces of five; mean error 4.1, 3.7, 3.7
+  and 3.4 (3.3 level). Exported on edges, Snapmaker Orca reads it as a
+  manifold solid 100.0 x 49.2 x 4.04 mm, as it does the 3 mm crop
+  (90 x 60 x 4.04 mm).
 - **Steps show.** Within 0.8 mm of a one-layer step the print is 0.3 to
   0.4 further from its prediction, and about 2 further beside a step of
   two or three layers. In the photo the fastest changes of height carry
@@ -322,7 +388,8 @@ Models in use:
 ## Dependencies
 
 - **None on calibration** for maps as inputs and for cutouts.
-- **A print** of taller texture, once it plans cleanly.
+- **A print** of taller texture, which now plans cleanly with cliffs, and
+  the user's choice of its defaults.
 - **A print** for planes: whether the hiding slab resets color as
   calculated, and how plane edges look from the side.
 - [Manual swaps](manual-swaps.md) for planes with different filament sets.
@@ -333,13 +400,25 @@ Models in use:
 
 - **One print of one image.** The frog's depth is mostly steps between
   things; an image with more shape of its own is untried.
-- **Texture above about 1.2 mm leaves slivers.** On a slope every printed
-  layer cuts the neighbouring columns' color layers at different depths,
-  and absorbing what is left no longer keeps up.
-- **A step in height need not lie on an edge in the picture**, so a strip
-  of one thing's color can stand on the other side of a step. The depth
-  map's edges are taken as the model gives them.
-- **The depth map's smoothing is fixed** at about one pixel.
+- **Texture above about 1.2 mm leaves slivers as slopes**, the default:
+  steep parts become bands of height a pixel wide. Cliffs or terraces
+  avoid it, but neither is the default until the user chooses.
+- **A cliff misses the picture's edge about a third of the time**, even
+  on edges: a strip a pixel or two wide of one thing's color stands on
+  the other side, as on the frog's green rim, which is as unlike the pale
+  leaf outside it as the pale skin inside. The picture only moves a cliff
+  within the steep part the depth map gives, so an edge further off than
+  about three pixels is not found.
+- **Cliffs on edges follow the picture's grain a little**: their line is
+  more ragged than a plain cliff's, though straightened.
+- **Smooth slopes and clean layers conflict at 3 mm and more.** A slope
+  prints cleanly only if each layer of it is a few pixels wide, which at
+  3 mm takes about 3 mm of smoothing and costs color.
+- **Terraces flatten shape**: the frog's head becomes one plateau, and
+  every terrace's edge is a contour line across a surface.
+- **The edge measure is rough**: it counts steps of three layers or more against edges of 10 in the source
+  picture; contours of terraces inside one thing count as off an edge,
+  though they carry no color across.
 - One raised part of the 1.2 mm panel reflects more light off its surface
   than the model expects, for a reason not found; the user does not see
   it.
@@ -347,7 +426,8 @@ Models in use:
   five color layers, so each contour of the height field is an edge in
   every layer, and it shows in the print as a thin line.
 - **Texture costs printing.** It adds layers, tool changes in every one of
-  them, and some regions; see Results.
+  them (about four a printed layer), and some regions; see Results.
+  Terraces taller than the color stack save some.
 - **Depth is taken as the model gives it.** Height goes to the distances
   between things, so a subject comes out as a plateau with little shape of
   its own, and whatever is nearest the camera stands tallest whether or
@@ -429,9 +509,13 @@ Texture from depth:
 - [x] Print the sheet and compare it with its prediction
 - [x] The user's judgment of the printed sheet: which height is worth it, and how the steps look
 - [x] Tell the print from the photo where raised parts read lighter (a second photo, turned: the 0.8 mm panel's was glare, the 1.2 mm frog's body is the print's surface)
-- [ ] Texture of 3 mm and more that plans without slivers on its slopes
-- [ ] A setting for how gently the surface moves between heights
-- [ ] Steps in height placed on the picture's own edges, so color is not carried across a step
+- [x] Texture of 3 mm and more that plans without slivers on its slopes (steep parts as cliffs)
+- [x] A setting for how gently the surface moves between heights
+- [x] Steps in height placed on the picture's own edges where the surface is steep, measured against the picture
+- [x] Terraces: a surface that rises a chosen number of layers at a time
+- [x] A 3 mm export checked in the slicer
+- [ ] The texture's defaults (steep parts, smoothing, steps) settled with the user from pictures or a print
+- [ ] Keep a strip a pixel or two wide on the side of a step it belongs to, where the picture alone cannot tell
 - [ ] Print texture of 3 mm or more, on an image that suits it better than the frog
 - [ ] Keep one-layer contours of height from showing as lines across a surface
 - [ ] Texture limited to chosen objects, added where the scene's structure calls for it
@@ -451,6 +535,15 @@ Objects on planes:
 - How much texture height is worth its print time? The sheet tries 0.48,
   0.8 and 1.2 mm; the user finds the tallest the most interesting and
   wants 3 mm or more tried.
+- Should steep parts be cliffs on edges by default? By prediction that is
+  better than slopes at every height tried, 1.2 mm included, and costs
+  nothing; but how a cliff of 3 mm looks, and whether its wall of base
+  filament shows, is for a print to say. The user's call.
+- Should the smoothing default be 0.8 mm rather than one pixel? At
+  1.2 mm as slopes it halves the small regions at the same mean error.
+- Smooth domes or stacked paper: plain cliffs keep the shape of a dome,
+  terraces of five or ten give planes and better color. Which does the
+  user want, and should it depend on the height?
 - Should height follow true depth, or be reshaped so the subject stands
   out and has form? The frog's map argues for some reshaping.
 - Should a plane's edge be a clean wall of one filament, so that the side of

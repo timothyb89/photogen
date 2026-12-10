@@ -18,7 +18,7 @@ use photogen_core::filament::Library;
 use photogen_core::job::{Maps, Mode, Order, Settings, TEXTURE_WITH_DEPTH_MM, base_fits_layers};
 use photogen_core::printer::Printer;
 use photogen_core::raster::LinearImage;
-use photogen_core::texture::DepthMap;
+use photogen_core::texture::{DepthMap, Steep};
 use photogen_core::watch::Stage;
 use serde::{Deserialize, Serialize};
 
@@ -1570,8 +1570,37 @@ fn settings_controls(ui: &mut Ui, s: &mut Settings, has_depth: bool, printer: &P
             ui.label("Texture height").on_hover_text(
                 "How far the nearest point of the scene stands above the farthest, in mm. The base rises by this much under the colors, following the depth map. 0 leaves the print level",
             );
-            ui.add(slider(&mut s.texture_mm, 0.0..=3.0).suffix(" mm").step_by(0.02).max_decimals(2))
+            ui.add(slider(&mut s.texture_mm, 0.0..=8.0).suffix(" mm").step_by(0.02).max_decimals(2))
                 .accessible_name("Texture height in mm");
+            ui.end_row();
+
+            ui.label("Texture smoothing").on_hover_text(
+                "How gently the surface moves between heights: the width in mm of the blur the depth map gets (0 = none)",
+            );
+            let in_force = s.texture_smoothing_in_force(s.pixel_in_force(printer));
+            auto(ui, "Texture smoothing in mm", &mut s.texture_smoothing_mm, in_force, |ui, v| {
+                ui.add(slider(v, 0.0..=5.0).suffix(" mm").step_by(0.1).max_decimals(1))
+            });
+            ui.end_row();
+
+            ui.label("Texture steps").on_hover_text(
+                "The surface rises in steps of this many layers, as terraces, like stacked paper; 1 for every layer",
+            );
+            let unit = if s.texture_step_layers == 1 { " layer" } else { " layers" };
+            ui.add(slider(&mut s.texture_step_layers, 1..=10).suffix(unit)).accessible_name("Texture steps in layers");
+            ui.end_row();
+
+            ui.label("Steep parts").on_hover_text(
+                "What the surface does where it rises by more than a stack of color layers within a few pixels, as between near and far things",
+            );
+            ui.horizontal(|ui| {
+                ui.radio_value(&mut s.texture_steep, Steep::Slope, "Slope")
+                    .on_hover_text("A slope, a layer at a time, as the depth map gives it; tall ones cut the layers into slivers");
+                ui.radio_value(&mut s.texture_steep, Steep::Cliff, "Cliff")
+                    .on_hover_text("One cliff half way across each steep part, level up to it on either side");
+                ui.radio_value(&mut s.texture_steep, Steep::Edge, "Edge")
+                    .on_hover_text("One cliff along the strongest edge in the picture within each steep part");
+            });
             ui.end_row();
         }
     });

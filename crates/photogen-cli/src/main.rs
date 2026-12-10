@@ -19,6 +19,7 @@ use photogen_core::proof::{self, ColumnReading, black_level, expected, read_colu
 use photogen_core::raster::LinearImage;
 use photogen_core::recipe::{EMPTY, StackConfig};
 use photogen_core::suggest::{SuggestOptions, suggest};
+use photogen_core::texture;
 use photogen_core::cutout::Part;
 use photogen_io::{load_depth, load_image, load_mask, save_depth, save_mask, to_rgb_image, write_3mf_file};
 use photogen_models::{ModelFile, Step};
@@ -185,6 +186,19 @@ struct SimulateArgs {
     /// above the farthest, in mm
     #[arg(long, value_name = "MM", default_value_t = job::TEXTURE_WITH_DEPTH_MM, requires = "depth")]
     texture: f64,
+    /// With --depth: how gently the surface moves between heights, as the
+    /// width in mm of the blur the depth map gets (0 = none) [default: one
+    /// printed pixel]
+    #[arg(long, value_name = "MM", requires = "depth")]
+    texture_smoothing: Option<f64>,
+    /// With --depth: the surface rises in steps of this many layers, as
+    /// terraces, like stacked paper
+    #[arg(long, value_name = "LAYERS", default_value_t = 1, requires = "depth")]
+    texture_steps: usize,
+    /// With --depth: what steep parts of the surface become, where it rises
+    /// by more than a stack of color layers within a few pixels
+    #[arg(long, value_enum, default_value_t = Steep::Slope, requires = "depth")]
+    texture_steep: Steep,
     /// Print only the subject, cut to its outline: a grayscale picture of
     /// the same view as the image, white where the subject is and black
     /// elsewhere. Nothing is printed outside it, not even the base
@@ -381,6 +395,16 @@ struct FitArgs {
 enum Mode {
     Flat,
     Relief,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Steep {
+    /// A slope, a layer at a time, as the depth map gives it
+    Slope,
+    /// One cliff half way across each steep part, level up to it on either side
+    Cliff,
+    /// One cliff along the strongest edge in the picture within each steep part
+    Edge,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -594,6 +618,13 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
         ramps: args.ramps,
         height_smoothness: args.height_smoothness,
         texture_mm: if args.depth.is_some() { args.texture } else { 0.0 },
+        texture_smoothing_mm: args.texture_smoothing,
+        texture_step_layers: args.texture_steps,
+        texture_steep: match args.texture_steep {
+            Steep::Slope => texture::Steep::Slope,
+            Steep::Cliff => texture::Steep::Cliff,
+            Steep::Edge => texture::Steep::Edge,
+        },
         cutout: args.keep.is_some(),
         cutout_min_width_mm: args.min_width,
         border_mm: args.border,
@@ -664,6 +695,21 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
             f64::from(tallest) * config.layer_height_mm,
             mean * config.layer_height_mm
         );
+        if let Some(edges) = planned.step_edges() {
+            let share = |n: usize| 100.0 * n as f64 / edges.steps.max(1) as f64;
+            println!(
+                "Steps of {} layers or more: {} between neighbouring pixels; {:.0}% on an edge in the picture \
+                 (a color change of {} or more, as {:.0}% of all neighbours are), {:.0}% within 2 px of one; \
+                 those off an edge {:.1} px from one on average",
+                job::STEP_MEASURED_LAYERS,
+                edges.steps,
+                share(edges.on_edge),
+                job::EDGE_MEASURED,
+                100.0 * edges.edge_share,
+                share(edges.near_edge),
+                edges.mean_off_px
+            );
+        }
         let map: Vec<u8> = rise.iter().map(|&h| (255 * u32::from(h) / u32::from(tallest.max(1))) as u8).collect();
         let map = image::GrayImage::from_raw(plan.width as u32, plan.height as u32, map).expect("buffer matches dimensions");
         extra_images.push(("texture.png", image::DynamicImage::ImageLuma8(map)));

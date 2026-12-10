@@ -5,8 +5,14 @@
 //! base that hides what is beneath it, a stack looks the same however thick
 //! the base, so the colors are those of the level print.
 
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, VecDeque};
+
+use serde::{Deserialize, Serialize};
+
 use crate::Error;
-use crate::plan::{Plan, label_regions};
+use crate::color::{Lab, delta_e};
+use crate::plan::{Plan, label_regions, neighbours};
 use crate::raster::LinearImage;
 use crate::recipe::EMPTY;
 
@@ -25,8 +31,77 @@ pub struct DepthMap {
 const RANGE_TRIM: f32 = 0.01;
 
 /// Width, in pixels, of the blur a depth map gets before it is cut into
-/// layers: enough to keep a model's pixel noise from becoming specks.
-const BLUR_PX: f32 = 1.0;
+/// layers unless another is asked for: enough to keep a model's pixel noise
+/// from becoming specks.
+pub const BLUR_PX: f32 = 1.0;
+
+/// How far, in pixels, a rise is looked for around each point to tell
+/// whether the surface there is steep.
+const STEEP_RADIUS_PX: usize = 2;
+
+/// What crossing a color difference of one [`delta_e`] costs, in pixels of
+/// distance, when a steep part is split along the picture's edges. A
+/// strong edge (20 or more) outweighs the whole width of a steep part, the
+/// grain within one thing (2 to 5) does not.
+const EDGE_WEIGHT: f32 = 0.5;
+
+/// Passes of a median over the steep parts once they are split, to
+/// straighten the line of each cliff.
+const CLIFF_STRAIGHTENING_PASSES: usize = 2;
+
+/// What the steep parts of a height field become: where the surface rises
+/// by more than a stack of color layers within a few pixels, as it does
+/// at the boundary between near and far things.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Steep {
+    /// A slope, a layer at a time, as the depth map gives it. A tall slope
+    /// cuts every printed layer into stripes a pixel or two wide.
+    #[default]
+    Slope,
+    /// One cliff half way across each steep part, so that the surface is
+    /// level up to it on either side.
+    Cliff,
+    /// One cliff along the strongest edge in the picture within each steep
+    /// part, so that a step lies where one thing meets another.
+    Edge,
+}
+
+/// How a depth map, already at the print's size, becomes a height field.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shaping {
+    /// Layers the base rises under the nearest point of the scene.
+    pub layers: usize,
+    /// Bumps and pits of fewer pixels than this are levelled.
+    pub min_island_px: usize,
+    /// Width, in pixels, of the Gaussian blur that sets how gently the
+    /// surface moves between heights; 0 for none.
+    pub blur_px: f32,
+    /// The surface rises in steps of this many layers, as terraces; 1 for
+    /// every layer.
+    pub step_layers: usize,
+    /// What steep parts become.
+    pub steep: Steep,
+    /// A rise of more than this many layers within a few pixels makes the
+    /// surface there steep: the color layers of one stack.
+    pub steep_rise_layers: usize,
+}
+
+impl Shaping {
+    /// A surface `layers` tall that follows the map as it is, smoothed by
+    /// a pixel: the shaping a print gets unless asked for another.
+    pub fn plain(layers: usize, min_island_px: usize) -> Self {
+        Self { layers, min_island_px, blur_px: BLUR_PX, step_layers: 1, steep: Steep::Slope, steep_rise_layers: 5 }
+    }
+
+    /// The tallest the surface can rise, in layers: `layers`, or with
+    /// terraces the nearest whole number of steps.
+    pub fn top_layers(&self) -> usize {
+        let step = self.step_layers.max(1);
+        let steps = (self.layers as f64 / step as f64).round() as usize;
+        if self.layers > 0 { steps.max(1) * step } else { 0 }
+    }
+}
 
 impl DepthMap {
     pub fn new(width: usize, height: usize, nearness: Vec<f32>) -> Result<Self, Error> {
@@ -146,21 +221,114 @@ pub(crate) fn level_within(
 /// the nearest. Bumps and pits of fewer than `min_island_px` pixels are
 /// levelled.
 pub fn heights(map: &DepthMap, layers: usize, min_island_px: usize) -> Vec<u8> {
-    let layers = layers.min(usize::from(EMPTY) - 1);
+    shape(map, None, &Shaping::plain(layers, min_island_px))
+}
+
+/// How many layers the base rises under each pixel of a print, from a depth
+/// map already at the print's size, as `shaping` asks. `guide` is the
+/// picture's color at every pixel, which [`Steep::Edge`] splits steep parts
+/// along; without it they are split half way across.
+pub fn shape(map: &DepthMap, guide: Option<&[Lab]>, shaping: &Shaping) -> Vec<u8> {
+    let (width, height) = (map.width, map.height);
+    let step = shaping.step_layers.max(1);
+    let top = shaping.top_layers();
+    if top >= usize::from(EMPTY) {
+        return shape(map, guide, &Shaping { layers: (usize::from(EMPTY) - 1) / step * step, ..*shaping });
+    }
     let mut sorted = map.nearness.clone();
     sorted.sort_by(f32::total_cmp);
     let at = |fraction: f32| sorted[((sorted.len() - 1) as f32 * fraction).round() as usize];
     let (far, near) = (at(RANGE_TRIM), at(1.0 - RANGE_TRIM));
-    if layers == 0 || near <= far {
+    if top == 0 || near <= far {
         return vec![0; map.nearness.len()];
     }
     let level: Vec<f32> = map.nearness.iter().map(|&v| ((v - far) / (near - far)).clamp(0.0, 1.0)).collect();
-    let mut heights: Vec<u8> = blur(&level, map.width, map.height, BLUR_PX)
-        .iter()
-        .map(|&v| (v * layers as f32).round() as u8)
-        .collect();
-    level_islands(&mut heights, map.width, map.height, layers, min_island_px);
+    let mut level = if shaping.blur_px > 0.0 { blur(&level, width, height, shaping.blur_px) } else { level };
+    if shaping.steep != Steep::Slope {
+        let guide = guide.filter(|_| shaping.steep == Steep::Edge);
+        let rise = shaping.steep_rise_layers as f32 / top as f32;
+        level = split_steep(&level, width, height, rise, guide);
+    }
+    let steps = (top / step) as f32;
+    let mut heights: Vec<u8> = level.iter().map(|&v| ((v * steps).round() as usize * step) as u8).collect();
+    level_islands(&mut heights, width, height, top, shaping.min_island_px);
     heights
+}
+
+/// The largest and smallest value within `radius` of each point of a map,
+/// in a square.
+fn local_range(values: &[f32], width: usize, height: usize, radius: usize) -> Vec<f32> {
+    let pass = |source: &[f32], along_x: bool, pick: fn(f32, f32) -> f32| -> Vec<f32> {
+        (0..width * height)
+            .map(|i| {
+                let (x, y) = (i % width, i / width);
+                let (at, size) = if along_x { (x, width) } else { (y, height) };
+                (at.saturating_sub(radius)..(at + radius + 1).min(size))
+                    .map(|a| if along_x { source[y * width + a] } else { source[a * width + x] })
+                    .fold(source[i], pick)
+            })
+            .collect()
+    };
+    let most = pass(&pass(values, true, f32::max), false, f32::max);
+    let least = pass(&pass(values, true, f32::min), false, f32::min);
+    most.iter().zip(&least).map(|(a, b)| a - b).collect()
+}
+
+/// Makes each steep part of a surface a cliff: every point where the
+/// surface rises by more than `rise` within a few pixels takes the height
+/// of the nearest point that is not steep, so the surface stays level up
+/// to the line where the two sides' claims meet. With a `guide`, crossing
+/// a difference in the picture's color counts as distance too, so that
+/// line follows the strongest edge in the picture. The line is then
+/// straightened a little, so the grain of the picture does not make it
+/// ragged.
+fn split_steep(level: &[f32], width: usize, height: usize, rise: f32, guide: Option<&[Lab]>) -> Vec<f32> {
+    let steep: Vec<bool> = local_range(level, width, height, STEEP_RADIUS_PX).iter().map(|&r| r > rise).collect();
+    let mut out = level.to_vec();
+    let mut distance = vec![f32::INFINITY; level.len()];
+    let mut queue = BinaryHeap::new();
+    let around = |i: usize| {
+        let (x, y) = ((i % width) as isize, (i / width) as isize);
+        [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)].into_iter().filter_map(move |(dx, dy)| {
+            let (nx, ny) = (x + dx, y + dy);
+            let inside = nx >= 0 && ny >= 0 && (nx as usize) < width && (ny as usize) < height;
+            inside.then(|| (ny as usize * width + nx as usize, if dx != 0 && dy != 0 { std::f32::consts::SQRT_2 } else { 1.0 }))
+        })
+    };
+    // Every point that is not steep and touches a steep one claims it.
+    for i in (0..level.len()).filter(|&i| !steep[i]) {
+        if around(i).any(|(n, _)| steep[n]) {
+            distance[i] = 0.0;
+            queue.push(Reverse((0u32, i)));
+        }
+    }
+    while let Some(Reverse((bits, i))) = queue.pop() {
+        let d = f32::from_bits(bits);
+        if d > distance[i] {
+            continue;
+        }
+        for (n, length) in around(i).filter(|&(n, _)| steep[n]) {
+            let edge = guide.map_or(0.0, |colors| EDGE_WEIGHT * delta_e(colors[i], colors[n]));
+            let through = d + length + edge;
+            if through < distance[n] {
+                distance[n] = through;
+                out[n] = out[i];
+                // Distances are never negative, so their bits sort as they do.
+                queue.push(Reverse((through.to_bits(), n)));
+            }
+        }
+    }
+    // Each steep point takes the middle of the heights around it, which
+    // files off teeth a pixel or two deep along the cliff.
+    for _ in 0..CLIFF_STRAIGHTENING_PASSES {
+        let before = out.clone();
+        for i in (0..level.len()).filter(|&i| steep[i]) {
+            let mut near: Vec<f32> = around(i).map(|(n, _)| before[n]).chain([before[i]]).collect();
+            near.sort_by(f32::total_cmp);
+            out[i] = near[near.len() / 2];
+        }
+    }
+    out
 }
 
 /// The plan of the same print with its base raised by `heights` layers
@@ -179,6 +347,97 @@ pub fn raise(plan: &Plan, heights: &[u8], base: u8) -> Plan {
         column[rise..rise + plan.depth].copy_from_slice(&plan.stacks[p * plan.depth..(p + 1) * plan.depth]);
     }
     Plan { width: plan.width, height: plan.height, depth, stacks, target: plan.target.clone() }
+}
+
+/// How the steps of a textured print lie against the picture: whether the
+/// surface changes height where the picture changes from one thing to
+/// another, or carries one thing's color up or down a step.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StepEdges {
+    /// Pairs of neighbouring pixels whose heights differ by the step asked
+    /// about or more.
+    pub steps: usize,
+    /// Of those, the pairs whose colors in the picture differ by the edge
+    /// asked about or more: a step on an edge.
+    pub on_edge: usize,
+    /// Of the others, those that touch a pixel beside an edge or lie one
+    /// pixel from one: a strip of one thing's color a pixel or two wide
+    /// carried up or down the step.
+    pub near_edge: usize,
+    /// For the steps not on an edge, the mean distance in pixels to the
+    /// nearest pixel beside one; 0 for a step that touches one.
+    pub mean_off_px: f64,
+    /// Of all neighbouring pairs, the share that are edges: how often a
+    /// step would lie on one by chance.
+    pub edge_share: f64,
+}
+
+/// Measures how the steps of a print raised by `rise` lie against the
+/// picture's `colors`: neighbouring pixels whose heights differ by
+/// `min_step` layers or more, and whether their colors differ by
+/// `min_edge` ([`delta_e`]) or more. Only pixels `within` count, where
+/// given.
+pub fn step_edges(
+    rise: &[u8],
+    colors: &[Lab],
+    width: usize,
+    height: usize,
+    min_step: u8,
+    min_edge: f32,
+    within: Option<&[bool]>,
+) -> StepEdges {
+    assert_eq!((rise.len(), colors.len()), (width * height, width * height), "a height and a color per pixel");
+    let counts = |p: usize| within.is_none_or(|w| w[p]);
+    let is_edge = |p: usize, q: usize| delta_e(colors[p], colors[q]) >= min_edge;
+    let pairs = (0..width * height).flat_map(|p| {
+        let right = (p % width + 1 < width).then_some(p + 1);
+        let down = (p / width + 1 < height).then_some(p + width);
+        [right, down].into_iter().flatten().map(move |q| (p, q))
+    });
+    let pairs: Vec<(usize, usize)> = pairs.filter(|&(p, q)| counts(p) && counts(q)).collect();
+    let mut beside = vec![false; width * height];
+    let mut changes = 0;
+    for &(p, q) in &pairs {
+        if is_edge(p, q) {
+            (beside[p], beside[q]) = (true, true);
+            changes += 1;
+        }
+    }
+    // Distance in pixels, stepping sideways, to the nearest pixel beside a
+    // change of color.
+    let mut distance = vec![usize::MAX; width * height];
+    let mut queue: VecDeque<usize> = (0..width * height).filter(|&p| beside[p]).collect();
+    for &p in &queue {
+        distance[p] = 0;
+    }
+    while let Some(p) = queue.pop_front() {
+        for n in neighbours(p, width, height) {
+            if distance[n] == usize::MAX {
+                distance[n] = distance[p] + 1;
+                queue.push_back(n);
+            }
+        }
+    }
+    let (mut steps, mut on_edge, mut near_edge, mut off) = (0, 0, 0, 0usize);
+    for &(p, q) in &pairs {
+        if rise[p].abs_diff(rise[q]) >= min_step {
+            steps += 1;
+            if is_edge(p, q) {
+                on_edge += 1;
+            } else {
+                let away = distance[p].min(distance[q]).min(width + height);
+                near_edge += usize::from(away <= 1);
+                off += away;
+            }
+        }
+    }
+    StepEdges {
+        steps,
+        on_edge,
+        near_edge,
+        mean_off_px: if steps > on_edge { off as f64 / (steps - on_edge) as f64 } else { 0.0 },
+        edge_share: changes as f64 / pairs.len().max(1) as f64,
+    }
 }
 
 /// Direction the light comes from in a shaded preview: the upper left, and
@@ -251,6 +510,130 @@ mod tests {
     fn a_scene_with_no_depth_stays_level() {
         assert!(heights(&map(8, 8, |_, _| 3.0), 10, 0).iter().all(|&h| h == 0));
         assert!(heights(&map(8, 8, |x, _| x as f32), 0, 0).iter().all(|&h| h == 0));
+    }
+
+    /// Far on the left, near on the right, with a soft step between them
+    /// at `at` a few pixels wide, and a gentle rise along each side.
+    fn soft_step(width: usize, height: usize, at: f32) -> DepthMap {
+        map(width, height, |x, y| 1.0 / (1.0 + (-(x as f32 - at) / 1.2).exp()) + 0.002 * y as f32)
+    }
+
+    fn row(heights: &[u8], width: usize, y: usize) -> &[u8] {
+        &heights[y * width..(y + 1) * width]
+    }
+
+    #[test]
+    fn the_plain_shaping_is_the_texture_as_it_was() {
+        let scene = soft_step(40, 10, 20.0);
+        assert_eq!(shape(&scene, None, &Shaping::plain(30, 7)), heights(&scene, 30, 7));
+        assert_eq!(Shaping::plain(30, 7).top_layers(), 30);
+    }
+
+    #[test]
+    fn a_steep_rise_becomes_one_cliff_and_a_gentle_one_stays() {
+        let (width, height) = (40, 10);
+        let scene = soft_step(width, height, 20.0);
+        let plain = Shaping::plain(40, 0);
+        let slope = shape(&scene, None, &plain);
+        let cliff = shape(&scene, None, &Shaping { steep: Steep::Cliff, ..plain });
+        // As a slope the step passes through many heights a pixel or two
+        // wide; as a cliff the surface keeps its level up to one step.
+        let distinct = |row: &[u8]| {
+            let mut seen = row.to_vec();
+            seen.dedup();
+            seen.len()
+        };
+        assert!(distinct(row(&slope, width, 5)) > 10, "{:?}", row(&slope, width, 5));
+        let edge = row(&cliff, width, 5);
+        assert!(edge.windows(2).filter(|w| w[1] > w[0] + 5).count() == 1, "{edge:?}");
+        assert!(edge.windows(2).all(|w| w[1] >= w[0] && (w[1] - w[0] <= 2 || w[1] - w[0] > 30)), "{edge:?}");
+        let step = edge.windows(2).position(|w| w[1] > w[0] + 5).unwrap();
+        assert!((18..=21).contains(&step), "half way across: {edge:?}");
+
+        // A gentle rise, here all of the scene, is not steep anywhere.
+        let gentle = map(width, height, |x, _| x as f32);
+        assert_eq!(shape(&gentle, None, &Shaping { steep: Steep::Cliff, ..plain }), shape(&gentle, None, &plain));
+    }
+
+    #[test]
+    fn a_cliff_follows_the_edge_in_the_picture() {
+        let (width, height) = (40, 10);
+        let scene = soft_step(width, height, 20.0);
+        // The picture changes from one thing to the other two pixels to the
+        // right of where the depth map puts the step, and each thing has a
+        // grain of its own a fifth as strong as the edge.
+        let grain = |x: usize, y: usize| if (x + y).is_multiple_of(2) { 0.0 } else { 0.04 };
+        let picture: Vec<Lab> =
+            (0..width * height).map(|i| [if i % width < 22 { 0.3 } else { 0.7 } + grain(i % width, i / width), 0.0, 0.0]).collect();
+        let shaping = Shaping { steep: Steep::Edge, ..Shaping::plain(40, 0) };
+        let heights = shape(&scene, Some(&picture), &shaping);
+        for y in 0..height {
+            let edge = row(&heights, width, y);
+            let step = edge.windows(2).position(|w| w[1] > w[0] + 5).unwrap();
+            assert_eq!(step, 21, "on the picture's edge, not its grain: {edge:?}");
+            // Either side of the cliff is as level as the map: the grain
+            // is not printed into the height.
+            assert!(edge[..=step].windows(2).all(|w| w[1].abs_diff(w[0]) <= 1), "{edge:?}");
+        }
+        // Without a picture the same shaping splits the steep part half way.
+        let middle = shape(&scene, None, &shaping);
+        assert_eq!(middle, shape(&scene, None, &Shaping { steep: Steep::Cliff, ..shaping }));
+    }
+
+    #[test]
+    fn a_surface_with_no_steep_part_ignores_the_picture() {
+        // A gentle rise of ten layers over 64 pixels, under a picture of
+        // the strongest checks.
+        let (width, height) = (64, 8);
+        let picture: Vec<Lab> = (0..width * height).map(|i| [if (i % width + i / width) % 2 == 0 { 0.0 } else { 1.0 }, 0.0, 0.0]).collect();
+        let scene = map(width, height, |x, _| x as f32);
+        let plain = Shaping::plain(10, 0);
+        let edge = shape(&scene, Some(&picture), &Shaping { steep: Steep::Edge, ..plain });
+        assert_eq!(edge, shape(&scene, None, &plain));
+    }
+
+    #[test]
+    fn terraces_rise_in_whole_steps() {
+        let ramp = map(60, 4, |x, _| x as f32);
+        let shaping = Shaping { step_layers: 5, ..Shaping::plain(38, 0) };
+        assert_eq!(shaping.top_layers(), 40);
+        let heights = shape(&ramp, None, &shaping);
+        assert!(heights.iter().all(|h| h % 5 == 0));
+        assert_eq!((heights[0], heights.iter().copied().max().unwrap()), (0, 40));
+        let mut levels = heights[..60].to_vec();
+        levels.dedup();
+        assert_eq!(levels, [0, 5, 10, 15, 20, 25, 30, 35, 40]);
+    }
+
+    #[test]
+    fn more_smoothing_spreads_a_step_wider() {
+        let (width, height) = (60, 4);
+        let sharp = map(width, height, |x, _| if x < 30 { 0.0 } else { 1.0 });
+        let ramp_width = |blur_px: f32| {
+            let heights = shape(&sharp, None, &Shaping { blur_px, ..Shaping::plain(20, 0) });
+            row(&heights, width, 1).iter().filter(|&&h| h > 0 && h < 20).count()
+        };
+        assert_eq!(ramp_width(0.0), 0);
+        assert!(ramp_width(BLUR_PX) < ramp_width(4.0), "{} {}", ramp_width(BLUR_PX), ramp_width(4.0));
+    }
+
+    #[test]
+    fn steps_are_measured_against_the_edges_of_the_picture() {
+        // A row of 16 pixels with steps of four layers after pixels 3 and
+        // 11, and edges in the picture after pixels 3 and 13: the first
+        // step is on an edge, the second two pixels short of one.
+        let (width, height) = (16, 1);
+        let rise: Vec<u8> = (0..16).map(|x| if x < 4 { 0 } else if x < 12 { 4 } else { 8 }).collect();
+        let colors: Vec<Lab> = (0..16).map(|x| [if (4..14).contains(&x) { 0.6 } else { 0.2 }, 0.0, 0.0]).collect();
+        let edges = step_edges(&rise, &colors, width, height, 3, 10.0, None);
+        assert_eq!((edges.steps, edges.on_edge, edges.near_edge), (2, 1, 1));
+        // Pixel 12 is a pixel from pixel 13, beside the edge.
+        assert_eq!(edges.mean_off_px, 1.0);
+        assert!((edges.edge_share - 2.0 / 15.0).abs() < 1e-9);
+        // Steps of fewer layers are not counted, nor pixels left out.
+        assert_eq!(step_edges(&rise, &colors, width, height, 5, 10.0, None).steps, 0);
+        let left: Vec<bool> = (0..16).map(|x| x < 8).collect();
+        assert_eq!(step_edges(&rise, &colors, width, height, 3, 10.0, Some(&left)).steps, 1);
     }
 
     #[test]

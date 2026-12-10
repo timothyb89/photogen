@@ -33,6 +33,7 @@ use photogen_core::filament::Library;
 use photogen_core::job::{Mode, Settings};
 use photogen_core::raster::LinearImage;
 use photogen_core::printer::SNAPMAKER_U1;
+use photogen_core::texture::Steep;
 use photogen_core::watch::Stage;
 use photogen_models::Step;
 
@@ -324,6 +325,20 @@ fn screenshots() {
         harness.get_by_label_contains("Layers (").click();
         harness.state_mut().set_statistics_open(false);
         harness.run_steps(20);
+
+        // Taller texture, with steep parts as slopes, cliffs and cliffs on
+        // the picture's edges, as a solid from the front left.
+        harness.state_mut().settings_mut().texture_mm = 3.0;
+        for (steep, name) in [(Steep::Slope, "slope"), (Steep::Cliff, "cliff"), (Steep::Edge, "edge")] {
+            harness.state_mut().settings_mut().texture_steep = steep;
+            wait_for_plan(&mut harness);
+            harness.state_mut().show_pictures(Picture::Shaded, Picture::Solid);
+            harness.state_mut().set_orbit(Orbit { camera: Camera { turn: 0.5, tilt: 0.6, zoom: 2.5, ..Camera::START }, exaggeration: 1.0 });
+            harness.run_steps(2);
+            save(&mut harness, &format!("textured-3mm-{name}-3d"));
+        }
+        harness.state_mut().settings_mut().texture_steep = Steep::Slope;
+        harness.state_mut().set_orbit(Orbit::default());
         harness.state_mut().settings_mut().texture_mm = 0.0;
     }
 

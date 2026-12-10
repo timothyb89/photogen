@@ -137,7 +137,8 @@ In order, cheapest and least dependent first
 - A depth map as an input to the planning job, from a model run locally by
   a helper (done).
 - Texture from depth under flat color (done), then a printed sheet to
-  judge it (laid out, not yet printed).
+  judge it (printed and judged), then taller texture with steep parts as
+  cliffs or terraces (planned cleanly; to be chosen and printed).
 - Cutouts: prints with the subject's outline, from a mask a model makes
   (done; none printed yet).
 - Models run by the tool itself (done on the desktop, from the command
@@ -225,6 +226,11 @@ Open, waiting on the user:
   Panchroma Purple and Translucent Magenta, then Panchroma Yellow. No new
   filament is recommended
   ([filament library](features/filament-library.md)).
+- Texture's defaults: steep parts as slopes (today), cliffs, or cliffs on
+  the picture's edges (recommended by prediction: at 3 mm 35 small regions
+  against 1,142, and better at 1.2 mm too); smoothing of one pixel or
+  0.8 mm; smooth domes or terraces for tall texture
+  ([depth and texture](features/depth-and-texture.md)).
 - Optional: whether the subject model's speed is worth switching the
   runtime to ONNX Runtime (about 8 s a mask against tract's 24 s), which
   brings in Eigen under MPL-2.0 and a prebuilt native library fetched at

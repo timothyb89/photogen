@@ -65,7 +65,9 @@ filament library ──► optics per filament ──► stack model ──► p
    seen, with its darkest tone taken for black, not as a photo measures
    them. See [features/tone-and-detail.md](features/tone-and-detail.md).
 6. **Texture**, optionally, raises the base under a flat print's colors by
-   the scene's depth, so the surface follows the scene, and a **cutout**
+   the scene's depth, so the surface follows the scene; its steep parts
+   can be made cliffs, placed on the picture's edges, and its height can
+   rise in terraces. A **cutout**
    prints only the image's subject, with its outline. The depth map and
    subject mask come from image models the tool runs itself. See
    [features/depth-and-texture.md](features/depth-and-texture.md).
@@ -106,7 +108,7 @@ See [features/validation.md](features/validation.md).
 | `plan` | Flat planner, tone fitting, per-layer clean-up, plan statistics. |
 | `relief` | Relief planner. |
 | `segment` | Edge-following pieces and graph-cut labelling, used by relief. |
-| `texture` | Depth maps, the height field made from one, and raising a plan's stacks on it. |
+| `texture` | Depth maps, the height field made from one (smoothed, steep parts made cliffs on the picture's edges, terraces), raising a plan's stacks on it, and measuring its steps against the picture. |
 | `cutout` | Subject masks, the outline and border made from one, and cutting a plan to it. |
 | `suggest` | Ranks filament sets from the library for an image. |
 | `calibration` | Chart types, the calibration chart, and the optics fit for one chart or several together. |
