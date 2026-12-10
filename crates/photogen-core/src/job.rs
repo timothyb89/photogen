@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Error;
 use crate::color::{Lab, linear_to_oklab};
-use crate::cutout::{self, Part, SubjectMask};
+use crate::cutout::{self, BorderHeight, Part, SubjectMask};
 use crate::export::{CornerShift, PrintVolume, write_3mf_with};
 use crate::filament::Filament;
 use crate::frame::{FrameConfig, FrameFilaments, PrintFile, frame, neutral_extremes};
@@ -154,6 +154,14 @@ pub struct Settings {
     /// Cutout: which of the filaments makes the border; the lightest
     /// neutral one when absent.
     pub border_filament: Option<usize>,
+    /// Cutout, with texture or in relief: whether the border follows the
+    /// subject's height, gently along its length, or stands level all round.
+    pub border_height: BorderHeight,
+    /// Cutout, with texture or in relief: how much of the subject's rise
+    /// the border takes, of the subject beside it when following and of its
+    /// highest point when level. 0 stands it as on a level print, 1 at the
+    /// subject's height; above 1 it stands proud of the subject, as a lip.
+    pub border_rise: f64,
     /// Cutout: crop to the subject, outline and border, so that `width_mm`
     /// is the width of the piece itself. Within `crop` when there is one.
     pub fit_to_subject: bool,
@@ -193,6 +201,8 @@ impl Default for Settings {
             cutout_min_width_mm: 1.2,
             border_mm: 0.0,
             border_filament: None,
+            border_height: BorderHeight::Follow,
+            border_rise: 1.0,
             fit_to_subject: false,
             smooth_outline: true,
         }
@@ -411,13 +421,35 @@ impl Planned {
     /// The print as it should look with its surface lit from the upper
     /// left, for a print whose surface is not level.
     pub fn shaded(&self) -> Option<LinearImage> {
-        let heights: Vec<f32> = match (&self.texture, &self.detail) {
+        let mut heights: Vec<f32> = match (&self.texture, &self.detail) {
             (Some(rise), _) => rise.iter().map(|&h| f32::from(h)).collect(),
             (None, Detail::Relief { heights, .. }) => heights.iter().map(|&h| f32::from(h)).collect(),
             (None, Detail::Flat { .. }) => return None,
         };
+        // A textured cutout's border stands as it was built, counted from
+        // the color layers as the subject's rise is.
+        if let (Some(_), Some(parts)) = (&self.texture, &self.cutout) {
+            for (p, _) in parts.iter().enumerate().filter(|&(_, &part)| part == Part::Border) {
+                heights[p] = self.column_height(p) as f32 - self.config.color_layers as f32;
+            }
+        }
         let heights_mm: Vec<f32> = heights.iter().map(|h| h * self.config.layer_height_mm as f32).collect();
         Some(self.on_paper(texture::shaded(&self.predicted(), &heights_mm, self.size.pixel_mm)))
+    }
+
+    /// Layers printed above the base at pixel `p`.
+    pub fn column_height(&self, p: usize) -> usize {
+        self.plan.stacks[p * self.plan.depth..(p + 1) * self.plan.depth].iter().take_while(|&&f| f != EMPTY).count()
+    }
+
+    /// The piece's height in mm, base and tallest column, when texture or
+    /// relief makes it differ from the base and the color layers alone.
+    pub fn total_height_mm(&self) -> Option<f64> {
+        if self.texture.is_none() && matches!(self.detail, Detail::Flat { .. }) {
+            return None;
+        }
+        let tallest = (0..self.plan.width * self.plan.height).map(|p| self.column_height(p)).max().unwrap_or(0);
+        Some(self.config.base_thickness_mm + tallest as f64 * self.config.layer_height_mm)
     }
 
     /// For a textured print, how its steps of [`STEP_MEASURED_LAYERS`] or
@@ -608,6 +640,9 @@ pub fn run_watched(
             let sizes = [settings.cutout_min_width_mm, settings.border_mm];
             if !sizes.iter().all(|mm| mm.is_finite() && *mm >= 0.0) {
                 return Err(Error::InvalidPrint("a cutout's minimum width and border cannot be negative".into()));
+            }
+            if !(settings.border_rise.is_finite() && settings.border_rise >= 0.0) {
+                return Err(Error::InvalidPrint("a border's rise is a share of the subject's, 0 or more".into()));
             }
             if settings.fit_to_subject && settings.width_mm <= 2.0 * settings.border_mm {
                 return Err(Error::InvalidPrint(format!(
@@ -803,11 +838,18 @@ pub fn run_watched(
     let parts = match &kept {
         Some(kept) => {
             let ring = cutout::border(kept, plan.width, plan.height, rules.border_px);
-            cutout::build_border(&mut plan, &ring, border_filament as u8);
+            // A border's rise is counted from what every column has: a flat
+            // print's color layers, nothing in relief.
+            let floor = match settings.mode {
+                Mode::Flat => config.color_layers,
+                Mode::Relief => 0,
+            };
+            let shape = cutout::BorderShape { height: settings.border_height, rise: settings.border_rise, floor };
+            cutout::build_border(&mut plan, &ring, border_filament as u8, &shape);
             let parts = cutout::parts(kept, &ring);
             if let Detail::Relief { ramp_of, heights, .. } = &mut detail {
-                // Only the subject is on a ramp; the border stands as tall
-                // as its neighbour and nothing stands where the print is cut.
+                // Only the subject is on a ramp; the border stands as it was
+                // built and nothing stands where the print is cut.
                 for (p, part) in parts.iter().enumerate() {
                     if *part != Part::Kept {
                         ramp_of[p] = NO_RAMP;
@@ -1081,7 +1123,17 @@ mod tests {
             assert!(border.len() > 15, "{border:?}");
             assert!(border.windows(2).all(|w| w[0].abs_diff(w[1]) <= 2), "{border:?}");
             assert!(border.iter().zip(&inside).all(|(b, i)| b.abs_diff(*i) <= 2), "{border:?} {inside:?}");
+            // The piece stands on its base, five color layers and 15 of
+            // texture.
+            assert!((planned.total_height_mm().unwrap() - (1.0 + 20.0 * 0.08)).abs() < 1e-9);
         }
+        // Level all round, at half the subject's highest rise over its five
+        // color layers.
+        let level = Settings { border_height: BorderHeight::Level, border_rise: 0.5, ..settings };
+        let planned = run(&image, &maps, &filaments, &SNAPMAKER_U1, &level).unwrap();
+        let parts = planned.cutout.as_ref().unwrap();
+        let heights: Vec<usize> = (0..parts.len()).filter(|&p| parts[p] == Part::Border).map(|p| planned.column_height(p)).collect();
+        assert!(!heights.is_empty() && heights.iter().all(|&h| h == 5 + 8), "{heights:?}");
     }
 
     #[test]
@@ -1185,6 +1237,13 @@ mod tests {
         assert_eq!((parts[at(7, 15)], parts[at(8, 15)], parts[at(9, 15)]), (Part::Discarded, Part::Border, Part::Border));
         assert_eq!((parts[at(20, 3)], parts[at(20, 4)], parts[at(20, 25)], parts[at(20, 26)]), (Part::Discarded, Part::Border, Part::Border, Part::Discarded));
         assert_eq!(planned.plan.stacks[at(8, 15) * 5..at(8, 15) * 5 + 5], [1; 5]);
+        // On a level cutout the border's height and rise change nothing.
+        for (border_height, border_rise) in [(BorderHeight::Level, 1.0), (BorderHeight::Follow, 0.0), (BorderHeight::Level, 1.5)] {
+            let shaped = Settings { border_height, border_rise, ..bordered.clone() };
+            let again = run(&image, &with_subject(Maps::default()), &filaments, &SNAPMAKER_U1, &shaped).unwrap();
+            assert_eq!(again.plan, planned.plan);
+        }
+        assert_eq!(planned.total_height_mm(), None, "as tall as its base and color layers");
         let volume = planned.volume();
         assert_eq!(volume.layers[0].cells[at(8, 15)], 0, "the border stands on the base");
         // The border is no part of the image: the subject's colors and their
@@ -1319,6 +1378,8 @@ mod tests {
         assert!(refused(&square, &cut()), "a mask of another shape");
         assert!(refused(&subject, &Settings { border_filament: Some(4), ..cut() }));
         assert!(refused(&subject, &Settings { border_mm: -1.0, ..cut() }));
+        assert!(refused(&subject, &Settings { border_rise: -0.5, ..cut() }));
+        assert!(refused(&subject, &Settings { border_rise: f64::NAN, ..cut() }));
         // A subject only a pixel wide leaves nothing to print.
         let thread = SubjectMask::new(120, 90, (0..120 * 90).map(|i| if i / 120 == 45 { 1.0 } else { 0.0 }).collect()).unwrap();
         assert!(refused(&Maps { keep: Some(thread), ..Maps::default() }, &cut()));

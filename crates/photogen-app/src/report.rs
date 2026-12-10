@@ -72,10 +72,13 @@ impl Report {
             Detail::Flat { .. } => format!("{} color layers", config.color_layers),
             Detail::Relief { .. } => format!("relief of up to {} layers", config.color_layers),
         };
+        // Where texture or relief makes the piece taller than its base and
+        // color layers, its height in all, as the export gives it.
+        let tall = planned.total_height_mm().map_or(String::new(), |t| format!(" x {t:.2}"));
         let print = match planned.piece_px() {
             // A cutout's size is the piece's, not its rectangle's.
             Some([left, top, right, bottom]) => format!(
-                "Print: a piece {:.1} x {:.1} mm, {} x {} px at {} mm, cut from {:.0} x {:.0} mm; {layers} of {} mm on a {} mm base",
+                "Print: a piece {:.1} x {:.1}{tall} mm, {} x {} px at {} mm, cut from {:.0} x {:.0} mm; {layers} of {} mm on a {} mm base",
                 (right - left) as f64 * size.pixel_mm,
                 (bottom - top) as f64 * size.pixel_mm,
                 right - left,
@@ -87,7 +90,7 @@ impl Report {
                 config.base_thickness_mm
             ),
             None => format!(
-                "Print: {:.0} x {:.0} mm, {} x {} px at {} mm, {layers} of {} mm on a {} mm base",
+                "Print: {:.0} x {:.0}{tall} mm, {} x {} px at {} mm, {layers} of {} mm on a {} mm base",
                 size.width_mm(),
                 size.height_mm(),
                 size.width_px,
@@ -99,11 +102,11 @@ impl Report {
         };
         let piece = match planned.piece_px() {
             Some([left, top, right, bottom]) => format!(
-                "a piece {:.1} x {:.1} mm",
+                "a piece {:.1} x {:.1}{tall} mm",
                 (right - left) as f64 * size.pixel_mm,
                 (bottom - top) as f64 * size.pixel_mm
             ),
-            None => format!("{:.0} x {:.0} mm", size.width_mm(), size.height_mm()),
+            None => format!("{:.0} x {:.0}{tall} mm", size.width_mm(), size.height_mm()),
         };
         let headline = format!(
             "{piece}; color error {:.1} mean, 95% under {:.1}; {} tool changes",

@@ -4,7 +4,7 @@ The state of each area in one line. Details, task lists and open questions
 are in the linked plan. The order of work is in
 [docs/roadmap.md](docs/roadmap.md).
 
-Last updated: 2026-12-10. Overall: 124 of 187 tasks done.
+Last updated: 2026-12-10. Overall: 126 of 189 tasks done.
 
 ## Areas
 
@@ -19,13 +19,13 @@ Last updated: 2026-12-10. Overall: 124 of 187 tasks done.
 | Filament library | Hold filament data and suggest sets for an image. | 7 / 10 | The tool keeps its own library, managed from the CLI or the desktop screen, with HueForge as an import; suggestions cover flat mode only, rank the frog's sets in 0.5 s in the screen, and predict the charted four turn skin green | [plan](docs/features/filament-library.md) |
 | Export and printers | Hand the slicer a file that prints as planned. | 7 / 9 | 2 charts, 1 photo and two four-panel test sheets printed; 1 printer profile | [plan](docs/features/export.md) |
 | Manual swaps | Use more filaments than toolheads through planned swaps. | 0 / 3 | Not started | [plan](docs/features/manual-swaps.md) |
-| Depth and texture | Shape prints by the scene's depth and objects: texture, objects on planes, cutouts. | 36 / 57 | Texture from depth is printed and liked: color holds (1.8 to 3.3 from prediction, level 2.0), and at 3 mm, with steep parts as cliffs on the picture's edges, the printed frog cutout is "quite good"; cutouts work from a mask, sized by the subject, with a border and a smooth printed outline, and three are printed; a textured cutout now spans its subject's own relief (the printed relief in 31 layers instead of 43, 123 tool changes instead of 141) with a border that costs no tool changes and has no notch; the tool makes both maps itself on the desktop, from the CLI or the screen (a mask in 24 s) | [plan](docs/features/depth-and-texture.md) |
+| Depth and texture | Shape prints by the scene's depth and objects: texture, objects on planes, cutouts. | 38 / 59 | Texture from depth is printed and liked: color holds (1.8 to 3.3 from prediction, level 2.0), and at 3 mm, with steep parts as cliffs on the picture's edges, the printed frog cutout is "quite good"; cutouts work from a mask, sized by the subject, with a border and a smooth printed outline, and three are printed; a textured cutout now spans its subject's own relief (the printed relief in 31 layers instead of 43, 123 tool changes instead of 141) with a border that costs no tool changes, has no notch and ramps gently where the subject steps (no step over 2 layers, against 17), and the total height is shown; the tool makes both maps itself on the desktop, from the CLI or the screen (a mask in 24 s) | [plan](docs/features/depth-and-texture.md) |
 | User interface | Offer the tool on desktop and in the browser. | 25 / 37 | A desktop planning screen plans, shows and exports what `simulate` does, with the same numbers, shows the print in 3D, suggests filament sets, manages the library and makes depth maps and subject masks; the same screen runs in a browser with the same numbers and 3MF, planning the frog in a web worker (3.2 to 8.2 s in headless Chrome) while the page shows the stage and can stop it | [plan](docs/features/ui.md) |
-| Infrastructure | Keep the repository checked, licensed and documented. | 3 / 5 | 251 tests pass; committed; no license files | [plan](docs/features/infrastructure.md) |
+| Infrastructure | Keep the repository checked, licensed and documented. | 3 / 5 | 254 tests pass; committed; no license files | [plan](docs/features/infrastructure.md) |
 
 ## Now
 
-- Print the frog cutout again with the subject's own range and no notch (`out/export/frog-cutout-3mm.3mf`, or 2.1 mm for the printed relief in 12 fewer layers). ([depth and texture](docs/features/depth-and-texture.md))
+- Print the frog cutout again, at 2.1 mm with the gentle border (`out/export/frog-cutout-2.1mm.3mf`, or `frog-cutout-2.1mm-level-border.3mf` for a level one), and judge whether the border still catches. ([depth and texture](docs/features/depth-and-texture.md))
 
 ## Next
 
@@ -41,7 +41,6 @@ Last updated: 2026-12-10. Overall: 124 of 187 tasks done.
 
 ## Waiting on the user
 
-- Cutouts: a cutout's texture height now means its subject's own relief, so 3 mm stands as tall as before with more relief (2.1 mm gives the printed frog's relief in 12 fewer layers); is that the meaning you want? And should the border ramp where the subject's own cliffs meet the outline, or keep stepping with it as now? ([depth and texture](docs/features/depth-and-texture.md))
 - A look at the reworked desktop screen: the toolbar, the statistics panel that starts closed, the crop tool, the checkerboard behind cutouts, the 3D view, the filament screen ("Suggest…" and "Manage…"; your first change there makes your own library from HueForge's), and "Make" and "Find" on the depth map and subject mask rows (try "Find" after cropping to the subject). Optionally the browser page, built and served as ui.md says under "In a browser": it now plans in a worker, so it stays live and has a Stop button (the desktop has one too). ([UI](docs/features/ui.md))
 - Two step charts laid out in `out/next/` for an idle printer: Army Dark Green with Translucent Magenta, and Panchroma Orange with Panchroma Purple. Each wants a tripod and ring-light photo with its raw file afterwards. ([depth and texture](docs/features/depth-and-texture.md), [calibration](docs/features/calibration.md))
 - Which owned filaments to chart next; suggested, from what your own photos call for: Army Dark Green, Panchroma Orange, Panchroma Purple and Translucent Magenta, then Panchroma Yellow. No new filament is recommended. ([filament library](docs/features/filament-library.md))

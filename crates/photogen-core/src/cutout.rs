@@ -6,6 +6,8 @@
 //! outside it is left unprinted down to the bed, and an optional border of
 //! one filament can run around it as a sticker's does.
 
+use serde::{Deserialize, Serialize};
+
 use crate::Error;
 use crate::color::Rgb;
 use crate::export::{CornerShift, MAX_CORNER_SHIFT};
@@ -438,20 +440,152 @@ pub fn empty_outside(plan: &mut Plan, kept: &[bool]) {
     }
 }
 
-/// Builds the border in the plan: each pixel of it is `filament` as many
-/// layers high as the column of its nearest kept pixel, so the border meets
-/// the subject level whether the print is flat, textured or in relief.
-pub fn build_border(plan: &mut Plan, border: &[Option<usize>], filament: u8) {
+/// How tall a cutout's border stands.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BorderHeight {
+    /// Rising and falling with the subject beside it, gently along its
+    /// length, so that it has no step a fingernail or a thread could catch.
+    #[default]
+    Follow,
+    /// One height all the way round.
+    Level,
+}
+
+/// The steepest a following border may climb along its length, in layers
+/// for every pixel it runs: after rounding to whole layers, neighbouring
+/// pixels of it differ by at most two.
+pub const BORDER_SLOPE_LAYERS: f32 = 1.5;
+
+/// Passes of a mean over the border's neighbours that round the ends of
+/// each of its ramps, about two pixels each way.
+const BORDER_ROUNDING_PASSES: usize = 8;
+
+/// How a cutout's border is shaped in height.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BorderShape {
+    pub height: BorderHeight,
+    /// How much of the subject's rise the border takes: of the subject
+    /// beside it when following, of the subject's highest point when level.
+    /// 0 puts it at `floor`, 1 at the subject's height.
+    pub rise: f64,
+    /// Layers every column of the print has whatever its rise: a flat
+    /// print's color layers, none in relief. A border's rise is counted
+    /// from here.
+    pub floor: usize,
+}
+
+/// Builds the border in the plan, of `filament` from the base up. Each
+/// pixel of it aims at its nearest kept pixel's column, or the tallest
+/// column when level, scaled as `shape` asks. A following border then
+/// climbs and falls no faster than [`BORDER_SLOPE_LAYERS`] a pixel, its
+/// ramps rounded at their ends: where the subject has a cliff at its
+/// outline the border ramps across it, above the subject on one side and
+/// below on the other for a short way. Beside a subject of one height it is
+/// that height. The plan grows taller if the border stands above every
+/// column.
+pub fn build_border(plan: &mut Plan, border: &[Option<usize>], filament: u8, shape: &BorderShape) {
     let depth = plan.depth;
-    let height_of = |stacks: &[u8], p: usize| stacks[p * depth..(p + 1) * depth].iter().take_while(|&&f| f != EMPTY).count();
+    let height_of = |p: usize| plan.stacks[p * depth..(p + 1) * depth].iter().take_while(|&&f| f != EMPTY).count();
+    let floor = shape.floor as f32;
+    let scaled = |tall: usize| floor + shape.rise as f32 * (tall as f32 - floor).max(0.0);
+    let tallest = (0..border.len()).filter(|&p| border[p].is_none()).map(height_of).max().unwrap_or(0);
+    let mut aim: Vec<f32> = border
+        .iter()
+        .map(|nearest| match (nearest, shape.height) {
+            (None, _) => 0.0,
+            (Some(kept), BorderHeight::Follow) => scaled(height_of(*kept)),
+            (Some(_), BorderHeight::Level) => scaled(tallest),
+        })
+        .collect();
+    if shape.height == BorderHeight::Follow {
+        let inside: Vec<bool> = border.iter().map(Option::is_some).collect();
+        aim = gentle(&aim, &inside, plan.width, plan.height);
+    }
+    let heights: Vec<usize> = aim.iter().map(|&h| h.round().max(0.0) as usize).collect();
+    let needed = border.iter().zip(&heights).filter(|(n, _)| n.is_some()).map(|(_, &h)| h).max().unwrap_or(0);
+    if needed > plan.depth {
+        grow(plan, needed);
+    }
+    let depth = plan.depth;
     for (p, nearest) in border.iter().enumerate() {
-        if let Some(&kept) = nearest.as_ref() {
-            let tall = height_of(&plan.stacks, kept);
+        if nearest.is_some() {
             let column = &mut plan.stacks[p * depth..(p + 1) * depth];
-            column[..tall].fill(filament);
-            column[tall..].fill(EMPTY);
+            column[..heights[p]].fill(filament);
+            column[heights[p]..].fill(EMPTY);
         }
     }
+}
+
+/// Adds empty layers to the top of every column, up to `depth`.
+fn grow(plan: &mut Plan, depth: usize) {
+    let mut stacks = vec![EMPTY; plan.width * plan.height * depth];
+    for (to, from) in stacks.chunks_exact_mut(depth).zip(plan.stacks.chunks_exact(plan.depth)) {
+        to[..from.len()].copy_from_slice(from);
+    }
+    (plan.stacks, plan.depth) = (stacks, depth);
+}
+
+/// The 8-connected neighbours of pixel `i` that are `inside`.
+fn neighbours_within(i: usize, inside: &[bool], width: usize, height: usize) -> impl Iterator<Item = usize> + '_ {
+    let (x, y) = ((i % width) as isize, (i / width) as isize);
+    (-1..=1).flat_map(move |dy| (-1..=1).map(move |dx| (dx, dy))).filter_map(move |(dx, dy)| {
+        let (nx, ny) = (x + dx, y + dy);
+        let on = (dx, dy) != (0, 0) && nx >= 0 && ny >= 0 && (nx as usize) < width && (ny as usize) < height;
+        let n = ny as usize * width + nx as usize;
+        (on && inside[n]).then_some(n)
+    })
+}
+
+/// `values` over the pixels `inside` made to change by at most
+/// [`BORDER_SLOPE_LAYERS`] from one pixel to the next, with the ends of
+/// each ramp rounded. Where values step, the result ramps across the step,
+/// centred on it.
+fn gentle(values: &[f32], inside: &[bool], width: usize, height: usize) -> Vec<f32> {
+    let limited = |values: &[f32]| {
+        let below = slope_limited(values, inside, width, height, false);
+        let above = slope_limited(values, inside, width, height, true);
+        below.iter().zip(&above).map(|(a, b)| (a + b) / 2.0).collect::<Vec<f32>>()
+    };
+    let mut out = limited(values);
+    for _ in 0..BORDER_ROUNDING_PASSES {
+        let before = out.clone();
+        for i in (0..out.len()).filter(|&i| inside[i]) {
+            let (sum, count) = neighbours_within(i, inside, width, height).fold((before[i], 1.0), |(s, c), n| (s + before[n], c + 1.0));
+            out[i] = sum / count;
+        }
+    }
+    // Rounding can leave a pair a little steeper than the limit.
+    limited(&out)
+}
+
+/// The largest function no greater than `values` (or with `above`, the
+/// smallest no less) that changes by at most [`BORDER_SLOPE_LAYERS`] a
+/// pixel within `inside`: each pixel's value spread to the others as a cone.
+fn slope_limited(values: &[f32], inside: &[bool], width: usize, height: usize, above: bool) -> Vec<f32> {
+    use std::cmp::Reverse;
+    use std::collections::BinaryHeap;
+    // Worked as the lower envelope; the upper one is the lower one of the
+    // values turned upside down.
+    let sign = if above { -1.0 } else { 1.0 };
+    let mut out: Vec<f32> = values.iter().map(|v| sign * v).collect();
+    // Values are ordered through their bits, offset so that all are positive.
+    let offset = out.iter().zip(inside).filter(|(_, i)| **i).map(|(&v, _)| v).fold(0.0f32, f32::min).abs() + 1.0;
+    let key = |v: f32| (v + offset).to_bits();
+    let mut queue: BinaryHeap<Reverse<(u32, usize)>> = (0..out.len()).filter(|&i| inside[i]).map(|i| Reverse((key(out[i]), i))).collect();
+    while let Some(Reverse((bits, i))) = queue.pop() {
+        if bits != key(out[i]) {
+            continue;
+        }
+        let reach = out[i] + BORDER_SLOPE_LAYERS;
+        for n in neighbours_within(i, inside, width, height) {
+            if reach < out[n] {
+                out[n] = reach;
+                queue.push(Reverse((key(reach), n)));
+            }
+        }
+    }
+    out.iter().map(|v| sign * v).collect()
 }
 
 #[cfg(test)]
@@ -539,7 +673,7 @@ mod tests {
             let tall = if p % width < 15 { 2 } else { 4 };
             plan.stacks[p * 5..p * 5 + tall].fill(3);
         }
-        build_border(&mut plan, &ring, 1);
+        build_border(&mut plan, &ring, 1, &FOLLOWING);
         let column = |x: usize, y: usize| plan.stacks[(y * width + x) * 5..(y * width + x + 1) * 5].to_vec();
         assert_eq!(column(8, 15), [1, 1, EMPTY, EMPTY, EMPTY]);
         assert_eq!(column(22, 15), [1, 1, 1, 1, EMPTY]);
@@ -549,6 +683,88 @@ mod tests {
         assert_eq!(parts[15 * width + 8], Part::Border);
         assert_eq!(pieces(&parts, width, height), 1);
         assert!(border(&kept, width, height, 0.0).iter().all(Option::is_none));
+    }
+
+    const FOLLOWING: BorderShape = BorderShape { height: BorderHeight::Follow, rise: 1.0, floor: 0 };
+
+    /// An 80 x 10 subject in a 100 x 30 picture, each column `tall(x)`
+    /// layers of filament 3, with a border three pixels wide, built as
+    /// `shape` asks.
+    fn bordered(tall: impl Fn(usize) -> usize, depth: usize, shape: &BorderShape) -> (Plan, Vec<Option<usize>>) {
+        let (width, height) = (100, 30);
+        let kept: Vec<bool> = (0..width * height).map(|i| (10..90).contains(&(i % width)) && (10..20).contains(&(i / width))).collect();
+        let ring = border(&kept, width, height, 3.0);
+        let mut plan = Plan { width, height, depth, stacks: vec![EMPTY; width * height * depth], target: vec![[0.0; 3]; width * height] };
+        for p in (0..width * height).filter(|&p| kept[p]) {
+            plan.stacks[p * depth..p * depth + tall(p % width)].fill(3);
+        }
+        build_border(&mut plan, &ring, 1, shape);
+        (plan, ring)
+    }
+
+    fn column_height(plan: &Plan, p: usize) -> usize {
+        plan.stacks[p * plan.depth..(p + 1) * plan.depth].iter().take_while(|&&f| f != EMPTY).count()
+    }
+
+    #[test]
+    fn a_following_border_ramps_gently_across_a_cliff_at_the_outline() {
+        // The subject's left half stands 5 layers and its right half 45:
+        // a cliff of 40 layers meets the outline at the top and bottom.
+        let (plan, ring) = bordered(|x| if x < 50 { 5 } else { 45 }, 50, &FOLLOWING);
+        let (width, height) = (plan.width, plan.height);
+        let mut steepest = 0;
+        for p in (0..width * height).filter(|&p| ring[p].is_some()) {
+            let (x, y) = (p % width, p / width);
+            for (nx, ny) in [(x + 1, y), (x, y + 1), (x + 1, y + 1), (x.wrapping_sub(1), y + 1)] {
+                if nx < width && ny < height && ring[ny * width + nx].is_some() {
+                    steepest = steepest.max(column_height(&plan, p).abs_diff(column_height(&plan, ny * width + nx)));
+                }
+            }
+        }
+        assert!(steepest <= 2, "a step of {steepest} layers");
+        // Far from the cliff the border stands as the subject beside it.
+        assert_eq!(column_height(&plan, 15 * width + 8), 5);
+        assert_eq!(column_height(&plan, 15 * width + 91), 45);
+        // Along the top it climbs through the heights between, above the
+        // subject on the low side and below it on the high side.
+        let top: Vec<usize> = (10..90).map(|x| column_height(&plan, 8 * width + x)).collect();
+        assert!(top.windows(2).all(|w| w[1] >= w[0]), "{top:?}");
+        assert!(top[39] > 5 && top[40] < 45, "{top:?}");
+    }
+
+    #[test]
+    fn beside_a_subject_of_one_height_the_border_is_that_height() {
+        for rise in [0.0, 0.5, 1.0, 1.5] {
+            let shape = BorderShape { rise, floor: 5, ..FOLLOWING };
+            let (plan, ring) = bordered(|_| 5, 5, &shape);
+            assert!((0..ring.len()).filter(|&p| ring[p].is_some()).all(|p| column_height(&plan, p) == 5));
+        }
+        let (plan, ring) = bordered(|_| 17, 20, &FOLLOWING);
+        assert!((0..ring.len()).filter(|&p| ring[p].is_some()).all(|p| column_height(&plan, p) == 17));
+        assert_eq!(plan.depth, 20);
+    }
+
+    #[test]
+    fn a_borders_rise_is_a_share_of_the_subjects_and_level_is_one_height() {
+        // Color layers of 5 under a rise of 0 on the left and 20 on the right.
+        let tall = |x: usize| if x < 50 { 5 } else { 25 };
+        let border_at = |plan: &Plan, x: usize| column_height(plan, 15 * plan.width + x);
+        let half = BorderShape { rise: 0.5, floor: 5, ..FOLLOWING };
+        let (plan, _) = bordered(tall, 30, &half);
+        assert_eq!((border_at(&plan, 8), border_at(&plan, 91)), (5, 15));
+        let none = BorderShape { rise: 0.0, ..half };
+        let (plan, ring) = bordered(tall, 30, &none);
+        assert!((0..ring.len()).filter(|&p| ring[p].is_some()).all(|p| column_height(&plan, p) == 5));
+
+        let level = BorderShape { height: BorderHeight::Level, rise: 1.0, floor: 5 };
+        let (plan, ring) = bordered(tall, 30, &level);
+        assert!((0..ring.len()).filter(|&p| ring[p].is_some()).all(|p| column_height(&plan, p) == 25));
+        // Standing proud of the subject, as a lip, the plan grows to hold it.
+        let lip = BorderShape { rise: 1.5, ..level };
+        let (plan, ring) = bordered(tall, 25, &lip);
+        assert_eq!(plan.depth, 35);
+        assert!((0..ring.len()).filter(|&p| ring[p].is_some()).all(|p| column_height(&plan, p) == 35));
+        assert_eq!(column_height(&plan, 15 * plan.width + 60), 25, "the subject is kept");
     }
 
     #[test]

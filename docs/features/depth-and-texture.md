@@ -142,10 +142,31 @@ Cutouts, with `simulate --keep MASK`:
   filled. More than one piece may remain.
 - **Border.** With `--border MM`, a ring that wide around the outline is
   printed in one filament (`--border-filament`; the lightest neutral one
-  unless named), over the same base and as tall as the column beside it,
-  so it also follows texture and relief. It is its own filament from the
-  base up; under it the subject's color layers already put that filament
-  in nearly every printed layer, so it costs almost no tool changes.
+  unless named), over the same base. It is its own filament from the base
+  up; the subject's color layers already put that filament in nearly
+  every printed layer, so it costs almost no tool changes.
+- **Border height** (`--border-height`, `Settings::border_height`,
+  `cutout::BorderHeight`; "Border height" in the desktop screen) matters
+  on textured and relief cutouts:
+  - `follow` (the default, "Follows the subject"): each pixel of the
+    border aims at the column of its nearest subject pixel, then climbs
+    and falls no faster than 1.5 layers a pixel
+    (`cutout::BORDER_SLOPE_LAYERS`), centred on each step, and eight
+    passes of a mean over its neighbours round the ends of each ramp.
+    After rounding to whole layers no two neighbouring pixels of it
+    differ by more than two, at any height. Where the subject has a cliff
+    at its outline the border ramps across it, above the subject on the
+    low side and below it on the high side for a few mm. Beside a subject
+    of one height it is exactly that height.
+  - `level` ("Level"): one height all the way round.
+- **Border rise** (`--border-rise`, `Settings::border_rise`, 1 unless
+  given; a slider from 0 to 1.5 in the screen): how much of the subject's
+  rise the border takes, of the subject beside it when following and of
+  the subject's highest point when level. The rise counts from the color
+  layers on a flat print, so 0 stands the border as on a level print, and
+  from the base in relief, so there 0 leaves the base alone. Above 1 the
+  border stands proud of the subject as a lip, and the print grows taller
+  to hold it. On a level cutout neither setting changes anything.
 - **Planning.** What is cut away must not steer the plan, so those pixels
   are given the subject's mean color before planning and the slab-order
   search looks only at the subject. A depth map is treated the same way:
@@ -174,7 +195,14 @@ Cutouts, with `simulate --keep MASK`:
 - **Pictures and numbers.** Previews show what is cut away as white, the
   paper the piece would lie on, and `cutout.png` shows subject, border and
   cut-away. Color error counts the subject's pixels only; regions and tool
-  changes count everything printed.
+  changes count everything printed. A textured cutout's `shaded.png`
+  shows its border at the height it was built.
+- **Total height.** Where texture or relief makes a print taller than its
+  base and color layers, `simulate`'s `Print:` line, the desktop screen's
+  status line and its statistics give its size as width x depth x height
+  in mm, the height being the base and the tallest column
+  (`Planned::total_height_mm`), as the export window and `--export`
+  already did; the texture line still says how much of it is texture.
 - **Export.** The 3MF holds only what is printed, and the saved description
   marks pixels where nothing is, base included. A cutout cannot take a
   frame, join a sheet or be read by `compare`; each refuses it and says
@@ -266,9 +294,17 @@ frog crop.
   frog's back the outermost one or two rows stood 10 to 11 layers below
   the subject just inside them, at the background's depth. With the rim
   continued, the border's height along the back changes by a layer or
-  two at a time; it still steps, by 11 to 17 layers, at the four places
+  two at a time; it stepped, by 11 to 17 layers, at the four places
   where the subject's own cliffs (head against back, legs against body)
   meet the outline.
+- **A gentle border** (2026-12-10, predictions): following the subject,
+  the 3 mm frog's border climbs at most 2 layers from one pixel to the
+  next, against 17 before, and 2.1 mm's at most 2 against 11; each
+  former step is a rounded ramp a few mm long. A relief cutout's border:
+  2 against 16. Border modes change no tool changes (123 at 2.1 mm, 170
+  or 171 at 3 mm, each way) and few regions (1,182 to 1,212 at 2.1 mm).
+  The 2.1 mm export reads as a manifold solid 100.0 x 49.2 x 3.08 mm in
+  the slicer, 6,798 mm³ following and 7,372 mm³ level.
 - **Steps show.** Within 0.8 mm of a one-layer step the print is 0.3 to
   0.4 further from its prediction, and about 2 further beside a step of
   two or three layers. In the photo the fastest changes of height carry
@@ -505,9 +541,12 @@ Models in use:
   and the same total height; at 3 mm on the frog that costs 29 more tool
   changes and 0.2 of mean color error. Asking for the old relief (2.1 mm
   for the printed 3 mm frog) saves 12 layers.
-- **The border steps where the subject's own cliffs meet the outline**,
-  by up to 17 layers on the 3 mm frog, standing level with the subject on
-  either side; it does not ramp between them.
+- **A following border leaves the subject where it ramps**: for a few mm
+  either side of a cliff at the outline it stands below the subject on
+  the high side, showing the subject's raised wall of base filament under
+  its color cap, and above it on the low side.
+- **The border is one height across its width**, and its slope limit is
+  in pixels, so its ramps are longer in mm at a coarser pixel.
 - **Only two pixels of rim are continued.** Where a depth model's edge
   falls further inside the mask, a strip of the subject still stands at
   the background's depth, and so does the border beside it. A relief
@@ -555,7 +594,9 @@ Cutouts:
 - [x] A textured cutout's height starts at the subject's own lowest point, with no layers under everything
 - [x] A border that costs no needless tool changes (measured: with nothing under everything it costs none)
 - [x] A border with no notches where the depth model's edge falls short of the outline
-- [ ] A border that ramps gently where the subject's own cliffs meet the outline, if the user wants it
+- [x] A border whose height changes gently along its length, ramping across the subject's cliffs, with a level mode and a rise multiplier
+- [x] The print's total height shown wherever texture or relief changes it
+- [ ] Print a cutout with a gentle border and judge whether it still catches
 - [ ] A hole, or a loop at the edge, for hanging a cutout as a keychain or ornament
 - [ ] Edit by hand what the models give: trim the mask, flatten or change the height of chosen parts
 - [x] A cutout sized by its subject: cropped to the mask, with the subject's printed width given
@@ -602,12 +643,9 @@ Objects on planes:
 - How much texture height is worth its print time? The sheet tries 0.48,
   0.8 and 1.2 mm; the user finds the tallest the most interesting and
   wants 3 mm or more tried.
-- Should the border ramp where the subject's own cliffs meet the
-  outline, or keep stepping with the subject? The user suggested a border
-  whose height changes gently; the notch they saw is gone, the steps at
-  cliffs remain.
-- Should a cutout's texture height be given as the subject's relief (as
-  now) or as the piece's total height above the base?
+- Is a ramp of 1.5 layers a pixel gentle enough not to catch, or should
+  the border be rounded across its width too (a fillet at its outer
+  edge)? A print will say.
 - Should height follow true depth, or be reshaped so the subject stands
   out and has form? The frog's map argues for some reshaping.
 - Should a plane's edge be a clean wall of one filament, so that the side of
