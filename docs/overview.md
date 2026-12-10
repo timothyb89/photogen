@@ -66,9 +66,9 @@ filament library ──► optics per filament ──► stack model ──► p
    them. See [features/tone-and-detail.md](features/tone-and-detail.md).
 6. **Texture**, optionally, raises the base under a flat print's colors by
    the scene's depth, so the surface follows the scene; its steep parts
-   can be made cliffs, placed on the picture's edges, and its height can
-   rise in terraces. A **cutout**
-   prints only the image's subject, with its outline. The depth map and
+   become cliffs on the picture's edges, and its height can rise in
+   terraces. A **cutout** prints only the image's subject, with its
+   outline, its texture spanning the subject's own relief. The depth map and
    subject mask come from image models the tool runs itself. See
    [features/depth-and-texture.md](features/depth-and-texture.md).
 7. **Output** is a set of preview images and a 3MF file with one part per

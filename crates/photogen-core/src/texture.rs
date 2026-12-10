@@ -57,13 +57,14 @@ const CLIFF_STRAIGHTENING_PASSES: usize = 2;
 pub enum Steep {
     /// A slope, a layer at a time, as the depth map gives it. A tall slope
     /// cuts every printed layer into stripes a pixel or two wide.
-    #[default]
     Slope,
     /// One cliff half way across each steep part, so that the surface is
     /// level up to it on either side.
     Cliff,
     /// One cliff along the strongest edge in the picture within each steep
-    /// part, so that a step lies where one thing meets another.
+    /// part, so that a step lies where one thing meets another. The
+    /// default, chosen by the user from a printed cutout.
+    #[default]
     Edge,
 }
 
@@ -89,7 +90,7 @@ pub struct Shaping {
 
 impl Shaping {
     /// A surface `layers` tall that follows the map as it is, smoothed by
-    /// a pixel: the shaping a print gets unless asked for another.
+    /// a pixel, its steep parts left as slopes.
     pub fn plain(layers: usize, min_island_px: usize) -> Self {
         Self { layers, min_island_px, blur_px: BLUR_PX, step_layers: 1, steep: Steep::Slope, steep_rise_layers: 5 }
     }
@@ -221,21 +222,29 @@ pub(crate) fn level_within(
 /// the nearest. Bumps and pits of fewer than `min_island_px` pixels are
 /// levelled.
 pub fn heights(map: &DepthMap, layers: usize, min_island_px: usize) -> Vec<u8> {
-    shape(map, None, &Shaping::plain(layers, min_island_px))
+    shape(map, None, None, &Shaping::plain(layers, min_island_px))
 }
 
 /// How many layers the base rises under each pixel of a print, from a depth
 /// map already at the print's size, as `shaping` asks. `guide` is the
 /// picture's color at every pixel, which [`Steep::Edge`] splits steep parts
-/// along; without it they are split half way across.
-pub fn shape(map: &DepthMap, guide: Option<&[Lab]>, shaping: &Shaping) -> Vec<u8> {
+/// along; without it they are split half way across. With `within`, the
+/// pixels that are printed, the nearest and farthest of those alone set the
+/// range, so a cutout's subject has the whole height to itself.
+pub fn shape(map: &DepthMap, guide: Option<&[Lab]>, within: Option<&[bool]>, shaping: &Shaping) -> Vec<u8> {
     let (width, height) = (map.width, map.height);
     let step = shaping.step_layers.max(1);
     let top = shaping.top_layers();
     if top >= usize::from(EMPTY) {
-        return shape(map, guide, &Shaping { layers: (usize::from(EMPTY) - 1) / step * step, ..*shaping });
+        return shape(map, guide, within, &Shaping { layers: (usize::from(EMPTY) - 1) / step * step, ..*shaping });
     }
-    let mut sorted = map.nearness.clone();
+    let mut sorted: Vec<f32> = match within {
+        Some(within) => map.nearness.iter().zip(within).filter(|(_, w)| **w).map(|(&v, _)| v).collect(),
+        None => map.nearness.clone(),
+    };
+    if sorted.is_empty() {
+        return vec![0; map.nearness.len()];
+    }
     sorted.sort_by(f32::total_cmp);
     let at = |fraction: f32| sorted[((sorted.len() - 1) as f32 * fraction).round() as usize];
     let (far, near) = (at(RANGE_TRIM), at(1.0 - RANGE_TRIM));
@@ -525,7 +534,7 @@ mod tests {
     #[test]
     fn the_plain_shaping_is_the_texture_as_it_was() {
         let scene = soft_step(40, 10, 20.0);
-        assert_eq!(shape(&scene, None, &Shaping::plain(30, 7)), heights(&scene, 30, 7));
+        assert_eq!(shape(&scene, None, None, &Shaping::plain(30, 7)), heights(&scene, 30, 7));
         assert_eq!(Shaping::plain(30, 7).top_layers(), 30);
     }
 
@@ -534,8 +543,8 @@ mod tests {
         let (width, height) = (40, 10);
         let scene = soft_step(width, height, 20.0);
         let plain = Shaping::plain(40, 0);
-        let slope = shape(&scene, None, &plain);
-        let cliff = shape(&scene, None, &Shaping { steep: Steep::Cliff, ..plain });
+        let slope = shape(&scene, None, None, &plain);
+        let cliff = shape(&scene, None, None, &Shaping { steep: Steep::Cliff, ..plain });
         // As a slope the step passes through many heights a pixel or two
         // wide; as a cliff the surface keeps its level up to one step.
         let distinct = |row: &[u8]| {
@@ -552,7 +561,7 @@ mod tests {
 
         // A gentle rise, here all of the scene, is not steep anywhere.
         let gentle = map(width, height, |x, _| x as f32);
-        assert_eq!(shape(&gentle, None, &Shaping { steep: Steep::Cliff, ..plain }), shape(&gentle, None, &plain));
+        assert_eq!(shape(&gentle, None, None, &Shaping { steep: Steep::Cliff, ..plain }), shape(&gentle, None, None, &plain));
     }
 
     #[test]
@@ -566,7 +575,7 @@ mod tests {
         let picture: Vec<Lab> =
             (0..width * height).map(|i| [if i % width < 22 { 0.3 } else { 0.7 } + grain(i % width, i / width), 0.0, 0.0]).collect();
         let shaping = Shaping { steep: Steep::Edge, ..Shaping::plain(40, 0) };
-        let heights = shape(&scene, Some(&picture), &shaping);
+        let heights = shape(&scene, Some(&picture), None, &shaping);
         for y in 0..height {
             let edge = row(&heights, width, y);
             let step = edge.windows(2).position(|w| w[1] > w[0] + 5).unwrap();
@@ -576,8 +585,8 @@ mod tests {
             assert!(edge[..=step].windows(2).all(|w| w[1].abs_diff(w[0]) <= 1), "{edge:?}");
         }
         // Without a picture the same shaping splits the steep part half way.
-        let middle = shape(&scene, None, &shaping);
-        assert_eq!(middle, shape(&scene, None, &Shaping { steep: Steep::Cliff, ..shaping }));
+        let middle = shape(&scene, None, None, &shaping);
+        assert_eq!(middle, shape(&scene, None, None, &Shaping { steep: Steep::Cliff, ..shaping }));
     }
 
     #[test]
@@ -588,8 +597,8 @@ mod tests {
         let picture: Vec<Lab> = (0..width * height).map(|i| [if (i % width + i / width) % 2 == 0 { 0.0 } else { 1.0 }, 0.0, 0.0]).collect();
         let scene = map(width, height, |x, _| x as f32);
         let plain = Shaping::plain(10, 0);
-        let edge = shape(&scene, Some(&picture), &Shaping { steep: Steep::Edge, ..plain });
-        assert_eq!(edge, shape(&scene, None, &plain));
+        let edge = shape(&scene, Some(&picture), None, &Shaping { steep: Steep::Edge, ..plain });
+        assert_eq!(edge, shape(&scene, None, None, &plain));
     }
 
     #[test]
@@ -597,7 +606,7 @@ mod tests {
         let ramp = map(60, 4, |x, _| x as f32);
         let shaping = Shaping { step_layers: 5, ..Shaping::plain(38, 0) };
         assert_eq!(shaping.top_layers(), 40);
-        let heights = shape(&ramp, None, &shaping);
+        let heights = shape(&ramp, None, None, &shaping);
         assert!(heights.iter().all(|h| h % 5 == 0));
         assert_eq!((heights[0], heights.iter().copied().max().unwrap()), (0, 40));
         let mut levels = heights[..60].to_vec();
@@ -610,7 +619,7 @@ mod tests {
         let (width, height) = (60, 4);
         let sharp = map(width, height, |x, _| if x < 30 { 0.0 } else { 1.0 });
         let ramp_width = |blur_px: f32| {
-            let heights = shape(&sharp, None, &Shaping { blur_px, ..Shaping::plain(20, 0) });
+            let heights = shape(&sharp, None, None, &Shaping { blur_px, ..Shaping::plain(20, 0) });
             row(&heights, width, 1).iter().filter(|&&h| h > 0 && h < 20).count()
         };
         assert_eq!(ramp_width(0.0), 0);
