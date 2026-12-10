@@ -62,7 +62,7 @@ pub const MAX_ZOOM: f32 = 200.0;
 pub const MAX_EXAGGERATION: f32 = 10.0;
 
 /// Which way a face of a column looks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
 enum Facing {
     /// A column's top.
@@ -105,7 +105,7 @@ fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
 }
 
 /// A planned print as columns ready to be drawn from any side.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Solid {
     /// Corners of the faces in mm: x toward the image's right and y toward
     /// its top, both from the centre of what is printed, and z up from the

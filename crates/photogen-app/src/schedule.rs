@@ -40,6 +40,9 @@ pub struct Schedule {
     stopping: bool,
     /// The inputs the plan on screen (or its error) came from.
     shown: Option<u64>,
+    /// The user stopped planning these inputs: nothing more is planned
+    /// until they change.
+    held: bool,
 }
 
 impl Schedule {
@@ -47,6 +50,21 @@ impl Schedule {
     pub fn changed(&mut self, now: f64) {
         self.wanted += 1;
         self.changed_at = now;
+        self.held = false;
+    }
+
+    /// The user stops the running plan: its ticket, to stop it, if one is
+    /// running. The inputs are not planned again until they change.
+    pub fn hold(&mut self) -> Option<u64> {
+        self.held = true;
+        let ticket = self.running.filter(|_| !self.stopping)?;
+        self.stopping = true;
+        Some(ticket)
+    }
+
+    /// Whether the user stopped planning the inputs as they are.
+    pub fn held(&self) -> bool {
+        self.held
     }
 
     /// Whether a plan should start now: nothing is running, what is shown
@@ -63,7 +81,7 @@ impl Schedule {
 
     /// Inputs have been given and not yet planned, and nothing is running.
     fn waiting(&self) -> bool {
-        self.wanted > 0 && self.running.is_none() && self.shown != Some(self.wanted)
+        self.wanted > 0 && self.running.is_none() && self.shown != Some(self.wanted) && !self.held
     }
 
     /// A plan starts from the latest inputs; returns the ticket it reports
@@ -197,6 +215,26 @@ mod tests {
         assert_eq!(schedule.running_ticket(), Some(third));
         schedule.finished(third);
         assert!(!schedule.running() && !schedule.stale());
+    }
+
+    #[test]
+    fn a_plan_stopped_by_hand_is_not_planned_again_until_something_changes() {
+        let mut schedule = Schedule::default();
+        schedule.changed(0.0);
+        let first = schedule.start();
+        assert_eq!(schedule.hold(), Some(first));
+        assert_eq!(schedule.hold(), None, "asked once");
+        assert_eq!(schedule.stop_due(), None, "already being stopped");
+        schedule.stopped(first);
+        assert!(schedule.held() && !schedule.due(10.0) && schedule.wait(10.0).is_none());
+        // A change plans again, after the moment.
+        schedule.changed(11.0);
+        assert!(!schedule.held() && schedule.due(11.0 + DEBOUNCE_S));
+        // Stopping with nothing running only holds.
+        let mut idle = Schedule::default();
+        idle.changed(0.0);
+        assert_eq!(idle.hold(), None);
+        assert!(!idle.due(5.0));
     }
 
     #[test]

@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use eframe::egui::{self, ColorImage};
+use serde::{Deserialize, Serialize};
 use photogen_core::Error;
 use photogen_core::cutout::SubjectMask;
 use photogen_core::filament::{Filament, Imported, Library};
@@ -35,14 +36,62 @@ pub struct Job {
     pub settings: Settings,
 }
 
-/// A finished plan with what the screen shows of it.
-pub struct Outcome {
-    pub planned: Arc<Planned>,
+/// The printed layers of a plan: which filament each cell holds.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Cells {
+    pub width: usize,
+    pub height: usize,
+    /// Color layers per pixel.
+    pub depth: usize,
+    /// `depth` per pixel, bottom layer first, pixels row-major.
+    pub stacks: Vec<u8>,
+}
+
+impl Cells {
+    /// The filament of each pixel in printed layer `layer`, counted from 0
+    /// at the bottom.
+    pub fn layer(&self, layer: usize) -> impl Iterator<Item = u8> + '_ {
+        self.stacks.iter().skip(layer).step_by(self.depth.max(1)).copied()
+    }
+}
+
+/// Everything the screen shows of a plan and needs to know of it, as plain
+/// data: in a browser it is made in a worker and handed to the page.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Summary {
     pub pictures: Pictures,
     pub report: Report,
+    pub cells: Cells,
+    pub layer_height_mm: f64,
+    pub first_layer_mm: f64,
+    /// Whether the print is cut to its subject, which has no frame.
+    pub cutout: bool,
+}
+
+impl Summary {
+    /// What the screen shows of `planned`, planned as `job` asked.
+    pub fn of(planned: &Planned, job: &Job) -> Self {
+        let plan = &planned.plan;
+        Self {
+            pictures: Pictures::of(planned, &job.set, border_filament(&job.settings, &job.set)),
+            report: Report::of(planned, &job.set, &job.settings),
+            cells: Cells { width: plan.width, height: plan.height, depth: plan.depth, stacks: plan.stacks.clone() },
+            layer_height_mm: planned.config.layer_height_mm,
+            first_layer_mm: planned.first_layer_mm,
+            cutout: planned.cutout.is_some(),
+        }
+    }
+}
+
+/// A finished plan with what the screen shows of it.
+pub struct Outcome {
+    pub summary: Summary,
     /// The filaments it was planned with.
     pub set: Vec<Filament>,
     pub seconds: f64,
+    /// The plan itself, for exporting, where the host keeps it beside the
+    /// screen; in a browser the worker that made it keeps it.
+    pub planned: Option<Arc<Planned>>,
 }
 
 impl Outcome {
@@ -51,9 +100,8 @@ impl Outcome {
     /// ends with [`Error::Stopped`] when `watch` answers no.
     pub fn plan(job: &Job, printer: &Printer, watch: Watch) -> Result<Self, Error> {
         let planned = run_watched(&job.image, &job.maps, &job.set, printer, &job.settings, watch)?;
-        let pictures = Pictures::of(&planned, &job.set, border_filament(&job.settings, &job.set));
-        let report = Report::of(&planned, &job.set, &job.settings);
-        Ok(Self { planned: Arc::new(planned), pictures, report, set: job.set.clone(), seconds: 0.0 })
+        let summary = Summary::of(&planned, job);
+        Ok(Self { summary, set: job.set.clone(), seconds: 0.0, planned: Some(Arc::new(planned)) })
     }
 }
 
@@ -74,7 +122,11 @@ pub fn ended(ticket: u64, result: Result<Outcome, Error>) -> Event {
 
 /// A plan to make ready for the slicer.
 pub struct ExportRequest {
-    pub planned: Arc<Planned>,
+    /// The ticket the plan was made with.
+    pub ticket: u64,
+    /// The plan, where the screen's host keeps it; otherwise the host finds
+    /// it by its ticket.
+    pub planned: Option<Arc<Planned>>,
     /// The filaments it was planned with.
     pub set: Vec<Filament>,
     /// The print's name inside the 3MF.
@@ -213,6 +265,11 @@ pub trait Host {
     fn save_map(&mut self, map: Made, name: String);
     /// Answers that have arrived since the last call.
     fn poll(&mut self) -> Vec<Event>;
+    /// A standing remark on how planning runs here, for the status line,
+    /// when it is not as the user would expect.
+    fn planning_note(&self) -> Option<String> {
+        None
+    }
 }
 
 #[cfg(test)]

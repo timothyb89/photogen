@@ -419,7 +419,7 @@ fn make_maps_here(harness: &mut Harness<'_, App>, fresh: &Cell<bool>) {
     harness.run_steps(3);
     save(harness, "made-maps-3d");
     let made = harness.state().report().unwrap().lines();
-    let made_volume = harness.state().outcome().unwrap().planned.volume();
+    let made_volume = harness.state().outcome().unwrap().planned.as_ref().unwrap().volume();
     for line in made.iter().take(8) {
         println!("{line}");
     }
@@ -435,7 +435,7 @@ fn make_maps_here(harness: &mut Harness<'_, App>, fresh: &Cell<bool>) {
     step_until(harness, Duration::from_secs(60), |app| app.maps_made_here() == (false, false));
     wait_for_plan(harness);
     assert_eq!(harness.state().report().unwrap().lines(), made, "the saved maps plan the same print");
-    assert!(harness.state().outcome().unwrap().planned.volume() == made_volume, "and the same volume");
+    assert!(harness.state().outcome().unwrap().planned.as_ref().unwrap().volume() == made_volume, "and the same volume");
     println!("the plan from the saved PNGs matches the plan from the maps made here");
     harness.state_mut().show_pictures(Picture::Source, Picture::Predicted);
     harness.state_mut().settings_mut().cutout = false;
@@ -500,8 +500,9 @@ fn time_worst_solid() {
 fn time_solid(harness: &mut Harness<'_, App>) {
     let outcome = harness.state().outcome().unwrap();
     let colors: Vec<[u8; 3]> = outcome.set.iter().map(|f| f.color).collect();
-    let (volume, predicted) = (outcome.planned.volume(), outcome.planned.predicted());
-    let what = if outcome.planned.texture.is_some() { "textured frog" } else { "frog in relief" };
+    let planned = outcome.planned.as_ref().unwrap();
+    let (volume, predicted) = (planned.volume(), planned.predicted());
+    let what = if planned.texture.is_some() { "textured frog" } else { "frog in relief" };
     time_building_and_projecting(what, &volume, &predicted, &colors);
     let frames = 60;
     let started = Instant::now();

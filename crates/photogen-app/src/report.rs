@@ -11,7 +11,7 @@ use photogen_core::plan::ErrorStats;
 use crate::host::border_filament;
 
 /// One printed layer's line of the layer table.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct LayerLine {
     /// Counted from 1 at the bottom.
     pub number: usize,
@@ -21,7 +21,7 @@ pub struct LayerLine {
     pub shares: String,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Report {
     /// The few numbers worth seeing at a glance: the print's size, its
     /// color error against the source and its tool changes.
@@ -42,7 +42,7 @@ pub struct Report {
     pub black: String,
     pub stacks: String,
     /// Error against the source image and against the fitted target.
-    pub errors: [(&'static str, ErrorStats); 2],
+    pub errors: [(String, ErrorStats); 2],
     pub layers_heading: String,
     pub layers: Vec<LayerLine>,
     pub total: String,
@@ -223,7 +223,7 @@ impl Report {
                 100.0 * model.black_level()
             ),
             stacks: format!("Distinct stacks used by this image: {}", stats.stacks_used),
-            errors: [("source image", stats.vs_source.clone()), ("fitted target", stats.vs_target.clone())],
+            errors: [("source image".into(), stats.vs_source.clone()), ("fitted target".into(), stats.vs_target.clone())],
             layers_heading: format!("Layers, bottom to top (regions under {SMALL_REGION_MM2} mm² count as small):"),
             layers,
             total: format!(
@@ -285,7 +285,7 @@ mod tests {
         assert_eq!(report.stacks, format!("Distinct stacks used by this image: {}", planned.stats.stacks_used));
         let e = &planned.stats.vs_source;
         assert_eq!(
-            error_line(report.errors[0].0, &report.errors[0].1),
+            error_line(&report.errors[0].0, &report.errors[0].1),
             format!("Color error vs source image: mean {:.1}, median {:.1}, 95% under {:.1}, worst {:.1}", e.mean, e.median, e.p95, e.max)
         );
         assert_eq!(report.layers.len(), 5);

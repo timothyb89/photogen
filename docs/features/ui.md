@@ -10,15 +10,17 @@ and subject masks with the image models on this machine. The user has tried it
 and found it useful for experimenting; all six of their layout points are
 built, the crop being the one setting with a tool of its own. The same
 screen runs in a browser from a folder of static files, with the same
-numbers and a byte-identical 3MF, planning on the page's one thread (the
-page is held while it plans, 2.3 to 4.1 s for the frog); it does not run
-the image models.
+numbers and a byte-identical 3MF, planning, ranking and exporting in a web
+worker so the page stays live, shows the stage and can stop a plan; it
+does not run the image models.
 **Code:** the `photogen-app` crate (egui): `native.rs` answers the screen
-on the desktop and `web.rs` in a browser, with the page in
-`crates/photogen-app/web/index.html`; `job.rs` (`Settings`, `run`,
-`Planned`, `Exported`) and `watch.rs` (`Stage`) in the core; the
-`photogen-io` crate for files, read from paths or from bytes;
-`photogen-models` for the maps.
+on the desktop and `web.rs` in a browser, with `web/planning.rs` handing
+work to the worker; `crossing.rs` (what crosses to the worker and back,
+and the worker's side), `web_worker.rs` and `worker_main.rs` (the
+worker's program, `photogen-worker`); the page and the worker's loader in
+`crates/photogen-app/web/`; `job.rs` (`Settings`, `run`, `Planned`,
+`Exported`) and `watch.rs` (`Stage`) in the core; the `photogen-io` crate
+for files, read from paths or from bytes; `photogen-models` for the maps.
 
 ## How it works
 
@@ -37,14 +39,17 @@ rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.130 --locked
 ```
 
-Build into `out/web/` and serve it from there with any static server
-(here Python's, through `uv`):
+Build both programs, the page's and its worker's, into `out/web/` and
+serve them from there with any static server (here Python's, through
+`uv`); no special headers are needed:
 
 ```sh
 cargo build --release -p photogen-app --target wasm32-unknown-unknown
-wasm-bindgen --target web --no-typescript --remove-name-section --remove-producers-section \
-  --out-dir out/web target/wasm32-unknown-unknown/release/photogen-app.wasm
-cp crates/photogen-app/web/index.html out/web/
+for program in photogen-app photogen-worker; do
+  wasm-bindgen --target web --no-typescript --remove-name-section --remove-producers-section \
+    --out-dir out/web target/wasm32-unknown-unknown/release/$program.wasm
+done
+cp crates/photogen-app/web/index.html crates/photogen-app/web/worker.js out/web/
 uv run --no-project python -m http.server 8765 --bind 127.0.0.1 --directory out/web
 ```
 
@@ -54,8 +59,9 @@ does; the page fetches them from its own server and nothing else:
 `?image=dev/frog.jpg&library=dev/library.json&calibration=dev/calibration.json&filaments=charcoal%20black,cotton%20white,translucent%20yellow,translucent%20cyan`,
 with `depth=`, `keep=` (a mask), `settings=`, `export=frog.3mf` (download
 the first plan), `pictures=Predicted print,3D`, `import=` (bring a library
-into the browser's own), `suggest` and `fresh` (ignore what was
-remembered). Put the files under `out/web/dev/`.
+into the browser's own), `suggest`, `fresh` (ignore what was
+remembered) and `noworker` (plan on the page itself, for comparison).
+Put the files under `out/web/dev/`.
 
 In the page, `web.rs` answers what `native.rs` answers on the desktop:
 
@@ -72,10 +78,28 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
   copy…" downloads it) and the calibration, once one is opened. With none
   of these, the first-run offer in the Filaments section is where to
   begin. The images and maps are not kept.
-- **Planning and suggestions** run on the page's thread after one frame
-  showing "Planning…"; the page is held until they finish. Their times go
-  to the browser's console, with the statistics and, for an export, the
-  3MF's length and FNV-1a fingerprint.
+- **Planning, suggestions and export** run in a web worker beside the
+  page (`web/planning.rs`, `crossing.rs`), so the page stays live. The
+  worker is started when first needed, from `worker.js`, which loads the
+  second program, `photogen-worker` (0.8 MB). The page hands it the image
+  once, its pixels as a transferred buffer, and the maps once, serialized
+  (postcard), each under a number; a plan then sends only its filaments
+  and settings. Stages come back as messages and the status line names
+  them, as on the desktop. The result comes back as plain data, the
+  `Summary` the desktop also shows from: the report's lines, the pictures
+  as pixel buffers, the 3D solid's faces and the printed layers' cells.
+  The worker keeps the last plan it made, so an export is that plan's 3MF
+  with no planning again; if the worker no longer has it (it was ended
+  since), it plans it again from the same request, which gives the same
+  file. **Stop** ends the worker (a worker busy in one long call cannot
+  read a message, and a shared flag would need cross-origin isolation
+  headers that a plain static server does not send); the next request
+  starts a fresh one and hands it the image again, and a ranking or export
+  it had in hand is asked of the fresh one. Where no worker can be
+  started, or its program cannot be loaded, the work is done on the
+  page's thread as before, and the status line says so. Times go to the
+  browser's console, with the statistics and, for an export, the 3MF's
+  length and FNV-1a fingerprint.
 - **The image models** are not run: "Make" and "Find" are disabled with a
   sentence saying so, and opening a map file works.
 
@@ -161,8 +185,10 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
 - **Planning.** A change is planned 0.4 s after the last one, off the
   screen's thread, one plan at a time. A change made while a plan runs
   stops that plan at its next stage and is planned instead. The status
-  line names the stage a plan has reached, then how long it took, or what
-  the core refused and why.
+  line names the stage a plan has reached, with a Stop button, then how
+  long it took, or what the core refused and why. A plan stopped with the
+  button is not planned again until a setting or input changes, and the
+  status line says so.
 - **Pictures, in the middle.** Two panes, each showing any of: source,
   predicted print, shaded surface, color error, as measured, height, ramps,
   the cutout, the printed layers one at a time, and 3D. They zoom and pan together, and
@@ -207,7 +233,10 @@ Inside, everything that touches the machine (files, dialogs, the planning
 thread) is behind one interface, `Host`, with two implementations:
 `native.rs` on the desktop and `web.rs` in a browser, chosen when the
 program is built. The screen asks the host one question about where it
-is, whether the image models can run there. The 3MF's archive is written
+is, whether the image models can run there. A finished plan reaches the
+screen as a `Summary` of plain data, made where the plan was made; the
+desktop's host also hands over the plan itself for exporting, and the
+browser's keeps it in the worker. The 3MF's archive is written
 as made on Unix whatever the machine, so a print gives the same file from
 Windows and from a browser. The screen is tested against a stand-in for it, and pictures
 of the screen are made by an ignored test, `tests/screenshots.rs`, which
@@ -249,6 +278,19 @@ From [findings](../findings.md), 2026-12-09:
   0.5 s). The first frame is drawn 0.15 to 0.46 s after the page is opened
   from a local server. The program is 7.5 MB (2.6 MB gzipped) with 85 KB
   of script.
+- With the work in a worker, the page stays live while the frog plans:
+  stages arrive as messages and Stop ends a plan at once. The statistics
+  are unchanged line for line (flat, texture, relief), and the 3MF from
+  the worker is byte for byte the command line's, flat and textured. In
+  the same session, the frog planned in 3.2 to 4.3 s flat, 4.1 to 4.2 s
+  with texture and 6.1 to 8.2 s in relief in the worker, against 2.3, 2.5
+  to 2.6 and 3.9 to 4.0 s on the page; suggestions in 9.5 to 9.7 s against
+  5.9 to 6.0 s. Much of the difference is the page drawing while it waits,
+  in software in this headless browser: with the spinner taken out, flat
+  planning in the worker took 2.8 to 3.0 s. Handing over the photo costs 0.02 s on
+  the page and 0.03 s in the worker, the depth map 0.14 s, and reading a
+  plan's summary (3.6 to 12.6 MB) 0.01 s. The worker's program is 0.8 MB
+  (0.3 MB gzipped); the page's grew to 7.6 MB.
 
 ## Idea
 
@@ -308,8 +350,9 @@ hybrid. The UI is built so that none of that reaches it:
 1. **The job in the core.** Done for planning itself: the pipeline is out
    of `photogen-cli`, behind settings that serialize, and `simulate` writes
    the same files as before. `job::run_watched` tells a front end each
-   stage as the run reaches it and stops the run when told to. Still to
-   come: a result that can cross a worker boundary as plain data.
+   stage as the run reaches it and stops the run when told to. The result
+   that crosses a worker boundary as plain data is the app's `Summary`,
+   built from `Planned`; the core's own result stays as it is.
 2. **A planning screen on desktop.** Done and tried by the user: image
    in, filament set, mode, the controls that exist, source beside
    predicted print, statistics, 3MF out, with planning off the UI thread.
@@ -318,10 +361,9 @@ hybrid. The UI is built so that none of that reaches it:
 3. **A fast preview.** Plan a reduced image while a control moves and the
    full one when it stops; keep what does not depend on the control
    (palette, ramps, pieces) between runs.
-4. **The same screen in a browser.** Built and measured, with planning on
-   the page's thread. Still to come: planning in a worker so the page stays
-   responsive, which needs the plan to cross as plain data (see Known
-   limits).
+4. **The same screen in a browser.** Built and measured, with planning,
+   suggestions and export in a web worker so the page stays live. Still to
+   come: a try by hand in a real browser.
 5. **Filaments.** Done apart from reasons: a library and calibration are
    loaded, measured filaments marked, sets suggested for what is on
    screen, and the library managed in the app. Suggestions do not yet say
@@ -356,10 +398,9 @@ What this gives up, and how the plan guards against it:
 - **A browser page drawn on a canvas** has weaker text handling,
   accessibility and phone support than one built from web elements. That is
   accepted for a tool used at a desk.
-- **A browser has no threads by default**, so planning there runs on the
-  page's thread for now, holding the page, and needs a worker and a
-  message boundary to leave it live. Stage 1's job, with settings that
-  serialize, is half of that boundary; the result is the other half.
+- **A browser has no threads by default**, so planning there runs in a
+  web worker, across a message boundary: the job's settings serialize,
+  and the result crosses as the app's plain `Summary`.
 - **Models in a browser** run through `photogen-models`, whose runtime
   (tract) compiles for the browser; its speed there is unmeasured, and a
   web inference library is the fallback
@@ -383,18 +424,24 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - On this desktop a whole `simulate` run of the 180 mm frog takes 0.8 s
   flat, 1.1 s with texture and 3.6 s in relief
   ([findings](../findings.md), 2026-12-09).
-- **In a browser the page is held while it works**: about 2.5 s to read the
-  frog's photo, 2.3 to 4.1 s to plan it and 6 s to rank suggestions, with
-  no stage shown and no way to stop a plan once it has begun (one not yet
-  begun is stopped). Moving planning into a web worker needs: the worker
-  given the image, maps, filaments and settings as plain data (they
-  already are, or serialize); the result handed back as plain data, which
-  it is not today, since `Planned` holds the stack model and `Pictures`
-  holds egui images and the 3D solid; so a plain summary (the report's
-  lines, the pictures as pixel buffers, the solid's faces) built in the
-  worker, with export run there too; and a second wasm entry point for the
-  worker, with the page's build serving both. Stages and stopping would
-  then come as messages.
+- **In a browser the page is still held while it reads a photo**, about
+  2.5 s for the frog: decoding is on the page's thread. Planning,
+  suggestions and export are in the worker.
+- **The worker plans more slowly than the page did** in the headless
+  browser it was measured in (3.2 to 4.3 s flat against 2.3 s), much of
+  it from the page drawing its spinner in software meanwhile; on a real
+  graphics card that drawing should cost little, which has not been
+  measured.
+- **The photo is held twice in a browser**, by the page and by the
+  worker: 218 MB each for the frog as linear color. Stopping a plan ends
+  the worker, so the next plan hands the photo over again (0.05 s) and
+  starts a worker (under 0.1 s); a ranking or export the worker had in
+  hand starts again in the fresh one. The worker keeps only the last plan
+  for exporting; a stale one is planned again.
+- **A page opened as a file** (`file://`) does not start at all, worker or
+  not: browsers refuse its module scripts. The page-thread fallback is for
+  a browser that cannot start the worker or load its program, and was
+  checked by serving the page without the worker's files.
 - **The page has not been driven by hand.** It was opened, planned and
   exported in headless Chrome through its address; the file picker, drop,
   downloads by a person, the library window's storage and the drawing on
@@ -408,8 +455,11 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
   Images and maps are not kept between visits.
 - Raw photo development and corner finding are in a Python helper today,
   which a browser cannot run ([calibration](calibration.md)).
-- A planning job stops only between its stages, not within one, and its
-  result holds the stack model, which is not plain data.
+- On the desktop a planning job stops only between its stages, not within
+  one; in a browser it stops at once, as its worker is ended. The core's
+  result, `Planned`, holds the stack model and is not plain data; the app
+  makes a plain `Summary` of it, which costs the desktop one copy of the
+  printed layers' cells (0.7 MB for the flat frog).
 - Sheets and charts are still put together in `photogen-cli`.
 - **Untried by hand.** The user has driven the live window, its dialogs
   and the basic workflow. Remembering between runs and stopping a long
@@ -471,12 +521,13 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - [x] One planning job in the core, with settings that serialize, used by `simulate` with unchanged output
 - [x] Progress reporting and stopping for a planning job, stage by stage
 - [ ] Stopping within a long stage, if the browser's timings call for it
-- [ ] A planning result that crosses a worker boundary as plain data: summary, pictures and 3MF
+- [x] A planning result that crosses a worker boundary as plain data: summary, pictures and 3MF
 - [x] Framed export and the print's description through the job, and file handling shared in `photogen-io`
 - [x] Desktop planning screen: image, filaments, mode, controls, source beside prediction, statistics, 3MF out
 - [x] Settings saved, loaded and remembered between runs
 - [x] The user tries the screen on their own photo and says what is missing or awkward
 - [x] The screen shows the stage a plan has reached and stops a plan whose inputs have changed
+- [x] A Stop button for the running plan, which then waits for a change
 - [x] A depth map brings its texture with it, from one default shared with the CLI
 - [ ] One source for the statistics' wording and the diagnostic pictures, shared by CLI and app
 - [x] Every control labelled for screen readers
@@ -492,7 +543,8 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - [x] Subject masks made in the app
 - [ ] Fast preview while a control moves, with reuse of palette, ramps and pieces between runs
 - [x] The planning screen running in a browser from static files, planning on the page's thread, with the desktop's numbers and 3MF
-- [ ] Planning in a web worker, so the page stays live and shows stages while it plans
+- [x] Planning in a web worker, so the page stays live and shows stages while it plans
+- [ ] The worker's planning time measured with the page drawn on a graphics card
 - [x] Measure planning time in the browser for the default print
 - [ ] The browser page tried by hand in a real browser, opening, saving and the library window included
 - [ ] Detail slider wired to the core's detail control

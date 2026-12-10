@@ -252,6 +252,9 @@ dependency tree.
   one of them, with the OFL and Ubuntu font licences for egui's built-in
   fonts as on the desktop. The tool `wasm-bindgen-cli` 0.2.130 (MIT OR
   Apache-2.0) writes the page's script.
+- **postcard** 1.2 with **cobs** 0.3, MIT OR Apache-2.0: the compact
+  serde format plans and their pictures cross between the browser page
+  and its worker in.
 
 ## Prior art to learn from, not copy
 

@@ -9,6 +9,7 @@
 pub mod app;
 pub mod choice;
 pub mod crop;
+pub mod crossing;
 pub mod host;
 pub mod library;
 pub mod maps;
@@ -23,3 +24,5 @@ pub mod view;
 pub mod native;
 #[cfg(target_arch = "wasm32")]
 pub mod web;
+#[cfg(target_arch = "wasm32")]
+pub mod web_worker;

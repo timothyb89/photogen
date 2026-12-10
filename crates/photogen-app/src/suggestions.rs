@@ -18,7 +18,7 @@ use crate::schedule::DEBOUNCE_S;
 pub const SHOWN: usize = 8;
 
 /// What the user asks for.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Ask {
     /// Filaments every set must hold, by label.
     pub required: Vec<String>,
@@ -48,7 +48,7 @@ pub struct SuggestJob {
 }
 
 /// A filament of a suggested set, as the screen shows it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Member {
     pub label: String,
     pub name: String,
@@ -57,7 +57,7 @@ pub struct Member {
 }
 
 /// A suggested set.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Suggested {
     /// In library order.
     pub set: Vec<Member>,
@@ -127,7 +127,7 @@ impl SuggestJob {
 }
 
 /// A ranking and the inputs it was made from.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Ranked<K> {
     pub key: K,
     pub result: Result<Vec<Suggested>, String>,

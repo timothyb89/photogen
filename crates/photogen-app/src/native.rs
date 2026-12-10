@@ -60,7 +60,8 @@ fn failed(error: anyhow::Error) -> Event {
 /// Writes the 3MF at `path` and the print's description and preview beside
 /// it, as `photogen simulate --export` does.
 pub fn export(request: &ExportRequest, path: PathBuf) -> anyhow::Result<ExportReport> {
-    let exported = request.planned.export(&request.set, &request.title, request.framed)?;
+    let planned = request.planned.as_ref().ok_or_else(|| anyhow::anyhow!("the plan is no longer at hand; plan again"))?;
+    let exported = planned.export(&request.set, &request.title, request.framed)?;
     let (preview, description) = photogen_io::write_export(&exported, &path)?;
     let volume = &exported.volume;
     let [width, depth] = printed_extent(volume);

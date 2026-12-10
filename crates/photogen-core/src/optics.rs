@@ -7,7 +7,7 @@
 //! order and whatever lies underneath.
 
 /// Absorption and scattering per mm, for the three linear sRGB channels.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Optics {
     pub k: [f64; 3],
     pub s: [f64; 3],

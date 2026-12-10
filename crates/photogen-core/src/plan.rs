@@ -413,7 +413,7 @@ pub struct LayerStats {
     pub small_regions: usize,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ErrorStats {
     pub mean: f32,
     pub median: f32,

@@ -4,7 +4,7 @@ The state of each area in one line. Details, task lists and open questions
 are in the linked plan. The order of work is in
 [docs/roadmap.md](docs/roadmap.md).
 
-Last updated: 2026-12-09. Overall: 110 of 172 tasks done.
+Last updated: 2026-12-09. Overall: 113 of 174 tasks done.
 
 ## Areas
 
@@ -20,13 +20,12 @@ Last updated: 2026-12-09. Overall: 110 of 172 tasks done.
 | Export and printers | Hand the slicer a file that prints as planned. | 7 / 9 | 2 charts, 1 photo and two four-panel test sheets printed; 1 printer profile | [plan](docs/features/export.md) |
 | Manual swaps | Use more filaments than toolheads through planned swaps. | 0 / 3 | Not started | [plan](docs/features/manual-swaps.md) |
 | Depth and texture | Shape prints by the scene's depth and objects: texture, objects on planes, cutouts. | 25 / 44 | Texture from depth is printed and liked: color holds (1.8 to 3.3 from prediction, level 2.0), the user finds 1.2 mm the best of three heights and wants 3 mm or more, which the planner does not yet do cleanly; cutouts work from a mask, sized by the subject, with a border and a smooth printed outline; the tool makes both maps itself on the desktop, from the CLI or the screen (a mask in 24 s); nothing cut out is printed yet | [plan](docs/features/depth-and-texture.md) |
-| User interface | Offer the tool on desktop and in the browser. | 22 / 35 | A desktop planning screen plans, shows and exports what `simulate` does, with the same numbers, shows the print in 3D, suggests filament sets, manages the library and makes depth maps and subject masks; the same screen runs in a browser with the same numbers and 3MF, planning the frog in 2.3 to 4.1 s with the page held meanwhile | [plan](docs/features/ui.md) |
-| Infrastructure | Keep the repository checked, licensed and documented. | 3 / 5 | 236 tests pass; committed; no license files | [plan](docs/features/infrastructure.md) |
+| User interface | Offer the tool on desktop and in the browser. | 25 / 37 | A desktop planning screen plans, shows and exports what `simulate` does, with the same numbers, shows the print in 3D, suggests filament sets, manages the library and makes depth maps and subject masks; the same screen runs in a browser with the same numbers and 3MF, planning the frog in a web worker (3.2 to 8.2 s in headless Chrome) while the page shows the stage and can stop it | [plan](docs/features/ui.md) |
+| Infrastructure | Keep the repository checked, licensed and documented. | 3 / 5 | 241 tests pass; committed; no license files | [plan](docs/features/infrastructure.md) |
 
 ## Now
 
 - Taller texture: 3 mm and more that plans without slivers, a setting for how gently the surface moves between heights, and steps placed on the picture's edges. ([depth and texture](docs/features/depth-and-texture.md))
-- Planning in a web worker, so the browser page stays live while it plans. ([UI](docs/features/ui.md))
 
 ## Next
 
@@ -41,7 +40,7 @@ Last updated: 2026-12-09. Overall: 110 of 172 tasks done.
 
 ## Waiting on the user
 
-- A look at the reworked desktop screen: the toolbar, the statistics panel that starts closed, the crop tool, the checkerboard behind cutouts, the 3D view, the filament screen ("Suggest…" and "Manage…"; your first change there makes your own library from HueForge's), and "Make" and "Find" on the depth map and subject mask rows (try "Find" after cropping to the subject). Optionally the browser page, built and served as ui.md says under "In a browser". ([UI](docs/features/ui.md))
+- A look at the reworked desktop screen: the toolbar, the statistics panel that starts closed, the crop tool, the checkerboard behind cutouts, the 3D view, the filament screen ("Suggest…" and "Manage…"; your first change there makes your own library from HueForge's), and "Make" and "Find" on the depth map and subject mask rows (try "Find" after cropping to the subject). Optionally the browser page, built and served as ui.md says under "In a browser": it now plans in a worker, so it stays live and has a Stop button (the desktop has one too). ([UI](docs/features/ui.md))
 - Prints laid out in `out/next/` for an idle printer: the whole frog cut out, level and with 1.2 mm of texture (the filaments already loaded), and two step charts, Army Dark Green with Translucent Magenta and Panchroma Orange with Panchroma Purple. Each wants a tripod and ring-light photo with its raw file afterwards. ([depth and texture](docs/features/depth-and-texture.md), [calibration](docs/features/calibration.md))
 - Which owned filaments to chart next; suggested, from what your own photos call for: Army Dark Green, Panchroma Orange, Panchroma Purple and Translucent Magenta, then Panchroma Yellow. No new filament is recommended. ([filament library](docs/features/filament-library.md))
 - Optional: a photo of the first print with the new setup, to tell how much of its larger error was the old photo. ([validation](docs/features/validation.md))

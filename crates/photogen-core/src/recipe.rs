@@ -12,7 +12,7 @@ use crate::par::map_range;
 /// Geometry of the flat-stack print mode: an opaque-ish base slab, then a
 /// fixed number of thin color layers where every pixel picks one filament per
 /// layer. The top surface is flat.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct StackConfig {
     pub layer_height_mm: f64,
     pub color_layers: usize,

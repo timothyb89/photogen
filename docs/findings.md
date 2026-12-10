@@ -1373,3 +1373,62 @@ Offered to the user in `out/next/`; none is printed yet.
   Green and Translucent Magenta, and the same two with Panchroma Orange
   and Panchroma Purple. A chart needs the black and the white for its
   backings, so each measures two new filaments.
+
+## 2026-12-09: planning in a web worker beside the page
+
+The browser page of the entry above, with planning, suggestions and
+export moved into a web worker (a second program, `photogen-worker`).
+Same setup: headless Chrome drawing through SwiftShader, a fresh profile
+each run, Python's static server with no special headers, the frog as
+`dev/frog.jpg` with HueForge's library, `calibration.json` and the four
+charted filaments, defaults unless said. Times from the page's console;
+"page" runs are the same build with `?noworker`, taken in the same
+session. Another program was loading the machine during part of the
+session (up to 100% CPU at one check), so times vary more than before.
+
+| What | Worker | Page (same session) |
+|---|---|---|
+| Planning, flat | 3.2 to 4.3 s (7 runs) | 2.3 s (2 runs) |
+| Planning, texture from its depth map (0.8 mm) | 4.1 to 4.2 s (4) | 2.5 to 2.6 s (2) |
+| Planning, relief | 6.1 to 8.2 s (4) | 3.9 to 4.0 s (2) |
+| Ranking suggestions (sets of 4 from 22) | 9.5 to 9.7 s (2), 11.5 and 16.5 s under load | 5.9 to 6.0 s (2) |
+| Flat planning in the worker, page's spinner taken out | 2.8 to 3.0 s (2) | |
+
+- While the worker plans, the page draws: the stages arrive as messages
+  (sizing, colors, stacks or ramps, tidying, texture, measuring), each
+  named in the status line beside a Stop button. A screenshot during the
+  relief ramps stage shows it (`out/app/web-worker-midplan.png`).
+- Stop, clicked 1.3 s into a relief plan, answered at once (the worker
+  is ended; under a millisecond on the page), the status line said
+  "Stopped. Change a setting to plan again", and nothing more was planned.
+  Switching to flat then started a fresh worker, handed it the photo and
+  planned in 3.4 s, 0.6 s after the click.
+- The statistics are the desktop's line for line: flat 224 stacks, 3.5
+  mean, 3.1 median, 7.9 95% under, 30.4 worst, 3019 regions, 71 small, 20
+  tool changes; texture 1075 stacks, 3.6, 3.1, 8.2, 36.6, 3381, 76, 59;
+  relief 50 stacks, 4.2, 3.6, 9.1, 29.6, 769 regions, 2 small, 28 tool
+  changes.
+- The 3MF downloaded from the worker's kept plan is byte for byte the
+  command line's (`fc /b`), flat (3,466,395 bytes) and with texture
+  (3,671,681 bytes), against `photogen simulate --export` of the same
+  file name.
+- What crossing costs: handing over the 5221 x 3480 photo as linear
+  color (218 MB) took 0.02 s on the page and 0.03 s in the worker to take
+  in; the frog's depth map 0.14 s in the worker. The plan's summary back
+  is 3.6 MB flat, 6.6 MB with texture and 12.6 MB in relief, read in 0.01
+  s. From asking to answer took 0.01 to 0.26 s longer than the plan in the
+  worker.
+- The worker plans 1.6 to 1.8 times slower than the page did. Much of
+  that is the page drawing meanwhile: its spinner repaints every frame,
+  in software here. Without the spinner, flat planning in the worker took
+  2.8 to 3.0 s; relief without it gave 4.7 and 9.2 s, too noisy under the
+  machine's load to read. A worker that had already planned once was no
+  faster (relief 8.2 s, flat 3.2 s), so it is not the worker's program
+  warming up.
+- Served without the worker's files, the page found it could not load
+  the worker's program, planned on its own thread in 2.75 s, and said so
+  in the status line. A page opened as a file does not start at all:
+  browsers refuse its module scripts.
+- Sizes: the worker's program 0.8 MB (0.3 MB gzipped) with 13 KB of
+  script and a 0.5 KB loader; the page's program grew from 7.5 to 7.6 MB
+  (2.66 MB gzipped). The desktop program is 46.5 MB, as before.

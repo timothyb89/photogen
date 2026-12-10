@@ -6,7 +6,10 @@ use crate::Error;
 use crate::color::{parse_hex, srgb8_to_linear, to_hex};
 use crate::optics::{EstimateParams, Optics, estimate_optics};
 
-#[derive(Clone, Debug, PartialEq)]
+/// As plain data (serde) a filament carries its measured optics with it,
+/// as a library file does not: for handing a set to another part of a
+/// program, not for keeping.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Filament {
     pub brand: String,
     pub name: String,
