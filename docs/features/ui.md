@@ -110,7 +110,9 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
   image, its maps and the filaments above, the settings below. The column's
   width and the split are remembered. An image, opened or dropped on the
   window, an optional depth map and an optional subject mask. A depth map brings
-  texture with it, at the height the core starts from; a mask turns the
+  texture with it, at the height the core starts from, with controls for
+  its height (to 8 mm), smoothing, terrace steps and what its steep parts
+  become ([depth and texture](depth-and-texture.md)); a mask turns the
   cutout on, with controls for sizing the print by the subject, smoothing its
   printed outline, its
   narrowest part, border and border filament. The library (the user's own, or HueForge's if they have not made

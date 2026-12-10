@@ -18,7 +18,7 @@ use crate::printer::{PrintSize, Printer};
 use crate::raster::LinearImage;
 use crate::recipe::{EMPTY, Palette, StackConfig, StackModel};
 use crate::relief::{ReliefOptions, plan_relief_watched};
-use crate::texture::{self, DepthMap};
+use crate::texture::{self, DepthMap, Shaping, Steep, StepEdges};
 use crate::watch::{Stage, Watch, reached, unwatched};
 
 /// Regions of one filament in one layer smaller than this, in mm², are
@@ -36,6 +36,17 @@ pub const TEXTURE_WITH_DEPTH_MM: f64 = 0.8;
 /// can be the base under the taller column, and taking that filament would
 /// put a dark speck on the surface.
 const SLIVER_ERROR_LIMIT: f32 = 20.0;
+
+/// A difference in height between neighbouring pixels, in layers, from
+/// which it counts as a step whose place against the colors is measured:
+/// at 0.08 mm a layer, a quarter of a mm, which shows as an edge.
+pub const STEP_MEASURED_LAYERS: u8 = 3;
+
+/// A difference in the picture's color between neighbouring pixels, as
+/// [`delta_e`](crate::color::delta_e), from which it counts as an edge
+/// that a step should keep to: one thing meeting another, not the grain
+/// within one. About one neighbouring pair in sixteen of the frog is one.
+pub const EDGE_MEASURED: f32 = 10.0;
 
 /// How far a map's proportions may differ from its image's, as a fraction,
 /// and still be taken to show the same view.
@@ -121,6 +132,16 @@ pub struct Settings {
     /// the farthest. The base rises by this much under the colors, following
     /// the depth map. 0 leaves the print level.
     pub texture_mm: f64,
+    /// Flat, with texture: how gently the surface moves between heights, as
+    /// the width in mm of the blur the depth map gets; the width of one
+    /// printed pixel when absent, 0 for none.
+    pub texture_smoothing_mm: Option<f64>,
+    /// Flat, with texture: the surface rises in steps of this many layers,
+    /// as terraces, like stacked paper; 1 for every layer.
+    pub texture_step_layers: usize,
+    /// Flat, with texture: what steep parts of the surface become, where it
+    /// rises by more than a stack of color layers within a few pixels.
+    pub texture_steep: Steep,
     /// Print only the subject, cut to its outline, as the subject mask
     /// gives it; nothing is printed elsewhere, not even the base.
     pub cutout: bool,
@@ -165,6 +186,9 @@ impl Default for Settings {
             ramps: relief.ramps,
             height_smoothness: relief.height_smoothness,
             texture_mm: 0.0,
+            texture_smoothing_mm: None,
+            texture_step_layers: 1,
+            texture_steep: Steep::Slope,
             cutout: false,
             cutout_min_width_mm: 1.2,
             border_mm: 0.0,
@@ -198,9 +222,34 @@ impl Settings {
         self.pixel_mm.unwrap_or(printer.nozzle_mm)
     }
 
-    /// Layers the base rises under the nearest point of the scene.
+    /// Layers the base rises under the nearest point of the scene, as
+    /// asked; terraces round it to whole steps (see [`Shaping::top_layers`]).
     pub fn texture_layers(&self) -> usize {
         (self.texture_mm / self.layer_height_mm).round().max(0.0) as usize
+    }
+
+    /// The texture's smoothing in force, in mm, for prints of `pixel_mm`
+    /// pixels: the one set, or one pixel's width.
+    pub fn texture_smoothing_in_force(&self, pixel_mm: f64) -> f64 {
+        self.texture_smoothing_mm.unwrap_or(pixel_mm * f64::from(texture::BLUR_PX))
+    }
+
+    /// How these settings make a depth map into a height field, for prints
+    /// of `pixel_mm` pixels.
+    pub fn texture_shaping(&self, pixel_mm: f64) -> Shaping {
+        let blur_px = match self.texture_smoothing_mm {
+            // Unset, the blur is exactly a pixel whatever the pixel's size.
+            None => texture::BLUR_PX,
+            Some(mm) => (mm / pixel_mm).max(0.0) as f32,
+        };
+        Shaping {
+            layers: self.texture_layers(),
+            min_island_px: (SMALL_REGION_MM2 / (pixel_mm * pixel_mm)).ceil() as usize,
+            blur_px,
+            step_layers: self.texture_step_layers.max(1),
+            steep: self.texture_steep,
+            steep_rise_layers: self.stack_config().color_layers,
+        }
     }
 
     /// The geometry of the stacks these settings ask for.
@@ -371,6 +420,17 @@ impl Planned {
         Some(self.on_paper(texture::shaded(&self.predicted(), &heights_mm, self.size.pixel_mm)))
     }
 
+    /// For a textured print, how its steps of [`STEP_MEASURED_LAYERS`] or
+    /// more lie against the picture's edges of [`EDGE_MEASURED`] or more,
+    /// counting the subject alone in a cutout.
+    pub fn step_edges(&self) -> Option<StepEdges> {
+        let rise = self.texture.as_ref()?;
+        let within: Option<Vec<bool>> = self.cutout.as_ref().map(|parts| parts.iter().map(|&p| p == Part::Kept).collect());
+        let colors: Vec<Lab> = self.source.pixels.iter().map(|&p| linear_to_oklab(p)).collect();
+        let (width, height) = (self.plan.width, self.plan.height);
+        Some(texture::step_edges(rise, &colors, width, height, STEP_MEASURED_LAYERS, EDGE_MEASURED, within.as_deref()))
+    }
+
     /// For a cutout, the extent of the piece, subject and border, in the
     /// print's pixels: left, top, right and bottom, right and bottom
     /// exclusive.
@@ -520,7 +580,8 @@ pub fn run_watched(
         ));
     }
 
-    let rise = settings.texture_layers();
+    let shaping = settings.texture_shaping(settings.pixel_in_force(printer));
+    let rise = shaping.top_layers();
     let depth = match (rise, settings.mode, &maps.depth) {
         (0, _, _) => None,
         (_, Mode::Relief, _) => {
@@ -695,7 +756,9 @@ pub fn run_watched(
                 Some(kept) => cutout::fill_depth_outside(&map, kept),
                 None => map,
             };
-            let mut heights = texture::heights(&map, rise, area_px(SMALL_REGION_MM2));
+            // Steps follow the colors the level print gives each pixel.
+            let guide = (settings.texture_steep == Steep::Edge).then(|| plan.predicted_lab(&model));
+            let mut heights = texture::shape(&map, guide.as_deref(), &shaping);
             if let Some(kept) = &kept {
                 // The outline cuts bands of height that were large enough
                 // across the whole picture down to specks along its edge;
@@ -830,6 +893,15 @@ mod tests {
         assert_eq!(Settings { smoothness: Some(0.25), ..settings.clone() }.smoothness_in_force(), 0.25);
         assert_eq!((flat.pixel_in_force(&SNAPMAKER_U1), Settings { pixel_mm: Some(0.2), ..flat }.pixel_in_force(&SNAPMAKER_U1)), (0.4, 0.2));
         assert_eq!(Settings::default().stack_config(), StackConfig::default());
+        // Texture is shaped as it always was unless asked otherwise: a
+        // pixel's blur, whatever the pixel's size, every layer, slopes.
+        let textured = Settings { texture_mm: 1.2, ..Settings::default() };
+        assert_eq!(textured.texture_shaping(0.4), Shaping::plain(15, 7));
+        assert_eq!(textured.texture_shaping(0.25).blur_px, texture::BLUR_PX);
+        assert_eq!((textured.texture_smoothing_in_force(0.4), textured.texture_smoothing_in_force(0.25)), (0.4, 0.25));
+        let smoothed = Settings { texture_smoothing_mm: Some(1.2), texture_step_layers: 5, ..textured };
+        assert_eq!((smoothed.texture_shaping(0.4).blur_px, smoothed.texture_smoothing_in_force(0.25)), (3.0, 1.2));
+        assert_eq!(smoothed.texture_shaping(0.4).top_layers(), 15);
     }
 
     #[test]
@@ -840,6 +912,9 @@ mod tests {
             cover: vec![1],
             order: Order::Slabs,
             smoothness: Some(0.25),
+            texture_smoothing_mm: Some(0.8),
+            texture_step_layers: 5,
+            texture_steep: Steep::Edge,
             ..Settings::default()
         };
         let json = serde_json::to_string(&settings).unwrap();
@@ -930,6 +1005,30 @@ mod tests {
         // than cutting the level plan's stacks at each height does.
         let cut = texture::raise(&level.plan, rise, 0);
         assert!(textured.stats.small_regions() <= plan::stats(&cut, &level.model, &level.source, 7).small_regions());
+    }
+
+    #[test]
+    fn tall_texture_with_cliffs_leaves_fewer_slivers() {
+        // A near thing on the right of a far one, the step between them a
+        // few pixels soft, as a depth model gives it; 3 mm of texture.
+        let (image, filaments) = (image(120, 90), filaments());
+        let nearness = (0..120 * 90).map(|i| 1.0 / (1.0 + (-((i % 120) as f32 - 60.0) / 3.0).exp())).collect();
+        let maps = Maps { depth: Some(DepthMap::new(120, 90, nearness).unwrap()), ..Maps::default() };
+        let plan = |steep: Steep| {
+            let settings = Settings { texture_mm: 3.0, texture_steep: steep, ..small() };
+            run(&image, &maps, &filaments, &SNAPMAKER_U1, &settings).unwrap()
+        };
+        let (slope, cliff, edge) = (plan(Steep::Slope), plan(Steep::Cliff), plan(Steep::Edge));
+        assert!(cliff.stats.small_regions() < slope.stats.small_regions(), "{} {}", cliff.stats.small_regions(), slope.stats.small_regions());
+        assert!(edge.stats.small_regions() < slope.stats.small_regions());
+        // As a cliff, the step is one step in each row.
+        let rise = cliff.texture.as_ref().unwrap();
+        for row in rise.chunks(40) {
+            assert_eq!(row.windows(2).filter(|w| w[0].abs_diff(w[1]) >= STEP_MEASURED_LAYERS).count(), 1, "{row:?}");
+        }
+        let edges = cliff.step_edges().unwrap();
+        assert_eq!(edges.steps, 30);
+        assert!(run(&image, &Maps::default(), &filaments, &SNAPMAKER_U1, &small()).unwrap().step_edges().is_none());
     }
 
     #[test]
