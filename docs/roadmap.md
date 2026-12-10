@@ -209,6 +209,9 @@ Made by the user:
 | 2026-12-09 | Depth Anything V2 Small and BiRefNet lite may be shipped with the desktop app and fetched from Hugging Face on first use. |
 | 2026-12-09 | The next print stays at 0.4 mm: a 0.2 mm nozzle is expected to lengthen prints substantially. It is the depth texture sheet. |
 | 2026-12-09 | Texture from depth is worth pursuing: of 0.48, 0.8 and 1.2 mm the tallest is the most interesting, and 3 mm or more is to be tried. Its color is accurate enough and the lines at its steps are tolerable. The frog is only an "okay" demonstration; depth with a cutout (the user's dog photo) looks promising. |
+| 2026-12-10 | Steep parts of a textured surface become cliffs on the picture's edges by default: printed at 3 mm on the frog cutout, the result is "quite good". Terraces stay an option and are not the default; stepping one smooth subject looked a little odd. Smoothing stays at one pixel. |
+| 2026-12-10 | Levels are for distinct objects, or distinct parts of one, chosen by the user by clicking them, with depth texture optionally on top of each. |
+| 2026-12-10 | Later features wanted: editing by hand what the models give (trim, flatten, change height), and a hole or loop for hanging a cutout. |
 
 Open, waiting on the user:
 
@@ -226,11 +229,6 @@ Open, waiting on the user:
   Panchroma Purple and Translucent Magenta, then Panchroma Yellow. No new
   filament is recommended
   ([filament library](features/filament-library.md)).
-- Texture's defaults: steep parts as slopes (today), cliffs, or cliffs on
-  the picture's edges (recommended by prediction: at 3 mm 35 small regions
-  against 1,142, and better at 1.2 mm too); smoothing of one pixel or
-  0.8 mm; smooth domes or terraces for tall texture
-  ([depth and texture](features/depth-and-texture.md)).
 - Optional: whether the subject model's speed is worth switching the
   runtime to ONNX Runtime (about 8 s a mask against tract's 24 s), which
   brings in Eigen under MPL-2.0 and a prebuilt native library fetched at

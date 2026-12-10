@@ -1612,3 +1612,49 @@ solid of 100.0 x 49.2 x 4.04 mm.
 
 The pictures of 3 mm as slopes, cliffs, cliffs on edges and terraces are
 copied to `out/texture-3mm/` in the main checkout.
+
+## 2026-12-10: three frog cutouts printed and judged
+
+The user printed the whole frog cut out at 100 mm three ways (the files
+of the last entry and `frog-cutout-0.3mf`): level, with 3 mm of texture
+as smooth surfaces with cliffs on the picture's edges, and the same in
+terraces of 10 layers. No photos; a cutout has no frame for `compare`.
+
+**The user's judgment.**
+
+- The smooth 3 mm texture is "quite good": the depth model works well on
+  the whole frog, and cliffs on edges are "a good default".
+- Terraces are "interesting" but will depend heavily on the subject. On
+  the frog they look "a little odd" and are less compelling than the
+  smooth one. Their best use would be several distinct objects, or
+  distinct parts of one, each on a level of its own, chosen by the user
+  (clicking one or more objects to make a level), with the depth model's
+  estimate optionally added on top of each level as texture.
+- Both textured cutouts have a tall base before any variation in height
+  begins; it should be possible to go lower and save layers.
+- The white border around a black interior that is never seen costs many
+  needless tool changes, the more so with that tall base.
+- The smooth one's border has a notch along its top edge, where the
+  height dips. Such places could be found and levelled, or the border's
+  height made to change gently along its length.
+- The highlights along the frog's mouth were all placed high by the depth
+  model, which left a stripe of noisy light pixels before a sheer drop.
+  True enough to the image, but some way of trimming, flattening or
+  otherwise editing pixels or parts of the surface by hand would be
+  useful, to override the models. A later feature.
+- Another later one: a punched hole, or a loop attached at the edge, would
+  make a keychain or tree ornament from any image.
+
+**What the files show** (read from the prints' saved descriptions).
+
+- The lowest column of the smooth 3 mm cutout stands 17 layers above the
+  base where 5 would do, and its tallest 43: twelve layers, 0.96 mm, lie
+  under everything. In the 1.2 mm cutout it is 9 of 20. The height range
+  is taken over the whole cropped picture, and the cut-away background is
+  the farthest thing in it.
+- The border's columns are the border's filament from the base up, 17 to
+  39 layers tall, so every printed layer above the base holds both white
+  and black.
+- The border is as tall as the subject beside it at each point, so it
+  dips where the subject's edge does: the notch is a few pixels of border
+  some ten layers lower than their neighbours along the frog's back.

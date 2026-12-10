@@ -10,8 +10,8 @@ finds 1.2 mm the most interesting height and wants taller ones tried.
 Texture of 3 and 5 mm now plans cleanly by prediction when steep parts
 are made cliffs, optionally on the picture's edges or in terraces; the
 defaults are unchanged until the user chooses; none of it is printed.
-Cutouts work from a subject mask and none is
-printed yet. The tool makes both maps itself on the desktop, from the command line
+Cutouts work from a subject mask and three are
+printed, level and with 3 mm of texture, which the user finds quite good. The tool makes both maps itself on the desktop, from the command line
 or with a button in the desktop screen; the browser is to come. Objects
 on planes are planned. After the first
 relief print, this is where the user sees relief becoming worthwhile.
@@ -332,6 +332,11 @@ before any texture is added.
   thirteen layers to hide 99%.
 - Object order comes from the depth map where there is one, and from the
   user otherwise.
+- The user's view after printing terraces on the frog (2026-12-10): levels
+  suit several distinct objects, or distinct parts of one, each chosen by
+  clicking it, with the depth map's texture optionally added on top of
+  each level. Stepping one smooth subject by height alone looked a
+  little odd.
 
 ### Cutouts
 
@@ -454,7 +459,11 @@ Models in use:
   small flat.
 - A smoothed outline makes the 3MF about 70% larger, since every pixel
   along it is built on its own.
-- No cutout has been printed.
+- Three cutouts are printed and none photographed.
+- **A textured cutout stands on layers nothing needs**: its height range is taken over the whole cropped picture, so the subject's lowest point is already well up (12 layers on the 3 mm frog).
+- **The border is its filament from the base up**, so every layer above the base needs that tool as well as the base's.
+- **The border dips wherever the subject's edge does**, which leaves notches.
+- What the models give cannot be edited by hand.
 - A cutout cannot be read by `compare`, which relies on the rectangular
   frame.
 - Depth from a single photo is relative and can be wrong about thin and
@@ -493,7 +502,12 @@ Cutouts:
 - [x] Smoothed outline with a minimum width for thin parts
 - [x] Optional border around the subject
 - [x] A cutout's export checked in the slicer
-- [ ] Print a cutout
+- [x] Print a cutout (the frog, level and with 3 mm of texture two ways)
+- [ ] A textured cutout's height starts at the subject's own lowest point, with no layers under everything
+- [ ] A border that costs no needless tool changes
+- [ ] A border whose height changes gently along its length, with no notches
+- [ ] A hole, or a loop at the edge, for hanging a cutout as a keychain or ornament
+- [ ] Edit by hand what the models give: trim the mask, flatten or change the height of chosen parts
 - [x] A cutout sized by its subject: cropped to the mask, with the subject's printed width given
 - [x] Clean outlines on textured and relief cutouts
 - [x] Relief details that describe only what is printed
@@ -514,7 +528,8 @@ Texture from depth:
 - [x] Steps in height placed on the picture's own edges where the surface is steep, measured against the picture
 - [x] Terraces: a surface that rises a chosen number of layers at a time
 - [x] A 3 mm export checked in the slicer
-- [ ] The texture's defaults (steep parts, smoothing, steps) settled with the user from pictures or a print
+- [x] The texture's defaults settled with the user from a print: cliffs on the picture's edges, no terraces
+- [ ] Cliffs on the picture's edges as the default for steep parts
 - [ ] Keep a strip a pixel or two wide on the side of a step it belongs to, where the picture alone cannot tell
 - [ ] Print texture of 3 mm or more, on an image that suits it better than the frog
 - [ ] Keep one-layer contours of height from showing as lines across a surface
@@ -524,7 +539,9 @@ Texture from depth:
 
 Objects on planes:
 
+- [ ] The user chooses the objects, or parts of one, that make each plane, by clicking them
 - [ ] Planes ordered front to back from depth or by the user
+- [ ] Depth texture added on top of each plane
 - [ ] A hiding slab under each plane, sized from measured optics
 - [ ] Plan each plane's colors from its own base
 - [ ] Print a two-plane panel and compare each plane with its prediction
