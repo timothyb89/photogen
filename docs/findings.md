@@ -1595,3 +1595,20 @@ slopes, cliffs and cliffs on edges. What they show, as seen by the agent:
 - The desktop screen's 3D view of the whole frog at 3 mm: 3.8 mean, 95%
   under 8.9 and 167 tool changes as slopes; 3.6, 8.4 and 164 as cliffs and
   as cliffs on edges.
+
+## 2026-12-09: the frog cut out at 3 mm, laid out to print
+
+Predictions, with the merged tool; offered to the user in `out/next/`
+beside the prints of the entry before last, for the four charted filaments
+(the whole frog, sized by the subject at 100 mm, 0.6 mm base, 1.5 mm white
+border, smooth outline). Neither file has been opened in the slicer; the
+agent's own 3 mm cutout with cliffs on edges read there as a manifold
+solid of 100.0 x 49.2 x 4.04 mm.
+
+| File | Height | Error, mean / 95% under / worst | Regions (small) | Tool changes |
+|---|---|---|---|---|
+| `frog-cutout-3mm-edge-steps1.3mf` (`--texture 3 --texture-steep edge`) | 4.04 mm | 3.7 / 9.2 / 31.8 | 1,160 (37) | 142 |
+| `frog-cutout-3mm-edge-steps10.3mf` (the same with `--texture-steps 10`) | 4.20 mm | 3.3 / 7.4 / 29.0 | 940 (19) | 126 |
+
+The pictures of 3 mm as slopes, cliffs, cliffs on edges and terraces are
+copied to `out/texture-3mm/` in the main checkout.
