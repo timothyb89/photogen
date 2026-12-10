@@ -1354,3 +1354,22 @@ map of `out/third-print/depth/frog.png`), with `--texture` raised:
   different depth, and the steeper the slope the narrower the stripes.
 - Every printed layer can hold every filament, so tool changes grow with
   the height: about four a layer.
+
+## 2026-12-09: three prints laid out for an idle printer
+
+Offered to the user in `out/next/`; none is printed yet.
+
+- **The whole frog cut out, level and with 1.2 mm of texture**, for the
+  four charted filaments already loaded: sized by the subject at 100 mm
+  (a piece 100.0 x 49.2 mm), 0.6 mm base, 1.5 mm white border, smooth
+  outline, the mask of `out/cutouts/frog-mask.png` and a depth map made
+  by `photogen depth`. Predictions: level 3.3 from the source in 660
+  regions (12 small), 20 tool changes, 1.0 mm tall; textured 3.6 in 887
+  regions (51 small), 70 tool changes, 2.2 mm tall. Cut out, the frog's
+  depth has shape of its own: head, body and legs stand at different
+  heights, where the sheet's crop gave two plateaus.
+- **Two step charts** (76 x 68 x 2.6 mm, about 90 minutes each by the
+  first chart's time): Charcoal Black and Cotton White with Army Dark
+  Green and Translucent Magenta, and the same two with Panchroma Orange
+  and Panchroma Purple. A chart needs the black and the white for its
+  backings, so each measures two new filaments.
