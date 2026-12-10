@@ -1145,3 +1145,95 @@ already in the cache; from the ignored screenshot test and
   (a 250 ms sample can miss the true peak). The screen keeps it: 9 s saved on finding
   the subject again after a new crop, for 0.3 GB.
 - The app's program grew from 18.7 MB to 46.5 MB with the models' runtime.
+
+## 2026-12-09: the texture sheet printed and read
+
+Photo `out/IMG_0827.CR3` of `out/third-print/frog-texture-plate.3mf`, on
+the tripod with the ring light, raw only. Developed with
+`tools/develop_raw.py` (sides bowed by 1.0 pixel, straightened to 0.3;
+paper at 27.4% of the sensor's range; nothing cut off at white) and read
+with `photogen compare` against the sheet's description and the
+calibration of 2026-12-08. Check files are in `out/compare/0827`. The
+user's judgment of the print in hand is still to come.
+
+**The photo**, by the reader's figures: lighting evenness 83%; identical
+patches vary by 2.3% of paper white; scaled by 1.026 / 1.018 / 1.002 to
+match the frame's white band. The frame's black outline reads from 4.8% to
+8.2% around its length, as wide a spread as on the last sheet.
+
+**Printed against predicted.** This is the first print the calibration
+has not seen. Measurement from the photo, prediction from the model, in
+measured color unless marked:
+
+| | Measured stacks | Mean | Pixel by pixel | Smoothed over 1 mm | As seen, smoothed | Lightness, print minus prediction |
+|---|---|---|---|---|---|---|
+| Whole sheet | 38 | 2.3 (15.4 from library values, 1.9 refitted) | | | | |
+| level | 15 | 2.5 | 3.0 | 2.0 | 2.8 | -1.7 |
+| 0.48 mm of texture | 16 | 2.4 | 2.9 | 1.8 | 2.6 | -0.8 |
+| 0.8 mm | 15 | 2.8 | 3.2 | 1.9 | 2.5 | +0.1 |
+| 1.2 mm | 16 | 3.6 | 4.5 | 3.3 | 4.2 | +2.1 |
+
+- The level panel and the two lower textures match their predictions as
+  well as the last sheet's panels did (1.6 to 3.1 smoothed), though that
+  sheet was part of the calibration's data and this one is not.
+- The largest stack, four black layers under one of yellow, printed darker
+  than predicted (#444a3d against #515343, 3.7) on over half the measured
+  area. In the last sheet's photo the same stack read 0.080 to 0.105 in
+  red; here 0.056 to 0.061. Dark tones still differ from photo to photo by
+  more than the model's error.
+- White-topped stacks match to 1.0.
+
+**Printed against the source photo**, as seen and smoothed over 1 mm (a
+script outside the tool, as for the last sheet):
+
+| Panel | Mean | 95% under | Lightness | Colorfulness | Predicted (pixel by pixel) |
+|---|---|---|---|---|---|
+| level | 3.5 | 9.8 | -2.4 | +0.1 | 3.4 |
+| 0.48 mm | 3.2 | 8.3 | -1.3 | -0.1 | 3.5 |
+| 0.8 mm | 3.2 | 8.3 | -0.2 | -0.3 | 3.6 |
+| 1.2 mm | 4.7 | 11.1 | +2.2 | -1.0 | 3.7 |
+
+**Raised parts read lighter, the more so the higher.** The same parts of
+the picture in each panel, banded by how many layers the 1.2 mm panel
+raises them; lightness of the print minus its prediction, smoothed, with
+the panel's own mean height there in layers:
+
+| Band of the picture | Share | level | 0.48 mm | 0.8 mm | 1.2 mm |
+|---|---|---|---|---|---|
+| not raised (the background) | 20% | -3.0 | -2.1 | -2.5 | -1.2 |
+| 5 to 9 layers | 29% | -0.2 | -0.1 (2.4) | +0.5 (4.1) | +1.6 (6.2) |
+| 10 to 13 layers (the frog's body) | 29% | -1.7 | +0.6 (4.9) | +1.2 (8.5) | +5.3 (12.6) |
+| 14 to 15 layers (its head) | 18% | -2.0 | -1.6 (5.8) | +1.6 (9.5) | +3.4 (14.4) |
+
+- Where the same five color layers were measured both level and raised
+  (15 raised patches of 15 to 50 pixels, 6 stacks), the raised ones reflect more
+  in every channel by nearly the same amount, on dark stacks and light
+  ones alike: +0.038 / 0.036 / 0.025 (red / green / blue) raised 8 to 10
+  layers, +0.086 / 0.079 / 0.063 at 11 to 13, +0.041 / 0.044 / 0.037 at 14
+  to 15. An equal, colorless addition is light off the surface, not a
+  change in what the stack does to light.
+- In the close-up the frog's body in the 1.2 mm panel has a gray haze and
+  bright diagonal print lines that the level panel's lacks.
+- Whether that is the print (a rougher or shinier top on raised parts,
+  wisps of filament) or the photo (glare that depends on place: this panel
+  is at the bottom right) is not known. The parts of the 1.2 mm panel that
+  are not raised read within 1.8 of the level panel's, so place alone
+  explains at most a third of it. The user's eye, or a second photo with
+  the sheet turned half round, would settle it.
+
+**Steps.** The height field is smooth enough that no two neighbouring
+pixels differ by more than 3 layers. Color difference pixel by pixel, by
+the tallest step within 0.8 mm:
+
+| Panel | No step | One layer | 2 to 3 layers |
+|---|---|---|---|
+| level | 3.0 | | |
+| 0.48 mm | 2.8 (81% of it) | 3.2 (19%) | |
+| 0.8 mm | 3.0 (74%) | 3.3 (22%) | 5.1 (4%) |
+| 1.2 mm | 4.5 (67%) | 4.1 (24%) | 5.0 (9%) |
+
+- Steps of one layer cost 0.3 to 0.4; steps of two or three cost about 2.
+- Seen in the full-size photo, not measured: light and dark dashes along
+  the leaf's edge and the frog's outline, where the height changes
+  fastest; thin lines across the leaf that follow its one-layer contours;
+  small dark pits in the green areas of the textured panels.

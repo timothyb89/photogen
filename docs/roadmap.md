@@ -210,8 +210,10 @@ Made by the user:
 
 Open, waiting on the user:
 
-- How the depth texture sheet looks once printed, and which height, if
-  any, is worth its time.
+- How the printed depth texture sheet looks in hand, and which height, if
+  any, is worth its time. By its photo, color holds up to 0.8 mm and the
+  1.2 mm panel reads lighter where it is raised
+  ([depth and texture](features/depth-and-texture.md)).
 - Whether to commit the test images (36 MB).
 - Copyright holder for the license files.
 - Whether an LGPL raw-decoding dependency is acceptable in the main tool.

@@ -3,9 +3,9 @@
 Tests whether measured optics predict the color of mixed stacks, which is
 what planning depends on and what the calibration chart never shows.
 
-**Status:** chart printed and read (mixes predicted to 2.3 with both charts
-fitted together); the first photo print compared with its plan (4.7 over
-the whole image).
+**Status:** chart printed and read (mixes predicted to 1.5 with both charts
+fitted together); three photo prints compared with their plans, the last
+of them unseen by the calibration and matched to 2.0 where it is level.
 **Code:** `validation.rs`, `proof.rs`, CLI `validation`, `validate` and
 `compare`.
 
@@ -75,6 +75,13 @@ rows were 14.0, 3.0 (95% under 9.7), 2.3 and 2.3.
   detailed panel is predicted least well.
 - The first print's photo, which the calibration has not seen: 4.0 smoothed
   over 1 mm.
+- The texture sheet (2026-12-09, tripod and ring light), the first print
+  under that light the calibration has not seen: 38 measurable stacks
+  differ from their predictions by 2.3 on average (15.4 from library
+  values, 1.9 refitted); its level panel by 2.0 smoothed over 1 mm, and
+  the panels with 0.48 and 0.8 mm of texture by 1.8 and 1.9. Its 1.2 mm
+  panel reads 3.3, lighter where it is raised
+  ([depth and texture](depth-and-texture.md)).
 - The first real read was wrong (6.1) because the developed photo was
   clipped at white; see [calibration](calibration.md).
 
@@ -105,8 +112,13 @@ rows were 14.0, 3.0 (95% under 9.7), 2.3 and 2.3.
   different panels of the sheet differ by about 4, and its black outline
   reads from 5.6 to 8.2%. That is the limit on judging dark tones from one
   photo, and it is larger than the model's remaining error.
-- No chart tests the calibration independently any more; the next print
-  will.
+- No chart tests the calibration independently any more. The texture
+  sheet does, for one image and the same four filaments.
+- **Dark stacks differ between photos taken the same way.** Four black
+  layers under one of yellow read 0.080 to 0.105 in red on the four-panel
+  sheet and 0.056 to 0.061 on the texture sheet, both on the tripod under
+  the ring light. The texture sheet's black outline reads from 4.8 to
+  8.2% around its length.
 - The chart has now been used for fitting, so it no longer tests the optics
   independently. The held-out figure above is an estimate from splitting its
   patches.

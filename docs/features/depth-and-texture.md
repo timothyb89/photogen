@@ -5,8 +5,9 @@ follows the scene, objects that sit on planes of their own, and prints cut
 to a subject's outline.
 
 **Status:** texture from depth works in flat mode and its sheet of four
-panels is printing; cutouts work from a subject mask and none is printed
-yet. The tool makes both maps itself on the desktop, from the command line
+panels is printed: color holds up to 0.8 mm of texture, and the user's
+judgment of it is to come; cutouts work from a subject mask and none is
+printed yet. The tool makes both maps itself on the desktop, from the command line
 or with a button in the desktop screen; the browser is to come. Objects
 on planes are planned. After the first
 relief print, this is where the user sees relief becoming worthwhile.
@@ -139,9 +140,24 @@ Cutouts, with `simulate --keep MASK`:
 
 ## Results
 
-From [findings](../findings.md), 2026-12-09. Predictions from the model on
-the frog crop; nothing is printed yet.
+From [findings](../findings.md), 2026-12-09. The printed sheet first
+(measurements from one photo), then predictions from the model on the
+frog crop.
 
+- **Color holds on a textured surface up to 0.8 mm.** Smoothed over 1 mm,
+  the printed panels differ from their predictions by 2.0 level, 1.8 at
+  0.48 mm and 1.9 at 0.8 mm; against the source photo, as seen, by 3.5,
+  3.2 and 3.2.
+- **At 1.2 mm the raised parts read lighter**: 3.3 from the prediction and
+  4.7 from the source, with the frog's body 5.3 lighter than predicted.
+  The added light is the same in every channel and on dark and light
+  stacks alike, so it comes off the surface. Whether the print or the
+  photo puts it there is not known.
+- **Steps show.** Within 0.8 mm of a one-layer step the print is 0.3 to
+  0.4 further from its prediction, and about 2 further beside a step of
+  two or three layers. In the photo the fastest changes of height carry
+  light and dark dashes, and one-layer contours cross the leaf as thin
+  lines.
 - Texture leaves the predicted color where it was (3.4 from the source)
   and fragments the layers: 0.8 mm of it takes 1,053 regions (30 under
   1 mm²) to 2,219 (1,022). Absorbing the slivers gives 1,186 (35) at 3.6.
@@ -296,9 +312,8 @@ Models in use:
 ## Dependencies
 
 - **None on calibration** for maps as inputs and for cutouts.
-- **A print** for texture from depth: how much height reads as texture, and
-  whether stepped color layers look right at a slope. The sheet for it is
-  laid out (the user's choice of first feature panel, 2026-12-09).
+- **The user's eye** on the printed texture sheet: how much height reads
+  as texture, and whether stepped color layers look right at a slope.
 - **A print** for planes: whether the hiding slab resets color as
   calculated, and how plane edges look from the side.
 - [Manual swaps](manual-swaps.md) for planes with different filament sets.
@@ -307,8 +322,13 @@ Models in use:
 
 ## Known limits
 
-- **Untried on a print.** Whether color holds on a stepped surface, and
-  whether the texture reads as the scene, are for the sheet to show.
+- **One print, one photo, no judgment by eye yet.** Whether the texture
+  reads as the scene is for the user to say.
+- **Tall texture reads lighter than planned** (1.2 mm on the sheet), for a
+  reason not yet found; up to 0.8 mm it does not.
+- **Every step is a seam.** A change of one layer in height shifts all
+  five color layers, so each contour of the height field is an edge in
+  every layer, and it shows in the print as a thin line.
 - **Texture costs printing.** It adds layers, tool changes in every one of
   them, and some regions; see Results.
 - **Depth is taken as the model gives it.** Height goes to the distances
@@ -389,7 +409,10 @@ Texture from depth:
 - [x] Slivers left where bands of height meet are absorbed
 - [x] Statistics and previews show the texture's cost in layers, regions and height
 - [x] A sheet of one crop level and at three texture heights, checked in the slicer
-- [ ] Print the sheet, compare it with its prediction and have the user judge it
+- [x] Print the sheet and compare it with its prediction
+- [ ] The user's judgment of the printed sheet: which height is worth it, and how the steps look
+- [ ] Find why parts raised by 1.2 mm read lighter than predicted (the print's surface, or glare in the photo)
+- [ ] Keep one-layer contours of height from showing as lines across a surface
 - [ ] Texture limited to chosen objects, added where the scene's structure calls for it
 - [ ] Give a subject's own shape more of the height than the gaps between things
 - [ ] Use depth and objects when forming relief regions
@@ -405,7 +428,8 @@ Objects on planes:
 ## Open questions
 
 - How much texture height is worth its print time? The sheet tries 0.48,
-  0.8 and 1.2 mm.
+  0.8 and 1.2 mm; by color the first two cost nothing, and the user has
+  yet to say how each looks.
 - Should height follow true depth, or be reshaped so the subject stands
   out and has form? The frog's map argues for some reshaping.
 - Should a plane's edge be a clean wall of one filament, so that the side of
