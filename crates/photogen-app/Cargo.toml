@@ -9,6 +9,11 @@ license.workspace = true
 name = "photogen-app"
 path = "src/main.rs"
 
+# The program of the worker that plans beside the page in a browser.
+[[bin]]
+name = "photogen-worker"
+path = "src/worker_main.rs"
+
 [dependencies]
 photogen-core = { path = "../photogen-core", default-features = false }
 photogen-io = { path = "../photogen-io" }
@@ -19,6 +24,8 @@ anyhow = "1"
 image = { version = "0.25", default-features = false, features = ["png"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Plans and their pictures handed between a browser page and its worker.
+postcard = { version = "1", default-features = false, features = ["alloc"] }
 
 # The desktop: threads for planning, the system's file dialogs, the models
 # fetched and run, drawn through wgpu.
@@ -39,7 +46,8 @@ wasm-bindgen-futures = "0.4"
 web-sys = { version = "0.3", features = [
     "Blob", "BlobPropertyBag", "Document", "Element", "File", "FileList", "HtmlAnchorElement",
     "HtmlCanvasElement", "HtmlInputElement", "Location", "Performance", "Response", "Storage", "Url",
-    "Window", "console",
+    "Window", "console", "DedicatedWorkerGlobalScope", "Event", "MessageEvent", "Worker", "WorkerGlobalScope",
+    "WorkerOptions", "WorkerType",
 ] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

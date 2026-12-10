@@ -115,6 +115,8 @@ struct Inputs {
 
 /// A plan on screen, with the pictures already sent to the graphics card.
 struct Shown {
+    /// The ticket it was planned with.
+    ticket: u64,
     outcome: Outcome,
     textures: HashMap<Picture, TextureHandle>,
     /// The printed layer last drawn, counted from 0 at the bottom.
@@ -380,7 +382,7 @@ impl App {
     }
 
     pub fn report(&self) -> Option<&Report> {
-        self.shown.as_ref().map(|s| &s.outcome.report)
+        self.shown.as_ref().map(|s| &s.outcome.summary.report)
     }
 
     /// Which picture each side shows.
@@ -483,15 +485,15 @@ impl App {
                 match result {
                     Ok(outcome) => {
                         self.plan_error = None;
-                        self.layer = self.layer.min(outcome.planned.plan.depth.saturating_sub(1));
-                        let fits = |p: Picture| outcome.pictures.has(p);
+                        self.layer = self.layer.min(outcome.summary.cells.depth.saturating_sub(1));
+                        let fits = |p: Picture| outcome.summary.pictures.has(p);
                         if !fits(self.left) {
                             self.left = Picture::Source;
                         }
                         if !fits(self.right) {
                             self.right = Picture::Predicted;
                         }
-                        self.shown = Some(Shown { outcome: *outcome, textures: HashMap::new(), layer: None });
+                        self.shown = Some(Shown { ticket, outcome: *outcome, textures: HashMap::new(), layer: None });
                     }
                     Err(e) => self.plan_error = Some(e),
                 }
@@ -636,27 +638,52 @@ impl App {
         }
     }
 
+    /// Stops the plan running, at the user's word; nothing more is planned
+    /// until a setting or input changes.
+    pub fn stop_planning(&mut self) {
+        if let Some(ticket) = self.schedule.hold() {
+            self.host.stop(ticket);
+        }
+    }
+
+    /// Whether planning was stopped by the user and waits for a change.
+    pub fn planning_held(&self) -> bool {
+        self.schedule.held()
+    }
+
     fn status(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             let reason = self.job_inputs().err();
             if self.schedule.stopping() {
                 ui.spinner();
-                ui.label("Stopping the plan of earlier settings…");
+                ui.label(match self.schedule.held() {
+                    true => "Stopping…",
+                    false => "Stopping the plan of earlier settings…",
+                });
             } else if self.schedule.running() {
+                if ui.small_button("Stop").on_hover_text("Stop this plan; change a setting to plan again").clicked() {
+                    self.stop_planning();
+                }
                 ui.spinner();
                 ui.label(self.planning_words());
             } else if let Some(reason) = reason {
                 ui.label(reason);
             } else if let Some(error) = &self.plan_error {
                 ui.colored_label(ui.visuals().error_fg_color, format!("Cannot plan this: {error}"));
+            } else if self.schedule.held() {
+                ui.label("Stopped. Change a setting to plan again");
             } else if self.schedule.stale() || self.shown.is_none() {
                 ui.label("Waiting for the controls to settle…");
             } else if let Some(shown) = &self.shown {
                 ui.label(format!("Planned in {:.1} s", shown.outcome.seconds));
                 // The numbers worth seeing without opening the statistics.
                 ui.separator();
-                ui.label(&shown.outcome.report.headline)
+                ui.label(&shown.outcome.summary.report.headline)
                     .on_hover_text("The print's size, its color error against the source, and its tool changes");
+            }
+            if let Some(note) = self.host.planning_note() {
+                ui.separator();
+                ui.colored_label(ui.visuals().warn_fg_color, note);
             }
             if let Some((error, text)) = self.messages.last() {
                 ui.separator();
@@ -950,17 +977,18 @@ impl App {
         let Some(shown) = &self.shown else {
             return;
         };
-        let planned = &shown.outcome.planned;
+        let summary = &shown.outcome.summary;
         self.exporting = Some(Slicing {
-            layer_height_mm: planned.config.layer_height_mm,
-            first_layer_mm: planned.first_layer_mm,
+            layer_height_mm: summary.layer_height_mm,
+            first_layer_mm: summary.first_layer_mm,
             labels: shown.outcome.set.iter().map(|f| f.label()).collect(),
         });
         let request = ExportRequest {
-            planned: planned.clone(),
+            ticket: shown.ticket,
+            planned: shown.outcome.planned.clone(),
             set: shown.outcome.set.clone(),
             title: self.image.as_ref().map(|(p, _)| file_stem(p)).unwrap_or_default(),
-            framed: self.framed && planned.cutout.is_none(),
+            framed: self.framed && !summary.cutout,
         };
         self.host.export(request, path);
     }
@@ -1091,7 +1119,7 @@ impl App {
         if self.schedule.stale() || self.plan_error.is_some() {
             ui.colored_label(ui.visuals().warn_fg_color, "From earlier settings: the current ones are not planned yet.");
         }
-        let r = &shown.outcome.report;
+        let r = &shown.outcome.summary.report;
         egui::ScrollArea::vertical().id_salt("statistics").show(ui, |ui| {
             // Keep text clear of the scroll bar.
             ui.set_max_width(ui.available_width() - 12.0);
@@ -1119,7 +1147,7 @@ impl App {
                 }
                 ui.end_row();
                 for (name, e) in &r.errors {
-                    ui.label(*name);
+                    ui.label(name.as_str());
                     for value in [e.mean, e.median, e.p95, e.max] {
                         ui.label(format!("{value:.1}"));
                     }
@@ -1139,10 +1167,10 @@ impl App {
 
     fn pictures_panel(&mut self, ui: &mut Ui) {
         let available: Vec<Picture> = match &self.shown {
-            Some(shown) => Picture::ALL.into_iter().filter(|&p| shown.outcome.pictures.has(p)).collect(),
+            Some(shown) => Picture::ALL.into_iter().filter(|&p| shown.outcome.summary.pictures.has(p)).collect(),
             None => vec![Picture::Source],
         };
-        let depth = self.shown.as_ref().map_or(0, |s| s.outcome.planned.plan.depth);
+        let depth = self.shown.as_ref().map_or(0, |s| s.outcome.summary.cells.depth);
         let width = ui.available_width();
         ui.horizontal_wrapped(|ui| {
             ui.set_max_width(width);
@@ -1191,7 +1219,7 @@ impl App {
             match &texture {
                 Some(texture) if picture == Picture::Solid => {
                     if let Some(shown) = &self.shown {
-                        solid::show(ui, &response, &painter, &shown.outcome.pictures.solid, texture.id(), &mut self.orbit);
+                        solid::show(ui, &response, &painter, &shown.outcome.summary.pictures.solid, texture.id(), &mut self.orbit);
                     }
                     caption_at(&painter, pane, &format!("3D, {}", self.orbit.scale_words()));
                 }
@@ -1340,9 +1368,9 @@ impl App {
             return (picture == Picture::Source).then(|| self.image_preview.clone()).flatten();
         };
         if picture == Picture::Layer {
-            let layer = self.layer.min(shown.outcome.planned.plan.depth.saturating_sub(1));
+            let layer = self.layer.min(shown.outcome.summary.cells.depth.saturating_sub(1));
             if shown.layer.as_ref().is_none_or(|(l, _)| *l != layer) {
-                let image = pictures::layer(&shown.outcome.planned.plan, layer, &shown.outcome.set);
+                let image = pictures::layer(&shown.outcome.summary.cells, layer, &shown.outcome.set);
                 shown.layer = Some((layer, ctx.load_texture("layer", image, texture_options())));
             }
             return shown.layer.as_ref().map(|(_, t)| t.clone());
@@ -1350,7 +1378,7 @@ impl App {
         if let Some(texture) = shown.textures.get(&picture) {
             return Some(texture.clone());
         }
-        let image = shown.outcome.pictures.get(picture)?.clone();
+        let image = shown.outcome.summary.pictures.get(picture)?.clone();
         let texture = ctx.load_texture(picture.name(), image, texture_options());
         shown.textures.insert(picture, texture.clone());
         Some(texture)
@@ -1663,6 +1691,8 @@ mod tests {
         jobs: Vec<Job>,
         stops: Vec<u64>,
         exports: Vec<bool>,
+        /// Each export's plan ticket, and whether the plan itself came with it.
+        export_plans: Vec<(u64, bool)>,
         picks: Vec<FileKind>,
         /// Libraries written, and where.
         saved: Vec<(Library, PathBuf)>,
@@ -1745,7 +1775,9 @@ mod tests {
             self.0.borrow_mut().stops.push(ticket);
         }
         fn export(&mut self, request: ExportRequest, _: Option<PathBuf>) {
-            self.0.borrow_mut().exports.push(request.framed);
+            let mut calls = self.0.borrow_mut();
+            calls.exports.push(request.framed);
+            calls.export_plans.push((request.ticket, request.planned.is_some()));
         }
         fn poll(&mut self) -> Vec<Event> {
             std::mem::take(&mut self.0.borrow_mut().answers)
@@ -1846,6 +1878,43 @@ mod tests {
         frame(&ctx, &mut app, 6.0);
         assert_eq!(app.plan_error(), Some("too tall"));
         assert_eq!(calls.borrow().jobs.len(), 3);
+    }
+
+    #[test]
+    fn a_plan_stopped_by_the_user_waits_for_a_change_and_one_shown_exports_by_its_ticket() {
+        let (ctx, mut app, calls) = started();
+        frame(&ctx, &mut app, 0.0);
+        frame(&ctx, &mut app, 0.5);
+        let first = calls.borrow().jobs[0].clone();
+        answer(&calls, planned(&first));
+        frame(&ctx, &mut app, 0.6);
+
+        app.settings_mut().dither = 0.5;
+        frame(&ctx, &mut app, 1.0);
+        frame(&ctx, &mut app, 1.5);
+        let second = calls.borrow().jobs[1].clone();
+        app.stop_planning();
+        assert_eq!(calls.borrow().stops, [second.ticket]);
+        answer(&calls, Event::Stopped { ticket: second.ticket });
+        frame(&ctx, &mut app, 1.6);
+        frame(&ctx, &mut app, 10.0);
+        assert!(app.planning_held(), "stopped by hand, it is not planned again");
+        assert_eq!(calls.borrow().jobs.len(), 2);
+        // What was shown stays, from earlier settings.
+        assert!(app.report().is_some() && !app.planned_and_current());
+
+        app.settings_mut().dither = 0.0;
+        frame(&ctx, &mut app, 10.1);
+        frame(&ctx, &mut app, 11.0);
+        let third = calls.borrow().jobs[2].clone();
+        assert!(!app.planning_held());
+        answer(&calls, planned(&third));
+        frame(&ctx, &mut app, 11.1);
+
+        // The export names the plan's ticket, for a host that keeps the plan
+        // elsewhere, and hands over the plan where the host made it here.
+        app.export(Some("frog.3mf".into()));
+        assert_eq!(calls.borrow().export_plans, [(third.ticket, true)]);
     }
 
     #[test]

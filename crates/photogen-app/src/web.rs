@@ -1,7 +1,8 @@
 //! The browser's answers to the screen's requests: the page's own file
 //! picker and drag and drop, downloads for what is saved, the browser's
-//! storage for the user's own library and calibration, and planning on the
-//! page's one thread. Nothing the user opens leaves the page; the only
+//! storage for the user's own library and calibration, and planning in a
+//! worker beside the page (see `planning`). Nothing the user opens leaves
+//! the page; the only
 //! requests made are for files on the page's own server, when the address
 //! names them (see [`startup_from_address`]).
 
@@ -21,10 +22,13 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 
 use crate::app::{App, Remembered, Startup};
-use crate::host::{Event, ExportReport, ExportRequest, FileKind, Host, Job, LibraryFile, Outcome, ended};
+use crate::host::{Event, ExportRequest, FileKind, Host, Job, LibraryFile};
 use crate::maps::{Made, MapJob, MapKind, ModelState};
-use crate::pictures::{Picture, printed_extent};
+use crate::pictures::Picture;
 use crate::suggestions::SuggestJob;
+
+mod planning;
+use planning::{Helper, State, Work, hand_over, stop};
 
 /// Where the user's own library is kept: this browser's storage for the
 /// page, under [`LIBRARY_KEY`]. It is shown by this name.
@@ -38,21 +42,20 @@ const CALIBRATION_KEY: &str = "photogen.calibration";
 const OPENED: &str = "opened";
 
 /// What the page's tasks share with the screen's requests.
-#[derive(Default)]
 struct Shared {
     /// The bytes of the files opened in the page, by the names they are
     /// known by.
     files: HashMap<PathBuf, Rc<Vec<u8>>>,
     /// Answers waiting for the screen.
     events: Vec<Event>,
-    /// Plans asked to stop before they began.
+    /// Plans asked to stop before they began, when planning on the page.
     stopped: HashSet<u64>,
     /// Whether the first frame has been drawn, for the time it took.
     drawn: bool,
+    helper: Helper,
 }
 
 pub struct Web {
-    printer: Printer,
     /// Wakes the screen when an answer arrives.
     ctx: egui::Context,
     shared: Rc<RefCell<Shared>>,
@@ -60,18 +63,24 @@ pub struct Web {
 
 impl Web {
     pub fn new(ctx: egui::Context, printer: Printer) -> Self {
-        Self { printer, ctx, shared: Rc::default() }
+        let mut shared = Shared {
+            files: HashMap::new(),
+            events: Vec::new(),
+            stopped: HashSet::new(),
+            drawn: false,
+            helper: Helper::new(printer),
+        };
+        // `?noworker` plans on the page itself, for comparing the two.
+        let search = window().location().search().unwrap_or_default();
+        if search.trim_start_matches('?').split('&').any(|pair| pair == "noworker") {
+            shared.helper.state = State::Unavailable("the page's address asked for no worker".into());
+        }
+        Self { ctx, shared: Rc::new(RefCell::new(shared)) }
     }
 
     /// Runs `work` as a task of the page and delivers its answer, if any.
     fn spawn(&self, work: impl Future<Output = Option<Event>> + 'static) {
-        let (shared, ctx) = (self.shared.clone(), self.ctx.clone());
-        spawn_local(async move {
-            if let Some(event) = work.await {
-                shared.borrow_mut().events.push(event);
-                ctx.request_repaint();
-            }
-        });
+        spawn_task(&self.shared, &self.ctx, work);
     }
 
     /// Reads the file at `path` and makes an answer of its bytes, after a
@@ -88,6 +97,17 @@ impl Web {
             Some(make(path, bytes).unwrap_or_else(|e| Event::Failed(format!("{e:#}"))))
         });
     }
+}
+
+/// Runs `work` as a task of the page and delivers its answer, if any.
+fn spawn_task(shared: &Rc<RefCell<Shared>>, ctx: &egui::Context, work: impl Future<Output = Option<Event>> + 'static) {
+    let (shared, ctx) = (shared.clone(), ctx.clone());
+    spawn_local(async move {
+        if let Some(event) = work.await {
+            shared.borrow_mut().events.push(event);
+            ctx.request_repaint();
+        }
+    });
 }
 
 fn window() -> web_sys::Window {
@@ -319,55 +339,26 @@ impl Host for Web {
     }
 
     fn plan(&mut self, job: Job) {
-        let (printer, shared) = (self.printer, self.shared.clone());
-        self.spawn(async move {
-            // "Planning…" is drawn first; then the page is held until the
-            // plan is made, with no stages shown and no way to stop it.
-            pause().await;
-            if shared.borrow_mut().stopped.remove(&job.ticket) {
-                return Some(Event::Stopped { ticket: job.ticket });
-            }
-            let started = now_s();
-            let result = Outcome::plan(&job, &printer, &photogen_core::watch::unwatched).map(|mut outcome| {
-                outcome.seconds = now_s() - started;
-                log(&format!("planned in {:.2} s: {}", outcome.seconds, outcome.report.headline));
-                log(&outcome.report.lines().join("\n"));
-                outcome
-            });
-            Some(ended(job.ticket, result))
-        });
+        hand_over(&self.shared, &self.ctx, Work::Plan(job));
     }
 
     fn stop(&mut self, ticket: u64) {
-        self.shared.borrow_mut().stopped.insert(ticket);
+        stop(&self.shared, &self.ctx, ticket);
     }
 
     fn export(&mut self, request: ExportRequest, path: Option<PathBuf>) {
-        self.spawn(async move {
-            pause().await;
-            let name = path
-                .as_deref()
-                .and_then(Path::file_name)
-                .map_or_else(|| format!("{}.3mf", request.title), |n| n.to_string_lossy().into_owned());
-            let exported = match request.planned.export(&request.set, &request.title, request.framed) {
-                Ok(exported) => exported,
-                Err(e) => return Some(Event::Exported(Err(e.to_string()))),
-            };
-            let bytes = &exported.threemf;
-            log(&format!("exported {name}: {} bytes, FNV-1a {:016x}", bytes.len(), fingerprint(bytes)));
-            if let Err(e) = download(&name, bytes, "model/3mf") {
-                return Some(Event::Exported(Err(e)));
-            }
-            let volume = &exported.volume;
-            let [width, depth] = printed_extent(volume);
-            Some(Event::Exported(Ok(ExportReport {
-                size_mm: [width as f64 * volume.pixel_mm, depth as f64 * volume.pixel_mm, volume.thickness_mm()],
-                megabytes: bytes.len() as f64 / 1e6,
-                path: format!("{name} (downloaded)").into(),
-                preview: None,
-                description: None,
-            })))
-        });
+        let name = path
+            .as_deref()
+            .and_then(Path::file_name)
+            .map_or_else(|| format!("{}.3mf", request.title), |n| n.to_string_lossy().into_owned());
+        hand_over(&self.shared, &self.ctx, Work::Export(request, name));
+    }
+
+    fn planning_note(&self) -> Option<String> {
+        match &self.shared.borrow().helper.state {
+            State::Unavailable(why) => Some(format!("Planning on the page itself, which holds it while it plans: {why}")),
+            _ => None,
+        }
     }
 
     fn own_library_path(&self) -> Option<PathBuf> {
@@ -434,14 +425,7 @@ impl Host for Web {
     }
 
     fn suggest(&mut self, job: SuggestJob) {
-        self.spawn(async move {
-            pause().await;
-            let started = now_s();
-            let result = job.run();
-            let seconds = now_s() - started;
-            log(&format!("ranked filament sets in {seconds:.2} s"));
-            Some(Event::Suggested { ticket: job.ticket, result, seconds })
-        });
+        hand_over(&self.shared, &self.ctx, Work::Rank(job));
     }
 
     fn model_state(&self, kind: MapKind) -> ModelState {
@@ -493,7 +477,7 @@ fn opened(shared: &Rc<RefCell<Shared>>, kind: FileKind, name: &str, bytes: Vec<u
 /// desktop's command line does: `?image=frog.jpg&library=library.json&
 /// calibration=calibration.json&filaments=a,b,c&depth=…&keep=…&settings=…
 /// &export=frog.3mf&pictures=Predicted print,3D&suggest&import=library.json
-/// &fresh`. Paths are relative to the page; nothing is
+/// &fresh&noworker`. Paths are relative to the page; nothing is
 /// fetched from anywhere else.
 pub fn startup_from_address() -> (Startup, bool) {
     let search = window().location().search().unwrap_or_default();
@@ -523,6 +507,8 @@ pub fn startup_from_address() -> (Startup, bool) {
             "fresh" => fresh = true,
             "suggest" => startup.suggest = true,
             "import" => startup.import = path(),
+            // Read by the host when it starts.
+            "noworker" => {}
             _ => log(&format!("the address's {key} is not understood, and is left alone")),
         }
     }

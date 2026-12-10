@@ -10,7 +10,7 @@ use photogen_core::cutout::Part;
 use photogen_core::export::PrintVolume;
 use photogen_core::filament::Filament;
 use photogen_core::job::{Detail, NO_RAMP, Planned};
-use photogen_core::plan::Plan;
+use crate::host::Cells;
 use photogen_core::raster::LinearImage;
 use photogen_core::recipe::EMPTY;
 
@@ -112,7 +112,7 @@ impl Picture {
 }
 
 /// The pictures of one plan, made once when it arrives.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Pictures {
     pub source: ColorImage,
     pub predicted: ColorImage,
@@ -277,11 +277,10 @@ pub fn ramp_map(width: usize, height: usize, ramp_of: &[u8]) -> ColorImage {
 
 /// One printed layer, bottom first from 0: each cell in its filament's
 /// color, and empty cells unprinted.
-pub fn layer(plan: &Plan, layer: usize, set: &[Filament]) -> ColorImage {
+pub fn layer(plan: &Cells, layer: usize, set: &[Filament]) -> ColorImage {
     let pixels = plan
         .layer(layer)
-        .iter()
-        .map(|&f| match f {
+        .map(|f| match f {
             EMPTY => UNPRINTED,
             f => opaque(set.get(usize::from(f)).map_or([255, 0, 255], |f| f.color)),
         })
@@ -340,7 +339,7 @@ pub(crate) mod tests {
     #[test]
     fn a_layer_shows_filament_colors_and_leaves_what_is_empty_clear() {
         let set = filaments();
-        let plan = Plan { width: 4, height: 2, depth: 2, stacks: vec![0, 1, 2, EMPTY, 3, EMPTY, 1, EMPTY, EMPTY, EMPTY, 0, 0, 0, 0, 0, 0], target: Vec::new() };
+        let plan = Cells { width: 4, height: 2, depth: 2, stacks: vec![0, 1, 2, EMPTY, 3, EMPTY, 1, EMPTY, EMPTY, EMPTY, 0, 0, 0, 0, 0, 0] };
         let bottom = layer(&plan, 0, &set);
         assert_eq!(bottom.resolution(), [4, 2]);
         assert_eq!(bottom.pixels()[0], Color32::from_rgb(20, 20, 20));
