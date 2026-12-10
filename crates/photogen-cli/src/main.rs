@@ -20,7 +20,7 @@ use photogen_core::raster::LinearImage;
 use photogen_core::recipe::{EMPTY, StackConfig};
 use photogen_core::suggest::{SuggestOptions, suggest};
 use photogen_core::texture;
-use photogen_core::cutout::Part;
+use photogen_core::cutout::{BorderHeight, Part};
 use photogen_io::{load_depth, load_image, load_mask, save_depth, save_mask, to_rgb_image, write_3mf_file};
 use photogen_models::{ModelFile, Step};
 use std::sync::Mutex;
@@ -215,6 +215,17 @@ struct SimulateArgs {
     /// Filament for the border [default: the lightest of --filaments]
     #[arg(long, value_name = "NAME", requires = "keep")]
     border_filament: Option<String>,
+    /// With --border, on a textured or relief cutout: whether the border
+    /// follows the subject's height, changing gently along its length, or
+    /// stands level all round
+    #[arg(long, value_enum, default_value_t = BorderHeightArg::Follow, requires = "keep")]
+    border_height: BorderHeightArg,
+    /// With --border, on a textured or relief cutout: how much of the
+    /// subject's rise the border takes, of the subject beside it when
+    /// following and of its highest point when level: 0 as on a level
+    /// print, 1 the subject's height, above 1 a lip standing proud of it
+    #[arg(long, value_name = "SHARE", default_value_t = 1.0, requires = "keep")]
+    border_rise: f64,
     /// With --keep: crop to the subject, outline and border, so that
     /// --width-mm is the width of the piece itself (within --crop if given)
     #[arg(long, requires = "keep")]
@@ -395,6 +406,14 @@ struct FitArgs {
 enum Mode {
     Flat,
     Relief,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum BorderHeightArg {
+    /// Rising and falling with the subject beside it, gently along its length
+    Follow,
+    /// One height all the way round
+    Level,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -629,6 +648,11 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
         cutout_min_width_mm: args.min_width,
         border_mm: args.border,
         border_filament,
+        border_height: match args.border_height {
+            BorderHeightArg::Follow => BorderHeight::Follow,
+            BorderHeightArg::Level => BorderHeight::Level,
+        },
+        border_rise: args.border_rise,
         fit_to_subject: args.fit_subject,
         smooth_outline: !args.stepped_outline,
     };
@@ -651,10 +675,13 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
         Detail::Flat { .. } => format!("{} color layers", config.color_layers),
         Detail::Relief { .. } => format!("relief of up to {} layers", config.color_layers),
     };
+    // Where texture or relief makes the piece taller than its base and
+    // color layers, its height in all, as the export gives it.
+    let tall = planned.total_height_mm().map_or(String::new(), |t| format!(" x {t:.2}"));
     match planned.piece_px() {
         // A cutout's size is the piece's, not its rectangle's.
         Some([left, top, right, bottom]) => println!(
-            "Print: a piece {:.1} x {:.1} mm, {} x {} px at {} mm, cut from {:.0} x {:.0} mm; {layers} of {} mm on a {} mm base",
+            "Print: a piece {:.1} x {:.1}{tall} mm, {} x {} px at {} mm, cut from {:.0} x {:.0} mm; {layers} of {} mm on a {} mm base",
             (right - left) as f64 * pixel_mm,
             (bottom - top) as f64 * pixel_mm,
             right - left,
@@ -666,7 +693,7 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
             config.base_thickness_mm
         ),
         None => println!(
-            "Print: {:.0} x {:.0} mm, {} x {} px at {} mm, {layers} of {} mm on a {} mm base",
+            "Print: {:.0} x {:.0}{tall} mm, {} x {} px at {} mm, {layers} of {} mm on a {} mm base",
             size.width_mm(),
             size.height_mm(),
             size.width_px,

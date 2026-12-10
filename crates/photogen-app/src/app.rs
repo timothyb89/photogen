@@ -13,7 +13,7 @@ use eframe::egui::{
     self, Color32, ColorImage, CursorIcon, Pos2, Rect, RichText, Sense, TextureFilter, TextureHandle,
     TextureOptions, TextureWrapMode, Ui, Vec2, pos2, vec2,
 };
-use photogen_core::cutout::SubjectMask;
+use photogen_core::cutout::{BorderHeight, SubjectMask};
 use photogen_core::filament::Library;
 use photogen_core::job::{Maps, Mode, Order, Settings, TEXTURE_WITH_DEPTH_MM, base_fits_layers};
 use photogen_core::printer::Printer;
@@ -805,6 +805,28 @@ impl App {
                 if let Some(picked) = picked {
                     self.choice.set_border(picked.as_deref());
                 }
+                ui.end_row();
+
+                ui.label("Border height").on_hover_text(
+                    "On a textured or relief cutout: whether the border follows the subject's height, changing gently along its length, or stands level all round",
+                );
+                ui.add_enabled_ui(s.border_mm > 0.0, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.radio_value(&mut s.border_height, BorderHeight::Follow, "Follows the subject")
+                            .on_hover_text("Rises and falls with the subject beside it, ramping gently where the subject steps");
+                        ui.radio_value(&mut s.border_height, BorderHeight::Level, "Level")
+                            .on_hover_text("One height all the way round");
+                    });
+                });
+                ui.end_row();
+
+                ui.label("Border rise").on_hover_text(
+                    "How much of the subject's rise the border takes: of the subject beside it when following, of its highest point when level. 0 as on a level print, 1 the subject's height, above 1 a lip standing proud of it",
+                );
+                ui.add_enabled_ui(s.border_mm > 0.0, |ui| {
+                    ui.add(slider(&mut s.border_rise, 0.0..=1.5).suffix(" ×").step_by(0.05).max_decimals(2))
+                        .accessible_name("Border rise, as a share of the subject's");
+                });
                 ui.end_row();
             });
         });

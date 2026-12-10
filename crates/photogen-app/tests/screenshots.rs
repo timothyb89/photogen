@@ -33,6 +33,7 @@ use photogen_core::filament::Library;
 use photogen_core::job::{Mode, Settings};
 use photogen_core::raster::LinearImage;
 use photogen_core::printer::SNAPMAKER_U1;
+use photogen_core::cutout::BorderHeight;
 use photogen_core::texture::Steep;
 use photogen_core::watch::Stage;
 use photogen_models::Step;
@@ -365,6 +366,24 @@ fn screenshots() {
         harness.state_mut().set_orbit(Orbit { camera: Camera { turn: 5.6, tilt: 0.55, ..Camera::START }, exaggeration: 3.0 });
         harness.run_steps(2);
         save(&mut harness, "cutout-3d");
+
+        // A textured cutout sized by its subject, its border seen from the
+        // side low down: following the subject, at half its rise, and level.
+        if harness.state().maps_loaded().0 {
+            let s = harness.state_mut().settings_mut();
+            (s.texture_mm, s.fit_to_subject, s.width_mm, s.border_mm) = (2.1, true, 100.0, 1.5);
+            for (height, rise, name) in [(BorderHeight::Follow, 1.0, "follow"), (BorderHeight::Follow, 0.5, "follow-half"), (BorderHeight::Level, 1.0, "level")] {
+                (harness.state_mut().settings_mut().border_height, harness.state_mut().settings_mut().border_rise) = (height, rise);
+                wait_for_plan(&mut harness);
+                harness.state_mut().show_pictures(Picture::Shaded, Picture::Solid);
+                harness.state_mut().set_orbit(Orbit { camera: Camera { turn: 0.15, tilt: 0.25, zoom: 1.6, ..Camera::START }, exaggeration: 3.0 });
+                harness.run_steps(2);
+                save(&mut harness, &format!("cutout-border-{name}-3d"));
+                println!("border {name}: {}", harness.state().report().unwrap().lines()[0]);
+            }
+            let s = harness.state_mut().settings_mut();
+            (s.texture_mm, s.fit_to_subject, s.width_mm, s.border_height, s.border_rise) = (0.0, false, 180.0, BorderHeight::Follow, 1.0);
+        }
         harness.state_mut().set_orbit(Orbit::default());
         harness.state_mut().settings_mut().cutout = false;
         harness.state_mut().settings_mut().border_mm = 0.0;

@@ -212,13 +212,11 @@ Made by the user:
 | 2026-12-10 | Steep parts of a textured surface become cliffs on the picture's edges by default: printed at 3 mm on the frog cutout, the result is "quite good". Terraces stay an option and are not the default; stepping one smooth subject looked a little odd. Smoothing stays at one pixel. |
 | 2026-12-10 | Levels are for distinct objects, or distinct parts of one, chosen by the user by clicking them, with depth texture optionally on top of each. |
 | 2026-12-10 | Later features wanted: editing by hand what the models give (trim, flatten, change height), and a hole or loop for hanging a cutout. |
+| 2026-12-10 | Texture height means the height added by texture; the print's total height is shown beside it. |
+| 2026-12-10 | A cutout's border changes height gently along its length and need not match the subject beside it (the printed notch was harsh enough to catch on fabric), with a level mode and a multiplier for its rise. |
 
 Open, waiting on the user:
 
-- Whether a cutout's texture height means its subject's own relief (as
-  built on 2026-12-10) or the piece's height above the base, and whether
-  its border should ramp where the subject's own cliffs meet the outline
-  ([depth and texture](features/depth-and-texture.md)).
 - Whether to commit the test images (36 MB).
 - Copyright holder for the license files.
 - Whether an LGPL raw-decoding dependency is acceptable in the main tool.

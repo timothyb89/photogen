@@ -1735,3 +1735,85 @@ after, the frog's back rim no longer drops; the frog's head and legs
 stand out more against its back, whose edge the depth model puts
 furthest away, so at 3 mm the back's border is only 5 to 20 layers
 tall; the shaded picture shows more relief and a cliff along the throat.
+
+## 2026-12-10: a border that changes height gently, and its modes
+
+**The user's answers** to the two questions of the last entry. Texture
+height should mean the height added by texturing, and "a 'total height'
+metric in the UI wouldn't go amiss". On the border: "a gentle curve or
+fillet on border steps would be nice in general - the border is something
+we're adding, and the edges of the cutout are themselves curved"; it need
+not match the print's height 1:1, and modes such as constant against
+dynamic height with a multiplier could be offered. "As is, the notch on
+the frog print is harsh enough to catch on fabric; if this was used as a
+keychain, it could likely damage clothing."
+
+Predictions from the model, not prints. The whole frog cut out as in the
+last entry (100 mm, 1.5 mm Cotton White border, 0.6 mm base, cliffs on
+edges), "before" being the tool as merged at 06d70ad. "Steepest" is the
+largest difference in layers between two neighbouring pixels of the
+border (8-neighbours), read from the layer pictures by a script outside
+the tool.
+
+| Border | Texture | Border height, layers | Steepest | Regions | Small | Tool changes |
+|---|---|---|---|---|---|---|
+| before (as tall as its neighbour) | 2.1 mm | 5 to 27 | 11 | 1,210 | 29 | 123 |
+| following, rise 1 | 2.1 mm | 5 to 27 | 2 | 1,210 | 28 | 123 |
+| following, rise 0.5 | 2.1 mm | 5 to 16 | 2 | 1,212 | 29 | 123 |
+| following, rise 0 | 2.1 mm | 5 | 0 | 1,193 | 30 | 123 |
+| level, rise 1 | 2.1 mm | 31 | 0 | 1,187 | 28 | 123 |
+| level, rise 0.5 | 2.1 mm | 18 | 0 | 1,182 | 28 | 123 |
+| no border | 2.1 mm | | | 1,212 | 37 | 123 |
+| before | 3 mm | 5 to 37 | 17 | 1,420 | 55 | 170 |
+| following, rise 1 | 3 mm | 5 to 37 | 2 | 1,417 | 53 | 170 |
+| following, rise 0.5 | 3 mm | 5 to 21 | 2 | 1,407 | 54 | 170 |
+| following, rise 0 | 3 mm | 5 | 0 | 1,378 | 55 | 170 |
+| level, rise 1 | 3 mm | 43 | 0 | 1,382 | 53 | 171 |
+| level, rise 0.5 | 3 mm | 24 | 0 | 1,370 | 53 | 170 |
+| no border | 3 mm | | | 1,425 | 51 | 171 |
+
+- The color error is the same in every row of a height (3.9 / 10.1 /
+  32.3 at 2.1 mm, 3.9 / 10.6 / 32.3 at 3 mm): the border carries no
+  image.
+- Each of the former steps of 10 to 17 layers is now a ramp a few mm
+  long with rounded ends; elsewhere a following border at rise 1 stands
+  as before. The border's mode changes no tool changes, since the
+  subject's color layers already put Cotton White in nearly every
+  printed layer.
+- A relief cutout (`--mode relief` with the same cutout settings, up to
+  20 layers): its border's steepest step falls
+  from 16 to 2 following at rise 1, with 323 regions against 349 and 45
+  tool changes either way; level at rise 0.5 it is 10 layers all round,
+  283 regions, 0 small, 39 tool changes.
+- Unchanged byte for byte against 06d70ad: the level cutout with its
+  border (folder, 3MF, description), the level crop, the crop at 3 mm,
+  the 3 mm cutout without a border, and a relief cutout without a border
+  and a relief print, each at the default settings.
+- **Exports**, checked with Snapmaker Orca's `--info`, both manifold:
+  `out/export/frog-cutout-2.1mm.3mf` (following, rise 1) 100.0 x 49.2 x
+  3.08 mm, 6,797.6 mm³ in 212,556 facets; `out/export/frog-cutout-2.1mm-
+  level-border.3mf` (level, rise 1) the same size, 7,372.1 mm³ in 211,476
+  facets. Each is 31 printed layers above the base, 123 tool changes,
+  error 3.9 / 10.1 / 32.3; 1,210 and 1,187 regions.
+- The total height now shown: `Print: a piece 100.0 x 49.2 x 3.08 mm`,
+  as the export's own line gives it (`100 x 49 x 3.08 mm`).
+
+**Pictures**, in `out/cutout-border-r3/` of the worktree that made them:
+the border's height along the outline before and after, following at 1
+and 0.5 and level, at 2.1 and 3 mm and for the relief cutout; shaded
+pictures, whole and of the head; and the desktop screen's 3D view of the
+2.1 mm cutout from low at the front, following at 1 and 0.5 and level
+(base 1 mm there, so 3.48 mm tall). As seen by the agent:
+
+- The plots: before, the border's height is flat runs joined by vertical
+  steps; following at 1 the same runs are joined by S-shaped ramps of a
+  few mm; at 0.5 the same shape at about half the height; level a flat
+  line.
+- In 3D, following at 1, the white wall around the piece rises and falls
+  with the frog, with no step in it. At 0.5 it is lower, and above it the
+  subject's own raised side shows all round: a band of the color layers
+  over a dark line of the black base, as expected. Level at 1 the border
+  is a white wall as tall as the frog's head all round, the frog sitting
+  in it as in a dish.
+- In the shaded pictures a level border stands above the subject beside
+  it nearly everywhere, which draws a dark line along its inner edge.
