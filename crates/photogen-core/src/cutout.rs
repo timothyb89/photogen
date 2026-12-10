@@ -359,23 +359,76 @@ pub fn fill_outside(image: &LinearImage, kept: &[bool]) -> LinearImage {
 /// itself.
 const DEPTH_EDGE_PX: f64 = 4.0;
 
+/// How many pixels of the subject next to its outline take the depth of the
+/// subject just inside them. A depth model's edges are a pixel or two off
+/// the picture's, so where the mask reaches past them its outermost pixels
+/// carry the background's depth: a strip along the outline standing far
+/// below the subject, which the border beside it would copy as a notch.
+pub const DEPTH_RIM_PX: usize = 2;
+
 /// The depth map to shape a cutout's surface by, already at the print's
-/// size: the kept pixels as they are, those just outside continuing the
-/// nearest kept one, and the rest at the subject's mean nearness. The
-/// subject's own nearest and farthest points then set the texture's range,
-/// as a crop's do.
+/// size: the kept pixels as they are, except the [`DEPTH_RIM_PX`] next to
+/// the outline, which continue the subject just inside them; those just
+/// outside continuing the nearest kept one; and the rest at the subject's
+/// mean nearness. The subject's own nearest and farthest points then set
+/// the texture's range, as a crop's do.
 pub fn fill_depth_outside(map: &DepthMap, kept: &[bool]) -> DepthMap {
     let values: Vec<f32> = map.nearness.iter().zip(kept).filter(|(_, k)| **k).map(|(&v, _)| v).collect();
     let mean = values.iter().sum::<f32>() / values.len().max(1) as f32;
+    let inner = continue_rim(&map.nearness, kept, map.width, map.height, DEPTH_RIM_PX);
     let edge = border(kept, map.width, map.height, DEPTH_EDGE_PX);
     let nearness = (0..kept.len())
         .map(|p| match (kept[p], edge[p]) {
-            (true, _) => map.nearness[p],
-            (false, Some(nearest)) => map.nearness[nearest],
+            (true, _) => inner[p],
+            (false, Some(nearest)) => inner[nearest],
             (false, None) => mean,
         })
         .collect();
     DepthMap { nearness, ..map.clone() }
+}
+
+/// `values` with the kept pixels within `rim` steps of the outline given
+/// the value of the nearest kept pixel one step further in. Parts of the
+/// subject too thin to have pixels that far in keep their own values.
+fn continue_rim(values: &[f32], kept: &[bool], width: usize, height: usize, rim: usize) -> Vec<f32> {
+    use std::collections::VecDeque;
+    let neighbours = |p: usize| crate::plan::neighbours(p, width, height);
+    // Steps from the outline, counting the kept pixels beside it as one.
+    let mut steps = vec![usize::MAX; kept.len()];
+    let mut queue: VecDeque<usize> = VecDeque::new();
+    for p in (0..kept.len()).filter(|&p| kept[p]) {
+        let (x, y) = (p % width, p / width);
+        let on_image_edge = x == 0 || y == 0 || x + 1 == width || y + 1 == height;
+        if neighbours(p).any(|n| !kept[n]) || on_image_edge {
+            steps[p] = 1;
+            queue.push_back(p);
+        }
+    }
+    while let Some(p) = queue.pop_front() {
+        for n in neighbours(p) {
+            if kept[n] && steps[n] == usize::MAX {
+                steps[n] = steps[p] + 1;
+                queue.push_back(n);
+            }
+        }
+    }
+    // The ring just inside the rim hands its values outward to the rim.
+    let mut out = values.to_vec();
+    let mut reached = vec![false; kept.len()];
+    let mut queue: VecDeque<usize> = (0..kept.len()).filter(|&p| kept[p] && steps[p] == rim + 1).collect();
+    for &p in &queue {
+        reached[p] = true;
+    }
+    while let Some(p) = queue.pop_front() {
+        for n in neighbours(p) {
+            if kept[n] && !reached[n] && steps[n] <= rim {
+                reached[n] = true;
+                out[n] = out[p];
+                queue.push_back(n);
+            }
+        }
+    }
+    out
 }
 
 /// Empties every layer of the plan outside the kept pixels.
@@ -516,5 +569,33 @@ mod tests {
         let mut plan = Plan { width: 2, height: 1, depth: 2, stacks: vec![0, 1, 2, 3], target: vec![[0.0; 3]; 2] };
         empty_outside(&mut plan, &[true, false]);
         assert_eq!(plan.stacks, [0, 1, EMPTY, EMPTY]);
+    }
+
+    #[test]
+    fn the_subjects_outermost_pixels_take_the_depth_just_inside_them() {
+        // A subject 12 x 8 in a field 20 x 16, near (1.0) except where the
+        // depth model's edge falls short: along a stretch of its top edge
+        // the outermost two rows carry the background's depth (0.0).
+        let (width, height) = (20, 16);
+        let kept: Vec<bool> = (0..width * height).map(|p| (4..16).contains(&(p % width)) && (4..12).contains(&(p / width))).collect();
+        let nearness = (0..width * height)
+            .map(|p| {
+                let (x, y) = (p % width, p / width);
+                if kept[p] && !((6..12).contains(&x) && y < 6) { 1.0 } else { 0.0 }
+            })
+            .collect();
+        let filled = fill_depth_outside(&DepthMap::new(width, height, nearness).unwrap(), &kept);
+        // The notch is gone: the rim and what continues it outside stand as
+        // the subject does.
+        for (p, &v) in filled.nearness.iter().enumerate() {
+            let (x, y) = (p % width, p / width);
+            if (3..17).contains(&x) && (1..15).contains(&y) {
+                assert_eq!(v, 1.0, "at {x}, {y}");
+            }
+        }
+        // A subject too thin to have an inside keeps its own depth.
+        let thin: Vec<bool> = (0..width).map(|x| (5..15).contains(&x)).collect();
+        let line = DepthMap::new(width, 1, (0..width).map(|x| x as f32).collect()).unwrap();
+        assert_eq!(fill_depth_outside(&line, &thin).nearness[5..15], line.nearness[5..15]);
     }
 }

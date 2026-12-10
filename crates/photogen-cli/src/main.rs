@@ -197,7 +197,7 @@ struct SimulateArgs {
     texture_steps: usize,
     /// With --depth: what steep parts of the surface become, where it rises
     /// by more than a stack of color layers within a few pixels
-    #[arg(long, value_enum, default_value_t = Steep::Slope, requires = "depth")]
+    #[arg(long, value_enum, default_value_t = Steep::Edge, requires = "depth")]
     texture_steep: Steep,
     /// Print only the subject, cut to its outline: a grayscale picture of
     /// the same view as the image, white where the subject is and black

@@ -7,11 +7,13 @@ to a subject's outline.
 **Status:** texture from depth works in flat mode and its sheet of four
 panels is printed and judged: color holds, the user likes the effect,
 finds 1.2 mm the most interesting height and wants taller ones tried.
-Texture of 3 and 5 mm now plans cleanly by prediction when steep parts
-are made cliffs, optionally on the picture's edges or in terraces; the
-defaults are unchanged until the user chooses; none of it is printed.
+Texture of 3 and 5 mm plans cleanly with steep parts made cliffs on the
+picture's edges, which the user chose as the default from a printed
+cutout; terraces are an option.
 Cutouts work from a subject mask and three are
-printed, level and with 3 mm of texture, which the user finds quite good. The tool makes both maps itself on the desktop, from the command line
+printed, level and with 3 mm of texture, which the user finds quite good;
+a textured cutout's height now spans the subject's own relief, with
+nothing under everything and no notch in its border. The tool makes both maps itself on the desktop, from the command line
 or with a button in the desktop screen; the browser is to come. Objects
 on planes are planned. After the first
 relief print, this is where the user sees relief becoming worthwhile.
@@ -82,7 +84,7 @@ flat color, and a subject mask beside the image with cutouts from it.
   far things, which a depth model gives as soft steps a few pixels wide.
   `--texture-steep` (`Settings::texture_steep`, `texture::Steep`) says
   what they become:
-  - `slope` (the default): a slope a layer at a time, as the map gives
+  - `slope`: a slope a layer at a time, as the map gives
     it. Above about 1.2 mm each layer of it is a band a pixel wide, and
     every band carries five color layers, so each printed layer holds
     stripes too thin to print.
@@ -91,12 +93,15 @@ flat color, and a subject mask beside the image with cutouts from it.
     counting 1.4), so the surface stays level up to one cliff half way
     across. Two passes of a median over the steep part straighten the
     cliff's line. Gentle slopes are left exactly as they were.
-  - `edge`: as `cliff`, except that crossing a difference in color costs
+  - `edge` (the default, the user's choice of 2026-12-10): as `cliff`,
+    except that crossing a difference in color costs
     distance too, half a pixel for every unit of color difference in the
     level plan's predicted colors, so the cliff follows the strongest edge
     in the picture within the steep part. The picture only chooses where
     a cliff lies within a steep part; elsewhere it changes no height, so
-    the grain within one thing is not printed into its surface.
+    the grain within one thing is not printed into its surface. A
+    settings file saved before steep parts could be chosen takes this
+    default too: it was saved with no choice made.
 - **Terraces.** With `--texture-steps N` (`Settings::texture_step_layers`)
   the surface rises N layers at a time, like stacked paper, and the
   tallest point is rounded to whole steps (3 mm with steps of five is
@@ -138,11 +143,24 @@ Cutouts, with `simulate --keep MASK`:
 - **Border.** With `--border MM`, a ring that wide around the outline is
   printed in one filament (`--border-filament`; the lightest neutral one
   unless named), over the same base and as tall as the column beside it,
-  so it also follows texture and relief.
+  so it also follows texture and relief. It is its own filament from the
+  base up; under it the subject's color layers already put that filament
+  in nearly every printed layer, so it costs almost no tool changes.
 - **Planning.** What is cut away must not steer the plan, so those pixels
   are given the subject's mean color before planning and the slab-order
   search looks only at the subject. A depth map is treated the same way:
-  the subject's own nearest and farthest points set the texture's range.
+  the subject's own nearest and farthest points (less a hundredth of its
+  pixels at each end) set the texture's range, so the asked height is the
+  subject's own relief and its lowest point stands on the base. Cut-away
+  pixels, and the subject's edge continued four pixels past the outline,
+  play no part in the range.
+- **The subject's rim.** A depth model's edges are a pixel or two off the
+  mask's, so where the mask reaches past them the subject's outermost
+  pixels carry the background's depth: a strip along the outline far
+  below the subject, which the border beside it copied as a notch. The
+  two pixels of the subject next to the outline (`cutout::DEPTH_RIM_PX`)
+  take the depth of the subject just inside them; parts of the subject
+  too thin to have an inside keep their own.
 - **Size.** With `--fit-subject` the print is cropped to the subject and
   its border, so that `--width-mm` is the width of the piece itself. The
   bounds are found in three rounds, each at the scale the last one's piece
@@ -226,9 +244,31 @@ frog crop.
 - **The whole frog cut out** at 100 mm with 3 mm of texture, where the
   subject has shape of its own: 205 small regions as slopes, 53 as cliffs,
   43 on edges and 26 on edges in terraces of five; mean error 4.1, 3.7, 3.7
-  and 3.4 (3.3 level). Exported on edges, Snapmaker Orca reads it as a
-  manifold solid 100.0 x 49.2 x 4.04 mm, as it does the 3 mm crop
-  (90 x 60 x 4.04 mm).
+  and 3.4 (3.3 level), with the range then taken over the whole picture.
+  Exported on edges, Snapmaker Orca reads it as a manifold solid
+  100.0 x 49.2 x 4.04 mm, as it does the 3 mm crop (90 x 60 x 4.04 mm).
+- **Three frog cutouts printed** (2026-12-10, no photos): level, 3 mm on
+  edges and 3 mm in terraces of ten. The smooth one is "quite good" and
+  cliffs on edges "a good default"; terraces look "a little odd" on the
+  frog and depend on the subject. Both textured ones stood on 12 layers
+  (0.96 mm) under everything, and the smooth one's border had a notch.
+- **The subject's own range** (2026-12-10, predictions): the printed 3 mm
+  cutout's subject rose from 12 to 38 layers; it now rises from 0 to 38,
+  so 3 mm is all relief, at 170 tool changes against 141 and 3.9 mean
+  error against 3.7. The printed relief (26 layers) is now asked for as
+  2.1 mm: 31 printed layers against 43, 123 tool changes against 141,
+  6,798 mm³ against 10,583 (by the slicer).
+- **The border's tool changes**: with nothing under everything, the
+  border adds none (170 with it, 171 without at 3 mm; 79 and 79 at
+  1.2 mm), against 15 and 6 before. A border dark below a white cap would
+  save nothing and is not built.
+- **The notch** was in the subject, not only the border: along the
+  frog's back the outermost one or two rows stood 10 to 11 layers below
+  the subject just inside them, at the background's depth. With the rim
+  continued, the border's height along the back changes by a layer or
+  two at a time; it still steps, by 11 to 17 layers, at the four places
+  where the subject's own cliffs (head against back, legs against body)
+  meet the outline.
 - **Steps show.** Within 0.8 mm of a one-layer step the print is 0.3 to
   0.4 further from its prediction, and about 2 further beside a step of
   two or three layers. In the photo the fastest changes of height carry
@@ -405,9 +445,9 @@ Models in use:
 
 - **One print of one image.** The frog's depth is mostly steps between
   things; an image with more shape of its own is untried.
-- **Texture above about 1.2 mm leaves slivers as slopes**, the default:
-  steep parts become bands of height a pixel wide. Cliffs or terraces
-  avoid it, but neither is the default until the user chooses.
+- **Texture above about 1.2 mm leaves slivers as slopes**: steep parts
+  become bands of height a pixel wide. Cliffs, the default, and terraces
+  avoid it.
 - **A cliff misses the picture's edge about a third of the time**, even
   on edges: a strip a pixel or two wide of one thing's color stands on
   the other side, as on the frog's green rim, which is as unlike the pale
@@ -460,9 +500,18 @@ Models in use:
 - A smoothed outline makes the 3MF about 70% larger, since every pixel
   along it is built on its own.
 - Three cutouts are printed and none photographed.
-- **A textured cutout stands on layers nothing needs**: its height range is taken over the whole cropped picture, so the subject's lowest point is already well up (12 layers on the 3 mm frog).
-- **The border is its filament from the base up**, so every layer above the base needs that tool as well as the base's.
-- **The border dips wherever the subject's edge does**, which leaves notches.
+- **A cutout's asked texture height is its subject's relief**, so a cutout
+  planned before 2026-12-10 at a given height now stands with more relief
+  and the same total height; at 3 mm on the frog that costs 29 more tool
+  changes and 0.2 of mean color error. Asking for the old relief (2.1 mm
+  for the printed 3 mm frog) saves 12 layers.
+- **The border steps where the subject's own cliffs meet the outline**,
+  by up to 17 layers on the 3 mm frog, standing level with the subject on
+  either side; it does not ramp between them.
+- **Only two pixels of rim are continued.** Where a depth model's edge
+  falls further inside the mask, a strip of the subject still stands at
+  the background's depth, and so does the border beside it. A relief
+  cutout's border follows its columns as before.
 - What the models give cannot be edited by hand.
 - A cutout cannot be read by `compare`, which relies on the rectangular
   frame.
@@ -503,9 +552,10 @@ Cutouts:
 - [x] Optional border around the subject
 - [x] A cutout's export checked in the slicer
 - [x] Print a cutout (the frog, level and with 3 mm of texture two ways)
-- [ ] A textured cutout's height starts at the subject's own lowest point, with no layers under everything
-- [ ] A border that costs no needless tool changes
-- [ ] A border whose height changes gently along its length, with no notches
+- [x] A textured cutout's height starts at the subject's own lowest point, with no layers under everything
+- [x] A border that costs no needless tool changes (measured: with nothing under everything it costs none)
+- [x] A border with no notches where the depth model's edge falls short of the outline
+- [ ] A border that ramps gently where the subject's own cliffs meet the outline, if the user wants it
 - [ ] A hole, or a loop at the edge, for hanging a cutout as a keychain or ornament
 - [ ] Edit by hand what the models give: trim the mask, flatten or change the height of chosen parts
 - [x] A cutout sized by its subject: cropped to the mask, with the subject's printed width given
@@ -529,7 +579,7 @@ Texture from depth:
 - [x] Terraces: a surface that rises a chosen number of layers at a time
 - [x] A 3 mm export checked in the slicer
 - [x] The texture's defaults settled with the user from a print: cliffs on the picture's edges, no terraces
-- [ ] Cliffs on the picture's edges as the default for steep parts
+- [x] Cliffs on the picture's edges as the default for steep parts
 - [ ] Keep a strip a pixel or two wide on the side of a step it belongs to, where the picture alone cannot tell
 - [ ] Print texture of 3 mm or more, on an image that suits it better than the frog
 - [ ] Keep one-layer contours of height from showing as lines across a surface
@@ -552,15 +602,12 @@ Objects on planes:
 - How much texture height is worth its print time? The sheet tries 0.48,
   0.8 and 1.2 mm; the user finds the tallest the most interesting and
   wants 3 mm or more tried.
-- Should steep parts be cliffs on edges by default? By prediction that is
-  better than slopes at every height tried, 1.2 mm included, and costs
-  nothing; but how a cliff of 3 mm looks, and whether its wall of base
-  filament shows, is for a print to say. The user's call.
-- Should the smoothing default be 0.8 mm rather than one pixel? At
-  1.2 mm as slopes it halves the small regions at the same mean error.
-- Smooth domes or stacked paper: plain cliffs keep the shape of a dome,
-  terraces of five or ten give planes and better color. Which does the
-  user want, and should it depend on the height?
+- Should the border ramp where the subject's own cliffs meet the
+  outline, or keep stepping with the subject? The user suggested a border
+  whose height changes gently; the notch they saw is gone, the steps at
+  cliffs remain.
+- Should a cutout's texture height be given as the subject's relief (as
+  now) or as the piece's total height above the base?
 - Should height follow true depth, or be reshaped so the subject stands
   out and has form? The frog's map argues for some reshaping.
 - Should a plane's edge be a clean wall of one filament, so that the side of

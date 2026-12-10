@@ -337,7 +337,7 @@ fn screenshots() {
             harness.run_steps(2);
             save(&mut harness, &format!("textured-3mm-{name}-3d"));
         }
-        harness.state_mut().settings_mut().texture_steep = Steep::Slope;
+        harness.state_mut().settings_mut().texture_steep = Steep::default();
         harness.state_mut().set_orbit(Orbit::default());
         harness.state_mut().settings_mut().texture_mm = 0.0;
     }

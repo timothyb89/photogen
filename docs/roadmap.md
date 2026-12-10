@@ -215,6 +215,10 @@ Made by the user:
 
 Open, waiting on the user:
 
+- Whether a cutout's texture height means its subject's own relief (as
+  built on 2026-12-10) or the piece's height above the base, and whether
+  its border should ramp where the subject's own cliffs meet the outline
+  ([depth and texture](features/depth-and-texture.md)).
 - Whether to commit the test images (36 MB).
 - Copyright holder for the license files.
 - Whether an LGPL raw-decoding dependency is acceptable in the main tool.

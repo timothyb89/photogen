@@ -188,7 +188,7 @@ impl Default for Settings {
             texture_mm: 0.0,
             texture_smoothing_mm: None,
             texture_step_layers: 1,
-            texture_steep: Steep::Slope,
+            texture_steep: Steep::Edge,
             cutout: false,
             cutout_min_width_mm: 1.2,
             border_mm: 0.0,
@@ -758,7 +758,10 @@ pub fn run_watched(
             };
             // Steps follow the colors the level print gives each pixel.
             let guide = (settings.texture_steep == Steep::Edge).then(|| plan.predicted_lab(&model));
-            let mut heights = texture::shape(&map, guide.as_deref(), &shaping);
+            // A cutout's height spans its subject's own nearest and farthest
+            // points: what is cut away, and the subject's edge continued past
+            // the outline, set none of it.
+            let mut heights = texture::shape(&map, guide.as_deref(), kept.as_deref(), &shaping);
             if let Some(kept) = &kept {
                 // The outline cuts bands of height that were large enough
                 // across the whole picture down to specks along its edge;
@@ -893,10 +896,17 @@ mod tests {
         assert_eq!(Settings { smoothness: Some(0.25), ..settings.clone() }.smoothness_in_force(), 0.25);
         assert_eq!((flat.pixel_in_force(&SNAPMAKER_U1), Settings { pixel_mm: Some(0.2), ..flat }.pixel_in_force(&SNAPMAKER_U1)), (0.4, 0.2));
         assert_eq!(Settings::default().stack_config(), StackConfig::default());
-        // Texture is shaped as it always was unless asked otherwise: a
-        // pixel's blur, whatever the pixel's size, every layer, slopes.
+        // Texture is shaped unless asked otherwise with a pixel's blur,
+        // whatever the pixel's size, every layer, and steep parts as cliffs
+        // on the picture's edges.
         let textured = Settings { texture_mm: 1.2, ..Settings::default() };
-        assert_eq!(textured.texture_shaping(0.4), Shaping::plain(15, 7));
+        assert_eq!(textured.texture_shaping(0.4), Shaping { steep: Steep::Edge, ..Shaping::plain(15, 7) });
+        // A file saved before steep parts could be chosen takes the default
+        // too: it was saved with no choice made.
+        let older: Settings = serde_json::from_str(r#"{"texture_mm": 1.2, "texture_smoothing_mm": null, "texture_step_layers": 1}"#).unwrap();
+        assert_eq!(older.texture_steep, Steep::Edge);
+        let chosen: Settings = serde_json::from_str(r#"{"texture_mm": 1.2, "texture_steep": "slope"}"#).unwrap();
+        assert_eq!(chosen.texture_steep, Steep::Slope);
         assert_eq!(textured.texture_shaping(0.25).blur_px, texture::BLUR_PX);
         assert_eq!((textured.texture_smoothing_in_force(0.4), textured.texture_smoothing_in_force(0.25)), (0.4, 0.25));
         let smoothed = Settings { texture_smoothing_mm: Some(1.2), texture_step_layers: 5, ..textured };
@@ -914,7 +924,7 @@ mod tests {
             smoothness: Some(0.25),
             texture_smoothing_mm: Some(0.8),
             texture_step_layers: 5,
-            texture_steep: Steep::Edge,
+            texture_steep: Steep::Cliff,
             ..Settings::default()
         };
         let json = serde_json::to_string(&settings).unwrap();
@@ -1029,6 +1039,49 @@ mod tests {
         let edges = cliff.step_edges().unwrap();
         assert_eq!(edges.steps, 30);
         assert!(run(&image, &Maps::default(), &filaments, &SNAPMAKER_U1, &small()).unwrap().step_edges().is_none());
+    }
+
+    #[test]
+    fn a_textured_cutout_spans_its_own_relief_and_its_border_has_no_notch() {
+        // The subject rises from left to right in front of a far
+        // background, and along part of its top edge the depth model's
+        // edge falls short: its outermost two printed rows there carry the
+        // background's depth.
+        let (image, filaments) = (image(120, 90), filaments());
+        let nearness = (0..120 * 90)
+            .map(|i| {
+                let (x, y) = (i % 120, i / 120);
+                let subject = (30..90).contains(&x) && (18..72).contains(&y);
+                let short = (40..80).contains(&x) && y < 24;
+                if subject && !short { 1.0 + x as f32 / 60.0 } else { 0.0 }
+            })
+            .collect();
+        let maps = with_subject(Maps { depth: Some(DepthMap::new(120, 90, nearness).unwrap()), ..Maps::default() });
+        let settings = Settings { texture_mm: 1.2, border_mm: 0.8, ..cut() };
+        for fitted in [false, true] {
+            let planned = run(&image, &maps, &filaments, &SNAPMAKER_U1, &Settings { fit_to_subject: fitted, ..settings.clone() }).unwrap();
+            let (rise, parts) = (planned.texture.as_ref().unwrap(), planned.cutout.as_ref().unwrap());
+            // The subject's own lowest point stands on the base, its highest
+            // at the asked height: nothing lies under everything.
+            let subject: Vec<u8> = rise.iter().zip(parts).filter(|&(_, &p)| p == Part::Kept).map(|(&h, _)| h).collect();
+            assert_eq!((subject.iter().min(), subject.iter().max()), (Some(&0), Some(&15)), "fitted: {fitted}");
+            if fitted {
+                // Sized by the subject the print is finer, and the strip
+                // more pixels deep than the rim that is continued.
+                continue;
+            }
+            // Along the top the border stands as the subject a few pixels
+            // in does, and climbs with it a layer or two a pixel: no notch.
+            let width = planned.size.width_px;
+            let height = |p: usize| planned.plan.stacks[p * planned.plan.depth..(p + 1) * planned.plan.depth].iter().filter(|&&f| f != EMPTY).count();
+            let top = (0..planned.size.height_px).find(|&y| (0..width).any(|x| parts[y * width + x] == Part::Kept)).unwrap();
+            let columns: Vec<usize> = (0..width).filter(|&x| parts[top * width + x] == Part::Kept).collect();
+            let border: Vec<usize> = columns.iter().map(|&x| height((top - 1) * width + x)).collect();
+            let inside: Vec<usize> = columns.iter().map(|&x| height((top + 3) * width + x)).collect();
+            assert!(border.len() > 15, "{border:?}");
+            assert!(border.windows(2).all(|w| w[0].abs_diff(w[1]) <= 2), "{border:?}");
+            assert!(border.iter().zip(&inside).all(|(b, i)| b.abs_diff(*i) <= 2), "{border:?} {inside:?}");
+        }
     }
 
     #[test]

@@ -1658,3 +1658,80 @@ terraces of 10 layers. No photos; a cutout has no frame for `compare`.
 - The border is as tall as the subject beside it at each point, so it
   dips where the subject's edge does: the notch is a few pixels of border
   some ten layers lower than their neighbours along the frog's back.
+
+## 2026-12-10: a cutout's texture over its own subject, and the border's notch
+
+Predictions from the model, not prints. The whole frog as printed
+(`photogen depth` and `photogen mask` on the whole photo, `--keep
+--border 1.5 --fit-subject --width-mm 100 --base-thickness 0.6`, the four
+charted filaments, the calibration), steep parts as cliffs on edges, now
+the default. "Before" is the tool as merged at f7c7398; "layers" counts
+printed layers above the base, "relief" the subject's own rise from its
+lowest to its highest column.
+
+**Why the layers under everything.** Not the cut-away background, which
+already took the subject's mean depth: the subject's edge, continued four
+pixels past the outline to keep the blur clean, multiplied the subject's
+outermost pixels, and those carry the background's depth where the mask
+reaches past the depth model's edge. Over the whole cropped map the
+farthest hundredth came at 0.43 against 0.59 for the subject's own
+pixels (on the map's 0 to 1 scale), so the subject's few far rim pixels
+took the bottom of the range and were then filled in as pits, leaving
+its lowest column 12 layers up.
+
+**What was changed.**
+
+- The range is taken over the subject's pixels alone, still less a
+  hundredth at each end, so a few far pixels do not take it.
+- The two pixels of the subject next to its outline take the depth of the
+  subject just inside them (`cutout::DEPTH_RIM_PX`), which is what the
+  border beside them copies.
+
+| Cutout | Texture | Layers | Relief | Regions | Small | Error mean / 95% / worst | Tool changes | Without the border |
+|---|---|---|---|---|---|---|---|---|
+| before | 1.2 mm | 20 | 13 (2 to 15) | 864 | 29 | 3.5 / 8.4 / 26.8 | 71 | 65 |
+| after | 1.2 mm | 20 | 15 | 951 | 25 | 3.6 / 9.2 / 29.0 | 79 | 79 |
+| before | 3 mm | 43 | 26 (12 to 38) | 1,142 | 43 | 3.7 / 9.6 / 32.3 | 141 | 126 |
+| after | 3 mm | 43 | 38 | 1,420 | 55 | 3.9 / 10.6 / 32.3 | 170 | 171 |
+| after, the printed relief | 2.1 mm | 31 | 26 | 1,210 | 29 | 3.9 / 10.1 / 32.3 | 123 | 123 |
+
+- The asked height is now the subject's own relief. At the same asked
+  height the piece is as tall and has more relief, which costs tool
+  changes (170 against 141 at 3 mm) and some color (3.9 against 3.7). The
+  relief that was printed at 3 mm is now 2.1 mm: 31 printed layers
+  against 43, 123 tool changes against 141.
+- In the slicer (Snapmaker Orca, `--info`): the 3 mm export,
+  `out/export/frog-cutout-3mm.3mf`, is a manifold solid 100.0 x 49.2 x
+  4.04 mm of 8,395.9 mm³ in 234,408 facets, against 10,583.0 mm³ for the
+  same cutout before; the 2.1 mm one, `out/export/frog-cutout-2.1mm.3mf`,
+  is manifold, 3.08 mm tall and 6,797.6 mm³.
+- **The border's tool changes.** Before, the border added 6 at 1.2 mm and
+  15 at 3 mm: the layers under everything held only the base and the
+  border's white. Now it adds none (one fewer at 3 mm, by chance of
+  absorption), because the subject's color layers put Cotton White in
+  nearly every printed layer anyway. A border of the base's filament
+  under a white cap would save nothing, so it is not built.
+- **The notch** was in the subject's surface, not only the border: along
+  the frog's back the outermost one or two rows of the subject stood at
+  17 to 19 layers where the subject a pixel or two in stood at 28 to 30,
+  and the border copied them. Before, the border's height along its
+  outline jumped by 5 layers or more between neighbouring points in 7
+  places, the largest by 11; now in 5 places, the largest 17, every one
+  where the subject's own cliffs (head against back, the legs against the
+  body) meet the outline, at which the border stands level with the
+  subject on both sides. Along the back it now changes by a layer or two
+  at a time.
+- Unchanged byte for byte against the merged tool: the level cutout (its
+  folder, 3MF and description) and the level crop. The crop with
+  `--texture-steep slope` at 1.2 mm still writes the same files as before
+  round one; the crop at 3 mm with the new default writes the same files
+  as `--texture-steep edge` did on 2026-12-09.
+
+**Pictures**, in `out/cutout-3mm-r2/` of the worktree that made them:
+`border-height-3mm.png` (the border's height along the outline before,
+after at 3 mm and after at 2.1 mm, and maps of it), and the cutout's
+`texture.png` and `shaded.png` before and after. As seen by the agent:
+after, the frog's back rim no longer drops; the frog's head and legs
+stand out more against its back, whose edge the depth model puts
+furthest away, so at 3 mm the back's border is only 5 to 20 layers
+tall; the shaded picture shows more relief and a cliff along the throat.
