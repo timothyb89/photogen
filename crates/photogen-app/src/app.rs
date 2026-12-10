@@ -56,6 +56,18 @@ pub struct Startup {
     /// Queries such as "charcoal black", resolved against the library.
     pub filaments: Vec<String>,
     pub settings: Option<Settings>,
+    /// Settings to read through the host and start from, where they cannot
+    /// be read before the screen starts (in a browser).
+    pub settings_file: Option<PathBuf>,
+    /// Export the first plan made here, as "Export 3MF…" would.
+    pub export: Option<PathBuf>,
+    /// The pictures to show, left then right.
+    pub pictures: Option<[Picture; 2]>,
+    /// Open the suggested filaments at once.
+    pub suggest: bool,
+    /// A library to bring into the user's own once the screen has read
+    /// what it has.
+    pub import: Option<PathBuf>,
 }
 
 /// What is kept between runs of the app.
@@ -165,6 +177,11 @@ pub struct App {
     suggest_tickets: u64,
     /// Filaments named on the command line, waiting for the library.
     queries: Option<Vec<String>>,
+    /// Where to export the first plan made, as asked at start-up.
+    export_pending: Option<PathBuf>,
+    /// A library to bring in once the library has been read, as asked at
+    /// start-up.
+    import_pending: Option<PathBuf>,
     /// A settings file whose base, covered and border filaments, positions
     /// in the set, wait for the set.
     positions: Option<Settings>,
@@ -232,7 +249,12 @@ impl App {
         if let Some(path) = startup.mask {
             host.load_mask(path);
         }
+        if let Some(path) = startup.settings_file {
+            host.load_settings(path);
+        }
         Self {
+            export_pending: startup.export,
+            import_pending: startup.import,
             host,
             printer,
             image: None,
@@ -254,7 +276,13 @@ impl App {
             forget_missing: false,
             saving: None,
             manage: Manage::default(),
-            suggesting: Suggesting::new(printer.tools),
+            suggesting: {
+                let mut suggesting = Suggesting::new(printer.tools);
+                if startup.suggest {
+                    suggesting.open();
+                }
+                suggesting
+            },
             suggest_tickets: 0,
             queries: (!startup.filaments.is_empty()).then_some(startup.filaments),
             positions,
@@ -267,8 +295,8 @@ impl App {
             shown: None,
             plan_error: None,
             view: View::FIT,
-            left: Picture::Source,
-            right: Picture::Predicted,
+            left: startup.pictures.map_or(Picture::Source, |p| p[0]),
+            right: startup.pictures.map_or(Picture::Predicted, |p| p[1]),
             layer: 0,
             orbit: Orbit::default(),
             framed: false,
@@ -587,6 +615,17 @@ impl App {
             ctx.request_repaint_after_secs(wait as f32 + 0.01);
         }
         self.step_suggestions(ctx, now);
+        if self.planned_and_current()
+            && let Some(path) = self.export_pending.take()
+        {
+            self.export(Some(path));
+        }
+        if (self.library.is_some() || self.no_library)
+            && self.saving.is_none()
+            && let Some(path) = self.import_pending.take()
+        {
+            self.import_library(path, false);
+        }
     }
 
     /// What the status line says while a plan runs.
@@ -1023,11 +1062,17 @@ impl App {
                 for (i, label) in e.slicing.labels.iter().enumerate() {
                     ui.label(format!("    filament {}: {label}", i + 1));
                 }
-                ui.label(format!(
-                    "Wrote {} (how the print should look from above) and {} (keep it: a photo of the print is compared with it)",
-                    e.report.preview.display(),
-                    e.report.description.display()
-                ));
+                match (&e.report.preview, &e.report.description) {
+                    (Some(preview), Some(description)) => ui.label(format!(
+                        "Wrote {} (how the print should look from above) and {} (keep it: a photo of the print is compared with it)",
+                        preview.display(),
+                        description.display()
+                    )),
+                    _ => ui.weak(
+                        "Only the 3MF is written here. The preview and the description that `photogen compare` reads \
+                         are written by the desktop app and by `photogen simulate --export`",
+                    ),
+                };
             }
             Some(Err(e)) => {
                 ui.colored_label(ui.visuals().error_fg_color, format!("Export failed: {e}"));
@@ -1315,9 +1360,8 @@ impl App {
     pub fn show(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         self.step(&ctx);
-        let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect());
-        if let Some(path) = dropped.into_iter().next() {
-            self.host.load_image(path);
+        if let Some(file) = ctx.input(|i| i.raw.dropped_files.first().cloned()) {
+            self.host.open_dropped(file);
         }
 
         egui::Panel::top("toolbar").show(ui, |ui| self.toolbar(ui));
@@ -1629,6 +1673,8 @@ mod tests {
         hueforge: Option<PathBuf>,
         /// The models on this machine.
         cached: Vec<MapKind>,
+        /// The models cannot run here, as in a browser.
+        no_models: bool,
         map_jobs: Vec<MapJob>,
         map_stops: Vec<u64>,
         map_saves: Vec<(Made, String)>,
@@ -1643,6 +1689,13 @@ mod tests {
     impl Host for Fake {
         fn pick(&mut self, kind: FileKind) {
             self.0.borrow_mut().picks.push(kind);
+        }
+        fn open_dropped(&mut self, file: egui::DroppedFileHandle) {
+            self.load_image(file.path().to_path_buf());
+        }
+        fn export_library(&mut self, _: Library) {}
+        fn can_run_models(&self) -> bool {
+            !self.0.borrow().no_models
         }
         fn own_library_path(&self) -> Option<PathBuf> {
             Some(MINE.into())
@@ -2181,6 +2234,45 @@ mod tests {
         answer(&calls, Event::Mask { path: "mask.png".into(), mask: whole });
         frame(&ctx, &mut app, 5.1);
         assert!(!app.mask_stale());
+    }
+
+    #[test]
+    fn where_the_models_cannot_run_nothing_is_asked_of_them() {
+        let (ctx, mut app, calls) = started();
+        calls.borrow_mut().no_models = true;
+        frame(&ctx, &mut app, 0.0);
+        app.make_map(MapKind::Subject);
+        app.make_map(MapKind::Depth);
+        assert!(app.asking_fetch().is_none() && calls.borrow().map_jobs.is_empty());
+        // Opening a map file still works.
+        answer(&calls, Event::Depth { path: "depth.png".into(), depth: DepthMap::new(60, 45, vec![0.5; 2700]).unwrap() });
+        frame(&ctx, &mut app, 0.1);
+        assert_eq!(app.maps_loaded(), (true, false));
+    }
+
+    #[test]
+    fn the_first_plan_is_exported_when_asked_at_start() {
+        let calls = Rc::new(RefCell::new(Calls::default()));
+        let startup = Startup {
+            image: Some("frog.jpg".into()),
+            filaments: vec!["black".into(), "white".into()],
+            export: Some("frog.3mf".into()),
+            ..Startup::default()
+        };
+        let mut app = App::new(Box::new(Fake(calls.clone())), SNAPMAKER_U1, None, startup);
+        let ctx = egui::Context::default();
+        let image = image(60, 45);
+        answer(&calls, own_library(filaments()));
+        answer(&calls, Event::Image { path: "frog.jpg".into(), preview: pictures::color_image(&image), image: Arc::new(image) });
+        frame(&ctx, &mut app, 0.0);
+        frame(&ctx, &mut app, 1.0);
+        assert!(calls.borrow().exports.is_empty(), "not before the plan is made");
+        let job = calls.borrow().jobs[0].clone();
+        answer(&calls, planned(&job));
+        frame(&ctx, &mut app, 1.1);
+        assert_eq!(calls.borrow().exports, [false]);
+        frame(&ctx, &mut app, 1.2);
+        assert_eq!(calls.borrow().exports.len(), 1, "once");
     }
 
     #[test]

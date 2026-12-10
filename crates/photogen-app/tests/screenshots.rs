@@ -58,6 +58,15 @@ impl Host for Holding {
     fn pick(&mut self, kind: FileKind) {
         self.native.pick(kind);
     }
+    fn open_dropped(&mut self, file: eframe::egui::DroppedFileHandle) {
+        self.native.open_dropped(file);
+    }
+    fn export_library(&mut self, library: Library) {
+        self.native.export_library(library);
+    }
+    fn can_run_models(&self) -> bool {
+        self.native.can_run_models()
+    }
     fn load_image(&mut self, path: PathBuf) {
         self.native.load_image(path);
     }

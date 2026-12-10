@@ -3,7 +3,7 @@
 //! is the only part of the app that touches the operating system.
 
 use std::cell::Cell;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -68,8 +68,8 @@ pub fn export(request: &ExportRequest, path: PathBuf) -> anyhow::Result<ExportRe
         size_mm: [width as f64 * volume.pixel_mm, depth as f64 * volume.pixel_mm, volume.thickness_mm()],
         megabytes: exported.threemf.len() as f64 / 1e6,
         path,
-        preview,
-        description,
+        preview: Some(preview),
+        description: Some(description),
     })
 }
 
@@ -108,12 +108,7 @@ pub fn make(job: &MapJob, kept: &KeptSubject, watch: photogen_models::Watch) -> 
     })
 }
 
-/// Reads a settings file. Fields it leaves out take their defaults.
-pub fn read_settings(path: &Path) -> anyhow::Result<Settings> {
-    use anyhow::Context;
-    let json = std::fs::read_to_string(path).with_context(|| format!("reading settings {}", path.display()))?;
-    serde_json::from_str(&json).with_context(|| format!("reading settings {}", path.display()))
-}
+pub use photogen_io::read_settings;
 
 impl Host for Native {
     fn pick(&mut self, kind: FileKind) {
@@ -187,6 +182,32 @@ impl Host for Native {
                 photogen_io::import_library(&from, &into, owned_only).map(|done| (done, into)).map_err(|e| format!("{e:#}")),
             )
         });
+    }
+
+    fn open_dropped(&mut self, file: egui::DroppedFileHandle) {
+        let path = file.path().to_path_buf();
+        if !path.as_os_str().is_empty() {
+            self.load_image(path);
+        }
+    }
+
+    fn export_library(&mut self, library: Library) {
+        let Some(path) = rfd::FileDialog::new()
+            .set_title("Write a copy of the filament library")
+            .add_filter("JSON", &["json"])
+            .set_file_name("photogen-library.json")
+            .save_file()
+        else {
+            return;
+        };
+        self.spawn(move || match photogen_io::save_library(&library, &path) {
+            Ok(()) => Event::Note(format!("Wrote the library to {}", path.display())),
+            Err(e) => failed(e),
+        });
+    }
+
+    fn can_run_models(&self) -> bool {
+        true
     }
 
     fn model_state(&self, kind: MapKind) -> ModelState {

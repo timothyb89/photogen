@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use eframe::egui::ColorImage;
+use eframe::egui::{self, ColorImage};
 use photogen_core::Error;
 use photogen_core::cutout::SubjectMask;
 use photogen_core::filament::{Filament, Imported, Library};
@@ -91,8 +91,10 @@ pub struct ExportReport {
     /// included, and for a cutout only the subject and its border.
     pub size_mm: [f64; 3],
     pub megabytes: f64,
-    pub preview: PathBuf,
-    pub description: PathBuf,
+    /// The picture of the print and its description, written beside the
+    /// 3MF where there is somewhere to write them.
+    pub preview: Option<PathBuf>,
+    pub description: Option<PathBuf>,
 }
 
 /// Which file a dialog is for.
@@ -154,6 +156,8 @@ pub enum Event {
 pub trait Host {
     /// Asks the user for a file to open; answered with [`Event::Picked`].
     fn pick(&mut self, kind: FileKind);
+    /// Opens an image dropped on the window.
+    fn open_dropped(&mut self, file: egui::DroppedFileHandle);
     fn load_image(&mut self, path: PathBuf);
     fn load_depth(&mut self, path: PathBuf);
     fn load_mask(&mut self, path: PathBuf);
@@ -186,6 +190,12 @@ pub trait Host {
     /// `into` lacks into it, all of them or only the owned, making `into`
     /// if it is not there. Answered with [`Event::LibraryImported`].
     fn import_library(&mut self, from: PathBuf, into: PathBuf, owned_only: bool);
+    /// Writes a copy of `library` as one of photogen's own files where the
+    /// user says: a download in a browser.
+    fn export_library(&mut self, library: Library);
+    /// Whether the image models can run here: on the desktop, not (yet) in
+    /// a browser.
+    fn can_run_models(&self) -> bool;
     /// Ranks filament sets off the screen's thread; answered with
     /// [`Event::Suggested`].
     fn suggest(&mut self, job: SuggestJob);

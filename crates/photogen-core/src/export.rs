@@ -351,7 +351,9 @@ pub fn write_3mf_with(volume: &PrintVolume, names: &[String], title: &str, shift
     );
 
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
-    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    // Named as made on one kind of system whatever this one is, so that the
+    // same print gives the same file from Windows, elsewhere or a browser.
+    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated).system(zip::System::Unix);
     for (path, content) in [
         ("[Content_Types].xml", CONTENT_TYPES),
         ("_rels/.rels", RELATIONSHIPS),
@@ -437,6 +439,11 @@ mod tests {
         let v = volume(2, &[(1.0, &[0, 0, 2, 2])]);
         let names = ["White".to_string(), "Unused".to_string(), "Black & \"blue\"".to_string()];
         let bytes = write_3mf(&v, &names, "test").unwrap();
+        // Every part is recorded as made on the same kind of system,
+        // whichever this is, so the file is the same from any of them.
+        let entries: Vec<usize> = (0..bytes.len() - 4).filter(|&i| bytes[i..i + 4] == *b"PK\x01\x02").collect();
+        assert_eq!(entries.len(), 4);
+        assert!(entries.iter().all(|&i| bytes[i + 5] == zip::System::Unix as u8));
         let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
         let mut read = |path: &str| {
             let mut text = String::new();

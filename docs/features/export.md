@@ -21,7 +21,9 @@ printers are planned.
 - **3MF.** One object per filament, grouped as parts of a single assembly,
   with each part's extruder set in `Metadata/model_settings.config` (the
   Bambu and Orca convention). Part N uses extruder N, in the order filaments
-  were given.
+  were given. The archive's entries are marked as made on Unix whatever
+  the machine, so one plan gives the same file, byte for byte, from
+  Windows, elsewhere or the browser page.
 - **Slicing.** The CLI prints the settings the file assumes: layer height,
   first layer height and 100% infill. It refuses a base thickness that is
   not a first layer plus whole layers.

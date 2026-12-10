@@ -556,6 +556,14 @@ impl App {
                 if ui.button("Import…").on_hover_text("Bring filaments in from a library file: HueForge's or photogen's").clicked() {
                     self.host.pick(FileKind::ImportLibrary);
                 }
+                if let Some(library) = self.library.clone()
+                    && ui
+                        .button("Export a copy…")
+                        .on_hover_text("Write this library as one of photogen's own files, to keep or take to another machine")
+                        .clicked()
+                {
+                    self.host.export_library(library);
+                }
                 if let Some(path) = hueforge.clone()
                     && ui
                         .button("Import HueForge's own")

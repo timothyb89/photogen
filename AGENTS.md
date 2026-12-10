@@ -22,6 +22,7 @@ Run all of these before calling work finished:
 cargo test --release
 cargo clippy --all-targets
 cargo check -p photogen-core --target wasm32-unknown-unknown --no-default-features
+cargo check -p photogen-app --target wasm32-unknown-unknown
 ```
 
 Clippy must be clean, not just free of errors. The usual experiment:

@@ -2,6 +2,7 @@
 //! line and the desktop app open the same libraries and pictures and leave
 //! the same files behind. The core does no I/O; this is where it happens.
 
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -9,7 +10,7 @@ use image::{DynamicImage, GrayImage, ImageBuffer, ImageDecoder, ImageFormat, Ima
 use photogen_core::cutout::SubjectMask;
 use photogen_core::filament::{Imported, Library};
 use photogen_core::frame::PrintFile;
-use photogen_core::job::Exported;
+use photogen_core::job::{Exported, Settings};
 use photogen_core::raster::LinearImage;
 use photogen_core::texture::DepthMap;
 
@@ -69,23 +70,46 @@ pub fn read_library(path: &Path) -> Result<Library> {
     Library::read(&json).with_context(|| format!("reading filament library {}", path.display()))
 }
 
+/// `library` as the text of one of photogen's own files, to write where
+/// `existing` is now (`None` if nothing is there yet). Text that is not one
+/// of photogen's own libraries is refused: HueForge's libraries are only
+/// ever read. `place` names where it would go, for the refusal.
+pub fn library_json_to_save(library: &Library, existing: Option<&str>, place: &Path) -> Result<String> {
+    if let Some(existing) = existing
+        && !Library::is_own_json(existing)
+    {
+        anyhow::bail!("{} is not a photogen library, so it will not be written over", place.display());
+    }
+    Ok(library.to_json())
+}
+
 /// Writes a library as one of photogen's own files, making its folder if
 /// need be. A file that is there already and is not one of photogen's own
 /// is left alone: HueForge's libraries are only ever read.
 pub fn save_library(library: &Library, path: &Path) -> Result<()> {
-    if let Ok(existing) = std::fs::read_to_string(path)
-        && !Library::is_own_json(&existing)
-    {
-        anyhow::bail!("{} is not a photogen library, so it will not be written over", path.display());
-    }
-    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
-    }
+    let existing = std::fs::read_to_string(path).ok();
+    let json = library_json_to_save(library, existing.as_deref(), path)?;
+    create_parent(path)?;
     // Written beside the file and moved into place, so a failure part way
     // leaves the old library whole.
     let partial = path.with_extension("json.part");
-    std::fs::write(&partial, library.to_json()).with_context(|| format!("writing {}", partial.display()))?;
+    std::fs::write(&partial, json).with_context(|| format!("writing {}", partial.display()))?;
     std::fs::rename(&partial, path).with_context(|| format!("writing {}", path.display()))
+}
+
+/// The text of the library `into` (photogen's own, or `None` for a library
+/// not made yet) with the filaments of `from` (HueForge's or photogen's)
+/// that it lacks brought in, all of them or only those marked as owned.
+/// Filaments already there keep their values; `into` that is not one of
+/// photogen's own is refused. `place` names it, for messages.
+pub fn import_library_json(from: &str, into: Option<&str>, owned_only: bool, place: &Path) -> Result<(String, Imported)> {
+    let theirs = Library::read(from).context("reading the library to bring in")?;
+    let mut mine = match into {
+        Some(json) => Library::read(json).with_context(|| format!("reading filament library {}", place.display()))?,
+        None => Library::default(),
+    };
+    let done = mine.import(&theirs, owned_only);
+    Ok((library_json_to_save(&mine, into, place)?, done))
 }
 
 /// Brings the filaments of the library at `from` (HueForge's or another of
@@ -94,10 +118,18 @@ pub fn save_library(library: &Library, path: &Path) -> Result<()> {
 /// Filaments already there keep their values; a file at `into` that is not
 /// one of photogen's own is refused, as [`save_library`] refuses it.
 pub fn import_library(from: &Path, into: &Path, owned_only: bool) -> Result<Imported> {
-    let theirs = read_library(from)?;
-    let mut mine = if into.exists() { read_library(into)? } else { Library::default() };
-    let done = mine.import(&theirs, owned_only);
-    save_library(&mine, into)?;
+    let theirs = std::fs::read_to_string(from).with_context(|| format!("reading filament library {}", from.display()))?;
+    let mine = if into.exists() {
+        Some(std::fs::read_to_string(into).with_context(|| format!("reading filament library {}", into.display()))?)
+    } else {
+        None
+    };
+    let (json, done) = import_library_json(&theirs, mine.as_deref(), owned_only, into)
+        .with_context(|| format!("bringing in {}", from.display()))?;
+    create_parent(into)?;
+    let partial = into.with_extension("json.part");
+    std::fs::write(&partial, json).with_context(|| format!("writing {}", partial.display()))?;
+    std::fs::rename(&partial, into).with_context(|| format!("writing {}", into.display()))?;
     Ok(done)
 }
 
@@ -121,15 +153,34 @@ pub fn load_library_file(library: Option<&Path>, calibration: Option<&Path>) -> 
         None => default_library_path()?,
     };
     let json = std::fs::read_to_string(&path).with_context(|| format!("reading filament library {}", path.display()))?;
-    let own = Library::is_own_json(&json);
-    let mut library = Library::read(&json).with_context(|| format!("reading filament library {}", path.display()))?;
+    let calibration = calibration
+        .map(|c| std::fs::read_to_string(c).with_context(|| format!("reading calibration {}", c.display())))
+        .transpose()?;
+    library_from_json(&json, calibration.as_deref(), path)
+}
+
+/// A library from the text of its file, which is at `path`, with measured
+/// optics from the text of a calibration file laid over it.
+pub fn library_from_json(json: &str, calibration: Option<&str>, path: PathBuf) -> Result<LoadedLibrary> {
+    let own = Library::is_own_json(json);
+    let mut library = Library::read(json).with_context(|| format!("reading filament library {}", path.display()))?;
     let mut unmatched = Vec::new();
     if let Some(calibration) = calibration {
-        let json = std::fs::read_to_string(calibration)
-            .with_context(|| format!("reading calibration {}", calibration.display()))?;
-        unmatched = library.apply_calibration(&json)?;
+        unmatched = library.apply_calibration(calibration)?;
     }
     Ok(LoadedLibrary { library, unmatched, path, own })
+}
+
+/// Settings from the text of a settings file, as the app saves them.
+/// Fields left out take their defaults.
+pub fn settings_from_json(json: &str) -> Result<Settings> {
+    serde_json::from_str(json.trim_start_matches('\u{feff}')).context("reading settings")
+}
+
+/// Reads a settings file.
+pub fn read_settings(path: &Path) -> Result<Settings> {
+    let json = std::fs::read_to_string(path).with_context(|| format!("reading settings {}", path.display()))?;
+    settings_from_json(&json).with_context(|| format!("reading settings {}", path.display()))
 }
 
 /// Reads a filament library, photogen's own or HueForge's, and lays
@@ -142,36 +193,58 @@ pub fn load_library(library: Option<&Path>, calibration: Option<&Path>) -> Resul
     Ok((loaded.library, loaded.unmatched))
 }
 
-fn decode(path: &Path, what: &str) -> Result<DynamicImage> {
-    let open = || format!("reading {what} {}", path.display());
-    let mut decoder =
-        ImageReader::open(path).with_context(open)?.with_guessed_format()?.into_decoder().with_context(open)?;
+/// Decodes a picture from the bytes of its file, turned the way its camera
+/// says is up.
+fn decode(bytes: &[u8]) -> Result<DynamicImage> {
+    let mut decoder = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?.into_decoder()?;
     let orientation = decoder.orientation()?;
-    let mut image = DynamicImage::from_decoder(decoder).with_context(open)?;
+    let mut image = DynamicImage::from_decoder(decoder)?;
     image.apply_orientation(orientation);
     Ok(image)
 }
 
+fn read_bytes(path: &Path, what: &str) -> Result<Vec<u8>> {
+    std::fs::read(path).with_context(|| format!("reading {what} {}", path.display()))
+}
+
+/// A picture as linear light, from the bytes of its file (JPEG, PNG or
+/// WebP), turned the way its camera says is up.
+pub fn image_from_bytes(bytes: &[u8]) -> Result<LinearImage> {
+    let rgb = decode(bytes).context("reading image")?.into_rgb16();
+    Ok(LinearImage::from_srgb16(rgb.width() as usize, rgb.height() as usize, rgb.as_raw()))
+}
+
 /// Reads a picture as linear light, turned the way its camera says is up.
 pub fn load_image(path: &Path) -> Result<LinearImage> {
-    let rgb = decode(path, "image")?.into_rgb16();
-    Ok(LinearImage::from_srgb16(rgb.width() as usize, rgb.height() as usize, rgb.as_raw()))
+    image_from_bytes(&read_bytes(path, "image")?).with_context(|| format!("reading image {}", path.display()))
+}
+
+/// A depth map from the bytes of its file: a picture whose brightness is
+/// nearness, taken as it is stored, with no tone curve undone.
+pub fn depth_from_bytes(bytes: &[u8]) -> Result<DepthMap> {
+    let gray = decode(bytes).context("reading depth map")?.into_luma16();
+    let nearness = gray.as_raw().iter().map(|&v| f32::from(v) / 65535.0).collect();
+    Ok(DepthMap::new(gray.width() as usize, gray.height() as usize, nearness)?)
 }
 
 /// Reads a depth map: a picture whose brightness is nearness, taken as it
 /// is stored, with no tone curve undone.
 pub fn load_depth(path: &Path) -> Result<DepthMap> {
-    let gray = decode(path, "depth map")?.into_luma16();
-    let nearness = gray.as_raw().iter().map(|&v| f32::from(v) / 65535.0).collect();
-    Ok(DepthMap::new(gray.width() as usize, gray.height() as usize, nearness)?)
+    depth_from_bytes(&read_bytes(path, "depth map")?).with_context(|| format!("reading depth map {}", path.display()))
+}
+
+/// A subject mask from the bytes of its file: a grayscale picture, white
+/// where the subject is and black where it is not, taken as it is stored.
+pub fn mask_from_bytes(bytes: &[u8]) -> Result<SubjectMask> {
+    let gray = decode(bytes).context("reading subject mask")?.into_luma16();
+    let coverage = gray.as_raw().iter().map(|&v| f32::from(v) / 65535.0).collect();
+    Ok(SubjectMask::new(gray.width() as usize, gray.height() as usize, coverage)?)
 }
 
 /// Reads a subject mask: a grayscale picture, white where the subject is
 /// and black where it is not, taken as it is stored.
 pub fn load_mask(path: &Path) -> Result<SubjectMask> {
-    let gray = decode(path, "subject mask")?.into_luma16();
-    let coverage = gray.as_raw().iter().map(|&v| f32::from(v) / 65535.0).collect();
-    Ok(SubjectMask::new(gray.width() as usize, gray.height() as usize, coverage)?)
+    mask_from_bytes(&read_bytes(path, "subject mask")?).with_context(|| format!("reading subject mask {}", path.display()))
 }
 
 /// A share from 0 to 1 as a whole number from 0 to `top`, rounded to the
@@ -187,23 +260,44 @@ fn create_parent(path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Writes a depth map as a 16-bit grayscale PNG, lighter nearer, the form
-/// [`load_depth`] reads. Values are taken as shares from 0 to 1.
-pub fn save_depth(map: &DepthMap, path: &Path) -> Result<()> {
+fn png(image: DynamicImage) -> Vec<u8> {
+    let mut bytes = Cursor::new(Vec::new());
+    image.write_to(&mut bytes, ImageFormat::Png).expect("a PNG is written to memory");
+    bytes.into_inner()
+}
+
+fn write_bytes(bytes: &[u8], path: &Path) -> Result<()> {
+    create_parent(path)?;
+    std::fs::write(path, bytes).with_context(|| format!("writing {}", path.display()))
+}
+
+/// A depth map as the bytes of a 16-bit grayscale PNG, lighter nearer, the
+/// form [`load_depth`] reads. Values are taken as shares from 0 to 1.
+pub fn depth_png(map: &DepthMap) -> Vec<u8> {
     let values = map.nearness.iter().map(|&v| quantise(v, 65535.0) as u16).collect();
     let gray = ImageBuffer::<Luma<u16>, Vec<u16>>::from_raw(map.width as u32, map.height as u32, values)
         .expect("buffer matches dimensions");
-    create_parent(path)?;
-    gray.save_with_format(path, ImageFormat::Png).with_context(|| format!("writing {}", path.display()))
+    png(DynamicImage::ImageLuma16(gray))
+}
+
+/// Writes a depth map as a 16-bit grayscale PNG, lighter nearer, the form
+/// [`load_depth`] reads. Values are taken as shares from 0 to 1.
+pub fn save_depth(map: &DepthMap, path: &Path) -> Result<()> {
+    write_bytes(&depth_png(map), path)
+}
+
+/// A subject mask as the bytes of an 8-bit grayscale PNG, white where the
+/// subject is, the form [`load_mask`] reads.
+pub fn mask_png(mask: &SubjectMask) -> Vec<u8> {
+    let values = mask.coverage.iter().map(|&v| quantise(v, 255.0) as u8).collect();
+    let gray = GrayImage::from_raw(mask.width as u32, mask.height as u32, values).expect("buffer matches dimensions");
+    png(DynamicImage::ImageLuma8(gray))
 }
 
 /// Writes a subject mask as an 8-bit grayscale PNG, white where the subject
 /// is, the form [`load_mask`] reads.
 pub fn save_mask(mask: &SubjectMask, path: &Path) -> Result<()> {
-    let values = mask.coverage.iter().map(|&v| quantise(v, 255.0) as u8).collect();
-    let gray = GrayImage::from_raw(mask.width as u32, mask.height as u32, values).expect("buffer matches dimensions");
-    create_parent(path)?;
-    gray.save_with_format(path, ImageFormat::Png).with_context(|| format!("writing {}", path.display()))
+    write_bytes(&mask_png(mask), path)
 }
 
 /// A depth map as [`save_depth`] stores it and [`load_depth`] reads it
@@ -303,6 +397,37 @@ mod tests {
         let loaded = load_library_file(Some(&mine), None).unwrap();
         assert!(loaded.own && loaded.path == mine && loaded.library.filaments.len() == 2);
         assert!(!load_library_file(Some(&theirs), None).unwrap().own);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn files_read_from_their_bytes_read_as_from_their_paths() {
+        let dir = folder("bytes");
+        let depth = DepthMap::new(3, 2, vec![0.0, 0.2, 0.4, 0.6, 0.8, 1.0]).unwrap();
+        save_depth(&depth, &dir.join("depth.png")).unwrap();
+        let bytes = std::fs::read(dir.join("depth.png")).unwrap();
+        assert_eq!(bytes, depth_png(&depth));
+        assert_eq!(depth_from_bytes(&bytes).unwrap(), load_depth(&dir.join("depth.png")).unwrap());
+        let mask = SubjectMask::new(2, 1, vec![0.0, 1.0]).unwrap();
+        assert_eq!(mask_from_bytes(&mask_png(&mask)).unwrap(), mask);
+        // A picture read as an image, and nonsense refused, not a panic.
+        assert_eq!(image_from_bytes(&mask_png(&mask)).unwrap().width, 2);
+        assert!(image_from_bytes(b"not a picture").is_err());
+
+        // Settings: fields left out take their defaults.
+        let settings = settings_from_json(r#"{"mode": "relief"}"#).unwrap();
+        assert_eq!(settings.mode, photogen_core::job::Mode::Relief);
+        assert_eq!(settings.width_mm, Settings::default().width_mm);
+
+        // A library's text: HueForge's is read, and never written over.
+        let loaded = library_from_json(HUEFORGE, None, "hueforge.json".into()).unwrap();
+        assert!(!loaded.own && loaded.library.filaments.len() == 2);
+        assert!(library_json_to_save(&loaded.library, Some(HUEFORGE), Path::new("hueforge.json")).is_err());
+        let own = library_json_to_save(&loaded.library, None, Path::new("mine.json")).unwrap();
+        assert!(library_from_json(&own, None, "mine.json".into()).unwrap().own);
+        let (merged, done) = import_library_json(HUEFORGE, Some(&own), true, Path::new("mine.json")).unwrap();
+        assert_eq!((done.added, done.already_there), (0, 1));
+        assert_eq!(merged, own);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

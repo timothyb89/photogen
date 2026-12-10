@@ -9,11 +9,17 @@ no license file, remote or CI.
 
 - A Cargo workspace (edition 2024) with `photogen-core`, `photogen-io`,
   `photogen-models`, `photogen-cli` and `photogen-app`.
-- Tests: 141 unit tests in the core, 60 in the app, 19 in the models crate,
-  6 in the file crate and seven end-to-end tests that run the real binary on
+- Tests: 141 unit tests in the core, 62 in the app, 19 in the models crate,
+  7 in the file crate and seven end-to-end tests that run the real binary on
   simulated photos of charts and prints. All pass; clippy is clean; the
   core builds for `wasm32-unknown-unknown` without default features, and
-  so does `photogen-models`. Three more tests run the real models and are
+  so does `photogen-models` (with or without its `run` feature, which
+  brings tract). The app builds for the browser
+  (`cargo check -p photogen-app --target wasm32-unknown-unknown`, in
+  AGENTS.md's checks); the page itself is built with `wasm-bindgen-cli`
+  0.2.130, installed with `cargo install`, as
+  [ui.md](ui.md) says. The page was checked in headless Chrome, driven
+  through its debugging port by a throwaway PowerShell script, not kept. Three more tests run the real models and are
   ignored unless asked for (`cargo test --release -p photogen-models --
   --ignored`), since they need the model files; so are the app's
   screenshot test, which also makes both maps for the frog, and its test of

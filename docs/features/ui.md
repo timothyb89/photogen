@@ -8,17 +8,76 @@ It suggests filament sets for what is on screen and manages the user's
 own filament library, with HueForge's as an import. It makes depth maps
 and subject masks with the image models on this machine. The user has tried it
 and found it useful for experimenting; all six of their layout points are
-built, the crop being the one setting with a tool of its own. Nothing is
-built for the browser.
-**Code:** the `photogen-app` crate (egui); `job.rs` (`Settings`, `run`,
+built, the crop being the one setting with a tool of its own. The same
+screen runs in a browser from a folder of static files, with the same
+numbers and a byte-identical 3MF, planning on the page's one thread (the
+page is held while it plans, 2.3 to 4.1 s for the frog); it does not run
+the image models.
+**Code:** the `photogen-app` crate (egui): `native.rs` answers the screen
+on the desktop and `web.rs` in a browser, with the page in
+`crates/photogen-app/web/index.html`; `job.rs` (`Settings`, `run`,
 `Planned`, `Exported`) and `watch.rs` (`Stage`) in the core; the
-`photogen-io` crate for files; `photogen-models` for the maps.
+`photogen-io` crate for files, read from paths or from bytes;
+`photogen-models` for the maps.
 
 ## How it works
 
 Run it with `cargo run --release -p photogen-app`, optionally followed by
-an image and `--depth`, `--library`, `--calibration`, `--filaments "a,b,c,d"`
-or `--settings FILE` to start ready-loaded.
+an image and `--depth`, `--library`, `--calibration`, `--filaments "a,b,c,d"`,
+`--settings FILE` or `--export FILE.3mf` (export the first plan) to start
+ready-loaded.
+
+### In a browser
+
+Once, install the target and the tool that writes the page's script, at
+the version of `wasm-bindgen` in `Cargo.lock`:
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.130 --locked
+```
+
+Build into `out/web/` and serve it from there with any static server
+(here Python's, through `uv`):
+
+```sh
+cargo build --release -p photogen-app --target wasm32-unknown-unknown
+wasm-bindgen --target web --no-typescript --remove-name-section --remove-producers-section \
+  --out-dir out/web target/wasm32-unknown-unknown/release/photogen-app.wasm
+cp crates/photogen-app/web/index.html out/web/
+uv run --no-project python -m http.server 8765 --bind 127.0.0.1 --directory out/web
+```
+
+and open <http://127.0.0.1:8765/>. Files can also be named in the address,
+relative to the page, to start ready-loaded as the desktop's command line
+does; the page fetches them from its own server and nothing else:
+`?image=dev/frog.jpg&library=dev/library.json&calibration=dev/calibration.json&filaments=charcoal%20black,cotton%20white,translucent%20yellow,translucent%20cyan`,
+with `depth=`, `keep=` (a mask), `settings=`, `export=frog.3mf` (download
+the first plan), `pictures=Predicted print,3D`, `import=` (bring a library
+into the browser's own), `suggest` and `fresh` (ignore what was
+remembered). Put the files under `out/web/dev/`.
+
+In the page, `web.rs` answers what `native.rs` answers on the desktop:
+
+- **Opening** is the browser's file picker or a drop on the page; the
+  bytes are read in the page and decoded by `photogen-io`'s from-bytes
+  forms, the same code the desktop reads files with. Nothing the user
+  opens leaves the page.
+- **Saving** (the 3MF, settings, saved maps, a copy of the library) is a
+  download. Only the 3MF is exported, not its preview and description.
+- **Between visits** the browser's storage for the page keeps the screen's
+  settings and choices (eframe's own storage, saved every 30 s and when the
+  page is closed), the user's own library (imported from an uploaded
+  HueForge or photogen file, or built in the library window; "Export a
+  copy…" downloads it) and the calibration, once one is opened. With none
+  of these, the first-run offer in the Filaments section is where to
+  begin. The images and maps are not kept.
+- **Planning and suggestions** run on the page's thread after one frame
+  showing "Planning…"; the page is held until they finish. Their times go
+  to the browser's console, with the statistics and, for an export, the
+  3MF's length and FNV-1a fingerprint.
+- **The image models** are not run: "Make" and "Find" are disabled with a
+  sentence saying so, and opening a map file works.
 
 - **A toolbar along the top.** Open an image, export a 3MF (with the
   frame option, disabled with its reason for a cutout), draw the crop, and
@@ -145,8 +204,12 @@ or `--settings FILE` to start ready-loaded.
   subject, choosing among objects) belong on its row.
 
 Inside, everything that touches the machine (files, dialogs, the planning
-thread) is behind one interface, `Host`, with one implementation,
-`native.rs`. The screen is tested against a stand-in for it, and pictures
+thread) is behind one interface, `Host`, with two implementations:
+`native.rs` on the desktop and `web.rs` in a browser, chosen when the
+program is built. The screen asks the host one question about where it
+is, whether the image models can run there. The 3MF's archive is written
+as made on Unix whatever the machine, so a print gives the same file from
+Windows and from a browser. The screen is tested against a stand-in for it, and pictures
 of the screen are made by an ignored test, `tests/screenshots.rs`, which
 writes to `out/app/`.
 
@@ -176,6 +239,16 @@ From [findings](../findings.md), 2026-12-09:
   line for line and layer for layer the plan from the PNGs saved from
   them. A second mask with the subject model kept takes 14.6 s instead of
   23.3 s, for about 0.3 GB held.
+- In a browser (headless Chrome on this desktop, drawing through
+  SwiftShader), the frog plans with the desktop's statistics line for line:
+  3.5 mean, 95% under 7.9, 20 tool changes flat; 3.6 and 8.2 with texture;
+  4.2 and 9.1 in relief. Its 3MF is byte for byte the command line's.
+  Planning takes 2.3 to 2.9 s flat, 2.7 to 3.1 s with texture and 3.5 to
+  4.1 s in relief (desktop: 0.3 s, 0.5 to 0.7 s, 3.4 to 5.6 s); reading the
+  photo 1.6 to 2.7 s; ranking suggestions 6.0 to 6.9 s (desktop 0.4 to
+  0.5 s). The first frame is drawn 0.15 to 0.46 s after the page is opened
+  from a local server. The program is 7.5 MB (2.6 MB gzipped) with 85 KB
+  of script.
 
 ## Idea
 
@@ -245,9 +318,10 @@ hybrid. The UI is built so that none of that reaches it:
 3. **A fast preview.** Plan a reduced image while a control moves and the
    full one when it stops; keep what does not depend on the control
    (palette, ramps, pieces) between runs.
-4. **The same screen in a browser.** The UI built for the browser target,
-   with planning in a worker so the page stays responsive, and a measurement
-   of how long the default print takes to plan there.
+4. **The same screen in a browser.** Built and measured, with planning on
+   the page's thread. Still to come: planning in a worker so the page stays
+   responsive, which needs the plan to cross as plain data (see Known
+   limits).
 5. **Filaments.** Done apart from reasons: a library and calibration are
    loaded, measured filaments marked, sets suggested for what is on
    screen, and the library managed in the app. Suggestions do not yet say
@@ -282,9 +356,10 @@ What this gives up, and how the plan guards against it:
 - **A browser page drawn on a canvas** has weaker text handling,
   accessibility and phone support than one built from web elements. That is
   accepted for a tool used at a desk.
-- **A browser has no threads by default**, so planning there needs a worker
-  and a message boundary. Stage 1's job, with settings and results that
-  serialize, is that boundary.
+- **A browser has no threads by default**, so planning there runs on the
+  page's thread for now, holding the page, and needs a worker and a
+  message boundary to leave it live. Stage 1's job, with settings that
+  serialize, is half of that boundary; the result is the other half.
 - **Models in a browser** run through `photogen-models`, whose runtime
   (tract) compiles for the browser; its speed there is unmeasured, and a
   web inference library is the fallback
@@ -307,8 +382,30 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 
 - On this desktop a whole `simulate` run of the 180 mm frog takes 0.8 s
   flat, 1.1 s with texture and 3.6 s in relief
-  ([findings](../findings.md), 2026-12-09). How long planning takes in a
-  browser, without threads, has not been measured.
+  ([findings](../findings.md), 2026-12-09).
+- **In a browser the page is held while it works**: about 2.5 s to read the
+  frog's photo, 2.3 to 4.1 s to plan it and 6 s to rank suggestions, with
+  no stage shown and no way to stop a plan once it has begun (one not yet
+  begun is stopped). Moving planning into a web worker needs: the worker
+  given the image, maps, filaments and settings as plain data (they
+  already are, or serialize); the result handed back as plain data, which
+  it is not today, since `Planned` holds the stack model and `Pictures`
+  holds egui images and the 3D solid; so a plain summary (the report's
+  lines, the pictures as pixel buffers, the solid's faces) built in the
+  worker, with export run there too; and a second wasm entry point for the
+  worker, with the page's build serving both. Stages and stopping would
+  then come as messages.
+- **The page has not been driven by hand.** It was opened, planned and
+  exported in headless Chrome through its address; the file picker, drop,
+  downloads by a person, the library window's storage and the drawing on
+  a real graphics card have been exercised only through the code shared
+  with the desktop, the stand-in tests and one import by address.
+- In a browser only the 3MF is exported, without the preview and
+  description that `photogen compare` reads. A library opened from a file
+  is changed in the page for that visit only; the user's own, in the
+  browser's storage, is kept. The browser keeps a few megabytes for a
+  page; the frog's 22-filament library takes 3 KB, so no limit was met.
+  Images and maps are not kept between visits.
 - Raw photo development and corner finding are in a Python helper today,
   which a browser cannot run ([calibration](calibration.md)).
 - A planning job stops only between its stages, not within one, and its
@@ -394,8 +491,10 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - [x] Depth maps made in the app
 - [x] Subject masks made in the app
 - [ ] Fast preview while a control moves, with reuse of palette, ramps and pieces between runs
-- [ ] The planning screen running in a browser, with planning in a worker
-- [ ] Measure planning time in the browser for the default print
+- [x] The planning screen running in a browser from static files, planning on the page's thread, with the desktop's numbers and 3MF
+- [ ] Planning in a web worker, so the page stays live and shows stages while it plans
+- [x] Measure planning time in the browser for the default print
+- [ ] The browser page tried by hand in a real browser, opening, saving and the library window included
 - [ ] Detail slider wired to the core's detail control
 - [x] Filament screen: library and calibration loading, measured marks, and suggestions for the image, crop and subject on screen
 - [ ] Suggestions in the filament screen that give their reasons
@@ -407,4 +506,6 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 
 - How fast must a preview be to feel interactive, and how small an image
   still shows what a control does?
-- Where do a browser user's library and calibration live between visits?
+- A browser user's library and calibration live in the browser's storage
+  for the page, which the browser may clear. Is a downloaded copy, made by
+  hand, enough of a backup?
