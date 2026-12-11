@@ -2731,3 +2731,41 @@ machine quiet, alternating builds of the same tree.
   at it; its cost on the graphics card is not measured. In a browser
   eframe asks for WebGL with the browser's defaults, whose antialiasing is
   on by default; the page was compiled and checked only, not run.
+
+## 2026-12-10: the smoothed 3D view and the browser page tried by the user
+
+The user's judgments and reports:
+
+- **The 3D view's smoothing and antialiasing "look good"**, seen live.
+- **The browser page, tried by hand:** "all implemented features seem to
+  work so far and the 3d view works fine with models pulled from disk".
+  Its largest gap is the image models; reading the TD1S there (Web
+  Serial) "would be a nice parity touch".
+- **A tab still stands above the border** on a piece with no depth map
+  and no texture, with a following border; with a level border it is
+  flat. The cause is known: the tab's least height of 1.6 mm, which a
+  1.0 mm piece's border is below.
+- **The first run** does not make clear how to proceed with no filament
+  library.
+
+**Hosting the page, as looked up on 2026-12-10** (the makers' own pages
+unless said otherwise):
+
+| | Cloudflare Pages | GitHub Pages |
+|---|---|---|
+| Largest file | 25 MiB | not looked up today |
+| Files, free plan | 20,000 | |
+| Site size | | 1 GB |
+| Traffic | "free and unlimited" requests for static files, by a third party's account; not on Cloudflare's limits page | a soft limit of 100 GB a month, past which a site may be throttled |
+| Response headers | a `_headers` file, up to 100 rules | not looked up today; from memory, none can be set |
+
+- Cloudflare R2, for files too large for either: 10 GB stored and no
+  charge for traffic out on the free tier, then $0.015 a GB a month.
+- The page's two programs are 2.6 MB compressed together (2026-12-09),
+  far under either limit. The model files (99 and 115 MB, and MobileSAM's
+  28 and 16 MB) are over Cloudflare Pages' per-file limit apart from
+  MobileSAM's decoder; Hugging Face serves them to a page on another site
+  (checked 2026-12-09).
+- From memory, not looked up: a GitHub Pages site published by a workflow
+  is uploaded as an artifact, not committed, so builds need not grow the
+  repository.

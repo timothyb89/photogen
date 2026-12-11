@@ -60,3 +60,5 @@ no license file, remote or CI.
 - [ ] License files
 - [ ] A notices file naming the MPL and LGPL code a build includes, shipped with the app and the browser page
 - [ ] Continuous integration running tests, clippy and the browser-target check
+- [ ] One command for each build (desktop, browser page), in place of the documented shell lines
+- [ ] The browser page built and published by a workflow, once hosting is chosen

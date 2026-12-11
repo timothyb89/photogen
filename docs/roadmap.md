@@ -219,8 +219,16 @@ Made by the user:
 | 2026-12-10 | A cutout's border changes height gently along its length and need not match the subject beside it (the printed notch was harsh enough to catch on fabric), with a level mode and a multiplier for its rise. |
 | 2026-12-10 | Dependencies under MPL-2.0 and the LGPL are acceptable, an LGPL raw decoder included. Kept as practice, not asked for by the user: LGPL code stays behind an optional feature of a front end and out of the core. |
 | 2026-12-10 | A cutout should also be able to hang by a bump merged into its border (the tab), at least as a further mode: in the slicer the ring looked easy to snap off, and the hole reasonable. |
+| 2026-12-10 | A tab stands no higher than the border it is part of, in every border mode; a tab taller than a level piece's border was reported as a fault. |
+| 2026-12-10 | The first run needs attention: the screen does not show someone with no filament library how to proceed. The browser's largest gaps are the image models, then reading the TD1S there. |
+| 2026-12-10 | Backlog, once hosting is settled: build tooling beyond documented shell lines (a justfile, say) and a workflow that builds and publishes. |
 
 Open, waiting on the user:
+
+- Where the browser page is hosted. Compared on 2026-12-10 (findings):
+  Cloudflare Pages suits it best if the models need threads, which need
+  response headers GitHub Pages cannot set; otherwise either works. To be
+  settled once the models are timed in a browser.
 
 - Whether to commit the test images (36 MB).
 - Copyright holder for the license files.

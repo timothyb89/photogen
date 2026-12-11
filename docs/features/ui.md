@@ -725,7 +725,7 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - [x] A 3D view of the planned print that can be turned and zoomed
 - [x] The 3D view draws a smoothed cutout's outline, hole and tab where the export puts them, at no cost to prints without one
 - [x] The 3D view's edges smoothed by multisampling on the desktop
-- [ ] The 3D view's smoothed edges seen in a live window and in a real browser
+- [x] The 3D view's smoothed edges seen in a live window and in a real browser
 - [ ] A depth map or subject mask dropped on its own row of the window
 - [ ] Dedicated controls for settings that want more than a slider
 - [x] Library management in the app, with a HueForge library as one thing to import
@@ -742,7 +742,9 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - [x] Planning in a web worker, so the page stays live and shows stages while it plans
 - [ ] The worker's planning time measured with the page drawn on a graphics card
 - [x] Measure planning time in the browser for the default print
-- [ ] The browser page tried by hand in a real browser, opening, saving and the library window included
+- [x] The browser page tried by hand in a real browser, opening, saving and the library window included
+- [ ] A first run that shows someone with no filament library how to proceed
+- [ ] The image models run in the browser page
 - [ ] Detail slider wired to the core's detail control
 - [x] Filament screen: library and calibration loading, measured marks, and suggestions for the image, crop and subject on screen
 - [ ] Suggestions in the filament screen that give their reasons
