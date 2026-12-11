@@ -44,7 +44,8 @@ filament library ──► optics per filament ──► stack model ──► p
 ```
 
 1. **Filaments** come from the user's own library file, which can be
-   built by hand or brought in from a HueForge library, or straight from a
+   built by hand, started from the filaments this project measured, or
+   brought in from a HueForge library, or straight from a
    HueForge library file. Each has a color, a TD and, once calibrated,
    measured optics.
    See [features/filament-library.md](features/filament-library.md).

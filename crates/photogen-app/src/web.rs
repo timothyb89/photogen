@@ -22,13 +22,14 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 
 use crate::app::{App, Remembered, Startup};
-use crate::host::{Event, ExportRequest, FileKind, Host, Job, LibraryFile};
+use crate::host::{Event, ExportRequest, FileKind, Host, Job, LibraryFile, Started};
 use crate::maps::{Made, MapJob, MapKind, ModelState};
 use crate::pick::{PickJob, UsePick};
 use crate::pictures::Picture;
 use photogen_models::{Click, ModelFile};
 use crate::suggestions::SuggestJob;
 
+mod meter;
 mod planning;
 use planning::{Helper, State, Work, hand_over, stop};
 
@@ -61,6 +62,8 @@ pub struct Web {
     /// Wakes the screen when an answer arrives.
     ctx: egui::Context,
     shared: Rc<RefCell<Shared>>,
+    /// The TD1S, read over Web Serial.
+    meter: meter::WebMeter,
 }
 
 impl Web {
@@ -77,7 +80,7 @@ impl Web {
         if search.trim_start_matches('?').split('&').any(|pair| pair == "noworker") {
             shared.helper.state = State::Unavailable("the page's address asked for no worker".into());
         }
-        Self { ctx, shared: Rc::new(RefCell::new(shared)) }
+        Self { ctx, shared: Rc::new(RefCell::new(shared)), meter: meter::WebMeter::default() }
     }
 
     /// Runs `work` as a task of the page and delivers its answer, if any.
@@ -391,6 +394,24 @@ impl Host for Web {
         self.shared.borrow_mut().events.push(Event::LibrarySaved(result));
     }
 
+    fn start_library(&mut self, set: usize, into: PathBuf) {
+        // Kept in this browser's storage, the calibration under its own key.
+        let result = (|| {
+            let starter = *photogen_io::starter::starter_sets().get(set).ok_or("there is no such starter set")?;
+            let key = kept_key(&into).ok_or_else(|| format!("{} is not kept in this browser", into.display()))?;
+            let started = photogen_io::starter::start_library_json(&starter, stored(key).as_deref(), stored(CALIBRATION_KEY).as_deref(), &into)
+                .map_err(|e| format!("{e:#}"))?;
+            let calibration_written = started.calibration.is_some();
+            if let Some(json) = &started.calibration {
+                store(CALIBRATION_KEY, json)?;
+            }
+            store(key, &started.library)?;
+            log(&format!("made {} from the starter set; calibration written: {calibration_written}", into.display()));
+            Ok(Started { library: into, calibration: CALIBRATION.into(), calibration_written })
+        })();
+        self.shared.borrow_mut().events.push(Event::LibraryStarted(result));
+    }
+
     fn import_library(&mut self, from: PathBuf, into: PathBuf, owned_only: bool) {
         let shared = self.shared.clone();
         self.spawn(async move {
@@ -460,15 +481,30 @@ impl Host for Web {
         self.shared.borrow_mut().events.push(Event::PickMade { ticket: pick.ticket, result: Err(error) });
     }
 
-    // Reading the TD1S through the browser's Web Serial is still to come;
-    // the library window says so.
+    // The TD1S over Web Serial, where the browser has it (`web/meter.rs`).
     fn can_read_meter(&self) -> bool {
-        false
+        meter::available()
     }
 
-    fn watch_meter(&mut self, _: Option<String>) {}
+    fn watch_meter(&mut self, _: Option<String>) {
+        self.meter.watch(&self.shared, &self.ctx);
+    }
 
-    fn stop_meter(&mut self) {}
+    fn stop_meter(&mut self) {
+        self.meter.stop();
+    }
+
+    fn meter_chosen_by_hand(&self) -> bool {
+        true
+    }
+
+    fn choose_meter(&mut self) {
+        self.meter.choose(&self.shared, &self.ctx);
+    }
+
+    fn why_no_meter(&self) -> String {
+        meter::why_not()
+    }
 
     fn save_map(&mut self, map: Made, name: String) {
         let (kind, bytes) = match &map {

@@ -509,7 +509,8 @@ impl App {
             event @ (Event::Library { .. }
             | Event::NoLibrary
             | Event::LibrarySaved(_)
-            | Event::LibraryImported(_)) => self.handle_library(event),
+            | Event::LibraryImported(_)
+            | Event::LibraryStarted(_)) => self.handle_library(event),
             Event::Meter(news) => self.handle_meter(news),
             Event::LibraryFailed(e) => {
                 // Planning with another library's optics would mislead, so
@@ -1092,6 +1093,7 @@ impl App {
                 .wrap(),
             );
         });
+        self.filaments_next_step(ui);
         let Some(library) = &self.library else {
             return;
         };
@@ -1453,11 +1455,18 @@ impl App {
                     painter.image(texture.id(), placed, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), Color32::WHITE);
                     let caption = match picture {
                         Picture::Layer => format!("Layer {} of {depth}", self.layer + 1),
+                        Picture::Source => picture.name().to_string(),
                         p if self.shown.is_none() => format!("{} (not yet planned)", p.name()),
+                        // Until something is exported, the next step is said
+                        // where the plan is seen.
+                        Picture::Predicted if self.exported.is_none() && self.planned_and_current() => {
+                            "Predicted print. Next: Export 3MF… (top left) makes the file for the slicer".to_string()
+                        }
                         p => p.name().to_string(),
                     };
                     caption_at(&painter, pane, &caption);
                 }
+                None if self.shown.is_none() => self.next_step_pane(ui, pane, picture == Picture::Source),
                 None => {
                     let text = match picture {
                         Picture::Source => "No image",
@@ -2003,6 +2012,11 @@ mod tests {
         /// Each time the meter was listened for, and on which port.
         meter_watches: Vec<Option<String>>,
         meter_stops: usize,
+        /// The meter is chosen by hand from the browser's list, as over Web Serial.
+        meter_by_hand: bool,
+        meter_choices: usize,
+        /// Libraries asked to be made from a starter set: the set, and where.
+        starts: Vec<(usize, PathBuf)>,
         answers: Vec<Event>,
     }
 
@@ -2030,6 +2044,9 @@ mod tests {
         }
         fn save_library(&mut self, library: Library, path: PathBuf) {
             self.0.borrow_mut().saved.push((library, path));
+        }
+        fn start_library(&mut self, set: usize, into: PathBuf) {
+            self.0.borrow_mut().starts.push((set, into));
         }
         fn import_library(&mut self, from: PathBuf, into: PathBuf, owned_only: bool) {
             self.0.borrow_mut().imports.push((from, into, owned_only));
@@ -2094,6 +2111,12 @@ mod tests {
         }
         fn stop_meter(&mut self) {
             self.0.borrow_mut().meter_stops += 1;
+        }
+        fn meter_chosen_by_hand(&self) -> bool {
+            self.0.borrow().meter_by_hand
+        }
+        fn choose_meter(&mut self) {
+            self.0.borrow_mut().meter_choices += 1;
         }
         fn poll(&mut self) -> Vec<Event> {
             std::mem::take(&mut self.0.borrow_mut().answers)
@@ -2719,6 +2742,145 @@ mod tests {
         frame(&ctx, &mut app, 0.0);
         frame(&ctx, &mut app, 0.1);
         assert!(calls.borrow().meter_watches.is_empty());
+    }
+
+    #[test]
+    fn over_web_serial_the_meter_is_chosen_by_hand_then_read_as_on_the_desktop() {
+        let calls = Rc::new(RefCell::new(Calls { no_models: true, ..Calls::default() }));
+        let mut app = App::new(Box::new(Fake(calls.clone())), SNAPMAKER_U1, None, Startup::default());
+        let ctx = egui::Context::default();
+        answer(&calls, own_library(filaments()));
+        app.open_library_window(false);
+        frame(&ctx, &mut app, 0.0);
+        // A host that cannot read it is not asked to choose it.
+        app.choose_meter();
+        assert_eq!(calls.borrow().meter_choices, 0);
+
+        // One that can, through the browser's list.
+        let calls = Rc::new(RefCell::new(Calls { meter_by_hand: true, ..Calls::default() }));
+        let mut app = App::new(Box::new(Fake(calls.clone())), SNAPMAKER_U1, None, Startup::default());
+        answer(&calls, own_library(filaments()));
+        app.open_library_window(false);
+        frame(&ctx, &mut app, 0.0);
+        assert_eq!(calls.borrow().meter_watches, [None], "ports granted before are tried at once");
+        let note = "choose it once with \u{201c}Choose the meter\u{2026}\u{201d}".to_string();
+        answer(&calls, Event::Meter(crate::host::MeterNews::Looked(photogen_td1s::Found { port: None, ports: Vec::new(), note: Some(note) })));
+        frame(&ctx, &mut app, 0.1);
+        app.choose_meter();
+        assert_eq!(calls.borrow().meter_choices, 1);
+        // Chosen, it is listened to and its readings go where they go on the desktop.
+        answer(&calls, Event::Meter(crate::host::MeterNews::Listening("the TD1S (USB E4B2:0045)".into())));
+        app.read_meter_into("Test", "White");
+        let reading = meter_reading(4.1, [0xf0, 0xf0, 0xe8], 1);
+        reading_arrives(&calls, &reading);
+        frame(&ctx, &mut app, 0.2);
+        let (saved, _) = written(&calls);
+        assert_eq!(saved.filaments[saved.position("Test", "White").unwrap()].readings, [reading]);
+    }
+
+    /// A screen opened for the first time on a machine with nothing: no
+    /// library, no calibration, no image.
+    fn newcomer() -> (egui::Context, App, Rc<RefCell<Calls>>) {
+        let calls = Rc::new(RefCell::new(Calls::default()));
+        // Remembered with no calibration, as a first run of a machine with none.
+        let remembered = Remembered::default();
+        let app = App::new(Box::new(Fake(calls.clone())), SNAPMAKER_U1, Some(remembered), Startup::default());
+        (egui::Context::default(), app, calls)
+    }
+
+    #[test]
+    fn a_newcomer_is_told_the_next_step_at_each_empty_state() {
+        use filaments::NextStep;
+        let (ctx, mut app, calls) = newcomer();
+        frame(&ctx, &mut app, 0.0);
+        // Nothing read yet.
+        assert_eq!(app.next_step(false).unwrap().0, "Reading the filament library…");
+        answer(&calls, Event::NoLibrary);
+        frame(&ctx, &mut app, 0.1);
+        let (words, step) = app.next_step(false).unwrap();
+        assert!(words.starts_with("No filaments yet") && step == Some(NextStep::StartLibrary), "{words}");
+        let (words, step) = app.next_step(true).unwrap();
+        assert!(words.starts_with("No image yet") && step == Some(NextStep::OpenImage), "{words}");
+
+        // The starter set: the user's own library is made where it belongs.
+        app.start_library(0);
+        assert_eq!(calls.borrow().starts, [(0, PathBuf::from(MINE))]);
+        app.start_library(0);
+        assert_eq!(calls.borrow().starts.len(), 1, "one at a time");
+        let started = crate::host::Started {
+            library: MINE.into(),
+            calibration: "settings/calibration.json".into(),
+            calibration_written: true,
+        };
+        answer(&calls, Event::LibraryStarted(Ok(started)));
+        frame(&ctx, &mut app, 0.2);
+        // Read again as the user's own, with the set's measurements.
+        assert_eq!(calls.borrow().libraries.last().unwrap(), &(None, Some("settings/calibration.json".into())));
+        let starter = photogen_io::starter::starter_sets()[0].library();
+        answer(&calls, own_library(starter.filaments.clone()));
+        frame(&ctx, &mut app, 0.3);
+        assert!(app.next_step(false).unwrap().0.starts_with("Open an image"));
+
+        // An image: choose filaments, or let Suggest… do it.
+        let image = image(60, 45);
+        answer(&calls, Event::Image { path: "frog.jpg".into(), preview: pictures::color_image(&image), image: Arc::new(image) });
+        frame(&ctx, &mut app, 0.4);
+        assert_eq!(app.next_step(true), None);
+        let (words, step) = app.next_step(false).unwrap();
+        assert!(words.starts_with("Choose the filaments") && step == Some(NextStep::Suggest), "{words}");
+
+        // Chosen: planned, with the measured optics.
+        app.choice = Choice::of_set(starter.filaments.iter().take(4).map(|f| f.label()).collect(), starter.filaments[3].label());
+        frame(&ctx, &mut app, 0.5);
+        frame(&ctx, &mut app, 1.0);
+        let job = calls.borrow().jobs.last().cloned().expect("a plan is asked for");
+        assert!(job.set.len() == 4 && job.set.iter().all(|f| f.measured.is_some()));
+        assert!(app.next_step(false).unwrap().0.starts_with("Planning"));
+        answer(&calls, planned(&job));
+        frame(&ctx, &mut app, 1.1);
+        assert!(app.planned_and_current());
+        assert_eq!(app.next_step(false), None);
+    }
+
+    #[test]
+    fn a_library_already_there_is_never_replaced_by_a_starter_set() {
+        // The user's own library.
+        let (ctx, mut app, calls) = started();
+        frame(&ctx, &mut app, 0.0);
+        app.start_library(0);
+        // HueForge's, read because the user has none of their own.
+        let calls_hf = Rc::new(RefCell::new(Calls { hueforge: Some("hueforge.json".into()), ..Calls::default() }));
+        let mut hf = App::new(Box::new(Fake(calls_hf.clone())), SNAPMAKER_U1, None, Startup::default());
+        answer(&calls_hf, Event::Library {
+            library: Library { filaments: filaments() },
+            unmatched: Vec::new(),
+            file: LibraryFile::Other("hueforge.json".into()),
+        });
+        frame(&ctx, &mut hf, 0.0);
+        hf.start_library(0);
+        assert!(calls.borrow().starts.is_empty() && calls_hf.borrow().starts.is_empty(), "nothing is made over a library");
+        assert!(calls.borrow().saved.is_empty() && calls_hf.borrow().saved.is_empty());
+        assert_eq!(hf.next_step(false).map(|s| s.0), Some("Open an image to plan a print of it.".into()));
+
+        // A calibration chosen already is kept when a library is started.
+        let (ctx, mut app, calls) = newcomer();
+        app.calibration_path = Some("mine/calibration.json".into());
+        answer(&calls, Event::NoLibrary);
+        frame(&ctx, &mut app, 0.0);
+        app.start_library(0);
+        let started = crate::host::Started { library: MINE.into(), calibration: "settings/calibration.json".into(), calibration_written: false };
+        answer(&calls, Event::LibraryStarted(Ok(started)));
+        frame(&ctx, &mut app, 0.1);
+        assert_eq!(app.calibration_path, Some("mine/calibration.json".into()));
+        // A refusal from the host is shown, and nothing else changes.
+        let (ctx, mut app, calls) = newcomer();
+        answer(&calls, Event::NoLibrary);
+        frame(&ctx, &mut app, 0.0);
+        app.start_library(0);
+        answer(&calls, Event::LibraryStarted(Err("there is a library at settings/library.json already".into())));
+        frame(&ctx, &mut app, 0.1);
+        assert_eq!(app.manage.said.as_ref().map(|(error, _)| *error), Some(true));
+        assert_eq!(app.calibration_path, None);
     }
 
     /// The models on this machine already, so nothing is asked.

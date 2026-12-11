@@ -9,9 +9,11 @@ crop or a cutout's subject, from the command line and the desktop screen,
 which also manages the library. A TD1S meter is read into the library from
 the command line and the desktop screen; the user's first run found it and
 read it, and since two of one spool's first eight readings were far off, a
-filament takes a value from it only once three readings agree. A library
-to start from is planned.
-**Code:** `filament.rs`, `suggest.rs`; library files in `photogen-io`; the
+filament takes a value from it only once three readings agree. Someone
+with no library can start from the project's own measured filaments,
+which ship inside the tool, in one click on the desktop or in a browser.
+**Code:** `filament.rs`, `suggest.rs`; library files and the starter set
+(`starter.rs`) in `photogen-io`; the
 meter in `photogen-td1s`; CLI `filaments`, `library` (with `read`), `td1s`
 and `suggest`; in the app, `library.rs`, `suggestions.rs`,
 `app/filaments.rs` and `app/meter.rs`.
@@ -27,6 +29,20 @@ and `suggest`; in the app, `library.rs`, `suggestions.rs`,
   is. Two filaments of one brand and name are refused. The desktop
   screen's library window does the same, and imports, by the same rules
   ([UI](ui.md)).
+- **A set to start from.** The filaments in the project's
+  `calibration.json` are built into the tool (`photogen_io::starter`,
+  read at build time) as a starter set: today the eight measured from
+  printed charts. Each filament's color is the measured color of a thick
+  sample and its TD the one its measured optics have by the estimate's
+  own definition (`optics::equivalent_td`: ten times the thickness at
+  which a layer's contrast over white and black falls to 0.2 in every
+  channel), rounded to 0.1 mm. Nothing comes from a maker's or HueForge's
+  list. Making a library from it writes the library and the set's
+  calibration beside it, refusing if a library is there and leaving a
+  calibration that is there as it is; the desktop screen then reads that
+  calibration by default. Further sets, such as makers' published values
+  if they may ship, would go beside it ([UI](ui.md) shows how it is
+  offered).
 - **HueForge as an import.** `photogen library import [FILE]` brings in
   the filaments of a HueForge library (`personal_library.json`, HueForge's
   own by default, or a vendor file) that the user's library lacks, all of
@@ -90,9 +106,20 @@ and `suggest`; in the app, `library.rs`, `suggestions.rs`,
 ## Known limits
 
 - Suggestions score flat mode only, and mostly from unmeasured filaments.
-- Someone starting with no library must type in each filament's color and
-  TD. Nothing ships with the tool to start from; whether a maker's
-  published values may be shipped is the user's decision.
+- The only set to start from is the project's eight measured filaments,
+  useful as they stand only to someone who has them; anyone else must
+  bring in a HueForge library or type in each filament's color and TD.
+  Whether a maker's published values may ship as further sets is the
+  user's decision.
+- The starter set's TDs, worked out from its measurements, differ from
+  the library entries' and makers' TDs, by up to five times for the
+  translucent filaments (Translucent Yellow 52.1 against 9.2): the
+  estimate's definition of TD does not match makers' scale
+  ([findings](../findings.md), 2026-12-10). Planning uses the
+  measurements, so this shows only in the TD column, and in the estimate
+  should the calibration be lost.
+- The starter set arrives marked as owned, so that a first plan needs no
+  ticking; someone without those filaments must untick them.
 - An import never updates a filament that is already there, and a
   filament's measured optics still live apart, in `calibration.json`.
 - Suggestions do not explain themselves (why this set, what it gives up).
@@ -120,8 +147,9 @@ and `suggest`; in the app, `library.rs`, `suggestions.rs`,
 - Readings are kept per product (brand and name), not per spool, and all
   of a filament's readings are judged together: a new spool of another
   batch must outnumber the old one's agreeing readings to settle.
-- In a browser the meter is not read; the library window says so. Reading
-  it over Web Serial is a task under [UI](ui.md).
+- In a browser the meter is read over Web Serial only where the browser
+  has it (Chrome, Edge and Opera on the desktop), and that has not been
+  tried with the meter ([UI](ui.md)).
 
 ## TD1S
 
@@ -238,7 +266,8 @@ thick-sample color.
 - [x] Judge suggestions by a crop or by a cutout's subject
 - [x] photogen's own library file, so filaments can be added, changed and removed without HueForge
 - [x] HueForge's library as something to import from, never written to
-- [ ] A library to start from for someone with no files, if makers' published values may be shipped
+- [x] A set to start from for someone with no files: the project's own measured filaments, built into the tool
+- [ ] More sets to start from, if makers' published values may be shipped
 - [x] TD1S readings kept with a filament in photogen's library, beside its color and TD, taken as them only when asked
 - [x] Read the TD1S from the command line: `photogen td1s`, and `photogen library read` for several filaments in one run
 - [x] Read the TD1S into the library from the desktop screen's library window

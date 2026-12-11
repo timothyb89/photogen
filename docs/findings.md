@@ -2826,3 +2826,72 @@ note goes and the border ramps up to the tab
 
 **Unchanged** byte for byte against the tool at 1f73197: the six plans
 without a hanging of the earlier entries.
+
+## 2026-12-10: a first run with no library, and a starter set from the measurements
+
+- **The starter set** is the eight filaments in `calibration.json`, each
+  given the color of its measured thick sample and the TD its measured
+  optics have by the estimate's own definition (ten times the thickness at
+  which contrast over white and black falls to 0.2 in every channel).
+  Worked out this way, against the user's library entries (which may come
+  from a maker's list):
+
+  | Filament | Starter color | Starter TD | Library color | Library TD |
+  |---|---|---|---|---|
+  | Panchroma Translucent Cyan | #3d84c0 | 19.4 | #08abfb | 5.3 |
+  | Panchroma Translucent Yellow | #e3b644 | 52.1 | #f6ff4f | 9.2 |
+  | PolyTerra Army Dark Green | #656b52 | 0.7 | #515234 | 1.8 |
+  | PolyTerra Charcoal Black | #3f3f41 | 0.2 | #1c1c1c | 0.3 |
+  | PolyTerra Cotton White | #eeebe4 | 7.1 | #e6dddb | 2.5 |
+  | Polymaker Translucent Magenta | #a55672 | 15.7 | #d93b90 | 7.8 |
+  | Panchroma Purple | #7864a4 | 1.0 | #6c47b2 | 0.1 |
+  | Panchroma Orange | #f78636 | 10.4 | #f67405 | 3.3 |
+
+  The translucent filaments' TDs come out two to six times their library
+  TDs: by the measurements, the estimate's definition of TD does not sit
+  on makers' scale. Planning uses the measured optics, so the plans do not
+  change; a library or calibration that is there is never written over
+  (tests in `photogen-io` and the app).
+- **A first run on the desktop**, driven by the screenshot test
+  `first_run` with a host that has no library, no HueForge and no
+  calibration (the newcomer's library kept in `out/app/first-run/`):
+  one click made the library and its calibration (0.06 s to write and read
+  back); opening the frog, ranking sets (0.1 s), using the best and
+  planning took 2.5 s of the screen's time, clicks not counted. The best
+  set was Translucent Yellow, Army Dark Green, Charcoal Black and Cotton
+  White (base), score 3.0; the plan: 180 x 120 mm, error 3.5 mean, 95%
+  under 7.7, 20 tool changes. A prediction, not a print. Exported to a
+  3MF. Pictures: `out/app/first-run-1-nothing.png` to
+  `first-run-7-add-by-hand.png`.
+- **Looking at them** as a newcomer showed three gaps, fixed: the note
+  that the set is useful only to someone who has those filaments vanished
+  once the library was made (now shown while the library is the starter
+  set); the TDs of 52 and 19 went unexplained (the same note says they
+  come from the measurements); and nothing said what to do once a plan
+  was on screen (the prediction's caption now names Export 3MF…).
+- **In a browser** (headless Chrome, a profile that had never opened the
+  page, the page built from this tree): the first visit shows the same
+  start, without the TD1S line (`out/web-shots/first-visit.png`). The
+  starter button was not clicked there: storing the library and its
+  calibration in the browser's storage is untried.
+
+## 2026-12-10: the TD1S over Web Serial in the browser page
+
+- **Built, not tried with the meter.** The page reads the TD1S through
+  `navigator.serial` with the same line parsing as the desktop; the user
+  chooses the port from the browser's list ("Choose the meter…", filtered
+  to E4B2:0045).
+- **Checked in headless Chrome** on a scratch page served from this
+  machine (`out/web/serial-check.html`, not kept in the repository): the
+  page is a secure context; `navigator.serial` is there with `getPorts`
+  and `requestPort`; `requestPort` without a click is refused
+  ("SecurityError: … Must be handling a user gesture to show a permission
+  request"), which is why the page asks only from a button; `getPorts`
+  gave no answer within 2 s. The page built from this tree starts as
+  before (`out/web-shots/first-visit-2.png`).
+- **Not checked:** choosing the port (a person must click in the browser's
+  own list, which headless Chrome does not show), opening it, DTR and RTS,
+  reading, and whether a click handled by egui on its next frame still
+  counts as a user gesture. The meter is plugged into this machine on
+  COM14.
+- Tests: 321 pass, 11 ignored.
