@@ -13,6 +13,7 @@ use photogen_core::export::{PrintVolume, write_3mf};
 use photogen_core::filament::{Filament, Library, calibration_json};
 use photogen_core::frame::{self, FrameConfig, FrameFilaments, Panel, PrintFile, frame, sheet};
 use photogen_core::job::{self, Detail, Maps, Planned, SMALL_REGION_MM2, Settings, base_fits_layers};
+use photogen_core::levels::Level;
 use photogen_core::optics::{EstimateParams, Optics};
 use photogen_core::printer::SNAPMAKER_U1;
 use photogen_core::proof::{self, ColumnReading, black_level, expected, read_columns, reading_layout};
@@ -253,6 +254,14 @@ struct SimulateArgs {
     /// by more than a stack of color layers within a few pixels
     #[arg(long, value_enum, default_value_t = Steep::Edge, requires = "depth")]
     texture_steep: Steep,
+    /// Flat: an object to stand on a level of its own, as a sheet of cut
+    /// paper does: a grayscale mask of the same view as the image, white
+    /// on the object (`photogen object` makes one), and its height above
+    /// the ground in mm. Repeat for more objects; where two overlap, the
+    /// later one is on top. With --depth, each level gets texture of its
+    /// own, --texture tall, over its own range of depth
+    #[arg(long, value_name = "MASK:MM")]
+    level: Vec<String>,
     /// Print only the subject, cut to its outline: a grayscale picture of
     /// the same view as the image, white where the subject is and black
     /// elsewhere. Nothing is printed outside it, not even the base
@@ -709,6 +718,17 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
         }
         None => None,
     };
+    // Each level is a mask and a height, split at the last colon so that
+    // a path with a drive letter reads whole.
+    let mut levels = Vec::with_capacity(args.level.len());
+    let mut objects = Vec::with_capacity(args.level.len());
+    for level in &args.level {
+        let usage = || format!("--level takes a mask and a height in mm, such as frog.png:2, not {level:?}");
+        let (path, mm) = level.rsplit_once(':').with_context(usage)?;
+        let height_mm: f64 = mm.trim().parse().with_context(usage)?;
+        objects.push(load_mask(Path::new(path)).with_context(|| format!("reading the level mask {path}"))?);
+        levels.push(Level { height_mm });
+    }
     let covered = args.cover.iter().map(|query| position_in(&library, &set, query, "--cover")).collect::<Result<Vec<_>>>()?;
     if !covered.is_empty() && matches!(args.mode, Mode::Relief) {
         bail!("--cover applies to flat prints; a relief's columns stop at every height, so any layer can be on top");
@@ -749,6 +769,7 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
             Steep::Cliff => texture::Steep::Cliff,
             Steep::Edge => texture::Steep::Edge,
         },
+        levels,
         cutout: args.keep.is_some(),
         cutout_min_width_mm: args.min_width,
         border_mm: args.border,
@@ -778,6 +799,7 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
     let maps = Maps {
         depth: args.depth.as_deref().map(load_depth).transpose()?,
         keep: args.keep.as_deref().map(load_mask).transpose()?,
+        objects,
     };
     let planned = job::run(&source, &maps, &set, &printer, &settings)?;
     let Planned { size, config, plan, model, stats, .. } = &planned;
@@ -830,8 +852,32 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
             None => rise.clone(),
         };
         let mean = subject.iter().map(|&h| f64::from(h)).sum::<f64>() / subject.len() as f64;
+        if let Some(uses) = planned.level_use() {
+            let mm = |layers: usize| layers as f64 * config.layer_height_mm;
+            let named: Vec<String> = uses
+                .iter()
+                .enumerate()
+                .map(|(i, used)| {
+                    let name = match i {
+                        0 => "the ground".to_string(),
+                        _ => {
+                            let path = args.level[i - 1].rsplit_once(':').map_or("", |(path, _)| path);
+                            Path::new(path).file_name().map_or(path.to_string(), |n| n.to_string_lossy().into_owned())
+                        }
+                    };
+                    let texture = match used.texture {
+                        0 => String::new(),
+                        t => format!(", texture up to {:.2} mm over it", mm(t)),
+                    };
+                    format!("{name} {:.1}% at {:.2} mm ({} layers){texture}", 100.0 * used.share, mm(used.layers), used.layers)
+                })
+                .collect();
+            let of = if planned.cutout.is_some() { "subject" } else { "picture" };
+            println!("Levels, bottom first, with their share of the {of}: {}", named.join("; "));
+        }
         println!(
-            "Texture: the base rises up to {tallest} layers ({:.2} mm) under the colors, {:.2} mm on average",
+            "{}: the base rises up to {tallest} layers ({:.2} mm) under the colors, {:.2} mm on average",
+            if planned.levels.is_some() { "Levels and texture" } else { "Texture" },
             f64::from(tallest) * config.layer_height_mm,
             mean * config.layer_height_mm
         );

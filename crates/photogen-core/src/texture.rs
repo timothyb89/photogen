@@ -43,11 +43,11 @@ const STEEP_RADIUS_PX: usize = 2;
 /// distance, when a steep part is split along the picture's edges. A
 /// strong edge (20 or more) outweighs the whole width of a steep part, the
 /// grain within one thing (2 to 5) does not.
-const EDGE_WEIGHT: f32 = 0.5;
+pub(crate) const EDGE_WEIGHT: f32 = 0.5;
 
 /// Passes of a median over the steep parts once they are split, to
 /// straighten the line of each cliff.
-const CLIFF_STRAIGHTENING_PASSES: usize = 2;
+pub(crate) const CLIFF_STRAIGHTENING_PASSES: usize = 2;
 
 /// What the steep parts of a height field become: where the surface rises
 /// by more than a stack of color layers within a few pixels, as it does

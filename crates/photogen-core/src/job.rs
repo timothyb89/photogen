@@ -11,6 +11,7 @@ use crate::cutout::{self, BorderHeight, Hang, Hanging, Part, SubjectMask};
 use crate::export::{CornerShift, PrintVolume, write_3mf_with};
 use crate::filament::Filament;
 use crate::frame::{FrameConfig, FrameFilaments, PrintFile, frame, neutral_extremes};
+use crate::levels::{self, Level, LevelMap, LevelRules};
 use crate::optics::{EstimateParams, Optics};
 use crate::plan::{self, Plan, PlanOptions, PlanStats};
 use crate::proof;
@@ -142,6 +143,11 @@ pub struct Settings {
     /// Flat, with texture: what steep parts of the surface become, where it
     /// rises by more than a stack of color layers within a few pixels.
     pub texture_steep: Steep,
+    /// Flat: how far each object of [`Maps::objects`] stands above the
+    /// ground, one for each, in the same order, a later object lying over
+    /// an earlier one where they overlap. Empty for a print with no
+    /// levels, whatever masks there are.
+    pub levels: Vec<Level>,
     /// Print only the subject, cut to its outline, as the subject mask
     /// gives it; nothing is printed elsewhere, not even the base.
     pub cutout: bool,
@@ -209,6 +215,7 @@ impl Default for Settings {
             texture_smoothing_mm: None,
             texture_step_layers: 1,
             texture_steep: Steep::Edge,
+            levels: Vec::new(),
             cutout: false,
             cutout_min_width_mm: 1.2,
             border_mm: 0.0,
@@ -252,6 +259,13 @@ impl Settings {
     /// asked; terraces round it to whole steps (see [`Shaping::top_layers`]).
     pub fn texture_layers(&self) -> usize {
         (self.texture_mm / self.layer_height_mm).round().max(0.0) as usize
+    }
+
+    /// Layers each level rises above the ground, the ground's 0 first and
+    /// then one for each of [`Settings::levels`], rounded to whole layers.
+    pub fn level_layers(&self) -> Vec<usize> {
+        let layers = |mm: f64| (mm / self.layer_height_mm).round().max(0.0) as usize;
+        std::iter::once(0).chain(self.levels.iter().map(|level| layers(level.height_mm))).collect()
     }
 
     /// The texture's smoothing in force, in mm, for prints of `pixel_mm`
@@ -300,6 +314,9 @@ pub struct Maps {
     pub depth: Option<DepthMap>,
     /// Which part of the scene is its subject, for a cutout.
     pub keep: Option<SubjectMask>,
+    /// Masks of chosen objects, or parts of one, each to stand on a level
+    /// of its own ([`Settings::levels`]), in order.
+    pub objects: Vec<SubjectMask>,
 }
 
 /// A planned print made ready for the slicer.
@@ -365,6 +382,19 @@ pub struct ReliefUse {
     pub tallest: u8,
 }
 
+/// How a print's image uses one of its levels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LevelUse {
+    /// Layers the level rises above the ground.
+    pub layers: usize,
+    /// Pixels of the image that stand on it.
+    pub pixels: usize,
+    /// Their share of the image's pixels.
+    pub share: f64,
+    /// The most layers texture rises above the level within it.
+    pub texture: usize,
+}
+
 /// A planned print and what is needed to show, judge and export it.
 #[derive(Clone, Debug)]
 pub struct Planned {
@@ -382,9 +412,11 @@ pub struct Planned {
     pub model: StackModel,
     pub stats: PlanStats,
     pub detail: Detail,
-    /// With texture, the layers the base rises under each pixel's colors;
-    /// none where a cutout cuts away.
+    /// With texture or levels, the layers the base rises under each pixel's
+    /// colors, level and texture together; none where a cutout cuts away.
     pub texture: Option<Vec<u8>>,
+    /// With levels, which each pixel stands on and how far each rises.
+    pub levels: Option<LevelMap>,
     /// For a cutout, what each pixel is: the subject, its border, or cut
     /// away.
     pub cutout: Option<Vec<Part>>,
@@ -510,6 +542,25 @@ impl Planned {
         let colors: Vec<Lab> = self.source.pixels.iter().map(|&p| linear_to_oklab(p)).collect();
         let (width, height) = (self.plan.width, self.plan.height);
         Some(texture::step_edges(rise, &colors, width, height, STEP_MEASURED_LAYERS, EDGE_MEASURED, within.as_deref()))
+    }
+
+    /// For a print with levels, how each is used, the ground first,
+    /// counting only the pixels that carry the image (a cutout's subject).
+    pub fn level_use(&self) -> Option<Vec<LevelUse>> {
+        let levels = self.levels.as_ref()?;
+        let rise = self.texture.as_ref()?;
+        let image: Vec<usize> = (0..levels.labels.len()).filter(|&p| self.is_image(p)).collect();
+        let uses = levels
+            .layers
+            .iter()
+            .enumerate()
+            .map(|(level, &layers)| {
+                let on: Vec<usize> = image.iter().copied().filter(|&p| usize::from(levels.labels[p]) == level).collect();
+                let texture = on.iter().map(|&p| usize::from(rise[p]).saturating_sub(layers)).max().unwrap_or(0);
+                LevelUse { layers, pixels: on.len(), share: on.len() as f64 / image.len().max(1) as f64, texture }
+            })
+            .collect();
+        Some(uses)
     }
 
     /// For a cutout, the extent of the piece, subject and border, in the
@@ -678,7 +729,34 @@ pub fn run_watched(
             Some(depth)
         }
     };
-    if rise + settings.stack_config().color_layers >= usize::from(EMPTY) {
+    let objects = match settings.levels.len() {
+        0 => None,
+        _ if settings.mode == Mode::Relief => {
+            return Err(Error::InvalidStack("levels apply to flat prints; a relief's height already carries its tones".into()));
+        }
+        count if count != maps.objects.len() => {
+            return Err(Error::InvalidPrint(format!(
+                "{count} level{} asked for and {} object mask{} given: each level stands on its object's mask",
+                if count == 1 { "" } else { "s" },
+                maps.objects.len(),
+                if maps.objects.len() == 1 { "" } else { "s" }
+            )));
+        }
+        count if count > levels::MAX_LEVELS => {
+            return Err(Error::InvalidPrint(format!("a print can have at most {} levels", levels::MAX_LEVELS)));
+        }
+        _ => {
+            if !settings.levels.iter().all(|level| level.height_mm.is_finite() && level.height_mm >= 0.0) {
+                return Err(Error::InvalidPrint("a level's height is 0 mm or more above the ground".into()));
+            }
+            for mask in &maps.objects {
+                same_view("object mask", mask.width, mask.height, image)?;
+            }
+            Some(&maps.objects)
+        }
+    };
+    let lift = if objects.is_some() { settings.level_layers().into_iter().max().unwrap_or(0) } else { 0 };
+    if rise + lift + settings.stack_config().color_layers >= usize::from(EMPTY) {
         return Err(Error::InvalidStack(format!("a column can be at most {} layers tall", EMPTY - 1)));
     }
     let keep = match (settings.cutout, &maps.keep) {
@@ -879,8 +957,24 @@ pub fn run_watched(
         }
     };
     let limits = plan::Absorb { never_on_top: &settings.cover, max_added_error: SLIVER_ERROR_LIMIT };
-    let (mut plan, mut texture) = match depth {
-        Some(depth) => {
+    let mut level_map = None;
+    let (mut plan, mut texture) = match (objects, depth) {
+        (Some(objects), depth) => {
+            reached(watch, Stage::Texture)?;
+            let (width, height) = (size.width_px, size.height_px);
+            // Lines between levels, and texture's steps within each, keep
+            // to the edges between the colors the level print gives.
+            let guide = plan.predicted_lab(&model);
+            let rules = LevelRules { min_width_px: px(levels::MIN_WIDTH_MM), speck_px: area_px(cutout::SPECK_MM2) };
+            let masks: Vec<SubjectMask> = objects.iter().map(|mask| mask.fitted(crop, width, height)).collect();
+            let labels = levels::assign(&masks, width, height, kept.as_deref(), Some(&guide), &rules);
+            let layers = settings.level_layers();
+            let map = depth.map(|depth| depth.fitted(crop, width, height));
+            let heights = levels::rise(&labels, &layers, width, height, map.as_ref(), Some(&guide), &shaping);
+            level_map = Some(LevelMap { labels, layers });
+            (texture::raise(&plan, &heights, settings.base as u8), Some(heights))
+        }
+        (None, Some(depth)) => {
             reached(watch, Stage::Texture)?;
             let map = depth.fitted(crop, size.width_px, size.height_px);
             let map = match &kept {
@@ -901,7 +995,7 @@ pub fn run_watched(
             }
             (texture::raise(&plan, &heights, settings.base as u8), Some(heights))
         }
-        None => (plan, None),
+        (None, None) => (plan, None),
     };
     if let Some(cut) = &cut {
         reached(watch, Stage::Cutting)?;
@@ -909,6 +1003,11 @@ pub fn run_watched(
         if let Some(rise) = &mut texture {
             for (h, _) in rise.iter_mut().zip(cut).filter(|(_, k)| !**k) {
                 *h = 0;
+            }
+        }
+        if let Some(levels) = &mut level_map {
+            for (label, _) in levels.labels.iter_mut().zip(cut).filter(|(_, k)| !**k) {
+                *label = levels::OUTSIDE;
             }
         }
         if let Detail::Relief { heights, .. } = &mut detail {
@@ -994,6 +1093,9 @@ pub fn run_watched(
             if let Some(rise) = &mut texture {
                 *rise = pad(rise, width, height, 1, grown, 0);
             }
+            if let Some(levels) = &mut level_map {
+                levels.labels = pad(&levels.labels, width, height, 1, grown, levels::OUTSIDE);
+            }
             if let Detail::Relief { ramp_of, heights, .. } = &mut detail {
                 *ramp_of = pad(ramp_of, width, height, 1, grown, NO_RAMP);
                 *heights = pad(heights, width, height, 1, grown, 0);
@@ -1043,6 +1145,7 @@ pub fn run_watched(
         stats,
         detail,
         texture,
+        levels: level_map,
         outline: parts.as_ref().filter(|_| settings.smooth_outline).map(|parts| {
             let mut outline = cutout::smooth_outline(parts, size.width_px, size.height_px);
             if let Some(hang) = &hang {
@@ -1890,6 +1993,140 @@ mod tests {
         assert!(base_fits_layers(1.0, 0.2, 0.08) && base_fits_layers(0.6, 0.2, 0.08) && base_fits_layers(0.2, 0.2, 0.08));
         assert!(!base_fits_layers(1.0, 0.25, 0.08) && !base_fits_layers(0.1, 0.2, 0.08));
         assert!(Planned { first_layer_mm: 0.25, ..planned }.export(&filaments, "test", false).is_err());
+    }
+
+    /// A mask over the 120 x 90 test image, white within the given image
+    /// columns and rows.
+    fn block(columns: std::ops::Range<usize>, rows: std::ops::Range<usize>) -> SubjectMask {
+        let on = |i: usize| columns.contains(&(i % 120)) && rows.contains(&(i / 120));
+        SubjectMask::new(120, 90, (0..120 * 90).map(|i| if on(i) { 1.0 } else { 0.0 }).collect()).unwrap()
+    }
+
+    /// Two objects: a wide one across the lower middle (print columns 6 to
+    /// 34 and rows 12 to 27 at 40 x 30), and a smaller one over its top
+    /// (columns 15 to 25, rows 7 to 18), laid down after it.
+    fn objects(maps: Maps) -> Maps {
+        Maps { objects: vec![block(18..102, 36..81), block(45..75, 21..54)], ..maps }
+    }
+
+    fn levelled(heights: &[f64], settings: Settings) -> Settings {
+        Settings { levels: heights.iter().map(|&height_mm| Level { height_mm }).collect(), ..settings }
+    }
+
+    #[test]
+    fn levels_raise_each_object_on_a_sheet_of_base_and_keep_the_colors() {
+        let (image, filaments) = (image(120, 90), filaments());
+        let level = run(&image, &Maps::default(), &filaments, &SNAPMAKER_U1, &small()).unwrap();
+        let settings = levelled(&[0.48, 0.96], small());
+        let planned = run(&image, &objects(Maps::default()), &filaments, &SNAPMAKER_U1, &settings).unwrap();
+        let levels = planned.levels.as_ref().unwrap();
+        assert_eq!(levels.layers, [0, 6, 12]);
+        let at = |x: usize, y: usize| levels.labels[y * 40 + x];
+        // Where the two overlap, the later one is on top.
+        assert_eq!([at(2, 2), at(8, 22), at(20, 9), at(20, 15)], [levels::GROUND, 1, 2, 2]);
+        // Each column is its level's rise and five layers of color, and
+        // the colors are the level print's.
+        let rise = planned.texture.as_ref().unwrap();
+        for (p, (&rise, &label)) in rise.iter().zip(&levels.labels).enumerate() {
+            assert_eq!(usize::from(rise), levels.layers[usize::from(label)]);
+            assert_eq!(planned.column_height(p), usize::from(rise) + 5);
+        }
+        assert!((planned.stats.vs_source.mean - level.stats.vs_source.mean).abs() < 0.3);
+        assert!((planned.total_height_mm().unwrap() - (1.0 + 17.0 * 0.08)).abs() < 1e-9);
+        assert!(planned.shaded().is_some() && planned.step_edges().unwrap().steps > 0);
+        // What each level holds of the picture.
+        let uses = planned.level_use().unwrap();
+        assert_eq!(uses.iter().map(|u| u.layers).collect::<Vec<_>>(), [0, 6, 12]);
+        assert_eq!(uses.iter().map(|u| u.pixels).sum::<usize>(), 40 * 30);
+        assert!(uses.iter().all(|u| u.pixels > 50 && u.texture == 0), "{uses:?}");
+        // Three levels whose color layers lie in printed layers of their
+        // own cost at most three times the level print's tool changes.
+        assert_eq!(planned.stats.layers.len(), 17);
+        assert!(planned.stats.tool_changes() <= level.stats.tool_changes() * 3, "{} {}", planned.stats.tool_changes(), level.stats.tool_changes());
+    }
+
+    #[test]
+    fn plans_without_levels_are_as_they_were() {
+        let (image, filaments) = (image(120, 90), filaments());
+        for settings in [small(), Settings { texture_mm: 0.48, ..small() }, Settings { texture_mm: 0.48, border_mm: 0.8, ..cut() }] {
+            let maps = with_subject(slope(120, 90));
+            let before = run(&image, &maps, &filaments, &SNAPMAKER_U1, &settings).unwrap();
+            // Masks of objects with no levels asked for change nothing.
+            let after = run(&image, &objects(maps), &filaments, &SNAPMAKER_U1, &settings).unwrap();
+            assert_eq!((&after.plan, &after.texture, &after.stats, &after.cutout), (&before.plan, &before.texture, &before.stats, &before.cutout));
+            assert!(after.levels.is_none() && after.level_use().is_none());
+        }
+        // A settings file saved before levels reads as none, and one with
+        // them survives being saved.
+        let older: Settings = serde_json::from_str(r#"{"texture_mm": 1.2}"#).unwrap();
+        assert!(older.levels.is_empty());
+        assert_eq!(older.level_layers(), [0]);
+        let chosen = levelled(&[1.0, 2.0], older);
+        let json = serde_json::to_string(&chosen).unwrap();
+        assert!(json.contains(r#""levels":[{"height_mm":1.0},{"height_mm":2.0}]"#), "{json}");
+        assert_eq!(serde_json::from_str::<Settings>(&json).unwrap(), chosen);
+        assert_eq!(chosen.level_layers(), [0, 13, 25]);
+    }
+
+    #[test]
+    fn each_level_takes_the_texture_height_over_its_own_depth() {
+        let (image, filaments) = (image(120, 90), filaments());
+        // The depth map rises from left to right across the whole picture;
+        // each object spans only part of it.
+        let settings = levelled(&[0.48, 0.96], Settings { texture_mm: 0.48, ..small() });
+        let planned = run(&image, &objects(slope(120, 90)), &filaments, &SNAPMAKER_U1, &settings).unwrap();
+        let (levels, rise) = (planned.levels.as_ref().unwrap(), planned.texture.as_ref().unwrap());
+        for (level, &layers) in levels.layers.iter().enumerate() {
+            let above: Vec<usize> =
+                (0..rise.len()).filter(|&p| usize::from(levels.labels[p]) == level).map(|p| usize::from(rise[p]) - layers).collect();
+            assert_eq!((above.iter().min(), above.iter().max()), (Some(&0), Some(&6)), "level {level}");
+        }
+        assert!(planned.level_use().unwrap().iter().all(|u| u.texture == 6));
+        assert!((planned.total_height_mm().unwrap() - (1.0 + 23.0 * 0.08)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_cutout_on_levels_meets_its_border_and_loop_without_a_step() {
+        use crate::export::{Mesh, is_closed};
+        let (image, filaments) = (image(120, 90), filaments());
+        // The subject's right half stands 12 layers up: at 32 mm, subject
+        // columns 20 to 60 and the raised half from column 40.
+        let maps = Maps { objects: vec![block(60..120, 0..90)], ..with_subject(Maps::default()) };
+        for hang_at in [None, Some([0.65, 0.1])] {
+            let settings = levelled(&[0.96], Settings { border_mm: 0.8, hang_at, ..hung(Hang::Loop) });
+            let planned = run(&image, &maps, &filaments, &SNAPMAKER_U1, &settings).unwrap();
+            let parts = planned.cutout.as_ref().unwrap();
+            let levels = planned.levels.as_ref().unwrap();
+            let width = planned.size.width_px;
+            assert!(parts.iter().zip(&levels.labels).all(|(&part, &l)| (part == Part::Kept) == (l != levels::OUTSIDE)));
+            // The loop climbs to the piece beside it, raised or not.
+            assert!(steepest_join(&planned) <= 2, "{hang_at:?}: {}", steepest_join(&planned));
+            // Down the raised side, the border stands as tall as the subject.
+            let mid = planned.piece_px().unwrap()[3] - 15;
+            let right = (0..width).rev().find(|&x| parts[mid * width + x] == Part::Kept).unwrap();
+            assert_eq!(planned.column_height(mid * width + right), 17);
+            assert_eq!(planned.column_height(mid * width + right + 1), 17);
+            // Every part of the export is closed.
+            let exported = planned.export(&filaments, "test", false).unwrap();
+            let meshes: Vec<Mesh> = (0..4).map(|f| exported.volume.mesh_with(f, planned.outline.as_ref())).collect();
+            assert!(meshes.iter().all(is_closed), "{hang_at:?}");
+        }
+    }
+
+    #[test]
+    fn levels_that_cannot_be_made_are_refused() {
+        let (image, filaments) = (image(120, 90), filaments());
+        let refused = |maps: &Maps, settings: &Settings| run(&image, maps, &filaments, &SNAPMAKER_U1, settings).is_err();
+        let two = objects(Maps::default());
+        assert!(refused(&two, &levelled(&[1.0], small())), "a level for each mask");
+        assert!(refused(&Maps::default(), &levelled(&[1.0], small())), "no masks");
+        assert!(refused(&two, &levelled(&[1.0, -0.5], small())));
+        assert!(refused(&two, &levelled(&[1.0, f64::NAN], small())));
+        assert!(refused(&two, &levelled(&[1.0, 30.0], small())), "too tall");
+        assert!(refused(&two, &levelled(&[1.0, 2.0], Settings { mode: Mode::Relief, layers: Some(8), ..small() })));
+        let square = Maps { objects: vec![SubjectMask::new(90, 90, vec![1.0; 8100]).unwrap()], ..Maps::default() };
+        assert!(refused(&square, &levelled(&[1.0], small())), "a mask of another view");
+        assert!(!refused(&two, &levelled(&[1.0, 2.0], small())));
     }
 
     /// The stages a run reports, in order and without repeats, and its outcome.

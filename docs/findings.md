@@ -2155,3 +2155,85 @@ helper's differ by 0.01 at most, in three of 32):
 - The models crate's existing tests that run the real models still pass
   with the runtime shared, at their former times (subject 23.3 s first,
   13.9 s next).
+
+## 2026-12-10: objects on levels, planned on the frog
+
+`simulate --level MASK:MM` stands each chosen object on a flat sheet of
+base at its own height, the same color stack on top, a later mask over an
+earlier one, with texture over each level's own depth if asked. All
+numbers here are **predictions** from the model and checks of the exports;
+nothing is printed.
+
+**Masks**, made by the tool (`photogen object`, MobileSAM) from the frog
+photo: the frog at (0.594, 0.508), guess 2, 21.8% of the photo; the leaf
+under it at (0.105, 0.60), guess 2, 24.5%; both together with the two
+clicks, guess 0, 44.9%. Overlays by eye: the leaf mask covers the upper
+leaf without the frog, the two-click mask the frog and the upper leaf.
+
+**Setting:** White-lipped tree frog, whole picture 150 mm wide (375 x 250
+px at 0.4 mm), Charcoal Black (base), Cotton White, Translucent Yellow,
+Translucent Cyan with `calibration.json`, five color layers of 0.08 mm on
+a 1 mm base, depth map `out/next/frog-depth.png`, defaults otherwise.
+Outputs in `out/levels/` of the worktree. 1 mm rounds to 13 layers (1.04
+mm).
+
+| Plan | Size, mm | Printed layers (with color / base alone) | Regions (small) | Tool changes | Error mean / 95% / worst | Steps of 3+ layers: on an edge / within 2 px | Slicer |
+|---|---|---|---|---|---|---|---|
+| Level, no levels | 150 x 100 x 1.40 | 5 (5 / 0) | 2,310 (53) | 20 | 3.5 / 7.8 / 29.0 | – | manifold, 20,999 mm³ |
+| (a) leaf 1 mm, frog 2 mm, level tops | 150 x 100 x 3.40 | 30 (15 / 15) | 2,475 (54) | 75 | 3.5 / 7.9 / 29.0 | 1,401: 57% / 29% | manifold, 31,470 mm³ |
+| (b) as (a) with 1 mm texture on each | 150 x 100 x 4.44 | 43 (43 / 0) | 3,030 (68) | 168 | 3.6 / 8.2 / 30.3 | 1,544: 57% / 30% | manifold, 37,303 mm³ |
+| (c) texture 3 mm, no levels | 150 x 100 x 4.44 | 43 (42 / 1) | 3,222 (82) | 164 | 3.6 / 8.3 / 29.5 | 1,103: 57% / 27% | manifold, 42,040 mm³ |
+| (d) cutout of frog and leaf, 1.5 mm border, `--fit-subject`, frog 1 mm up | 150.0 x 60.0 x 2.44 | 18 (10 / 8) | 1,546 (24) | 56 | 2.8 / 5.8 / 28.6 | 430: 38% / 28% | manifold, 13,735 mm³ |
+| (d) without levels | 150.0 x 60.0 x 1.40 | 5 (5 / 0) | 1,449 (22) | 20 | 2.7 / 5.7 / 28.6 | – | manifold, 10,284 mm³ |
+
+- **Shares.** (a): the ground (background, lower leaf, stem) 53.1%, the
+  leaf 24.9%, the frog 21.9%. (d): of the subject (75.1% of the piece's
+  rectangle, one piece), the leaf, as ground, 54.0%, the frog 46.0%.
+- **What levels cost.** In (a) each level's five color layers lie in
+  printed layers of their own (1 to 5, 14 to 18, 26 to 30), each holding
+  all four filaments: 60 tool changes against the level print's 20. The 15
+  layers between hold the black base alone; the statistics count one for
+  each (the 75), though the printer keeps one tool through them. So
+  levels further apart than the color stack cost tool changes in
+  proportion to their number, besides height. In (d), the 8 layers
+  between hold the frog's base and the border's white: 2 each. With 1 mm
+  of texture on each level (b), every printed layer holds color, and the
+  cost is that of 3 mm of texture alone (168 against 164).
+- **Lines between levels on the picture's edges.** With that step turned
+  off (a scratch build): (a) 46% of steps on an edge, 40% within 2 px,
+  67 small regions, worst 33.8; on: 57%, 29%, 54, 29.0. (d): 28% on an
+  edge, off; 38% on. A strip of 3 px either side instead of 2: 55% (a) and
+  35% (d), no better; 2 px is kept. Edges are 3% of neighbouring pairs.
+- **Texture over each level** in (b): each of the three levels rises up
+  to 13 layers (1.04 mm) over its own range of depth; `texture.png` shows
+  the frog's head as the frog's nearest point and the upper leaf graded
+  on its own, rather than the frog all at the top.
+- **Border and loop beside a raised level** (d), read from the layer
+  pictures: along its length the border steps by at most one layer.
+  Beside the subject, 169 of its 2,609 neighbouring pairs (6.5%) differ
+  by more than 2 layers, by 7 at most: where the frog's 13-layer cliff
+  meets the outline, the border ramps across it, below the frog on its
+  side and above the leaf on the other, as it does at texture's cliffs.
+  A loop placed on the frog's edge at the bottom (`--hang loop --hang-at
+  0.75,0.95`) stands 18 layers (2.44 mm), the raised piece's height, and
+  meets the border with steps of at most one layer; the piece is 150.0 x
+  63.6 x 2.44 mm, manifold, 13,788 mm³.
+- **Unchanged without levels.** Five plans made by the binary before this
+  work and after it (level 150 mm; 3 mm texture; a 2 mm textured cutout
+  with a border, sized by the subject, with a loop; a terraced 1.2 mm
+  cutout with a hole; a relief crop), each exported: all 164 pictures,
+  3MFs and descriptions are identical byte for byte; only the folder
+  names in the logs differ.
+- **The pictures.** In `shaded.png` of (a) each level is flat, and its
+  cliffs show as dark lines where they face down and right (the upper
+  leaf's lower edge over the stem, the frog's underside over the lower
+  leaf) and faintly light where they face the light (the leaf's top edge
+  against the background); the frog's back against the pale leaf hardly
+  shows. (b) adds texture's shading within each level: the frog's head
+  and legs rounded, the leaves' surfaces graded, and the same cliffs. (c)
+  shades the whole scene as one surface, with softer lines round the
+  frog. In (d) the line between frog and leaf follows the frog's mask
+  closely (`zoom_lines.png`).
+- **Time** (the whole `simulate` run, reading the 18-megapixel photo and
+  masks included, no export, two runs): level 0.84 to 0.87 s, (a) 1.2 to
+  1.4 s, (b) 1.7 s, (c) 1.3 s.
