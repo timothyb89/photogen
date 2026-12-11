@@ -40,7 +40,10 @@ no license file, remote or CI.
   repository root, is committed so that the documented commands run. Chart
   photos live in `out/`, which is ignored.
 - **Raw decoding in Rust.** The known Rust raw decoders are LGPL (not
-  verified). Using one is a license decision.
+  verified). The user accepts LGPL and MPL-2.0 dependencies
+  ([roadmap](../roadmap.md)); an LGPL one stays behind an optional feature
+  of a front end. Builds that include either need a notices file naming
+  them, which does not exist yet.
 
 ## Tasks
 
@@ -48,4 +51,5 @@ no license file, remote or CI.
 - [x] Design docs, task tracking and agent instructions
 - [x] First commit (2026-12-08); work is committed as it is finished
 - [ ] License files
+- [ ] A notices file naming the MPL and LGPL code a build includes, shipped with the app and the browser page
 - [ ] Continuous integration running tests, clippy and the browser-target check

@@ -418,8 +418,8 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
   Until it exists the UI shows the separate smoothing options.
 - Map inputs in the core ([depth and texture](depth-and-texture.md)) for
   stage 6.
-- Corner finding and raw reading in Rust for stage 7, which includes the
-  user's decision on an LGPL raw decoder ([calibration](calibration.md)).
+- Corner finding and raw reading in Rust for stage 7; an LGPL raw decoder
+  is accepted for it ([calibration](calibration.md)).
 
 ## Known limits
 

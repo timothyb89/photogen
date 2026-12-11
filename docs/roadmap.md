@@ -214,15 +214,12 @@ Made by the user:
 | 2026-12-10 | Later features wanted: editing by hand what the models give (trim, flatten, change height), and a hole or loop for hanging a cutout. |
 | 2026-12-10 | Texture height means the height added by texture; the print's total height is shown beside it. |
 | 2026-12-10 | A cutout's border changes height gently along its length and need not match the subject beside it (the printed notch was harsh enough to catch on fabric), with a level mode and a multiplier for its rise. |
+| 2026-12-10 | Dependencies under MPL-2.0 and the LGPL are acceptable, an LGPL raw decoder included. Kept as practice, not asked for by the user: LGPL code stays behind an optional feature of a front end and out of the core. |
 
 Open, waiting on the user:
 
 - Whether to commit the test images (36 MB).
 - Copyright holder for the license files.
-- Whether an LGPL raw-decoding dependency is acceptable in the main tool.
-  Recommended: yes, as an optional feature of the front ends and never of
-  the core, so that the core and a default build stay MIT OR Apache-2.0
-  ([calibration](features/calibration.md)).
 - Whether a library to start from may ship makers' published colors and
   TDs, such as Polymaker's sheet, for people with no HueForge library
   ([filament library](features/filament-library.md)).
@@ -233,9 +230,10 @@ Open, waiting on the user:
   ([filament library](features/filament-library.md)).
 - Optional: whether the subject model's speed is worth switching the
   runtime to ONNX Runtime (about 8 s a mask against tract's 24 s), which
-  brings in Eigen under MPL-2.0 and a prebuilt native library fetched at
-  build time. Not recommended for now: tract is fast enough to use and
-  wholly permissive ([depth and texture](features/depth-and-texture.md)).
+  brings in a 360 MB prebuilt native library fetched at build time (its
+  Eigen, under MPL-2.0, is no longer an obstacle). Not recommended for
+  now: tract is fast enough to use and builds from source
+  ([depth and texture](features/depth-and-texture.md)).
 
 ## Dependencies
 

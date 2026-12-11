@@ -114,7 +114,7 @@ on a tripod under a ring light:
 - [x] First real calibration (four filaments, 1.9% fit error)
 - [ ] Give the calibration chart the validation chart's frame, spread references and tool strip
 - [ ] Find chart corners in the main tool
-- [ ] Read raw files in the main tool (needs a license decision; see [roadmap](../roadmap.md))
+- [ ] Read raw files in the main tool (an LGPL decoder is accepted, behind an optional feature; see [roadmap](../roadmap.md))
 - [ ] Calibrate the remaining owned filaments (17 of 21 unmeasured)
 - [x] Fit one set of optics from several charts and photos together (`photogen fit`)
 - [x] Keep highlights within range when developing, and report clipped patches when reading

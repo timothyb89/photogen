@@ -4,7 +4,7 @@ The state of each area in one line. Details, task lists and open questions
 are in the linked plan. The order of work is in
 [docs/roadmap.md](docs/roadmap.md).
 
-Last updated: 2026-12-10. Overall: 126 of 189 tasks done.
+Last updated: 2026-12-10. Overall: 126 of 190 tasks done.
 
 ## Areas
 
@@ -21,7 +21,7 @@ Last updated: 2026-12-10. Overall: 126 of 189 tasks done.
 | Manual swaps | Use more filaments than toolheads through planned swaps. | 0 / 3 | Not started | [plan](docs/features/manual-swaps.md) |
 | Depth and texture | Shape prints by the scene's depth and objects: texture, objects on planes, cutouts. | 38 / 59 | Texture from depth is printed and liked: color holds (1.8 to 3.3 from prediction, level 2.0), and at 3 mm, with steep parts as cliffs on the picture's edges, the printed frog cutout is "quite good"; cutouts work from a mask, sized by the subject, with a border and a smooth printed outline, and three are printed; a textured cutout now spans its subject's own relief (the printed relief in 31 layers instead of 43, 123 tool changes instead of 141) with a border that costs no tool changes, has no notch and ramps gently where the subject steps (no step over 2 layers, against 17), and the total height is shown; the tool makes both maps itself on the desktop, from the CLI or the screen (a mask in 24 s) | [plan](docs/features/depth-and-texture.md) |
 | User interface | Offer the tool on desktop and in the browser. | 25 / 37 | A desktop planning screen plans, shows and exports what `simulate` does, with the same numbers, shows the print in 3D, suggests filament sets, manages the library and makes depth maps and subject masks; the same screen runs in a browser with the same numbers and 3MF, planning the frog in a web worker (3.2 to 8.2 s in headless Chrome) while the page shows the stage and can stop it | [plan](docs/features/ui.md) |
-| Infrastructure | Keep the repository checked, licensed and documented. | 3 / 5 | 254 tests pass; committed; no license files | [plan](docs/features/infrastructure.md) |
+| Infrastructure | Keep the repository checked, licensed and documented. | 3 / 6 | 254 tests pass; committed; no license or notices files | [plan](docs/features/infrastructure.md) |
 
 ## Now
 
@@ -48,6 +48,5 @@ Last updated: 2026-12-10. Overall: 126 of 189 tasks done.
 - Whether a library to start from may ship makers' published colors and TDs (Polymaker's sheet, for one), for people with no HueForge library. ([filament library](docs/features/filament-library.md))
 - Whether to commit the 36 MB of test images. ([infrastructure](docs/features/infrastructure.md))
 - A copyright holder for the license files. ([infrastructure](docs/features/infrastructure.md))
-- Whether an LGPL raw decoder is acceptable in the main tool; recommended yes, as an optional feature outside the core. ([calibration](docs/features/calibration.md))
-- Optional: whether a mask in about 8 s instead of 24 s is worth moving the models to ONNX Runtime, which brings Eigen's MPL-2.0 and a prebuilt native library; not recommended for now. ([depth and texture](docs/features/depth-and-texture.md))
+- Optional: whether a mask in about 8 s instead of 24 s is worth moving the models to ONNX Runtime, which brings a 360 MB prebuilt native library; not recommended for now. ([depth and texture](docs/features/depth-and-texture.md))
 - TD1S readings of the four charted filaments (Charcoal Black, Cotton White, Translucent Yellow, Translucent Cyan) and the four on the charts now printing, now that it has arrived; reading it from the tool is being built. ([filament library](docs/features/filament-library.md))

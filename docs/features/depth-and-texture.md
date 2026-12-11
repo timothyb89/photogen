@@ -438,9 +438,9 @@ pure Rust under MIT OR Apache-2.0, as is everything it pulls in, and the
 crate builds for `wasm32-unknown-unknown` without its fetching. The
 alternative, ONNX Runtime through the `ort` crate, ran BiRefNet lite three
 times as fast and the depth model four times, but it links a 360 MB prebuilt library that `ort`'s build
-downloads from its own server, and ONNX Runtime contains Eigen, which is
-under MPL-2.0: outside the licences the project takes without the user's
-say. It stays a possible swap behind the crate's own API.
+downloads from its own server. (ONNX Runtime also contains Eigen, under
+MPL-2.0, which the user has since accepted.) It stays a possible swap
+behind the crate's own API.
 
 **For the browser**, still to do: build the crate with
 `--no-default-features` (checked to compile), fetch the model bytes in the
@@ -657,7 +657,7 @@ Objects on planes:
 - How long do the models take under tract in a browser, with and without
   threads?
 - Is ONNX Runtime's speed (three times tract's for the subject model) worth
-  taking in Eigen's MPL-2.0 and a prebuilt native library? The user's
-  call; tract stands until then.
+  taking in a 360 MB prebuilt native library? The user's call; tract
+  stands until then.
 - Is there a subject model as good as BiRefNet lite whose training data
   carries no terms of its own? Worth a look, without urgency.

@@ -45,8 +45,11 @@ Python is run only through `uv` (`uv run tools/develop_raw.py ...`).
   tables or text from OrcaSlicer or its FullSpectrum fork (AGPL), Lumina
   Layers (GPL), AutoForge (non-commercial) or HueForge. Reading them for
   facts about a file format or an idea is fine; write the implementation
-  fresh. Adding a dependency under any other license than MIT, Apache-2.0 or
-  similar is the user's decision.
+  fresh. Dependencies under MIT, Apache-2.0 or similar, MPL-2.0 and the LGPL
+  are accepted. An LGPL one goes behind an optional feature of a front end,
+  never in the core, so the core stays reusable under its own license; a
+  build that includes MPL or LGPL code names it in its notices. Adding a
+  dependency under any other license is the user's decision.
 - **HueForge's files are read-only.** Measurements go in `calibration.json`.
 - **New behavior comes with a test**, and a claim in a doc or a message
   comes with the run that showed it.
