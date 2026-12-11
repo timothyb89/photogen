@@ -33,11 +33,14 @@ mod filaments;
 mod meter;
 mod models;
 mod picking;
+mod wizard;
 
 use crate::maps::{MapKind, ModelUse};
 use crate::pick::{Picking, Target};
 use filaments::{Manage, Saving, SuggestKey};
 use meter::MeterState;
+use wizard::Wizard;
+pub use wizard::{Entry as GuideEntry, Source as GuideSource, Step as GuideStep};
 use models::{MapSource, Making};
 use crate::pictures::{self, Picture};
 use crate::report::{self, Report};
@@ -193,6 +196,8 @@ pub struct App {
     manage: Manage,
     /// The TD1S meter, read in the library window.
     meter: MeterState,
+    /// The set-up guide, which makes a first library.
+    wizard: Wizard,
     /// Whether the library has been asked for and not yet read, after
     /// which a change made now would start from what it was.
     library_reloading: bool,
@@ -264,6 +269,9 @@ impl App {
         let had_memory = remembered.is_some();
         let remembered = remembered.unwrap_or_default();
         let library_path = startup.library.or(remembered.library);
+        // A first run, which the set-up guide opens for: nothing
+        // remembered, and no library named.
+        let first_run = !had_memory && library_path.is_none();
         let calibration_path = match (startup.calibration, had_memory) {
             (Some(path), _) => Some(path),
             (None, true) => remembered.calibration,
@@ -315,6 +323,7 @@ impl App {
             saving: None,
             manage: Manage::default(),
             meter: MeterState::default(),
+            wizard: Wizard::new(first_run),
             library_reloading: true,
             suggesting: {
                 let mut suggesting = Suggesting::new(printer.tools);
@@ -490,6 +499,7 @@ impl App {
                     self.reload_library();
                 }
                 FileKind::ImportLibrary => self.import_library(path, self.manage.owned_only),
+                FileKind::ChooseFrom => self.wizard_choose_file(path),
                 FileKind::Calibration => {
                     self.calibration_path = Some(path);
                     self.reload_library();
@@ -524,7 +534,9 @@ impl App {
             | Event::LibraryImported(_)
             | Event::LibraryStarted(_)) => self.handle_library(event),
             Event::Meter(news) => self.handle_meter(news),
+            Event::LibraryRead { path, result } => self.wizard_read(path, result),
             Event::LibraryFailed(e) => {
+                self.wizard.due = false;
                 // Planning with another library's optics would mislead, so
                 // nothing is planned until one can be read.
                 self.library_reloading = false;
@@ -1707,6 +1719,7 @@ impl App {
         self.export_report(&ctx);
         self.suggestions_window(&ctx);
         self.library_window(&ctx);
+        self.wizard_window(&ctx);
         self.fetch_window(&ctx);
 
         if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
@@ -2035,8 +2048,12 @@ mod tests {
         /// The meter is chosen by hand from the browser's list, as over Web Serial.
         meter_by_hand: bool,
         meter_choices: usize,
-        /// Libraries asked to be made from a starter set: the set, and where.
-        starts: Vec<(usize, PathBuf)>,
+        /// First libraries asked to be made, and where.
+        starts: Vec<(Library, PathBuf)>,
+        /// Library files asked to be read for the set-up guide.
+        read_files: Vec<PathBuf>,
+        /// No calibration is found by default, as on a machine with none.
+        no_calibration: bool,
         answers: Vec<Event>,
     }
 
@@ -2072,8 +2089,11 @@ mod tests {
         fn save_library(&mut self, library: Library, path: PathBuf) {
             self.0.borrow_mut().saved.push((library, path));
         }
-        fn start_library(&mut self, set: usize, into: PathBuf) {
-            self.0.borrow_mut().starts.push((set, into));
+        fn start_library(&mut self, library: Library, into: PathBuf) {
+            self.0.borrow_mut().starts.push((library, into));
+        }
+        fn read_library_file(&mut self, path: PathBuf) {
+            self.0.borrow_mut().read_files.push(path);
         }
         fn import_library(&mut self, from: PathBuf, into: PathBuf, owned_only: bool) {
             self.0.borrow_mut().imports.push((from, into, owned_only));
@@ -2117,7 +2137,7 @@ mod tests {
         fn load_settings(&mut self, _: PathBuf) {}
         fn save_settings(&mut self, _: &Settings) {}
         fn default_calibration(&self) -> Option<PathBuf> {
-            Some("calibration.json".into())
+            (!self.0.borrow().no_calibration).then(|| "calibration.json".into())
         }
         fn plan(&mut self, job: Job) {
             self.0.borrow_mut().jobs.push(job);
@@ -2805,19 +2825,92 @@ mod tests {
         assert_eq!(saved.filaments[saved.position("Test", "White").unwrap()].readings, [reading]);
     }
 
-    /// A screen opened for the first time on a machine with nothing: no
-    /// library, no calibration, no image.
+    /// A screen opened for the first time on a machine with nothing: nothing
+    /// remembered, no library named, no calibration, no image.
     fn newcomer() -> (egui::Context, App, Rc<RefCell<Calls>>) {
-        let calls = Rc::new(RefCell::new(Calls::default()));
-        // Remembered with no calibration, as a first run of a machine with none.
-        let remembered = Remembered::default();
-        let app = App::new(Box::new(Fake(calls.clone())), SNAPMAKER_U1, Some(remembered), Startup::default());
+        newcomer_with(Calls { no_calibration: true, ..Calls::default() })
+    }
+
+    fn newcomer_with(calls: Calls) -> (egui::Context, App, Rc<RefCell<Calls>>) {
+        let calls = Rc::new(RefCell::new(calls));
+        let app = App::new(Box::new(Fake(calls.clone())), SNAPMAKER_U1, None, Startup::default());
         (egui::Context::default(), app, calls)
     }
 
+    /// HueForge's personal library, read because the user has none of their own.
+    fn hueforge_library(filaments: Vec<Filament>) -> Event {
+        Event::Library { library: Library { filaments }, unmatched: Vec::new(), file: LibraryFile::Other("hueforge.json".into()) }
+    }
+
+    /// The library the host would read back from what was written: the
+    /// project's measurements laid over it, as a start writes them beside it.
+    fn read_back(library: &Library) -> Library {
+        let mut back = Library::from_json(&library.to_json()).unwrap();
+        back.apply_calibration(photogen_io::start::MEASURED).unwrap();
+        back
+    }
+
     #[test]
-    fn a_newcomer_is_told_the_next_step_at_each_empty_state() {
-        use filaments::NextStep;
+    fn the_set_up_guide_opens_by_itself_only_on_a_first_run() {
+        // Nothing remembered, no library named, and none at all: it opens.
+        let (ctx, mut app, calls) = newcomer();
+        frame(&ctx, &mut app, 0.0);
+        assert!(!app.wizard_open(), "not before the library has been read");
+        answer(&calls, Event::NoLibrary);
+        frame(&ctx, &mut app, 0.1);
+        assert!(app.wizard_open() && app.wizard_step() == GuideStep::Source);
+        // Closed, it stays closed when the library is read again.
+        app.close_wizard();
+        answer(&calls, Event::NoLibrary);
+        frame(&ctx, &mut app, 0.2);
+        assert!(!app.wizard_open());
+
+        // HueForge's library read in place of one's own: it opens.
+        let (ctx, mut app, calls) = newcomer();
+        answer(&calls, hueforge_library(filaments()));
+        frame(&ctx, &mut app, 0.0);
+        assert!(app.wizard_open());
+
+        // A library of one's own: it does not.
+        let (ctx, mut app, calls) = newcomer();
+        answer(&calls, own_library(filaments()));
+        frame(&ctx, &mut app, 0.0);
+        assert!(!app.wizard_open());
+
+        // Something remembered from an earlier run: it does not, even with
+        // no library at all.
+        let calls = Rc::new(RefCell::new(Calls::default()));
+        let mut app = App::new(Box::new(Fake(calls.clone())), SNAPMAKER_U1, Some(Remembered::default()), Startup::default());
+        answer(&calls, Event::NoLibrary);
+        frame(&ctx, &mut app, 0.0);
+        assert!(!app.wizard_open());
+
+        // A library named at start-up: it does not.
+        let calls = Rc::new(RefCell::new(Calls::default()));
+        let startup = Startup { library: Some("hueforge.json".into()), ..Startup::default() };
+        let mut app = App::new(Box::new(Fake(calls.clone())), SNAPMAKER_U1, None, startup);
+        answer(&calls, hueforge_library(filaments()));
+        frame(&ctx, &mut app, 0.0);
+        assert!(!app.wizard_open());
+
+        // A library that cannot be read: it does not.
+        let (ctx, mut app, calls) = newcomer();
+        answer(&calls, Event::LibraryFailed("broken".into()));
+        frame(&ctx, &mut app, 0.0);
+        answer(&calls, Event::NoLibrary);
+        frame(&ctx, &mut app, 0.1);
+        assert!(!app.wizard_open());
+
+        // An existing user opens it on purpose, from the library window.
+        let (ctx, mut app, _) = started();
+        frame(&ctx, &mut app, 0.0);
+        assert!(!app.wizard_open());
+        app.open_wizard();
+        assert!(app.wizard_open());
+    }
+
+    #[test]
+    fn a_newcomer_choosing_from_polymakers_list_ends_with_a_library_that_plans_with_the_measured_optics() {
         let (ctx, mut app, calls) = newcomer();
         frame(&ctx, &mut app, 0.0);
         // Nothing read yet.
@@ -2825,76 +2918,171 @@ mod tests {
         answer(&calls, Event::NoLibrary);
         frame(&ctx, &mut app, 0.1);
         let (words, step) = app.next_step(false).unwrap();
-        assert!(words.starts_with("No filaments yet") && step == Some(NextStep::StartLibrary), "{words}");
+        assert!(words.starts_with("No filaments yet") && step == Some(filaments::NextStep::SetUp), "{words}");
         let (words, step) = app.next_step(true).unwrap();
-        assert!(words.starts_with("No image yet") && step == Some(NextStep::OpenImage), "{words}");
+        assert!(words.starts_with("No image yet") && step == Some(filaments::NextStep::OpenImage), "{words}");
 
-        // The starter set: the user's own library is made where it belongs.
-        app.start_library(0);
-        assert_eq!(calls.borrow().starts, [(0, PathBuf::from(MINE))]);
-        app.start_library(0);
-        assert_eq!(calls.borrow().starts.len(), 1, "one at a time");
+        // Polymaker's list, none of it ticked; the eight measured marked so.
+        assert!(app.wizard_open());
+        app.wizard_choose_polymaker();
+        assert_eq!(app.wizard_step(), GuideStep::Owned);
+        let entries = app.wizard_entries();
+        assert_eq!(entries.len(), photogen_io::start::polymaker().filaments.len());
+        assert!(entries.iter().all(|e| !e.owned && !e.already));
+        assert_eq!(entries.iter().filter(|e| e.filament.measured.is_some()).count(), 8);
+        frame(&ctx, &mut app, 0.2);
+
+        // The user ticks four; only those are owned.
+        let four = ["Panchroma Matte Charcoal Black", "Panchroma Matte Cotton White", "Panchroma Translucent Yellow", "Panchroma Translucent Cyan"];
+        for label in four {
+            app.wizard_tick(label, true);
+        }
+        app.wizard_tick("Panchroma Neon Pink", true);
+        app.wizard_tick("Panchroma Neon Pink", false);
+        app.wizard_finish();
+        app.wizard_finish();
+        let (made, into) = {
+            let calls = calls.borrow();
+            assert_eq!(calls.starts.len(), 1, "one at a time");
+            calls.starts[0].clone()
+        };
+        assert_eq!(into, PathBuf::from(MINE));
+        assert_eq!(made.filaments.len(), photogen_io::start::polymaker().filaments.len());
+        let mut owned: Vec<String> = made.filaments.iter().filter(|f| f.owned).map(|f| f.label()).collect();
+        let mut ticked = four.map(String::from).to_vec();
+        owned.sort();
+        ticked.sort();
+        assert_eq!(owned, ticked);
+        assert!(calls.borrow().saved.is_empty());
+
         let started = crate::host::Started {
             library: MINE.into(),
             calibration: "settings/calibration.json".into(),
             calibration_written: true,
         };
         answer(&calls, Event::LibraryStarted(Ok(started)));
-        frame(&ctx, &mut app, 0.2);
-        // Read again as the user's own, with the set's measurements.
-        assert_eq!(calls.borrow().libraries.last().unwrap(), &(None, Some("settings/calibration.json".into())));
-        let starter = photogen_io::starter::starter_sets()[0].library();
-        answer(&calls, own_library(starter.filaments.clone()));
         frame(&ctx, &mut app, 0.3);
+        assert_eq!(app.wizard_step(), GuideStep::Done);
+        // Read again as the user's own, with the project's measurements.
+        assert_eq!(calls.borrow().libraries.last().unwrap(), &(None, Some("settings/calibration.json".into())));
+        let back = read_back(&made);
+        answer(&calls, own_library(back.filaments.clone()));
+        frame(&ctx, &mut app, 0.4);
         assert!(app.next_step(false).unwrap().0.starts_with("Open an image"));
+        app.close_wizard();
 
         // An image: choose filaments, or let Suggest… do it.
         let image = image(60, 45);
         answer(&calls, Event::Image { path: "frog.jpg".into(), preview: pictures::color_image(&image), image: Arc::new(image) });
-        frame(&ctx, &mut app, 0.4);
+        frame(&ctx, &mut app, 0.5);
         assert_eq!(app.next_step(true), None);
         let (words, step) = app.next_step(false).unwrap();
-        assert!(words.starts_with("Choose the filaments") && step == Some(NextStep::Suggest), "{words}");
+        assert!(words.starts_with("Choose the filaments") && step == Some(filaments::NextStep::Suggest), "{words}");
 
-        // Chosen: planned, with the measured optics.
-        app.choice = Choice::of_set(starter.filaments.iter().take(4).map(|f| f.label()).collect(), starter.filaments[3].label());
-        frame(&ctx, &mut app, 0.5);
-        frame(&ctx, &mut app, 1.0);
+        // Chosen: planned, with the measured optics, from the maker's values.
+        app.choice = Choice::of_set(four.map(String::from).to_vec(), four[1].into());
+        frame(&ctx, &mut app, 0.6);
+        frame(&ctx, &mut app, 1.2);
         let job = calls.borrow().jobs.last().cloned().expect("a plan is asked for");
         assert!(job.set.len() == 4 && job.set.iter().all(|f| f.measured.is_some()));
-        assert!(app.next_step(false).unwrap().0.starts_with("Planning"));
+        let black = job.set.iter().find(|f| f.name == "Matte Charcoal Black").unwrap();
+        assert_eq!((black.color, black.td_mm), ([0x2f, 0x2e, 0x30], 0.1));
         answer(&calls, planned(&job));
-        frame(&ctx, &mut app, 1.1);
+        frame(&ctx, &mut app, 1.3);
         assert!(app.planned_and_current());
         assert_eq!(app.next_step(false), None);
     }
 
     #[test]
-    fn a_library_already_there_is_never_replaced_by_a_starter_set() {
-        // The user's own library.
-        let (ctx, mut app, calls) = started();
+    fn a_newcomer_from_hueforge_confirms_the_owned_marks_it_brings() {
+        let (ctx, mut app, calls) = newcomer_with(Calls { hueforge: Some("hueforge.json".into()), ..Calls::default() });
+        // HueForge's own names: PolyTerra Charcoal Black was measured by that name.
+        let mut theirs = filaments();
+        theirs[2].owned = false;
+        theirs.push(Filament { brand: "PolyTerra".into(), name: "Charcoal Black".into(), owned: true, ..theirs[0].clone() });
+        answer(&calls, hueforge_library(theirs.clone()));
         frame(&ctx, &mut app, 0.0);
-        app.start_library(0);
-        // HueForge's, read because the user has none of their own.
-        let calls_hf = Rc::new(RefCell::new(Calls { hueforge: Some("hueforge.json".into()), ..Calls::default() }));
-        let mut hf = App::new(Box::new(Fake(calls_hf.clone())), SNAPMAKER_U1, None, Startup::default());
-        answer(&calls_hf, Event::Library {
-            library: Library { filaments: filaments() },
-            unmatched: Vec::new(),
-            file: LibraryFile::Other("hueforge.json".into()),
-        });
-        frame(&ctx, &mut hf, 0.0);
-        hf.start_library(0);
-        assert!(calls.borrow().starts.is_empty() && calls_hf.borrow().starts.is_empty(), "nothing is made over a library");
-        assert!(calls.borrow().saved.is_empty() && calls_hf.borrow().saved.is_empty());
-        assert_eq!(hf.next_step(false).map(|s| s.0), Some("Open an image to plan a print of it.".into()));
+        assert!(app.wizard_open());
+        app.wizard_choose_file("hueforge.json".into());
+        assert_eq!(calls.borrow().read_files, [PathBuf::from("hueforge.json")]);
+        // An answer for another file is not taken.
+        answer(&calls, Event::LibraryRead { path: "other.json".into(), result: Ok(Library::default()) });
+        frame(&ctx, &mut app, 0.1);
+        assert_eq!(app.wizard_step(), GuideStep::Source);
+        answer(&calls, Event::LibraryRead { path: "hueforge.json".into(), result: Ok(Library { filaments: theirs.clone() }) });
+        frame(&ctx, &mut app, 0.2);
+        assert_eq!(app.wizard_step(), GuideStep::Owned);
+        let owned: Vec<bool> = app.wizard_entries().iter().map(|e| e.owned).collect();
+        assert_eq!(owned, [true, true, false, true, true], "as HueForge marks them");
+        let measured: Vec<bool> = app.wizard_entries().iter().map(|e| e.filament.measured.is_some()).collect();
+        assert_eq!(measured, [false, false, false, false, true]);
+        // The user unticks one they no longer have.
+        app.wizard_tick("Test White", false);
+        app.wizard_finish();
+        let (made, into) = calls.borrow().starts[0].clone();
+        assert_eq!(into, PathBuf::from(MINE));
+        let owned: Vec<bool> = made.filaments.iter().map(|f| f.owned).collect();
+        assert_eq!(owned, [true, false, false, true, true]);
+        assert!(made.filaments.iter().zip(&theirs).all(|(a, b)| (a.color, a.td_mm, a.label()) == (b.color, b.td_mm, b.label())));
+        // Read back, the measured one is measured, as planning will find it.
+        assert!(read_back(&made).filaments[4].measured.is_some());
+    }
 
-        // A calibration chosen already is kept when a library is started.
+    #[test]
+    fn the_guide_adds_to_a_library_already_there_and_changes_nothing_in_it() {
+        // The user's own library, holding one of Polymaker's filaments with
+        // values of their own.
+        let (ctx, mut app, calls) = started();
+        let mut mine = filaments();
+        mine.push(Filament {
+            brand: "Panchroma".into(),
+            name: "Matte Charcoal Black".into(),
+            color: [1, 2, 3],
+            td_mm: 0.7,
+            owned: false,
+            ..mine[0].clone()
+        });
+        answer(&calls, own_library(mine.clone()));
+        frame(&ctx, &mut app, 0.0);
+        assert!(!app.wizard_open());
+        app.open_wizard();
+        app.wizard_choose_polymaker();
+        let already: Vec<String> = app.wizard_entries().iter().filter(|e| e.already).map(|e| e.filament.label()).collect();
+        assert_eq!(already, ["Panchroma Matte Charcoal Black"]);
+        // Its tick cannot be changed here; another's can.
+        app.wizard_tick("Panchroma Matte Charcoal Black", true);
+        app.wizard_tick("Panchroma Neon Pink", true);
+        app.wizard_finish();
+        assert!(calls.borrow().starts.is_empty(), "nothing is made over a library");
+        let (saved, path) = written(&calls);
+        assert_eq!(path, PathBuf::from(MINE));
+        assert_eq!(saved.filaments[..mine.len()], mine[..], "every filament there before is as it was");
+        assert_eq!(saved.filaments.len(), mine.len() + photogen_io::start::polymaker().filaments.len() - 1);
+        let owned: Vec<String> = saved.filaments[mine.len()..].iter().filter(|f| f.owned).map(|f| f.label()).collect();
+        assert_eq!(owned, ["Panchroma Neon Pink"]);
+        answer(&calls, Event::LibrarySaved(Ok(path)));
+        frame(&ctx, &mut app, 0.1);
+        assert_eq!(app.wizard_step(), GuideStep::Done);
+
+        // A library opened on purpose that is not photogen's is only read:
+        // the guide makes nothing from it.
+        let calls = Rc::new(RefCell::new(Calls::default()));
+        let startup = Startup { library: Some("hueforge.json".into()), ..Startup::default() };
+        let mut app = App::new(Box::new(Fake(calls.clone())), SNAPMAKER_U1, None, startup);
+        answer(&calls, hueforge_library(filaments()));
+        frame(&ctx, &mut app, 0.0);
+        app.open_wizard();
+        app.wizard_choose_polymaker();
+        app.wizard_finish();
+        assert!(calls.borrow().starts.is_empty() && calls.borrow().saved.is_empty());
+
+        // A calibration chosen already is kept when a library is made.
         let (ctx, mut app, calls) = newcomer();
         app.calibration_path = Some("mine/calibration.json".into());
         answer(&calls, Event::NoLibrary);
         frame(&ctx, &mut app, 0.0);
-        app.start_library(0);
+        app.wizard_choose_polymaker();
+        app.wizard_finish();
         let started = crate::host::Started { library: MINE.into(), calibration: "settings/calibration.json".into(), calibration_written: false };
         answer(&calls, Event::LibraryStarted(Ok(started)));
         frame(&ctx, &mut app, 0.1);
@@ -2903,9 +3091,12 @@ mod tests {
         let (ctx, mut app, calls) = newcomer();
         answer(&calls, Event::NoLibrary);
         frame(&ctx, &mut app, 0.0);
-        app.start_library(0);
+        app.wizard_choose_polymaker();
+        app.wizard_finish();
         answer(&calls, Event::LibraryStarted(Err("there is a library at settings/library.json already".into())));
         frame(&ctx, &mut app, 0.1);
+        assert_eq!(app.wizard_step(), GuideStep::Owned);
+        assert!(app.wizard_error().is_some());
         assert_eq!(app.manage.said.as_ref().map(|(error, _)| *error), Some(true));
         assert_eq!(app.calibration_path, None);
     }

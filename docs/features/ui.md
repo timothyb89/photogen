@@ -87,8 +87,9 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
   page is closed), the user's own library (imported from an uploaded
   HueForge or photogen file, or built in the library window; "Export a
   copy…" downloads it) and the calibration, once one is opened. With none
-  of these, the first-run offer in the Filaments section is where to
-  begin. The images and maps are not kept.
+  of these (no library kept and nothing remembered), the set-up guide
+  opens, as on a desktop's first run; it offers a HueForge library file to
+  upload, or Polymaker's list. The images and maps are not kept.
 - **Planning, suggestions and export** run in a web worker beside the
   page (`web/planning.rs`, `crossing.rs`), so the page stays live. The
   worker is started when first needed, from `worker.js`, which loads the
@@ -301,28 +302,50 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
   back. A library changed only in its readings is not planned or ranked
   again. In a browser the meter is read over Web Serial (see "In a
   browser" above).
-- **The first run.** With no library at all (no library of one's own and,
-  on the desktop, no HueForge library to read), the Filaments section
-  says what a filament library is for (each filament's color and its TD,
-  in a sentence) and offers three ways in, each with a line saying who it
-  is for: "Start with the 8 measured filaments", "Import a library file…"
-  (HueForge's, for those who have it) and "Add a filament by hand…"
-  (color and TD from the maker's page, HueForge's lists, or, on the
-  desktop, a TD1S). The starter set is the project's own: the filaments
-  in `calibration.json`, built into the tool (`photogen_io::starter`), its
-  colors and TDs worked out from the measurements, never a maker's list.
-  One click makes the user's own library from it, with its calibration
-  beside it (`calibration.json` beside the library on the desktop, the
-  browser's storage in a browser), and uses that calibration unless one
-  was chosen; a library or calibration already there is never written
-  over. While the library is still exactly the starter set, the Filaments
-  section says it is only good to plan with for someone who has those
-  filaments, and that its TDs are not makers' figures. The library
-  window's empty state offers the same start.
+- **The first run: the set-up guide** (`app/wizard.rs`, a window titled
+  "Set up your filaments"). It opens by itself when all three hold:
+  nothing is remembered from an earlier run (the screen's saved state:
+  eframe's storage on the desktop, the page's storage in a browser; the
+  desktop's `--fresh` and the page's `?fresh` count as nothing
+  remembered), no library was named (`--library`, `?library=`), and the
+  library first read is not one of the user's own (there is none, or it
+  is HueForge's personal library read in its place). It never opens by
+  itself for anyone with a library of their own or a remembered run, and
+  it is reopened on purpose with "Set-up guide…" in the library window or
+  "Choose your filaments…" in the empty Filaments section.
+  1. *Where do your filaments come from?* From HueForge: on the desktop,
+     "Use HueForge's filament library" when it is found (only read), and
+     "Another library file…"; in a browser, a file to upload. Or "Choose
+     from Polymaker's 193 filaments", with a line saying the figures are
+     Polymaker's own (its sheet and the date converted), that a maker's
+     figures are a weaker guide than a measurement (15.4 against 2.3 on a
+     printed sheet), and that the 8 marked measured plan with this
+     project's measurements. Or "Add my filaments by hand instead", which
+     closes the guide and opens the add form; the empty Filaments section
+     then says what it said before, with the guide among its ways in.
+  2. *Which of these do you have?* The filaments offered, with a filter
+     (name, product line, brand, and older line names such as PolyTerra),
+     a product line (Polymaker's) or brand (a file's) to show, "Ticked
+     only", and "Untick those shown". Polymaker's come with none ticked; a
+     file's come ticked as it marks them owned, to be checked. Filaments
+     the user's library has already are shown greyed, "in your library",
+     and cannot be ticked. "Make my library (N ticked)" puts every
+     filament offered in, the ticked marked as theirs, or "Add N to my
+     library" adds those not there to the user's own, leaving every
+     filament already there as it was.
+  3. *Your library is made*: how many filaments, how many marked as
+     theirs, where it is kept, and the next step ("No image yet…", with
+     "Open an image…"). The library is written as the first-library rules
+     say ([filament library](filament-library.md)): never over one that is
+     there, with the project's measurements beside it unless a calibration
+     is there, which the screen then uses unless one was chosen.
+  The library window marks a filament carrying a maker's figures
+  "maker's", with the same words on hover, and above the filament list a
+  line says how many of the owned carry Polymaker's figures.
 - **The next step, where the user looks.** Until a plan is on screen the
   picture panes say what is missing, with a button that does it: "No
   image yet…" with "Open an image…" in the source pane; in the other,
-  "No filaments yet…" with the starter button, "Open an image to plan a
+  "No filaments yet…" with "Choose your filaments…", "Open an image to plan a
   print of it", "Choose the filaments to print with…" with "Suggest
   filaments…", the core's refusal, or "Planning…". Above the filament
   list an orange line says the same for the list: open an image first,
@@ -527,6 +550,16 @@ From [findings](../findings.md), 2026-12-09:
   piece 123.2 x 58.0 mm, 3.3 and 7.9 flat, 3.5 and 8.7 textured). The
   subject model fails there, out of memory. The page's own program grew
   by 50 KB (20 KB gzipped).
+
+- The set-up guide, driven on the desktop by the screenshot test
+  `first_run` (no library, no HueForge, no calibration): it opened by
+  itself; choosing Polymaker's list and ticking six filaments made the
+  library (193 filaments, 6 owned) and its calibration in 1.1 s; from
+  there to a plan of the frog took 3.7 s of the screen's time, clicks not
+  counted, with the same set and numbers as the measured start before it
+  (error 3.5 mean, 20 tool changes; a prediction). In headless Chrome on a
+  profile that had never opened the page, the guide opened by itself
+  ([findings](../findings.md), 2026-12-11).
 
 ## Idea
 
@@ -806,6 +839,16 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
   Its time on a graphics card and in a browser has not been measured, and
   turning it by hand has not been tried in a live window.
 
+- **The set-up guide is untried by anyone but its tests.** In a browser,
+  only its first step was seen: choosing a file to upload, the list and
+  making the library there are not tried. The window takes a few frames
+  to grow to a new step, during which its buttons are not drawn; egui
+  draws those frames at once in a live window, but that was seen only in
+  the test harness.
+- A HueForge user who chooses Polymaker's list in the guide gets a library
+  of that list only; HueForge's filaments are brought in afterwards with
+  Import.
+
 ## Tasks
 
 - [x] Core free of I/O and building for the browser target
@@ -852,7 +895,9 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - [ ] The worker's planning time measured with the page drawn on a graphics card
 - [x] Measure planning time in the browser for the default print
 - [x] The browser page tried by hand in a real browser, opening, saving and the library window included
-- [x] A first run that shows someone with no filament library how to proceed: a measured starter set, the ways in explained, the next step said where they look
+- [x] A first run that shows someone with no filament library how to proceed: the ways in explained, the next step said where they look
+- [x] A set-up guide on a first run with nothing of the user's own: HueForge's library or Polymaker's list, then the filaments they own ticked by them, ending with a library that plans
+- [x] The set-up guide reopened on purpose from the library window, adding to a library without changing what is in it
 - [ ] The first run tried by a newcomer (someone other than the user), on the desktop and in a browser
 - [x] "Make" and "Pick…" run their models in the browser page, in a worker loaded only when first asked for, with the files fetched after the same question, checked and kept in the page's storage, or picked from disk
 - [ ] "Find" in the browser page (the subject model runs out of WebAssembly's memory there)

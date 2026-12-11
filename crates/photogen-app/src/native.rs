@@ -234,6 +234,9 @@ impl Host for Native {
             FileKind::ImportLibrary => {
                 dialog.set_title("Bring filaments in from a library: HueForge's or photogen's").add_filter("JSON", &["json"])
             }
+            FileKind::ChooseFrom => {
+                dialog.set_title("Choose filaments from a library: HueForge's or photogen's").add_filter("JSON", &["json"])
+            }
             FileKind::Calibration => dialog.set_title("Open a calibration").add_filter("JSON", &["json"]),
             FileKind::Settings => dialog.set_title("Load settings").add_filter("JSON", &["json"]),
         };
@@ -289,14 +292,18 @@ impl Host for Native {
         });
     }
 
-    fn start_library(&mut self, set: usize, into: PathBuf) {
+    fn start_library(&mut self, library: Library, into: PathBuf) {
         self.spawn(move || {
-            let result = photogen_io::starter::starter_sets()
-                .get(set)
-                .ok_or_else(|| anyhow::anyhow!("there is no starter set {set}"))
-                .and_then(|starter| photogen_io::starter::start_library(starter, &into))
+            let result = photogen_io::start::start_library(&library, &into)
                 .map(|(calibration, calibration_written)| Started { library: into, calibration, calibration_written });
             Event::LibraryStarted(result.map_err(|e| format!("{e:#}")))
+        });
+    }
+
+    fn read_library_file(&mut self, path: PathBuf) {
+        self.spawn(move || {
+            let result = photogen_io::read_library(&path).map_err(|e| format!("{e:#}"));
+            Event::LibraryRead { path, result }
         });
     }
 
@@ -476,13 +483,13 @@ impl Host for Native {
     }
 
     /// `calibration.json` in the working folder, else the one kept beside
-    /// the user's own library, as made with a starter set.
+    /// the user's own library, as made by the set-up guide.
     fn default_calibration(&self) -> Option<PathBuf> {
         let path = PathBuf::from("calibration.json");
         if path.is_file() {
             return Some(std::path::absolute(&path).unwrap_or(path));
         }
-        let beside = photogen_io::starter::calibration_beside(&photogen_io::own_library_path().ok()?);
+        let beside = photogen_io::start::calibration_beside(&photogen_io::own_library_path().ok()?);
         beside.is_file().then_some(beside)
     }
 

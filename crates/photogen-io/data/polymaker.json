@@ -1,0 +1,2716 @@
+{
+ "about": "Polymaker's published colors and transmission distances (TD) for its filaments, as photogen ships them. They are the maker's figures, not measurements made by photogen.",
+ "owner": "Polymaker",
+ "source": "Hex and TD Info.xlsx",
+ "converted": "2026-12-11",
+ "filaments": [
+  {
+   "line": "Panchroma Translucent PLA",
+   "brand": "Panchroma",
+   "name": "Translucent Cyan",
+   "material": "PLA",
+   "color": "#08abfb",
+   "td_mm": 8.0,
+   "skus": [
+    "CA02001"
+   ]
+  },
+  {
+   "line": "Panchroma Translucent PLA",
+   "brand": "Panchroma",
+   "name": "Translucent Magenta",
+   "material": "PLA",
+   "color": "#d93b90",
+   "td_mm": 7.8,
+   "skus": [
+    "CA02002"
+   ]
+  },
+  {
+   "line": "Panchroma Translucent PLA",
+   "brand": "Panchroma",
+   "name": "Translucent Yellow",
+   "material": "PLA",
+   "color": "#f9ed3d",
+   "td_mm": 14.0,
+   "skus": [
+    "CA02003"
+   ]
+  },
+  {
+   "line": "Panchroma Translucent PLA",
+   "brand": "Panchroma",
+   "name": "Translucent Grey",
+   "material": "PLA",
+   "color": "#9199a4",
+   "td_mm": 11.5,
+   "skus": [
+    "CA02004"
+   ]
+  },
+  {
+   "line": "Panchroma Neon PLA",
+   "brand": "Panchroma",
+   "name": "Neon Pink",
+   "material": "PLA",
+   "color": "#ff3670",
+   "td_mm": 3.8,
+   "skus": [
+    "CA02005"
+   ]
+  },
+  {
+   "line": "Panchroma Neon PLA",
+   "brand": "Panchroma",
+   "name": "Neon Green",
+   "material": "PLA",
+   "color": "#00f263",
+   "td_mm": 4.9,
+   "skus": [
+    "CA02006"
+   ]
+  },
+  {
+   "line": "Panchroma Neon PLA",
+   "brand": "Panchroma",
+   "name": "Neon Yellow",
+   "material": "PLA",
+   "color": "#e5db2e",
+   "td_mm": 7.6,
+   "skus": [
+    "CA02007"
+   ]
+  },
+  {
+   "line": "Panchroma Neon PLA",
+   "brand": "Panchroma",
+   "name": "Neon Orange",
+   "material": "PLA",
+   "color": "#ff7800",
+   "td_mm": 7.0,
+   "skus": [
+    "CA02008"
+   ]
+  },
+  {
+   "line": "Panchroma Neon PLA",
+   "brand": "Panchroma",
+   "name": "Neon Magenta",
+   "material": "PLA",
+   "color": "#f21185",
+   "td_mm": 3.1,
+   "skus": [
+    "CA02009"
+   ]
+  },
+  {
+   "line": "Panchroma Neon PLA",
+   "brand": "Panchroma",
+   "name": "Neon Red",
+   "material": "PLA",
+   "color": "#fe2d42",
+   "td_mm": 3.5,
+   "skus": [
+    "CA02010"
+   ]
+  },
+  {
+   "line": "Panchroma Metallic PLA",
+   "brand": "Panchroma",
+   "name": "Metallic Gold",
+   "material": "PLA",
+   "color": "#da9f1d",
+   "td_mm": 2.9,
+   "skus": [
+    "CA02011"
+   ]
+  },
+  {
+   "line": "Panchroma Metallic PLA",
+   "brand": "Panchroma",
+   "name": "Metallic Silver",
+   "material": "PLA",
+   "color": "#7a838e",
+   "td_mm": 0.6,
+   "skus": [
+    "CA02012"
+   ]
+  },
+  {
+   "line": "Panchroma Metallic PLA",
+   "brand": "Panchroma",
+   "name": "Metallic Bronze",
+   "material": "PLA",
+   "color": "#926043",
+   "td_mm": 0.8,
+   "skus": [
+    "CA02013"
+   ]
+  },
+  {
+   "line": "Panchroma Celestial PLA",
+   "brand": "Panchroma",
+   "name": "Celestial Blue",
+   "material": "PLA",
+   "color": "#6adcf7",
+   "td_mm": 6.3,
+   "skus": [
+    "CA02014"
+   ]
+  },
+  {
+   "line": "Panchroma Celestial PLA",
+   "brand": "Panchroma",
+   "name": "Celestial Green",
+   "material": "PLA",
+   "color": "#6fe2d2",
+   "td_mm": 10.2,
+   "skus": [
+    "CA02015"
+   ]
+  },
+  {
+   "line": "Panchroma Celestial PLA",
+   "brand": "Panchroma",
+   "name": "Celestial Purple",
+   "material": "PLA",
+   "color": "#9678c8",
+   "td_mm": 5.5,
+   "skus": [
+    "CA02016"
+   ]
+  },
+  {
+   "line": "Panchroma Starlight PLA",
+   "brand": "Panchroma",
+   "name": "Starlight Mars",
+   "material": "PLA",
+   "color": "#962e31",
+   "td_mm": 2.1,
+   "skus": [
+    "CA02017"
+   ]
+  },
+  {
+   "line": "Panchroma Starlight PLA",
+   "brand": "Panchroma",
+   "name": "Starlight Mercury",
+   "material": "PLA",
+   "color": "#33322d",
+   "td_mm": 7.6,
+   "skus": [
+    "CA02018",
+    "PA02081"
+   ],
+   "also_listed_under": [
+    "PolyLite PLA Starlight"
+   ]
+  },
+  {
+   "line": "Panchroma Starlight PLA",
+   "brand": "Panchroma",
+   "name": "Starlight Meteor",
+   "material": "PLA",
+   "color": "#2f3117",
+   "td_mm": 3.9,
+   "skus": [
+    "CA02019",
+    "PA02086"
+   ],
+   "also_listed_under": [
+    "PolyLite PLA Starlight"
+   ]
+  },
+  {
+   "line": "Panchroma Starlight PLA",
+   "brand": "Panchroma",
+   "name": "Starlight Nebula",
+   "material": "PLA",
+   "color": "#462f32",
+   "td_mm": 3.6,
+   "skus": [
+    "CA02020",
+    "CA02050",
+    "PA02084"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA Refill",
+    "PolyLite PLA Starlight"
+   ]
+  },
+  {
+   "line": "Panchroma Starlight PLA",
+   "brand": "Panchroma",
+   "name": "Starlight Neptune",
+   "material": "PLA",
+   "color": "#113148",
+   "td_mm": 2.7,
+   "skus": [
+    "CA02021",
+    "CA02048",
+    "PA02083"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA Refill",
+    "PolyLite PLA Starlight"
+   ]
+  },
+  {
+   "line": "Panchroma Starlight PLA",
+   "brand": "Panchroma",
+   "name": "Starlight Twilight",
+   "material": "PLA",
+   "color": "#1e3445",
+   "td_mm": 3.1,
+   "skus": [
+    "CA02022",
+    "CA02049",
+    "PA02088"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA Refill",
+    "PolyLite PLA Starlight"
+   ]
+  },
+  {
+   "line": "Panchroma UV Shift PLA",
+   "brand": "Panchroma",
+   "name": "UV Shift Natural/Orange",
+   "material": "PLA",
+   "color": "#f1dbbf",
+   "td_mm": 23.6,
+   "skus": [
+    "CA02023"
+   ]
+  },
+  {
+   "line": "Panchroma Galaxy PLA",
+   "brand": "Panchroma",
+   "name": "Galaxy Black",
+   "material": "PLA",
+   "color": "#161617",
+   "td_mm": 0.1,
+   "skus": [
+    "CA02024",
+    "PA02013"
+   ],
+   "also_listed_under": [
+    "PolyLite PLA Galaxy"
+   ]
+  },
+  {
+   "line": "Panchroma Galaxy PLA",
+   "brand": "Panchroma",
+   "name": "Galaxy Dark Blue",
+   "material": "PLA",
+   "color": "#18192d",
+   "td_mm": 0.4,
+   "skus": [
+    "CA02025",
+    "PA02014"
+   ],
+   "also_listed_under": [
+    "PolyLite PLA Galaxy"
+   ]
+  },
+  {
+   "line": "Panchroma Galaxy PLA",
+   "brand": "Panchroma",
+   "name": "Galaxy Dark Green",
+   "material": "PLA",
+   "color": "#13484d",
+   "td_mm": 0.4,
+   "skus": [
+    "CA02026"
+   ]
+  },
+  {
+   "line": "Panchroma Galaxy PLA",
+   "brand": "Panchroma",
+   "name": "Galaxy Dark Red",
+   "material": "PLA",
+   "color": "#451e14",
+   "td_mm": 0.2,
+   "skus": [
+    "CA02027",
+    "PA02015"
+   ],
+   "also_listed_under": [
+    "PolyLite PLA Galaxy"
+   ]
+  },
+  {
+   "line": "Panchroma Galaxy PLA",
+   "brand": "Panchroma",
+   "name": "Galaxy Dark Grey",
+   "material": "PLA",
+   "color": "#4e5658",
+   "td_mm": 0.4,
+   "skus": [
+    "CA02028"
+   ]
+  },
+  {
+   "line": "Panchroma Glow PLA",
+   "brand": "Panchroma",
+   "name": "Glow Blue",
+   "material": "PLA",
+   "color": "#f3eadb",
+   "td_mm": 22.5,
+   "skus": [
+    "CA02029"
+   ]
+  },
+  {
+   "line": "Panchroma Glow PLA",
+   "brand": "Panchroma",
+   "name": "Glow Green",
+   "material": "PLA",
+   "color": "#f2eadb",
+   "td_mm": 23.7,
+   "skus": [
+    "CA02030"
+   ]
+  },
+  {
+   "line": "Panchroma Luminous PLA",
+   "brand": "Panchroma",
+   "name": "Luminous Blue",
+   "material": "PLA",
+   "color": "#5fa8c2",
+   "td_mm": 10.5,
+   "skus": [
+    "CA02031",
+    "PA02092"
+   ],
+   "also_listed_under": [
+    "PolyLite Luminous PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Luminous PLA",
+   "brand": "Panchroma",
+   "name": "Luminous Green",
+   "material": "PLA",
+   "color": "#bfeb8c",
+   "td_mm": 12.7,
+   "skus": [
+    "CA02032",
+    "PA02091"
+   ],
+   "also_listed_under": [
+    "PolyLite Luminous PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Luminous PLA",
+   "brand": "Panchroma",
+   "name": "Luminous Orange",
+   "material": "PLA",
+   "color": "#febe5f",
+   "td_mm": 11.7,
+   "skus": [
+    "CA02033",
+    "PA02090"
+   ],
+   "also_listed_under": [
+    "PolyLite Luminous PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Luminous PLA",
+   "brand": "Panchroma",
+   "name": "Luminous Pink",
+   "material": "PLA",
+   "color": "#fe9176",
+   "td_mm": 11.8,
+   "skus": [
+    "CA02034",
+    "PA02089"
+   ],
+   "also_listed_under": [
+    "PolyLite Luminous PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Luminous PLA",
+   "brand": "Panchroma",
+   "name": "Luminous Yellow",
+   "material": "PLA",
+   "color": "#eedc48",
+   "td_mm": 12.4,
+   "skus": [
+    "CA02035",
+    "PA02093"
+   ],
+   "also_listed_under": [
+    "PolyLite Luminous PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Metallic PLA",
+   "brand": "Panchroma",
+   "name": "Metallic Blue",
+   "material": "PLA",
+   "color": "#2c3449",
+   "td_mm": 0.1,
+   "skus": [
+    "CA02036"
+   ]
+  },
+  {
+   "line": "Panchroma Translucent PLA",
+   "brand": "Panchroma",
+   "name": "Translucent Natural",
+   "material": "PLA",
+   "color": "#e8e6d0",
+   "td_mm": 21.0,
+   "skus": [
+    "CA02037"
+   ]
+  },
+  {
+   "line": "Panchroma Starlight PLA",
+   "brand": "Panchroma",
+   "name": "Starlight Aurora",
+   "material": "PLA",
+   "color": "#314530",
+   "td_mm": 4.7,
+   "skus": [
+    "CA02038",
+    "PA02087"
+   ],
+   "also_listed_under": [
+    "PolyLite PLA Starlight"
+   ]
+  },
+  {
+   "line": "Panchroma Starlight PLA",
+   "brand": "Panchroma",
+   "name": "Starlight Comet",
+   "material": "PLA",
+   "color": "#1f312a",
+   "td_mm": 2.6,
+   "skus": [
+    "CA02039",
+    "CA02051",
+    "PA02085"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA Refill",
+    "PolyLite PLA Starlight"
+   ]
+  },
+  {
+   "line": "Panchroma Starlight PLA",
+   "brand": "Panchroma",
+   "name": "Starlight Jupiter",
+   "material": "PLA",
+   "color": "#774718",
+   "td_mm": 4.7,
+   "skus": [
+    "CA02040",
+    "PA02082"
+   ],
+   "also_listed_under": [
+    "PolyLite PLA Starlight"
+   ]
+  },
+  {
+   "line": "Panchroma Metallic PLA",
+   "brand": "Panchroma",
+   "name": "Metallic Green",
+   "material": "PLA",
+   "color": "#434d43",
+   "td_mm": 0.4,
+   "skus": [
+    "CA02041"
+   ]
+  },
+  {
+   "line": "Panchroma Starlight PLA",
+   "brand": "Panchroma",
+   "name": "Starlight Midnight",
+   "material": "PLA",
+   "color": "#475a64",
+   "td_mm": 0.7,
+   "skus": [
+    "CA02042"
+   ]
+  },
+  {
+   "line": "Panchroma Starlight PLA",
+   "brand": "Panchroma",
+   "name": "Starlight Pulsar",
+   "material": "PLA",
+   "color": "#5c7bc1",
+   "td_mm": 5.1,
+   "skus": [
+    "CA02043"
+   ]
+  },
+  {
+   "line": "Panchroma Celestial PLA",
+   "brand": "Panchroma",
+   "name": "Celestial White",
+   "material": "PLA",
+   "color": "#dcdad0",
+   "td_mm": 9.3,
+   "skus": [
+    "CA02044"
+   ]
+  },
+  {
+   "line": "Panchroma Celestial PLA",
+   "brand": "Panchroma",
+   "name": "Celestial Light Yellow",
+   "material": "PLA",
+   "color": "#d7ce89",
+   "td_mm": 7.9,
+   "skus": [
+    "CA02045"
+   ]
+  },
+  {
+   "line": "Panchroma Celestial PLA",
+   "brand": "Panchroma",
+   "name": "Celestial Light Pink",
+   "material": "PLA",
+   "color": "#c3adb8",
+   "td_mm": 11.2,
+   "skus": [
+    "CA02046"
+   ]
+  },
+  {
+   "line": "Panchroma Celestial PLA",
+   "brand": "Panchroma",
+   "name": "Celestial Yellow",
+   "material": "PLA",
+   "color": "#f4c76a",
+   "td_mm": 7.0,
+   "skus": [
+    "CA02047"
+   ]
+  },
+  {
+   "line": "Panchroma Silk PLA",
+   "brand": "Panchroma",
+   "name": "Silk Black",
+   "material": "PLA",
+   "color": "#363538",
+   "td_mm": 0.1,
+   "skus": [
+    "CA03001",
+    "PC1001001"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Silk PLA",
+   "brand": "Panchroma",
+   "name": "Silk Blue",
+   "material": "PLA",
+   "color": "#4999c9",
+   "td_mm": 1.3,
+   "skus": [
+    "CA03002",
+    "PC1001002"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Silk PLA",
+   "brand": "Panchroma",
+   "name": "Silk Brass",
+   "material": "PLA",
+   "color": "#968162",
+   "td_mm": 0.8,
+   "skus": [
+    "CA03003",
+    "PC1001003"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Silk PLA",
+   "brand": "Panchroma",
+   "name": "Silk Bronze",
+   "material": "PLA",
+   "color": "#af6b4c",
+   "td_mm": 0.7,
+   "skus": [
+    "CA03004",
+    "CA03041"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA Refill"
+   ]
+  },
+  {
+   "line": "Panchroma Silk PLA",
+   "brand": "Panchroma",
+   "name": "Silk Chrome",
+   "material": "PLA",
+   "color": "#85898b",
+   "td_mm": 0.3,
+   "skus": [
+    "CA03005",
+    "PC1001004"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Silk PLA",
+   "brand": "Panchroma",
+   "name": "Silk Gold",
+   "material": "PLA",
+   "color": "#c49449",
+   "td_mm": 2.2,
+   "skus": [
+    "CA03006",
+    "CA03039"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA Refill"
+   ]
+  },
+  {
+   "line": "Panchroma Silk PLA",
+   "brand": "Panchroma",
+   "name": "Silk Green",
+   "material": "PLA",
+   "color": "#55b687",
+   "td_mm": 1.0,
+   "skus": [
+    "CA03007",
+    "PC1001006"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Silk PLA",
+   "brand": "Panchroma",
+   "name": "Silk Light Blue",
+   "material": "PLA",
+   "color": "#4cc1cb",
+   "td_mm": 1.9,
+   "skus": [
+    "CA03008",
+    "PC1001008"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Silk PLA",
+   "brand": "Panchroma",
+   "name": "Silk Lime",
+   "material": "PLA",
+   "color": "#c4cf4c",
+   "td_mm": 2.9,
+   "skus": [
+    "CA03009",
+    "PC1001009"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Silk PLA",
+   "brand": "Panchroma",
+   "name": "Silk Magenta",
+   "material": "PLA",
+   "color": "#aa538e",
+   "td_mm": 2.1,
+   "skus": [
+    "CA03010",
+    "PC1001010"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Silk PLA",
+   "brand": "Panchroma",
+   "name": "Silk Orange",
+   "material": "PLA",
+   "color": "#eb6232",
+   "td_mm": 3.0,
+   "skus": [
+    "CA03011",
+    "PC1001011"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Silk PLA",
+   "brand": "Panchroma",
+   "name": "Silk Peridot Green",
+   "material": "PLA",
+   "color": "#7f865b",
+   "td_mm": 0.1,
+   "skus": [
+    "CA03012",
+    "PC1001012"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Silk PLA",
+   "brand": "Panchroma",
+   "name": "Silk Quartz Pink",
+   "material": "PLA",
+   "color": "#dbbbbb",
+   "td_mm": 3.5,
+   "skus": [
+    "CA03013",
+    "PC1001014"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Silk PLA",
+   "brand": "Panchroma",
+   "name": "Silk Purple",
+   "material": "PLA",
+   "color": "#786bb0",
+   "td_mm": 1.2,
+   "skus": [
+    "CA03014",
+    "PC1001015"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Silk PLA",
+   "brand": "Panchroma",
+   "name": "Silk Red",
+   "material": "PLA",
+   "color": "#c1443f",
+   "td_mm": 1.3,
+   "skus": [
+    "CA03015",
+    "PC1001016"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Silk PLA",
+   "brand": "Panchroma",
+   "name": "Silk Rose",
+   "material": "PLA",
+   "color": "#cf6076",
+   "td_mm": 2.5,
+   "skus": [
+    "CA03016",
+    "PC1001017"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Silk PLA",
+   "brand": "Panchroma",
+   "name": "Silk Rose Gold",
+   "material": "PLA",
+   "color": "#cbb0b1",
+   "td_mm": 2.2,
+   "skus": [
+    "CA03017",
+    "PC1001018"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Silk PLA",
+   "brand": "Panchroma",
+   "name": "Silk Silver",
+   "material": "PLA",
+   "color": "#bcc2c8",
+   "td_mm": 2.4,
+   "skus": [
+    "CA03018",
+    "CA03040"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA Refill"
+   ]
+  },
+  {
+   "line": "Panchroma Silk PLA",
+   "brand": "Panchroma",
+   "name": "Silk Teal",
+   "material": "PLA",
+   "color": "#66c2b6",
+   "td_mm": 1.8,
+   "skus": [
+    "CA03019",
+    "PC1001019"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Silk PLA",
+   "brand": "Panchroma",
+   "name": "Silk White",
+   "material": "PLA",
+   "color": "#dfe4e4",
+   "td_mm": 4.2,
+   "skus": [
+    "CA03020",
+    "PC1001020"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Silk PLA",
+   "brand": "Panchroma",
+   "name": "Silk Yellow",
+   "material": "PLA",
+   "color": "#eec810",
+   "td_mm": 3.6,
+   "skus": [
+    "CA03021",
+    "PC1001021"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Silk PLA",
+   "brand": "Panchroma",
+   "name": "Silk Dark Blue",
+   "material": "PLA",
+   "color": "#23599a",
+   "td_mm": 0.6,
+   "skus": [
+    "CA03031",
+    "PC1001005"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Silk PLA",
+   "brand": "Panchroma",
+   "name": "Silk Gunmetal Grey",
+   "material": "PLA",
+   "color": "#676b6a",
+   "td_mm": 0.5,
+   "skus": [
+    "CA03032",
+    "PC1001007"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Silk PLA",
+   "brand": "Panchroma",
+   "name": "Silk Periwinkle",
+   "material": "PLA",
+   "color": "#768ec7",
+   "td_mm": 1.3,
+   "skus": [
+    "CA03033",
+    "PC1001013"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Matte PLA",
+   "brand": "Panchroma",
+   "name": "Matte Sky Blue",
+   "material": "PLA",
+   "color": "#1ac5fc",
+   "td_mm": 1.3,
+   "skus": [
+    "CA04001",
+    "PA04044",
+    "PC1002001"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA",
+    "PolyTerra PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Matte PLA",
+   "brand": "Panchroma",
+   "name": "Matte Lotus Pink",
+   "material": "PLA",
+   "color": "#dd76c0",
+   "td_mm": 2.0,
+   "skus": [
+    "CA04002",
+    "PA04045",
+    "PC1002002"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA",
+    "PolyTerra PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Marble PLA",
+   "brand": "Panchroma",
+   "name": "Marble Sandstone",
+   "material": "PLA",
+   "color": "#c1be97",
+   "td_mm": 1.7,
+   "skus": [
+    "CA04003",
+    "PA04042"
+   ],
+   "also_listed_under": [
+    "PolyTerra PLA Marble"
+   ]
+  },
+  {
+   "line": "Panchroma Marble PLA",
+   "brand": "Panchroma",
+   "name": "Marble Slate Grey",
+   "material": "PLA",
+   "color": "#94b9c2",
+   "td_mm": 0.7,
+   "skus": [
+    "CA04004",
+    "PM70942"
+   ],
+   "also_listed_under": [
+    "PolyTerra PLA Marble"
+   ]
+  },
+  {
+   "line": "Panchroma Marble PLA",
+   "brand": "Panchroma",
+   "name": "Marble White",
+   "material": "PLA",
+   "color": "#d7d4da",
+   "td_mm": 1.9,
+   "skus": [
+    "CA04005",
+    "CA04087",
+    "PM70941"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA Refill",
+    "PolyTerra PLA Marble"
+   ]
+  },
+  {
+   "line": "Panchroma Matte PLA",
+   "brand": "Panchroma",
+   "name": "Matte Arctic Teal",
+   "material": "PLA",
+   "color": "#61bcc3",
+   "td_mm": 0.6,
+   "skus": [
+    "CA04006",
+    "CA04079",
+    "PA04012",
+    "PM70844",
+    "PM70845"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA Refill",
+    "PolyTerra PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Matte PLA",
+   "brand": "Panchroma",
+   "name": "Matte Army Beige",
+   "material": "PLA",
+   "color": "#dbbaa5",
+   "td_mm": 0.7,
+   "skus": [
+    "CA04007",
+    "CA04084",
+    "PM70980"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA Refill",
+    "PolyTerra PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Matte PLA",
+   "brand": "Panchroma",
+   "name": "Matte Army Blue",
+   "material": "PLA",
+   "color": "#2e4462",
+   "td_mm": 0.1,
+   "skus": [
+    "CA04008",
+    "CA04082",
+    "PM70956"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA Refill",
+    "PolyTerra PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Matte PLA",
+   "brand": "Panchroma",
+   "name": "Matte Army Brown",
+   "material": "PLA",
+   "color": "#795a4d",
+   "td_mm": 0.1,
+   "skus": [
+    "CA04009",
+    "PC1002003",
+    "PM70959"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA",
+    "PolyTerra PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Matte PLA",
+   "brand": "Panchroma",
+   "name": "Matte Army Dark Green",
+   "material": "PLA",
+   "color": "#5f6244",
+   "td_mm": 0.1,
+   "skus": [
+    "CA04010",
+    "CA04071",
+    "PM70957"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA Refill",
+    "PolyTerra PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Matte PLA",
+   "brand": "Panchroma",
+   "name": "Matte Army Light Green",
+   "material": "PLA",
+   "color": "#ab8c02",
+   "td_mm": 0.8,
+   "skus": [
+    "CA04011",
+    "PC1002004",
+    "PM70958"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA",
+    "PolyTerra PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Matte PLA",
+   "brand": "Panchroma",
+   "name": "Matte Army Purple",
+   "material": "PLA",
+   "color": "#36364a",
+   "td_mm": 0.2,
+   "skus": [
+    "CA04012",
+    "PA04032",
+    "PC1002005"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA",
+    "PolyTerra PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Matte PLA",
+   "brand": "Panchroma",
+   "name": "Matte Army Red",
+   "material": "PLA",
+   "color": "#bf312e",
+   "td_mm": 0.3,
+   "skus": [
+    "CA04013",
+    "CA04083",
+    "PM70955"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA Refill",
+    "PolyTerra PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Matte PLA",
+   "brand": "Panchroma",
+   "name": "Matte Ash Grey",
+   "material": "PLA",
+   "color": "#485155",
+   "td_mm": 0.1,
+   "skus": [
+    "CA04014",
+    "PA04033",
+    "PC1002006"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA",
+    "PolyTerra PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Matte PLA",
+   "brand": "Panchroma",
+   "name": "Matte Charcoal Black",
+   "material": "PLA",
+   "color": "#2f2e30",
+   "td_mm": 0.1,
+   "skus": [
+    "CA04015",
+    "CA04068",
+    "PA04007",
+    "PM70820",
+    "PM70821",
+    "PM70889",
+    "PM70891",
+    "PM70892"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA Refill",
+    "PolyTerra PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Matte PLA",
+   "brand": "Panchroma",
+   "name": "Matte Cotton White",
+   "material": "PLA",
+   "color": "#f4efeb",
+   "td_mm": 4.1,
+   "skus": [
+    "CA04016",
+    "CA04069",
+    "PA04008",
+    "PM70822",
+    "PM70823"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA Refill",
+    "PolyTerra PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Matte PLA",
+   "brand": "Panchroma",
+   "name": "Matte Earth Brown",
+   "material": "PLA",
+   "color": "#7c594a",
+   "td_mm": 0.2,
+   "skus": [
+    "CA04017",
+    "CA04074",
+    "PM70907"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA Refill",
+    "PolyTerra PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Matte PLA",
+   "brand": "Panchroma",
+   "name": "Matte Electric Indigo",
+   "material": "PLA",
+   "color": "#6858a9",
+   "td_mm": 0.3,
+   "skus": [
+    "CA04018",
+    "PA04039",
+    "PC1002007"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA",
+    "PolyTerra PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Matte PLA",
+   "brand": "Panchroma",
+   "name": "Matte Forest Green",
+   "material": "PLA",
+   "color": "#60ad70",
+   "td_mm": 0.3,
+   "skus": [
+    "CA04019",
+    "CA04078",
+    "PM70846",
+    "PM70847"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA Refill",
+    "PolyTerra PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Matte PLA",
+   "brand": "Panchroma",
+   "name": "Matte Fossil Grey",
+   "material": "PLA",
+   "color": "#8a8c94",
+   "td_mm": 0.4,
+   "skus": [
+    "CA04020",
+    "CA04070",
+    "PA04009",
+    "PM70824",
+    "PM70825"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA Refill",
+    "PolyTerra PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Matte PLA",
+   "brand": "Panchroma",
+   "name": "Matte Lava Red",
+   "material": "PLA",
+   "color": "#ed2f2e",
+   "td_mm": 1.9,
+   "skus": [
+    "CA04021",
+    "CA04073",
+    "PA04010",
+    "PM70826",
+    "PM70827"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA Refill",
+    "PolyTerra PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Matte PLA",
+   "brand": "Panchroma",
+   "name": "Matte Lavender Purple",
+   "material": "PLA",
+   "color": "#9572bf",
+   "td_mm": 0.6,
+   "skus": [
+    "CA04022",
+    "CA04085",
+    "PM70852",
+    "PM70853"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA Refill",
+    "PolyTerra PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Matte PLA",
+   "brand": "Panchroma",
+   "name": "Matte Lime Green",
+   "material": "PLA",
+   "color": "#d7d602",
+   "td_mm": 2.4,
+   "skus": [
+    "CA04023",
+    "PA04027",
+    "PC1002008"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA",
+    "PolyTerra PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Matte PLA",
+   "brand": "Panchroma",
+   "name": "Matte Muted Blue",
+   "material": "PLA",
+   "color": "#5f778e",
+   "td_mm": 0.5,
+   "skus": [
+    "CA04024",
+    "PA04004",
+    "PC1002009"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA",
+    "PolyTerra PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Matte PLA",
+   "brand": "Panchroma",
+   "name": "Matte Muted Green",
+   "material": "PLA",
+   "color": "#777e71",
+   "td_mm": 0.5,
+   "skus": [
+    "CA04025",
+    "PA04003",
+    "PC1002010"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA",
+    "PolyTerra PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Matte PLA",
+   "brand": "Panchroma",
+   "name": "Matte Muted Purple",
+   "material": "PLA",
+   "color": "#7c5c78",
+   "td_mm": 0.6,
+   "skus": [
+    "CA04026",
+    "PA04005",
+    "PC1002011"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA",
+    "PolyTerra PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Matte PLA",
+   "brand": "Panchroma",
+   "name": "Matte Muted Red",
+   "material": "PLA",
+   "color": "#d84b2e",
+   "td_mm": 1.4,
+   "skus": [
+    "CA04027",
+    "PA04006",
+    "PC1002012"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA",
+    "PolyTerra PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Matte PLA",
+   "brand": "Panchroma",
+   "name": "Matte Muted White",
+   "material": "PLA",
+   "color": "#bbada4",
+   "td_mm": 0.7,
+   "skus": [
+    "CA04028",
+    "PA04002",
+    "PC1002013"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA",
+    "PolyTerra PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Matte PLA",
+   "brand": "Panchroma",
+   "name": "Matte Pastel Banana",
+   "material": "PLA",
+   "color": "#f7d475",
+   "td_mm": 3.6,
+   "skus": [
+    "CA04029",
+    "PC1002014",
+    "PM70865",
+    "PM70866"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA",
+    "PolyTerra PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Matte PLA",
+   "brand": "Panchroma",
+   "name": "Matte Pastel Candy",
+   "material": "PLA",
+   "color": "#f0d6d9",
+   "td_mm": 2.9,
+   "skus": [
+    "CA04030",
+    "PC1002015",
+    "PM70867",
+    "PM70868"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA",
+    "PolyTerra PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Matte PLA",
+   "brand": "Panchroma",
+   "name": "Matte Pastel Ice",
+   "material": "PLA",
+   "color": "#a4d0df",
+   "td_mm": 1.8,
+   "skus": [
+    "CA04031",
+    "PC1002016",
+    "PM70910"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA",
+    "PolyTerra PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Matte PLA",
+   "brand": "Panchroma",
+   "name": "Matte Pastel Mint",
+   "material": "PLA",
+   "color": "#d2debb",
+   "td_mm": 2.9,
+   "skus": [
+    "CA04032",
+    "PC1002017",
+    "PM70869",
+    "PM70870"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA",
+    "PolyTerra PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Matte PLA",
+   "brand": "Panchroma",
+   "name": "Matte Pastel Peach",
+   "material": "PLA",
+   "color": "#f6bf8b",
+   "td_mm": 3.3,
+   "skus": [
+    "CA04033",
+    "PC1002018",
+    "PM70863",
+    "PM70864"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA",
+    "PolyTerra PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Matte PLA",
+   "brand": "Panchroma",
+   "name": "Matte Pastel Peanut",
+   "material": "PLA",
+   "color": "#bf9573",
+   "td_mm": 0.7,
+   "skus": [
+    "CA04034",
+    "CA04076",
+    "PM70909"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA Refill",
+    "PolyTerra PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Matte PLA",
+   "brand": "Panchroma",
+   "name": "Matte Pastel Watermelon",
+   "material": "PLA",
+   "color": "#ee474b",
+   "td_mm": 2.4,
+   "skus": [
+    "CA04035",
+    "PC1002019",
+    "PM70943"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA",
+    "PolyTerra PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Matte PLA",
+   "brand": "Panchroma",
+   "name": "Matte Pastel Periwinkle",
+   "material": "PLA",
+   "color": "#adb4e6",
+   "td_mm": 1.5,
+   "skus": [
+    "CA04036",
+    "PA04040",
+    "PC1002020"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA",
+    "PolyTerra PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Matte PLA",
+   "brand": "Panchroma",
+   "name": "Matte Sakura Pink",
+   "material": "PLA",
+   "color": "#eaadbd",
+   "td_mm": 2.3,
+   "skus": [
+    "CA04037",
+    "CA04081",
+    "PM70908"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA Refill",
+    "PolyTerra PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Matte PLA",
+   "brand": "Panchroma",
+   "name": "Matte Sapphire Blue",
+   "material": "PLA",
+   "color": "#0163a6",
+   "td_mm": 0.5,
+   "skus": [
+    "CA04038",
+    "CA04072",
+    "PA04011",
+    "PM70828",
+    "PM70829"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA Refill",
+    "PolyTerra PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Matte PLA",
+   "brand": "Panchroma",
+   "name": "Matte Savannah Yellow",
+   "material": "PLA",
+   "color": "#f3c432",
+   "td_mm": 3.5,
+   "skus": [
+    "CA04039",
+    "CA04075",
+    "PM70850",
+    "PM70851"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA Refill",
+    "PolyTerra PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Matte PLA",
+   "brand": "Panchroma",
+   "name": "Matte Sunrise Orange",
+   "material": "PLA",
+   "color": "#f88b17",
+   "td_mm": 2.9,
+   "skus": [
+    "CA04040",
+    "CA04080",
+    "PM70848",
+    "PM70849"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA Refill",
+    "PolyTerra PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Matte PLA",
+   "brand": "Panchroma",
+   "name": "Matte Wood Brown",
+   "material": "PLA",
+   "color": "#ab7449",
+   "td_mm": 0.2,
+   "skus": [
+    "CA04041",
+    "CA04077",
+    "PM70976"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA Refill",
+    "PolyTerra PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Marble PLA",
+   "brand": "Panchroma",
+   "name": "Marble Limestone",
+   "material": "PLA",
+   "color": "#bcbebe",
+   "td_mm": 0.6,
+   "skus": [
+    "CA04060",
+    "PA04043"
+   ],
+   "also_listed_under": [
+    "PolyTerra PLA Marble"
+   ]
+  },
+  {
+   "line": "Panchroma Marble PLA",
+   "brand": "Panchroma",
+   "name": "Marble Brick",
+   "material": "PLA",
+   "color": "#cd7456",
+   "td_mm": 0.8,
+   "skus": [
+    "CA04061",
+    "PA04041"
+   ],
+   "also_listed_under": [
+    "PolyTerra PLA Marble"
+   ]
+  },
+  {
+   "line": "Panchroma Satin PLA",
+   "brand": "Panchroma",
+   "name": "Satin Blue",
+   "material": "PLA",
+   "color": "#0162a6",
+   "td_mm": 0.3,
+   "skus": [
+    "CA05002",
+    "PM70949"
+   ],
+   "also_listed_under": [
+    "PolyTerra PLA+"
+   ]
+  },
+  {
+   "line": "Panchroma Satin PLA",
+   "brand": "Panchroma",
+   "name": "Satin Green",
+   "material": "PLA",
+   "color": "#5eab71",
+   "td_mm": 0.5,
+   "skus": [
+    "CA05003",
+    "PM70950"
+   ],
+   "also_listed_under": [
+    "PolyTerra PLA+"
+   ]
+  },
+  {
+   "line": "Panchroma Satin PLA",
+   "brand": "Panchroma",
+   "name": "Satin Grey",
+   "material": "PLA",
+   "color": "#797e89",
+   "td_mm": 0.1,
+   "skus": [
+    "CA05004",
+    "PM70947"
+   ],
+   "also_listed_under": [
+    "PolyTerra PLA+"
+   ]
+  },
+  {
+   "line": "Panchroma Satin PLA",
+   "brand": "Panchroma",
+   "name": "Satin Orange",
+   "material": "PLA",
+   "color": "#fe9217",
+   "td_mm": 3.3,
+   "skus": [
+    "CA05005",
+    "PA05002"
+   ],
+   "also_listed_under": [
+    "PolyTerra PLA+"
+   ]
+  },
+  {
+   "line": "Panchroma Satin PLA",
+   "brand": "Panchroma",
+   "name": "Satin Polymaker Teal",
+   "material": "PLA",
+   "color": "#61bbc1",
+   "td_mm": 0.2,
+   "skus": [
+    "CA05006",
+    "PA05004"
+   ],
+   "also_listed_under": [
+    "PolyTerra PLA+"
+   ]
+  },
+  {
+   "line": "Panchroma Satin PLA",
+   "brand": "Panchroma",
+   "name": "Satin Purple",
+   "material": "PLA",
+   "color": "#9272c1",
+   "td_mm": 0.9,
+   "skus": [
+    "CA05007",
+    "PA05003"
+   ],
+   "also_listed_under": [
+    "PolyTerra PLA+"
+   ]
+  },
+  {
+   "line": "Panchroma Satin PLA",
+   "brand": "Panchroma",
+   "name": "Satin Red",
+   "material": "PLA",
+   "color": "#da1521",
+   "td_mm": 2.2,
+   "skus": [
+    "CA05008",
+    "PM70977"
+   ],
+   "also_listed_under": [
+    "PolyTerra PLA+"
+   ]
+  },
+  {
+   "line": "Panchroma Satin PLA",
+   "brand": "Panchroma",
+   "name": "Satin White",
+   "material": "PLA",
+   "color": "#f5f0ec",
+   "td_mm": 3.8,
+   "skus": [
+    "CA05009",
+    "PM70946"
+   ],
+   "also_listed_under": [
+    "PolyTerra PLA+"
+   ]
+  },
+  {
+   "line": "Panchroma Satin PLA",
+   "brand": "Panchroma",
+   "name": "Satin Yellow",
+   "material": "PLA",
+   "color": "#f4c131",
+   "td_mm": 3.9,
+   "skus": [
+    "CA05010",
+    "PA05001"
+   ],
+   "also_listed_under": [
+    "PolyTerra PLA+"
+   ]
+  },
+  {
+   "line": "Panchroma Satin PLA",
+   "brand": "Panchroma",
+   "name": "Satin Black",
+   "material": "PLA",
+   "color": "#302e30",
+   "td_mm": 0.1,
+   "skus": [
+    "CA05011",
+    "PA05005",
+    "PM70945"
+   ],
+   "also_listed_under": [
+    "PolyTerra PLA+"
+   ]
+  },
+  {
+   "line": "Panchroma CoPE",
+   "brand": "Panchroma",
+   "name": "CoPE Black",
+   "material": "CoPE",
+   "color": "#080a0d",
+   "td_mm": 0.3,
+   "skus": [
+    "CA14001"
+   ]
+  },
+  {
+   "line": "Panchroma CoPE",
+   "brand": "Panchroma",
+   "name": "CoPE White",
+   "material": "CoPE",
+   "color": "#ebf7ff",
+   "td_mm": 3.0,
+   "skus": [
+    "CA14002"
+   ]
+  },
+  {
+   "line": "Panchroma CoPE",
+   "brand": "Panchroma",
+   "name": "CoPE Grey",
+   "material": "CoPE",
+   "color": "#8c9099",
+   "td_mm": 0.2,
+   "skus": [
+    "CA14003"
+   ]
+  },
+  {
+   "line": "Panchroma CoPE",
+   "brand": "Panchroma",
+   "name": "CoPE Blue",
+   "material": "CoPE",
+   "color": "#003776",
+   "td_mm": 0.4,
+   "skus": [
+    "CA14004"
+   ]
+  },
+  {
+   "line": "Panchroma CoPE",
+   "brand": "Panchroma",
+   "name": "CoPE Red",
+   "material": "CoPE",
+   "color": "#e72f1d",
+   "td_mm": 2.7,
+   "skus": [
+    "CA14005"
+   ]
+  },
+  {
+   "line": "Panchroma CoPE",
+   "brand": "Panchroma",
+   "name": "CoPE Yellow",
+   "material": "CoPE",
+   "color": "#ffe800",
+   "td_mm": 3.5,
+   "skus": [
+    "CA14006"
+   ]
+  },
+  {
+   "line": "Panchroma CoPE",
+   "brand": "Panchroma",
+   "name": "CoPE Orange",
+   "material": "CoPE",
+   "color": "#f67405",
+   "td_mm": 4.6,
+   "skus": [
+    "CA14007"
+   ]
+  },
+  {
+   "line": "Panchroma CoPE",
+   "brand": "Panchroma",
+   "name": "CoPE Green",
+   "material": "CoPE",
+   "color": "#06924d",
+   "td_mm": 1.3,
+   "skus": [
+    "CA14008"
+   ]
+  },
+  {
+   "line": "Panchroma CoPE",
+   "brand": "Panchroma",
+   "name": "CoPE Purple",
+   "material": "CoPE",
+   "color": "#6c47b2",
+   "td_mm": 0.9,
+   "skus": [
+    "CA14009"
+   ]
+  },
+  {
+   "line": "Panchroma CoPE",
+   "brand": "Panchroma",
+   "name": "CoPE Polymaker Teal",
+   "material": "CoPE",
+   "color": "#4cc0c7",
+   "td_mm": 1.1,
+   "skus": [
+    "CA14010"
+   ]
+  },
+  {
+   "line": "Panchroma CoPE",
+   "brand": "Panchroma",
+   "name": "CoPE Steel Grey",
+   "material": "CoPE",
+   "color": "#616469",
+   "td_mm": 0.6,
+   "skus": [
+    "CA14011"
+   ]
+  },
+  {
+   "line": "Panchroma CoPE",
+   "brand": "Panchroma",
+   "name": "CoPE Brown",
+   "material": "CoPE",
+   "color": "#55331a",
+   "td_mm": 0.1,
+   "skus": [
+    "CA14012"
+   ]
+  },
+  {
+   "line": "Panchroma CoPE",
+   "brand": "Panchroma",
+   "name": "CoPE Aqua Blue",
+   "material": "CoPE",
+   "color": "#5ebddb",
+   "td_mm": 2.3,
+   "skus": [
+    "CA14013"
+   ]
+  },
+  {
+   "line": "Panchroma CoPE",
+   "brand": "Panchroma",
+   "name": "CoPE Beige",
+   "material": "CoPE",
+   "color": "#c2ab72",
+   "td_mm": 1.5,
+   "skus": [
+    "CA14015"
+   ]
+  },
+  {
+   "line": "Panchroma CoPE",
+   "brand": "Panchroma",
+   "name": "CoPE Cold White",
+   "material": "CoPE",
+   "color": "#d9dfe5",
+   "td_mm": 1.5,
+   "skus": [
+    "CA14016"
+   ]
+  },
+  {
+   "line": "Panchroma CoPE",
+   "brand": "Panchroma",
+   "name": "CoPE Cream",
+   "material": "CoPE",
+   "color": "#eed1a8",
+   "td_mm": 2.8,
+   "skus": [
+    "CA14017"
+   ]
+  },
+  {
+   "line": "Panchroma CoPE",
+   "brand": "Panchroma",
+   "name": "CoPE Dark Grey",
+   "material": "CoPE",
+   "color": "#485259",
+   "td_mm": 0.1,
+   "skus": [
+    "CA14018"
+   ]
+  },
+  {
+   "line": "Panchroma CoPE",
+   "brand": "Panchroma",
+   "name": "CoPE Jungle Green",
+   "material": "CoPE",
+   "color": "#4e742d",
+   "td_mm": 0.3,
+   "skus": [
+    "CA14019"
+   ]
+  },
+  {
+   "line": "Panchroma CoPE",
+   "brand": "Panchroma",
+   "name": "CoPE Lemon Yellow",
+   "material": "CoPE",
+   "color": "#eed230",
+   "td_mm": 4.6,
+   "skus": [
+    "CA14020"
+   ]
+  },
+  {
+   "line": "Panchroma CoPE",
+   "brand": "Panchroma",
+   "name": "CoPE Lime Green",
+   "material": "CoPE",
+   "color": "#d5d701",
+   "td_mm": 3.0,
+   "skus": [
+    "CA14021"
+   ]
+  },
+  {
+   "line": "Panchroma CoPE",
+   "brand": "Panchroma",
+   "name": "CoPE Magenta",
+   "material": "CoPE",
+   "color": "#f24574",
+   "td_mm": 3.5,
+   "skus": [
+    "CA14022"
+   ]
+  },
+  {
+   "line": "Panchroma CoPE",
+   "brand": "Panchroma",
+   "name": "CoPE Olive Drab Green",
+   "material": "CoPE",
+   "color": "#575b54",
+   "td_mm": 0.5,
+   "skus": [
+    "CA14023"
+   ]
+  },
+  {
+   "line": "Panchroma CoPE",
+   "brand": "Panchroma",
+   "name": "CoPE Olive Green",
+   "material": "CoPE",
+   "color": "#948902",
+   "td_mm": 0.2,
+   "skus": [
+    "CA14024"
+   ]
+  },
+  {
+   "line": "Panchroma CoPE",
+   "brand": "Panchroma",
+   "name": "CoPE Pink",
+   "material": "CoPE",
+   "color": "#f1a1af",
+   "td_mm": 2.9,
+   "skus": [
+    "CA14025"
+   ]
+  },
+  {
+   "line": "Panchroma CoPE",
+   "brand": "Panchroma",
+   "name": "CoPE Stone Blue",
+   "material": "CoPE",
+   "color": "#487ba2",
+   "td_mm": 0.5,
+   "skus": [
+    "CA14026"
+   ]
+  },
+  {
+   "line": "Panchroma CoPE",
+   "brand": "Panchroma",
+   "name": "CoPE Tan",
+   "material": "CoPE",
+   "color": "#a79e82",
+   "td_mm": 0.1,
+   "skus": [
+    "CA14027"
+   ]
+  },
+  {
+   "line": "Panchroma CoPE",
+   "brand": "Panchroma",
+   "name": "CoPE Wine Red",
+   "material": "CoPE",
+   "color": "#d60212",
+   "td_mm": 2.2,
+   "skus": [
+    "CA14028"
+   ]
+  },
+  {
+   "line": "Panchroma PLA",
+   "brand": "Panchroma",
+   "name": "White",
+   "material": "PLA",
+   "color": "#ebf7ff",
+   "td_mm": 3.2,
+   "skus": [
+    "CA19001",
+    "CA19030"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA Refill"
+   ]
+  },
+  {
+   "line": "Panchroma PLA",
+   "brand": "Panchroma",
+   "name": "Grey",
+   "material": "PLA",
+   "color": "#8c9099",
+   "td_mm": 0.4,
+   "skus": [
+    "CA19002",
+    "CA19031"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA Refill"
+   ]
+  },
+  {
+   "line": "Panchroma PLA",
+   "brand": "Panchroma",
+   "name": "Steel Grey",
+   "material": "PLA",
+   "color": "#616469",
+   "td_mm": 0.4,
+   "skus": [
+    "CA19003",
+    "CA19037"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA Refill"
+   ]
+  },
+  {
+   "line": "Panchroma PLA",
+   "brand": "Panchroma",
+   "name": "Red",
+   "material": "PLA",
+   "color": "#e72f1d",
+   "td_mm": 1.9,
+   "skus": [
+    "CA19004",
+    "CA19032"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA Refill"
+   ]
+  },
+  {
+   "line": "Panchroma PLA",
+   "brand": "Panchroma",
+   "name": "Blue",
+   "material": "PLA",
+   "color": "#003776",
+   "td_mm": 0.3,
+   "skus": [
+    "CA19005",
+    "CA19033"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA Refill"
+   ]
+  },
+  {
+   "line": "Panchroma PLA",
+   "brand": "Panchroma",
+   "name": "Black",
+   "material": "PLA",
+   "color": "#080a0d",
+   "td_mm": 0.1,
+   "skus": [
+    "CA19006",
+    "CA19029"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA Refill"
+   ]
+  },
+  {
+   "line": "Panchroma PLA",
+   "brand": "Panchroma",
+   "name": "Green",
+   "material": "PLA",
+   "color": "#06924d",
+   "td_mm": 0.4,
+   "skus": [
+    "CA19007",
+    "CA19034"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA Refill"
+   ]
+  },
+  {
+   "line": "Panchroma PLA",
+   "brand": "Panchroma",
+   "name": "Orange",
+   "material": "PLA",
+   "color": "#f67405",
+   "td_mm": 3.3,
+   "skus": [
+    "CA19008",
+    "CA19035"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA Refill"
+   ]
+  },
+  {
+   "line": "Panchroma PLA",
+   "brand": "Panchroma",
+   "name": "Pink",
+   "material": "PLA",
+   "color": "#f1a1af",
+   "td_mm": 1.8,
+   "skus": [
+    "CA19009",
+    "PC1001022"
+   ]
+  },
+  {
+   "line": "Panchroma PLA",
+   "brand": "Panchroma",
+   "name": "Purple",
+   "material": "PLA",
+   "color": "#6c47b2",
+   "td_mm": 0.1,
+   "skus": [
+    "CA19010",
+    "PC1001023"
+   ]
+  },
+  {
+   "line": "Panchroma PLA",
+   "brand": "Panchroma",
+   "name": "Yellow",
+   "material": "PLA",
+   "color": "#ffe800",
+   "td_mm": 4.3,
+   "skus": [
+    "CA19011",
+    "CA19036"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA Refill"
+   ]
+  },
+  {
+   "line": "Panchroma PLA",
+   "brand": "Panchroma",
+   "name": "Wine Red",
+   "material": "PLA",
+   "color": "#d60212",
+   "td_mm": 1.0,
+   "skus": [
+    "CA19012",
+    "PC1001024"
+   ]
+  },
+  {
+   "line": "Panchroma PLA",
+   "brand": "Panchroma",
+   "name": "Jungle Green",
+   "material": "PLA",
+   "color": "#4e742d",
+   "td_mm": 0.1,
+   "skus": [
+    "CA19013",
+    "PC1001025"
+   ]
+  },
+  {
+   "line": "Panchroma PLA",
+   "brand": "Panchroma",
+   "name": "Olive Green",
+   "material": "PLA",
+   "color": "#948902",
+   "td_mm": 0.1,
+   "skus": [
+    "CA19014",
+    "PC1001026"
+   ]
+  },
+  {
+   "line": "Panchroma PLA",
+   "brand": "Panchroma",
+   "name": "Beige",
+   "material": "PLA",
+   "color": "#c2ab72",
+   "td_mm": 0.5,
+   "skus": [
+    "CA19015",
+    "PC1001027"
+   ]
+  },
+  {
+   "line": "Panchroma PLA",
+   "brand": "Panchroma",
+   "name": "Aqua Blue",
+   "material": "PLA",
+   "color": "#5ebddb",
+   "td_mm": 1.5,
+   "skus": [
+    "CA19016",
+    "PC1001028"
+   ]
+  },
+  {
+   "line": "Panchroma PLA",
+   "brand": "Panchroma",
+   "name": "Stone Blue",
+   "material": "PLA",
+   "color": "#487ba2",
+   "td_mm": 0.3,
+   "skus": [
+    "CA19017",
+    "PC1001029"
+   ]
+  },
+  {
+   "line": "Panchroma PLA",
+   "brand": "Panchroma",
+   "name": "Brown",
+   "material": "PLA",
+   "color": "#55331a",
+   "td_mm": 0.1,
+   "skus": [
+    "CA19018",
+    "CA19038"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA Refill"
+   ]
+  },
+  {
+   "line": "Panchroma PLA",
+   "brand": "Panchroma",
+   "name": "Lemon Yellow",
+   "material": "PLA",
+   "color": "#eed230",
+   "td_mm": 3.3,
+   "skus": [
+    "CA19019",
+    "PC1001030"
+   ]
+  },
+  {
+   "line": "Panchroma PLA",
+   "brand": "Panchroma",
+   "name": "Polymaker Teal",
+   "material": "PLA",
+   "color": "#4cc0c7",
+   "td_mm": 0.6,
+   "skus": [
+    "CA19020",
+    "CA19039"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA Refill"
+   ]
+  },
+  {
+   "line": "Panchroma PLA",
+   "brand": "Panchroma",
+   "name": "Cream",
+   "material": "PLA",
+   "color": "#eed1a8",
+   "td_mm": 1.5,
+   "skus": [
+    "CA19021",
+    "PC1001031"
+   ]
+  },
+  {
+   "line": "Panchroma PLA",
+   "brand": "Panchroma",
+   "name": "Lime Green",
+   "material": "PLA",
+   "color": "#d5d701",
+   "td_mm": 2.3,
+   "skus": [
+    "CA19022",
+    "PC1001032"
+   ]
+  },
+  {
+   "line": "Panchroma PLA",
+   "brand": "Panchroma",
+   "name": "Magenta",
+   "material": "PLA",
+   "color": "#f24574",
+   "td_mm": 1.4,
+   "skus": [
+    "CA19023",
+    "PC1001033"
+   ]
+  },
+  {
+   "line": "Panchroma PLA",
+   "brand": "Panchroma",
+   "name": "Azure Blue",
+   "material": "PLA",
+   "color": "#0066d9",
+   "td_mm": 1.5,
+   "skus": [
+    "CA19024",
+    "PC1001034"
+   ]
+  },
+  {
+   "line": "Panchroma PLA",
+   "brand": "Panchroma",
+   "name": "Tan",
+   "material": "PLA",
+   "color": "#a79e82",
+   "td_mm": 0.7,
+   "skus": [
+    "CA19025",
+    "PC1001035"
+   ]
+  },
+  {
+   "line": "Panchroma PLA",
+   "brand": "Panchroma",
+   "name": "Dark Olive Drab",
+   "material": "PLA",
+   "color": "#575b54",
+   "td_mm": 0.1,
+   "skus": [
+    "CA19026",
+    "PC1001036"
+   ]
+  },
+  {
+   "line": "Panchroma PLA",
+   "brand": "Panchroma",
+   "name": "Cold White",
+   "material": "PLA",
+   "color": "#d9dfe5",
+   "td_mm": 0.3,
+   "skus": [
+    "CA19027",
+    "CA19040"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA Refill"
+   ]
+  },
+  {
+   "line": "Panchroma PLA",
+   "brand": "Panchroma",
+   "name": "Dark Grey",
+   "material": "PLA",
+   "color": "#485259",
+   "td_mm": 0.2,
+   "skus": [
+    "CA19028",
+    "PC1001037"
+   ]
+  },
+  {
+   "line": "Matte PLA for Production",
+   "brand": "Polymaker",
+   "name": "Production Matte White",
+   "material": "PLA",
+   "color": "#e6dddb",
+   "td_mm": 4.1,
+   "skus": [
+    "PA04034"
+   ]
+  },
+  {
+   "line": "Panchroma Matte PLA",
+   "brand": "Panchroma",
+   "name": "Matte Pastel Beige",
+   "material": "PLA",
+   "color": "#e4d0b0",
+   "td_mm": 1.6,
+   "skus": [
+    "PC1002033"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Matte PLA",
+   "brand": "Panchroma",
+   "name": "Matte Pastel Coral",
+   "material": "PLA",
+   "color": "#f09a7e",
+   "td_mm": 2.3,
+   "skus": [
+    "PC1002032"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Matte PLA",
+   "brand": "Panchroma",
+   "name": "Matte Muted Terracotta",
+   "material": "PLA",
+   "color": "#c06443",
+   "td_mm": 0.8,
+   "skus": [
+    "PC1002031"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Matte PLA",
+   "brand": "Panchroma",
+   "name": "Matte Muted Mauve",
+   "material": "PLA",
+   "color": "#a36d82",
+   "td_mm": 0.9,
+   "skus": [
+    "PC1002030"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Matte PLA",
+   "brand": "Panchroma",
+   "name": "Matte Muted Teal",
+   "material": "PLA",
+   "color": "#5d989e",
+   "td_mm": 0.4,
+   "skus": [
+    "PC1002029"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Matte PLA",
+   "brand": "Panchroma",
+   "name": "Matte Muted Moss",
+   "material": "PLA",
+   "color": "#92864f",
+   "td_mm": 0.3,
+   "skus": [
+    "PC1002028"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Matte PLA",
+   "brand": "Panchroma",
+   "name": "Matte Emerald Green",
+   "material": "PLA",
+   "color": "#22624f",
+   "td_mm": 0.1,
+   "skus": [
+    "PC1002027"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Matte PLA",
+   "brand": "Panchroma",
+   "name": "Matte Wine Burgundy",
+   "material": "PLA",
+   "color": "#753e4c",
+   "td_mm": 0.1,
+   "skus": [
+    "PC1002026"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Matte PLA",
+   "brand": "Panchroma",
+   "name": "Matte Raspberry Blue",
+   "material": "PLA",
+   "color": "#5472d0",
+   "td_mm": 0.5,
+   "skus": [
+    "PC1002025"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Matte PLA",
+   "brand": "Panchroma",
+   "name": "Matte Seafoam Green",
+   "material": "PLA",
+   "color": "#7dd4be",
+   "td_mm": 1.1,
+   "skus": [
+    "PC1002024"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Matte PLA",
+   "brand": "Panchroma",
+   "name": "Matte Grass Green",
+   "material": "PLA",
+   "color": "#32bc46",
+   "td_mm": 0.6,
+   "skus": [
+    "PC1002023"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Matte PLA",
+   "brand": "Panchroma",
+   "name": "Matte Electric Magenta",
+   "material": "PLA",
+   "color": "#d33a6d",
+   "td_mm": 2.5,
+   "skus": [
+    "PC1002022"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA"
+   ]
+  },
+  {
+   "line": "Panchroma Matte PLA",
+   "brand": "Panchroma",
+   "name": "Matte Sunshine Yellow",
+   "material": "PLA",
+   "color": "#f9da07",
+   "td_mm": 2.3,
+   "skus": [
+    "PC1002021"
+   ],
+   "also_listed_under": [
+    "Panchroma PLA"
+   ]
+  }
+ ]
+}

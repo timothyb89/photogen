@@ -102,29 +102,6 @@ fn hiding_contrast(k: f64, s: f64, d: f64) -> f64 {
     t * t / (1.0 - r)
 }
 
-/// The TD that optics have by the estimate's own definition: ten times the
-/// thickness at which a layer's contrast over white and black falls to
-/// `hiding_contrast` in every channel, so that [`estimate_optics`] of their
-/// thick-sample color and this TD hides as they do. For measured optics it
-/// gives a TD from the measurement alone. Capped at 1000 mm for a filament
-/// that barely hides at all.
-pub fn equivalent_td(optics: &Optics, params: &EstimateParams) -> f64 {
-    let hides_at = |k: f64, s: f64| {
-        let (mut low, mut high) = (-12.0_f64, 7.0_f64);
-        for _ in 0..80 {
-            let mid = 0.5 * (low + high);
-            if hiding_contrast(k, s, mid.exp()) > params.hiding_contrast {
-                low = mid;
-            } else {
-                high = mid;
-            }
-        }
-        (0.5 * (low + high)).exp()
-    };
-    let thickness = (0..3).map(|c| hides_at(optics.k[c], optics.s[c])).fold(0.0, f64::max);
-    (thickness / params.hiding_fraction).min(1000.0)
-}
-
 /// Estimates optics from a thick-sample color (linear sRGB) and a TD in mm.
 pub fn estimate_optics(color: [f64; 3], td_mm: f64, params: &EstimateParams) -> Optics {
     let [lo, hi] = params.reflectance_range;
@@ -157,17 +134,6 @@ mod tests {
 
     fn close(a: f64, b: f64, tol: f64) -> bool {
         (a - b).abs() <= tol
-    }
-
-    #[test]
-    fn the_equivalent_td_of_estimated_optics_is_the_td_they_came_from() {
-        let params = EstimateParams::default();
-        for (color, td) in [([0.8, 0.8, 0.75], 2.5), ([0.02, 0.02, 0.02], 0.3), ([0.03, 0.3, 0.8], 5.3), ([0.9, 0.7, 0.02], 9.2)] {
-            let back = equivalent_td(&estimate_optics(color, td, &params), &params);
-            assert!(close(back, td, td * 1e-6), "{td} came back as {back}");
-        }
-        // Optics that barely hide are capped.
-        assert_eq!(equivalent_td(&Optics { k: [1e-9; 3], s: [1e-9; 3] }, &params), 1000.0);
     }
 
     #[test]

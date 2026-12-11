@@ -2976,3 +2976,82 @@ already checked, "run" the model itself. The desktop column is from
   loader. The page had grown from 7.6 MB since the last record through
   other work.
 - Tests: 327 pass, 12 ignored.
+
+## 2026-12-11: Polymaker's published list, and a set-up guide for the first run
+
+- **Polymaker's list as shipped** (`crates/photogen-io/data/polymaker.json`),
+  converted once from Polymaker's sheet `Hex and TD Info.xlsx` (read
+  only) by a scratch script run with `uv`, kept out of the repository.
+  The sheet: 1,467 rows, 169 blank, 1,298 with data under 114 product names as written.
+  The rules, with what each kept and dropped:
+  - Product names cleaned of stray characters (`Panchroma� PLA`,
+    `PolyDryer� Box`, a non-breaking space in `Fiberon PET-CF17`).
+  - Rows with no TD above zero dropped, since nothing plans without one:
+    914 rows, in 93 product names (every PolyLite, PolyMax, PolySmooth,
+    PolyFlex, PolyMide, Fiberon, ABS, ASA, PETG, PC and HT-PLA line, the
+    dual and gradient Panchroma lines, bundles and dryers).
+  - Rows giving two colors, or none, dropped: 3 (PolyLite Glow Green and
+    Blue, PolyTerra Gradient Matte Summer).
+  - One hex value with a stray character (`#�777E71`, Matte Muted Green)
+    cleaned to its six digits.
+  - Product names filed under the line sold now: PolyTerra PLA as
+    Panchroma Matte PLA, PolyTerra PLA+ as Panchroma Satin PLA, PolyTerra
+    PLA Marble as Panchroma Marble PLA, PolyLite PLA Starlight, Luminous
+    and Galaxy as Panchroma's; the sheet gives them the same color names
+    and, but for three, the same values. The mixed lists (Panchroma PLA
+    under the regional SKUs, and refills) go by the color name's first
+    word: Matte, Silk, Starlight, Marble, else Panchroma PLA.
+  - A color listed more than once kept once: 381 rows became 193
+    filaments, 121 of them listed more than once. Three disagreed, and the
+    row under the line's own name was kept: Matte Pastel Ice (TD 1.8,
+    against 0.1 under PolyTerra), Satin Blue (#0162a6 against #0064b9) and
+    Satin Black (#302e30 against #030305).
+  - Brand "Panchroma" and the sheet's color name ("Matte Charcoal Black");
+    the CoPE colors named "CoPE …", since their plain names are Panchroma
+    PLA's too, and the one production line's color "Production Matte
+    White" under brand Polymaker. No two share a brand and name. Material
+    PLA, or CoPE.
+  Kept: 193 filaments in 16 product lines (Panchroma Matte 51, PLA 28,
+  CoPE 27, Silk 24, Starlight 11, Satin 10, Celestial 7, Neon 6,
+  Translucent, Metallic, Galaxy, Luminous and Marble 5 each, Glow 2, UV
+  Shift 1, Matte PLA for Production 1).
+- **The eight measured filaments** in the list: Panchroma Translucent
+  Cyan, Translucent Yellow, Purple and Orange by the names
+  `calibration.json` already gives them; PolyTerra Charcoal Black, Cotton
+  White, Army Dark Green and Polymaker Translucent Magenta by names written
+  into their calibration entries by hand (`also_named`: Panchroma Matte
+  Charcoal Black, Matte Cotton White, Matte Army Dark Green, Panchroma
+  Translucent Magenta). The user's HueForge library has the same colors and
+  TDs as the list for Translucent Magenta, Purple and Orange, which
+  supports the pairing; it was not checked against the spools. A test
+  finds exactly these eight marked measured and no other, each with its
+  own entry's optics, showing the maker's color and TD (Matte Charcoal
+  Black #2f2e30, TD 0.1). Four of them plan with different stacks from the
+  same four estimated from the maker's figures, and the same stacks once
+  written and read back.
+- **The set-up guide**, driven by the screenshot test `first_run` on a
+  host with no library, no HueForge and no calibration (the newcomer's
+  library under `out/app/first-run/`): it opened by itself; Polymaker's
+  list came with nothing ticked; six were ticked (the four PolyTerra and
+  Translucent measured ones and Translucent Yellow and Cyan); "Make my
+  library" wrote 193 filaments, 6 owned, and the calibration beside them
+  in 1.1 s. From there, the frog opened, sets ranked, the best used and
+  planned in 3.7 s of the screen's time, clicks not counted: Translucent
+  Yellow, Matte Army Dark Green, Matte Charcoal Black and Matte Cotton
+  White (base), all measured; 180 x 120 mm, error 3.5 mean, 95% under
+  7.7, 20 tool changes, as the measured start gave on 2026-12-10. A
+  prediction, not a print. Pictures: `out/app/first-run-1-guide.png` to
+  `first-run-10-add-by-hand.png`, and `first-run-hueforge-owned.png` (the
+  second step on the user's HueForge library, read only: 22 filaments, all
+  22 marked owned there, 8 marked measured).
+- **Looking at them as a newcomer** showed three things, fixed: the
+  window's buttons fell below its bottom (now sized to what it holds);
+  the paragraph on the maker's figures was too long to read in passing
+  (one sentence now, the numbers on hover); and the note above the
+  filament list counted measured filaments among those planned from a
+  maker's figures. The window takes a few frames to grow to a new step,
+  its buttons missing meanwhile: seen in the harness only.
+- **In a browser** (headless Chrome, a profile that had never opened the
+  page, built from this tree): the guide opens by itself
+  (`out/web-shots/first-visit-guide.png`). Nothing was clicked there.
+- Tests: 324 pass, 12 ignored.

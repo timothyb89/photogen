@@ -10,13 +10,15 @@ which also manages the library. A TD1S meter is read into the library from
 the command line and the desktop screen; the user's first run found it and
 read it, and since two of one spool's first eight readings were far off, a
 filament takes a value from it only once three readings agree. Someone
-with no library can start from the project's own measured filaments,
-which ship inside the tool, in one click on the desktop or in a browser.
-**Code:** `filament.rs`, `suggest.rs`; library files and the starter set
-(`starter.rs`) in `photogen-io`; the
+with no library is taken by a set-up guide to HueForge's library or to
+Polymaker's published colors and TDs for 193 filaments, which ship inside
+the tool, and ticks the ones they have.
+**Code:** `filament.rs`, `suggest.rs`; library files, Polymaker's list
+(`data/polymaker.json`, with a note beside it) and starting a library
+(`start.rs`) in `photogen-io`; the
 meter in `photogen-td1s`; CLI `filaments`, `library` (with `read`), `td1s`
 and `suggest`; in the app, `library.rs`, `suggestions.rs`,
-`app/filaments.rs` and `app/meter.rs`.
+`app/filaments.rs`, `app/meter.rs` and `app/wizard.rs`.
 
 ## How it works
 
@@ -29,20 +31,34 @@ and `suggest`; in the app, `library.rs`, `suggestions.rs`,
   is. Two filaments of one brand and name are refused. The desktop
   screen's library window does the same, and imports, by the same rules
   ([UI](ui.md)).
-- **A set to start from.** The filaments in the project's
-  `calibration.json` are built into the tool (`photogen_io::starter`,
-  read at build time) as a starter set: today the eight measured from
-  printed charts. Each filament's color is the measured color of a thick
-  sample and its TD the one its measured optics have by the estimate's
-  own definition (`optics::equivalent_td`: ten times the thickness at
-  which a layer's contrast over white and black falls to 0.2 in every
-  channel), rounded to 0.1 mm. Nothing comes from a maker's or HueForge's
-  list. Making a library from it writes the library and the set's
-  calibration beside it, refusing if a library is there and leaving a
+- **A maker's list to start from.** Polymaker's published color and TD
+  for its filaments ship inside the tool (`photogen_io::start::polymaker`,
+  read at build time from `crates/photogen-io/data/polymaker.json`): 193
+  filaments in 16 product lines, all Panchroma and PolyTerra PLA and
+  Panchroma CoPE, converted once from Polymaker's sheet `Hex and TD
+  Info.xlsx` by rules recorded in [findings](../findings.md) (2026-12-11).
+  Each keeps its product line and the sheet's other lines it was listed
+  under (PolyTerra PLA for the matte colors), which the set-up guide filters
+  by. None comes owned: the user ticks what they have ([UI](ui.md)). What
+  is shown is the maker's figure, and the library window marks such a
+  filament "maker's".
+- **The measured filaments among them.** The eight filaments in
+  `calibration.json` are Polymaker's, named there as HueForge names them.
+  Four are named the same in Polymaker's list (Panchroma Translucent Cyan,
+  Translucent Yellow, Purple, Orange); for the other four the calibration
+  entry lists, by hand, the name Polymaker's list gives them
+  (`also_named`): PolyTerra Charcoal Black, Cotton White and Army Dark
+  Green as Panchroma Matte Charcoal Black, Matte Cotton White and Matte
+  Army Dark Green, Polymaker Translucent Magenta as Panchroma Translucent
+  Magenta. Measured optics attach by the entry's name or one it lists,
+  exactly, never by a near match; a test holds the eight pairs and checks
+  that no other filament of the list is marked. Those eight show the
+  maker's color and TD and plan with the measured optics.
+- **Starting a library.** Making a first library writes it where the
+  user's belongs, with the project's measurements beside it as
+  `calibration.json`, refusing if a library is there and leaving a
   calibration that is there as it is; the desktop screen then reads that
-  calibration by default. Further sets, such as makers' published values
-  if they may ship, would go beside it ([UI](ui.md) shows how it is
-  offered).
+  calibration by default. In a browser both are kept in the page's storage.
 - **HueForge as an import.** `photogen library import [FILE]` brings in
   the filaments of a HueForge library (`personal_library.json`, HueForge's
   own by default, or a vendor file) that the user's library lacks, all of
@@ -56,7 +72,8 @@ and `suggest`; in the app, `library.rs`, `suggestions.rs`,
 - **Lookup.** Filaments are named on the command line by any unambiguous
   part of "Brand Name".
 - **Calibration overlay.** Measured optics from `calibration.json` attach to
-  filaments by brand and name. See [calibration](calibration.md).
+  filaments by brand and name, or by another name the entry lists for
+  itself. See [calibration](calibration.md).
 - **Suggestions.** `photogen suggest` tries every set of the requested size
   (default: the printer's tool count) from owned filaments, plans a small
   version of the image with each in flat mode, and ranks sets by mean color
@@ -90,6 +107,12 @@ and `suggest`; in the app, `library.rs`, `suggestions.rs`,
   is Charcoal Black, Cotton White, Translucent Magenta and Translucent
   Yellow (4.5 to 4.6 on the faces photo, against 7.4 for the first four
   charted), every one of them measured.
+- Polymaker's list as shipped: 193 filaments in 16 product lines, from
+  381 of the sheet's 1,298 rows; 914 rows had no TD (93 product lines,
+  every one that is not PLA or CoPE among them) and 3 no single color
+  ([findings](../findings.md), 2026-12-11). Its eight measured filaments
+  are found by name and plan with their measured optics (a test plans four
+  of them both ways and gets different stacks).
 - In the desktop screen, sets of four from the 22 owned filaments are
   ranked for the frog in 0.4 to 0.5 s, the same sets and scores as
   `photogen suggest` ([findings](../findings.md), 2026-12-09).
@@ -106,20 +129,15 @@ and `suggest`; in the app, `library.rs`, `suggestions.rs`,
 ## Known limits
 
 - Suggestions score flat mode only, and mostly from unmeasured filaments.
-- The only set to start from is the project's eight measured filaments,
-  useful as they stand only to someone who has them; anyone else must
-  bring in a HueForge library or type in each filament's color and TD.
-  Whether a maker's published values may ship as further sets is the
-  user's decision.
-- The starter set's TDs, worked out from its measurements, differ from
-  the library entries' and makers' TDs, by up to five times for the
-  translucent filaments (Translucent Yellow 52.1 against 9.2): the
-  estimate's definition of TD does not match makers' scale
-  ([findings](../findings.md), 2026-12-10). Planning uses the
-  measurements, so this shows only in the TD column, and in the estimate
-  should the calibration be lost.
-- The starter set arrives marked as owned, so that a first plan needs no
-  ticking; someone without those filaments must untick them.
+- The only maker's list that ships is Polymaker's, and only its lines
+  with a published TD: its PolyLite, PolyMax, ABS, PETG, TPU and other
+  lines have none in the sheet and are left out. Its figures are the
+  maker's, a weaker guide than a measurement.
+- Polymaker's sheet lists three colors twice with different values (Matte
+  Pastel Ice at TD 1.8 and 0.1; Satin Blue and Satin Black in color); the
+  row under the line's own name was kept, which may not be the right one.
+- A calibration file written by `photogen calibrate` lists no other names;
+  they are added to `calibration.json` by hand.
 - An import never updates a filament that is already there, and a
   filament's measured optics still live apart, in `calibration.json`.
 - Suggestions do not explain themselves (why this set, what it gives up).
@@ -266,8 +284,10 @@ thick-sample color.
 - [x] Judge suggestions by a crop or by a cutout's subject
 - [x] photogen's own library file, so filaments can be added, changed and removed without HueForge
 - [x] HueForge's library as something to import from, never written to
-- [x] A set to start from for someone with no files: the project's own measured filaments, built into the tool
-- [ ] More sets to start from, if makers' published values may be shipped
+- [x] Polymaker's published colors and TDs shipped with the tool, converted from its sheet by recorded rules, none owned
+- [x] The eight measured filaments found in Polymaker's list by deliberate, tested names, planning with their measured optics
+- [ ] Other makers' published lists, where they publish TDs and may be shipped
+- [ ] Polymaker's list brought up to date when the sheet changes, by the same rules
 - [x] TD1S readings kept with a filament in photogen's library, beside its color and TD, taken as them only when asked
 - [x] Read the TD1S from the command line: `photogen td1s`, and `photogen library read` for several filaments in one run
 - [x] Read the TD1S into the library from the desktop screen's library window
