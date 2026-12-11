@@ -143,8 +143,10 @@ In order, cheapest and least dependent first
   (done; none printed yet).
 - Models run by the tool itself (done on the desktop, from the command
   line and the app's buttons; the browser to come), then object maps.
-- Objects on planes with a hiding slab, then a printed panel; a filament
-  set per plane once [manual swaps](features/manual-swaps.md) exist.
+- Objects on levels from clicked objects' masks, with texture over each
+  (done from the command line; the screen and a print to come), then a
+  hiding slab and a filament set per plane once
+  [manual swaps](features/manual-swaps.md) exist.
 
 ### 6. A user interface (begun, alongside phases 3 and 4)
 
@@ -243,6 +245,15 @@ Open, waiting on the user:
   terms do not worry them, as with BiRefNet; this asks for it to be
   recorded for this model. Runner-up SAM 2 tiny (Apache-2.0 throughout,
   155 MB) trained on the same data and more ([depth and
+  texture](features/depth-and-texture.md)).
+- Choices made by the agent for objects on levels, to keep or change
+  after a print: where masks overlap the later one lies on top; one
+  texture height serves every level, each over its own range of depth,
+  the ground included; parts of a level under 1.2 mm wide, and pieces and
+  holes under 4 mm², join the levels round them; lines between levels move
+  up to 2 px onto the picture's edges, always. Also whether levels should
+  be chosen close enough to share printed layers of color, since levels
+  further apart multiply tool changes ([depth and
   texture](features/depth-and-texture.md)).
 - Three choices made by the agent for hanging a cutout, to keep or change
   after a print: a loop stands at least 1.6 mm with the base (taller than

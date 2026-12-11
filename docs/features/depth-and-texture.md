@@ -17,13 +17,16 @@ nothing under everything and no notch in its border. A cutout can hang
 by a hole or a loop, planned and exported but not yet printed. The tool makes both maps itself on the desktop, from the command line
 or with a button in the desktop screen; the browser is to come. The mask
 of a clicked object is made by the tool from the command line, agreeing
-with the reference helper; the screen is to come. Objects
-on planes are planned. After the first
+with the reference helper; the screen is to come. Objects on levels of
+their own, from those masks, plan and export from the command line, with
+texture over each level and as cutouts; none is printed and the screen
+has no controls for them. After the first
 relief print, this is where the user sees relief becoming worthwhile.
-**Code:** `texture.rs`, `cutout.rs`, `job.rs` (`Maps`, `Settings`),
-`export.rs` (`CornerShift`), the `photogen-models` crate (`objects.rs`
-for clicks), CLI `depth`, `mask`, `object`, `simulate --depth --texture --texture-smoothing --texture-steps
---texture-steep` and `--keep --border --fit-subject --stepped-outline
+**Code:** `texture.rs`, `cutout.rs`, `levels.rs`, `job.rs` (`Maps`,
+`Settings`), `export.rs` (`CornerShift`), the `photogen-models` crate
+(`objects.rs` for clicks), CLI `depth`, `mask`, `object`, `simulate
+--depth --texture --texture-smoothing --texture-steps --texture-steep`,
+`--level` and `--keep --border --fit-subject --stepped-outline
 --hang --hang-at --hole --loop-width`;
 `tools/depth_map.py`, `tools/subject_mask.py` and `tools/object_mask.py`
 as the reference.
@@ -309,6 +312,65 @@ Cutouts, with `simulate --keep MASK`:
     printed, loop included. A line says where the hole or loop is, in mm
     from the piece's top left (`Planned::hang_words`).
 
+Objects on levels, with `simulate --level MASK:MM` (repeatable, in order;
+`Settings::levels`, one `levels::Level` per mask in `Maps::objects`):
+stacked cut paper, each chosen object a flat sheet at its own height.
+
+- **Masks.** Each is an object's mask (`photogen object` makes them),
+  cropped and resized with the image, smoothed by a pixel and cut at one
+  half, as a cutout's is. They are laid down in the order given: where two
+  overlap, **the later one is on top**, as a sheet laid down later would
+  be. What no mask covers is the ground (level 0). In a cutout, what is
+  cut away stands on no level (`levels::OUTSIDE`), and the ground is the
+  rest of the subject.
+- **Small things.** Parts of any level, the ground included, narrower than
+  1.2 mm (`levels::MIN_WIDTH_MM`), and pieces and holes smaller than 4 mm²
+  (`cutout::SPECK_MM2`), take the level of the nearest pixel that stays,
+  in up to three rounds. A trench of ground a pixel or two wide where two
+  masks nearly meet closes this way, and so does a strip of ground left
+  between a mask and a cutout's outline.
+- **Lines between levels on the picture's edges.** A mask's edge can lie a
+  pixel or two off the picture's. The pixels within 2 px
+  (`levels::EDGE_PX`, as `cutout::DEPTH_RIM_PX`) either side of every line
+  between two levels are given again, each the level of the nearest pixel
+  outside that strip, where crossing a difference in the level print's
+  predicted colors costs distance as it does for cliffs on edges (half a
+  pixel a unit), so the line moves onto the strongest edge in the picture
+  within the strip. Two passes of the most common level among each
+  pixel's neighbours straighten it, and small things are tidied again.
+  This is `Steep::Edge`'s rule applied to levels; it is always on.
+- **Height.** Each level rises its height in whole layers (1 mm is 13
+  layers, 1.04 mm, at 0.08 mm), the base's filament under the same color
+  stack, as texture does: the colors are planned as a level print and
+  predicted again over the raised base.
+- **Texture over levels.** With `--depth` and `--texture`, each level,
+  the ground too, gets texture of its own, `--texture` tall: the depth
+  range is taken over that level's own pixels (less a hundredth at each
+  end), so every object has the whole texture height to itself, as a
+  cutout's subject does. Its edge is continued four pixels past its
+  outline and its outermost two pixels take the depth just inside them
+  (`cutout::fill_depth_outside`), so the model's edge does not drag the
+  object's rim down. Steep parts, terraces and smoothing are as set for
+  texture. One texture height serves every level. A column's height is
+  its level's and its texture's.
+- **Cutouts.** Levels work with `--keep`: the border follows the column
+  beside it, raised level and all, and ramps gently where a level's cliff
+  meets the outline, as it does at texture's cliffs; a loop climbs to the
+  raised piece it joins as it does to any column.
+- **What comes back** (`Planned::levels`, a `levels::LevelMap` of each
+  pixel's level and each level's layers; `Planned::level_use`, each
+  level's layers, pixels, share of the image and tallest texture over
+  it). `Planned::texture` is the whole rise, level and texture, so
+  `texture.png`, `shaded.png`, the total height and the steps against the
+  picture all show the levels. `simulate` prints a line naming each level
+  by its mask's file, with its share of the picture (of the subject in a
+  cutout), its height and its texture.
+- **Without levels** nothing changes: masks given with no levels are
+  ignored, and a settings file saved before levels reads as none.
+- **Refused:** a level count that differs from the mask count, a negative
+  or non-finite height, a mask of another view, a relief, and columns too
+  tall to count.
+
 ## Results
 
 From [findings](../findings.md), 2026-12-09. The printed sheet first
@@ -460,6 +522,26 @@ frog crop.
   after 0.45 s shrinking the frog's 18-megapixel photo and, once a shape,
   0.13 s and 0.12 s preparing. Loaded and after a photo and a click the
   model holds about 120 MB, with a peak of 266 MB while the encoder runs.
+- **Objects on levels** ([findings](../findings.md), 2026-12-10;
+  predictions on the whole frog at 150 mm, masks clicked with `photogen
+  object`; nothing printed). Leaf at 1 mm and frog at 2 mm, level tops:
+  3.40 mm tall in 30 printed layers; mean error 3.5 (level 3.5), 2,475
+  regions (54 small) against 2,310 (53). Each level's color layers lie in
+  printed layers of their own, so tool changes are three times the level
+  print's (60 in the 15 layers with color, against 20), and the 15 layers
+  between them hold the black base alone and need none. With 1 mm of
+  texture over each level: 4.44 mm, 43 layers, 3,030 regions (68 small),
+  168 tool changes, as 3 mm of texture alone costs (164). Of steps of
+  three layers or more, 57% lie on an edge in the picture and 29% within
+  2 px of one; without moving the lines onto edges, 46% and 40%, with 67
+  small regions instead of 54. Cut out (frog and leaf, 1.5 mm border, frog
+  1 mm up): a piece 150.0 x 60.0 x 2.44 mm, 56 tool changes against 20
+  level; the border steps by at most a layer along its length and ramps
+  beside the subject where the frog's cliff meets the outline (by up to 7
+  layers, 6.5% of its pairs with the subject); a loop on the raised frog
+  stands as tall as it and joins with steps of a layer. All exports read
+  as manifold in the slicer, and plans without levels are unchanged byte
+  for byte.
 
 ## Idea
 
@@ -475,8 +557,9 @@ built (above); the rest of this section is planned.
   subject. From a local segmentation model, with the user able to correct
   it.
 
-The core takes maps as plain arrays beside the image: a depth value today,
-an object label and a keep-or-discard flag per pixel to come. It never
+The core takes maps as plain arrays beside the image: a depth value, a
+share kept for a cutout, and a mask per chosen object, in order, for
+levels; a single map labelling every object is still to come. It never
 runs a model.
 Each front end produces the maps (the CLI can also read them from image
 files), which keeps the core free of I/O and lets any map be made or fixed
@@ -504,7 +587,9 @@ set it. There depth helps form regions and choose which ramp an object uses.
 ### Objects on planes
 
 Objects sit at different heights, as layers of cut paper do in a diorama,
-before any texture is added.
+before any texture is added. Built as levels for one filament set, with
+the user's order and texture on top (see "How it works"); what follows
+beyond that is planned.
 
 - Each plane is a slab that hides what is beneath it, then a color stack.
   Above the slab the color starts again from a known base, so a plane's
@@ -695,6 +780,35 @@ Models in use:
 - **One hole or one loop**, not both, and not more than one.
 - A cutout's share "of the image" is of the print's rectangle, which a
   loop beyond the subject's bounds enlarges.
+- **Levels are not printed.** How a cliff of a millimetre between two
+  levels looks from the side (the raised base's black wall under the
+  color cap), and whether the sheets read as cut paper, are unknown.
+- **Levels cost tool changes, not only height.** Levels more than the
+  color stack (five layers) apart put each level's color layers in
+  printed layers of their own, so the frog's three levels take three times
+  the level print's tool changes (60 against 20); the layers between hold
+  the base alone and need none, though the statistics count one for each.
+  In a cutout, a border beside a raised level adds one in each of those
+  layers.
+- **A line between levels misses the picture's edge more often in a
+  cutout**: on the frog cut out, 38% of its steps lie on an edge in the
+  picture against 57% on the whole picture, partly because the frog's
+  pale back meets the pale leaf with little edge for the rule to find,
+  and the edge measure is rough. An edge further than 2 px from the mask's
+  is not reached; a wider strip (3 px) did no better on the frog.
+- **One texture height for every level**, and its range is each level's
+  own, so a level with little depth in it is stretched over the whole
+  height as much as one with much.
+- **Narrow parts of an object go**: under 1.2 mm wide, or isolated and
+  under 4 mm², they join the level round them, as do a smoothed mask's
+  corners by a pixel or so. A long strip a little wider than that can
+  also be taken by the level beside it when the picture shows no edge
+  between them.
+- **Levels follow the masks' order only**: nothing orders them by depth,
+  and a mask may not hold a hole cut for another object that should lie
+  beneath it.
+- **The browser page's planning worker gets no object masks** (they are
+  not sent across); the screen has no levels yet, so nothing asks for them.
 - What the models give cannot be edited by hand.
 - A cutout cannot be read by `compare`, which relies on the rectangular
   frame.
@@ -806,9 +920,16 @@ Texture from depth:
 
 Objects on planes:
 
-- [ ] The user chooses the objects, or parts of one, that make each plane, by clicking them
-- [ ] Planes ordered front to back from depth or by the user
-- [ ] Depth texture added on top of each plane
+- [x] The planning job stands chosen objects on levels of their own from their masks and heights (`Maps::objects`, `Settings::levels`), the colors unchanged
+- [x] The command line takes each level as a clicked object's mask and a height (`simulate --level MASK:MM`) and reports each level's share
+- [ ] The user chooses the objects, or parts of one, that make each plane, by clicking them in the desktop screen, and sets their heights there
+- [x] Levels ordered by the user: a later object lies over an earlier one where they overlap
+- [ ] Levels ordered front to back from the depth map
+- [x] Depth texture added on top of each level, over that level's own range of depth
+- [x] Lines between levels moved onto the picture's edges, and slivers, specks and pinholes of each level joined to the levels round them, measured on the frog
+- [x] Levels in a cutout, with the border and a loop meeting a raised level without a step, exports checked manifold in the slicer
+- [ ] A texture height chosen for each level
+- [ ] Print the frog on levels, whole and cut out, and judge whether it reads as stacked cut paper
 - [ ] A hiding slab under each plane, sized from measured optics
 - [ ] Plan each plane's colors from its own base
 - [ ] Print a two-plane panel and compare each plane with its prediction
@@ -831,7 +952,13 @@ Objects on planes:
 - Should height follow true depth, or be reshaped so the subject stands
   out and has form? The frog's map argues for some reshaping.
 - Should a plane's edge be a clean wall of one filament, so that the side of
-  a step does not show its layers?
+  a step does not show its layers? On levels the wall is the base's
+  filament (black on the frog) up to the color cap.
+- Should levels' heights be chosen to save tool changes? Levels within
+  five layers of each other share printed layers of color; levels further
+  apart multiply the tool changes by their number.
+- Should each level have a texture height of its own, and should the
+  ground have texture at all when objects stand on it?
 - Does the hiding slab need more layers than the calculation says, given
   that thin white over black hides less than the fitted curve
   ([optical model](optical-model.md))?

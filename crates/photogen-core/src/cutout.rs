@@ -62,7 +62,7 @@ pub enum Part {
 /// Width, in pixels, of the blur a mask gets before it is cut at one half:
 /// enough to round off the steps of a mask drawn pixel by pixel, or of one
 /// made at a coarser resolution, so the outline prints as a smooth curve.
-const BLUR_PX: f32 = 1.0;
+pub(crate) const BLUR_PX: f32 = 1.0;
 
 /// Loose pieces and holes smaller than this, in mm², are dropped and filled.
 /// A piece under 2 x 2 mm is a crumb that comes away with the brim or is
@@ -71,7 +71,7 @@ const BLUR_PX: f32 = 1.0;
 pub const SPECK_MM2: f64 = 4.0;
 
 /// Offsets within a disc of `radius` pixels, centre to centre.
-fn disc(radius: f64) -> Vec<(isize, isize)> {
+pub(crate) fn disc(radius: f64) -> Vec<(isize, isize)> {
     let reach = radius.floor() as isize;
     let mut offsets = Vec::new();
     for dy in -reach..=reach {
@@ -87,7 +87,7 @@ fn disc(radius: f64) -> Vec<(isize, isize)> {
 /// Kept where every pixel (`all`) or any pixel (not `all`) within `offsets`
 /// is kept. Beyond the edges the edge pixels repeat, so a subject cut off by
 /// the image's edge is not worn away there.
-fn morph(kept: &[bool], width: usize, height: usize, offsets: &[(isize, isize)], all: bool) -> Vec<bool> {
+pub(crate) fn morph(kept: &[bool], width: usize, height: usize, offsets: &[(isize, isize)], all: bool) -> Vec<bool> {
     (0..width * height)
         .map(|i| {
             let (x, y) = ((i % width) as isize, (i / width) as isize);

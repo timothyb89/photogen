@@ -565,6 +565,7 @@ impl App {
         self.maps = Arc::new(Maps {
             depth: self.depth.as_ref().map(|(_, d)| d.clone()),
             keep: self.mask.as_ref().map(|(_, m)| m.clone()),
+            objects: Vec::new(),
         });
         self.loads[1] += 1;
     }

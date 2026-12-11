@@ -62,7 +62,7 @@ impl MapsData {
     pub fn into_maps(self) -> Result<Maps, String> {
         let depth = self.depth.map(|d| DepthMap::new(d.width, d.height, d.values)).transpose();
         let keep = self.keep.map(|k| SubjectMask::new(k.width, k.height, k.values)).transpose();
-        Ok(Maps { depth: depth.map_err(|e| e.to_string())?, keep: keep.map_err(|e| e.to_string())? })
+        Ok(Maps { depth: depth.map_err(|e| e.to_string())?, keep: keep.map_err(|e| e.to_string())?, objects: Vec::new() })
     }
 }
 
@@ -296,7 +296,7 @@ mod tests {
     #[test]
     fn a_plan_made_in_the_worker_shows_as_one_made_beside_the_screen() {
         let image = image(60, 45);
-        let maps = Maps { depth: Some(DepthMap::new(60, 45, vec![0.5; 2700]).unwrap()), keep: Some(middle(60, 45)) };
+        let maps = Maps { depth: Some(DepthMap::new(60, 45, vec![0.5; 2700]).unwrap()), keep: Some(middle(60, 45)), ..Maps::default() };
         let settings = Settings { width_mm: 16.0, texture_mm: 0.4, cutout: true, ..Settings::default() };
         let job = Job { ticket: 3, image: Arc::new(image.clone()), maps: Arc::new(maps.clone()), set: filaments(), settings };
         let here = Outcome::plan(&job, &SNAPMAKER_U1, &photogen_core::watch::unwatched).unwrap();
