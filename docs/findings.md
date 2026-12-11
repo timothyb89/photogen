@@ -2895,3 +2895,12 @@ without a hanging of the earlier entries.
   counts as a user gesture. The meter is plugged into this machine on
   COM14.
 - Tests: 321 pass, 11 ignored.
+
+## 2026-12-11: the user's direction for the first run
+
+On hearing that the starter set shows TDs worked out from its measurements
+(Translucent Yellow 52.1 where the library has 9.2), the user proposed:
+"maybe on first run, if there's no existing user config, we can show a
+first-run wizard that prompts the user to import from HueForge or import
+Polymaker's definitions, then mark relevant filaments as owned?"
+
