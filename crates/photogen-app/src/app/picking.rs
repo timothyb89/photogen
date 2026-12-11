@@ -34,7 +34,8 @@ impl App {
     /// fetching the click model if it is not on this machine yet. The
     /// crop and the hole's placing give up the middle to it.
     pub fn pick(&mut self, target: Target) {
-        if self.making.is_some() || self.picking.is_some() || self.image.is_none() || !self.host.can_run_models() {
+        let unavailable = self.host.why_no_model(ModelUse::Pick).is_some();
+        if self.making.is_some() || self.picking.is_some() || self.image.is_none() || unavailable {
             return;
         }
         self.pick_target = target;
@@ -128,6 +129,40 @@ impl App {
 
     /// Follows the image and crop under the picking, and asks the model
     /// about clicks it has not answered.
+    /// Makes the map and picks the subject asked for at start-up, one after
+    /// the other, once the image is in: as the buttons would, so that a
+    /// page driven by its address runs the models as a person would.
+    pub(super) fn step_asked_at_start(&mut self) {
+        if self.image.is_none() || self.making.is_some() || self.asking_fetch.is_some() {
+            return;
+        }
+        if let Some(kind) = self.make_pending.take() {
+            return self.make_map(kind);
+        }
+        let Some(([x, y], begun)) = self.pick_pending else {
+            return;
+        };
+        let Some(picking) = &self.picking else {
+            if begun {
+                // Ended without a mask: nothing more is asked.
+                self.pick_pending = None;
+            } else {
+                self.pick_pending = Some(([x, y], true));
+                self.pick(Target::Subject);
+            }
+            return;
+        };
+        if !matches!(picking.sight, Sight::Ready(_)) {
+            return;
+        }
+        if picking.clicks().is_empty() {
+            self.pick_click(x, y, true);
+        } else if picking.current() && picking.shown().is_some() {
+            self.pick_pending = None;
+            self.use_pick();
+        }
+    }
+
     pub(super) fn step_picking(&mut self) {
         let Some(picking) = &mut self.picking else {
             return;

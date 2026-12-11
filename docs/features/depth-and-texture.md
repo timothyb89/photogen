@@ -15,7 +15,9 @@ printed, level and with 3 mm of texture, which the user finds quite good;
 a textured cutout's height now spans the subject's own relief, with
 nothing under everything and no notch in its border. A cutout can hang
 by a hole, a loop or a tab, planned and exported but not yet printed; the user finds the hole reasonable and the loop easy to snap off, from the slicer. The tool makes both maps itself on the desktop, from the command line
-or with a button in the desktop screen; the browser is to come. The mask
+or with a button in the desktop screen; the browser page makes depth maps
+and picks by clicking in a worker, more slowly, but cannot run the subject
+model, which needs more memory than a page gets. The mask
 of a clicked object is made by the tool from the command line, agreeing
 with the reference helper, and in the desktop screen the subject is picked
 by clicking it, the model's guess shown within a click's 0.05 to 0.3 s;
@@ -743,7 +745,7 @@ data's terms are narrower, and fetched from Hugging Face on first use.
 | Target | Runtime |
 |---|---|
 | CLI and desktop | tract, compiled into the program; nothing ships beside it. Model files are fetched into the user's cache on first use. |
-| Browser | Planned: the same crate built without its fetching, with the same files fetched by the page from Hugging Face or picked from disk by the user. |
+| Browser | The same crate, without its fetching, in a worker program of its own (`photogen-model-worker`), loaded only when a model is asked for; the same files fetched by its loader from Hugging Face or picked from disk by the user, and kept in the page's storage. Depth and clicks; not the subject model. |
 
 **Choice of runtime** ([findings](../findings.md), 2026-12-09). tract is
 pure Rust under MIT OR Apache-2.0, as is everything it pulls in, and the
@@ -754,13 +756,28 @@ downloads from its own server. (ONNX Runtime also contains Eigen, under
 MPL-2.0, which the user has since accepted.) It stays a possible swap
 behind the crate's own API.
 
-**For the browser**, still to do: build the crate with
-`--no-default-features` (checked to compile), fetch the model bytes in the
-page and hand them to the runtime from memory rather than a path, and run
-with rayon threads through `wasm-bindgen-rayon`, which needs the page
-served cross-origin isolated; without threads it runs on one. How long the
-models take there is not measured. If tract is too slow in a browser, the
-fallback is a web inference library called from the page.
+**For the browser** ([findings](../findings.md), 2026-12-11). Linking
+tract into the page's own program would have made it three times the
+size, so the models have a worker program of their own,
+`photogen-model-worker`, which the page starts the first time "Make" or
+"Pick…" is used: 21 MB (3.9 MB gzipped), built with WebAssembly SIMD,
+which made the click model's encoder three times as fast (2.6 s against
+8.4 s for the frog). Its loader, `models.js`, fetches each pinned file
+with progress, checks its size and SHA-256 with the browser's own digest,
+keeps it in the page's private file system and hands the bytes to the
+program, which reads the model from memory (`Depth::from_bytes`,
+`Subject::from_bytes`, `Objects::from_bytes`). The program then runs
+exactly the desktop's steps (`work.rs`): the same crop and placing back
+(`photogen_models::place`, shared with the desktop) and maps rounded as
+their PNGs store them. On the frog the browser's depth map differs from
+the desktop's by at most one level of 65535 (in 0.5% of pixels) and a
+picked mask by one level of 255 in 0.0005%; the plans from them match the
+desktop's line for line. It runs on one thread: tract's rayon threads
+would need the page cross-origin isolated and a nightly build of the
+program with `wasm-bindgen-rayon`, which was measured to make the models
+three to five times as fast (the roadmap's "Open" asks the user). The
+subject model cannot run there: it asks for 822 MB in one piece while
+running, which a 32-bit WebAssembly program near its 4 GB cannot give.
 
 Models in use:
 
@@ -945,6 +962,15 @@ Models in use:
   beneath it.
 - **The browser page's planning worker gets no object masks** (they are
   not sent across); the screen has no levels yet, so nothing asks for them.
+- **In a browser the models are slower and hungrier** (headless Chrome,
+  one thread, SIMD): the depth model reads in 3.3 s and runs in 5.7 to
+  6.7 s (desktop 2.0 s for both); the click model reads in 1.9 s, sees the
+  frog in 2.4 to 2.7 s (desktop 0.7) and answers a click in 0.14 to 0.31 s
+  (desktop 0.05). The worker's memory reaches 0.6 GB with the click model
+  and 1.1 GB with both, and is not given back until the worker ends.
+- **The subject model does not run in a browser**: it fails 18 to 20 s
+  into its run, out of memory, on the frog and on a 600 x 400 picture
+  alike. "Find" is disabled there and points to "Pick…".
 - What the models give cannot be edited by hand.
 - A cutout cannot be read by `compare`, which relies on the rectangular
   frame.
@@ -1009,7 +1035,10 @@ Maps:
 - [x] The subject mask made in the desktop screen by clicking the photo, the encoder run once a photo and the decoder on each click
 - [x] A way to show the model's guesses (whole, part, sub-part) and let the user pick, since confidence alone chooses a feather spot over a bird on some models
 - [x] The click model's photo shrunk in one pass over the processors, with the same values (0.07 s for the frog against 0.45 s)
-- [ ] Depth, subject and object models running in the browser
+- [x] The depth and click models read from their files' bytes, as a browser hands them over
+- [x] Depth and click models running in the browser page, in a worker program of their own, with the desktop's maps
+- [ ] The subject model running in the browser (out of memory there: a smaller model, or 64-bit WebAssembly)
+- [ ] The models on threads in the browser (measured three to five times as fast; needs a cross-origin isolated page and a nightly build)
 
 Cutouts:
 
@@ -1110,8 +1139,10 @@ Objects on planes:
   that thin white over black hides less than the fitted curve
   ([optical model](optical-model.md))?
 - Can a framed test print hold a cutout, so that `compare` still works?
-- How long do the models take under tract in a browser, with and without
-  threads?
+- Is the browser's wait for the click model (the photo seen in about
+  2.5 s, 6 s on first use with the model read) short enough, or should
+  the page be built with threads (0.8 s)? The user's call, with the host's
+  headers; see the roadmap's "Open".
 - Is ONNX Runtime's speed (three times tract's for the subject model) worth
   taking in a 360 MB prebuilt native library? The user's call; tract
   stands until then.

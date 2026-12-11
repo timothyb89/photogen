@@ -37,26 +37,19 @@ const FIND_HELP: &str = "Find the photo's subject with BiRefNet lite, run on thi
     It looks within the crop if one is set: cropping to the subject first gives a better mask, \
     since on a wider view the model may take in what the subject sits on or in";
 
-/// Why the buttons do nothing where the models cannot run.
-const NO_MODELS_HERE: &str = "The image models run in the desktop app only, for now. Open a map made there, \
-    or by `photogen depth` or `photogen mask`";
-
-/// Why "Pick…" does nothing where the models cannot run.
-pub(super) const NO_PICKING_HERE: &str = "Picking by clicking is not available here yet: it runs in the desktop app only, \
-    for now. Open a mask made there, or by `photogen object`";
-
 const PICK_HELP: &str = "Pick the subject yourself by clicking it, with MobileSAM run on this machine: \
     a click says \"this is it\", a right-click or Shift-click \"not this\", and the mask shows at once. \
-    It looks within the crop if one is set";
+    It looks within the crop if one is set. In a browser the photo takes a few seconds to be seen first";
 
 const MAKE_HELP: &str = "Estimate how near each part of the photo is with Depth Anything V2 Small, run on this machine; \
-    it takes a few seconds. The whole photo is used, whatever the crop";
+    it takes a few seconds, or about ten in a browser. The whole photo is used, whatever the crop";
 
 impl App {
     /// Makes a depth map or finds the subject with a model, once the user
     /// has agreed to fetching the model if it is not on this machine yet.
     pub fn make_map(&mut self, kind: MapKind) {
-        if self.making.is_some() || self.picking.is_some() || self.image.is_none() || !self.host.can_run_models() {
+        let unavailable = self.host.why_no_model(ModelUse::Map(kind)).is_some();
+        if self.making.is_some() || self.picking.is_some() || self.image.is_none() || unavailable {
             return;
         }
         if self.models_here(ModelUse::Map(kind)) {
@@ -221,9 +214,6 @@ impl App {
             self.map_row(ui, MapKind::Subject, "Subject mask", mask_help);
             ui.end_row();
         });
-        if !self.host.can_run_models() {
-            ui.add(egui::Label::new(RichText::new(NO_MODELS_HERE).weak()).wrap());
-        }
     }
 
     fn map_row(&mut self, ui: &mut Ui, kind: MapKind, what: &str, help: &str) {
@@ -245,17 +235,17 @@ impl App {
                     MapKind::Depth => ("Make", MAKE_HELP),
                     MapKind::Subject => ("Find", FIND_HELP),
                 };
-                let models = self.host.can_run_models();
-                let free = models && self.making.is_none() && self.picking.is_none() && self.image.is_some();
+                let unavailable = self.host.why_no_model(ModelUse::Map(kind));
+                let idle = self.making.is_none() && self.picking.is_none() && self.image.is_some();
                 let why_not = match (&self.making, &self.image) {
-                    _ if !models => NO_MODELS_HERE.to_string(),
+                    _ if unavailable.is_some() => capitalize(unavailable.as_deref().unwrap_or_default()),
                     (_, None) => "Open an image first".to_string(),
                     (Some(m), _) => format!("One model runs at a time: wait for the {} or stop it", m.kind.noun()),
                     _ if self.picking.is_some() => "One model runs at a time: finish picking first".to_string(),
                     _ => String::new(),
                 };
                 let make = ui
-                    .add_enabled(free, egui::Button::new(words))
+                    .add_enabled(idle && unavailable.is_none(), egui::Button::new(words))
                     .on_hover_text(make_help)
                     .on_disabled_hover_text(why_not)
                     .accessible_name(match kind {
@@ -266,14 +256,15 @@ impl App {
                     self.make_map(kind);
                 }
                 if kind == MapKind::Subject {
+                    let unavailable = self.host.why_no_model(ModelUse::Pick);
                     let why_not = match (&self.making, &self.image) {
-                        _ if !models => NO_PICKING_HERE.to_string(),
+                        _ if unavailable.is_some() => capitalize(unavailable.as_deref().unwrap_or_default()),
                         (_, None) => "Open an image first".to_string(),
                         (Some(m), _) => format!("One model runs at a time: wait for the {} or stop it", m.kind.noun()),
                         _ => "Picking now, in the middle".to_string(),
                     };
                     let pick = ui
-                        .add_enabled(free, egui::Button::new("Pick…"))
+                        .add_enabled(idle && unavailable.is_none(), egui::Button::new("Pick…"))
                         .on_hover_text(PICK_HELP)
                         .on_disabled_hover_text(why_not)
                         .accessible_name("Pick the subject by clicking it");
@@ -355,6 +346,7 @@ impl App {
                     } else {
                         ui.label(RichText::new("Found within a different crop").color(ui.visuals().warn_fg_color))
                             .on_hover_text("The crop has changed since the subject was found; finding it again within the new crop may fit it better");
+                        let free = free && self.host.why_no_model(ModelUse::Map(MapKind::Subject)).is_none();
                         if ui.add_enabled(free, egui::Button::new("Find again")).on_hover_text(FIND_HELP).clicked() {
                             self.make_map(MapKind::Subject);
                         }
@@ -373,9 +365,14 @@ impl App {
         // Only what is missing is fetched, and so named.
         let missing: Vec<_> =
             model_use.files().iter().map(|&file| self.host.model_state(file)).filter(|state| !state.cached).collect();
+        // Every file was handed over by hand while asking: nothing is left
+        // to fetch, so it runs.
         if missing.is_empty() {
+            self.answer_fetch(true);
             return;
         }
+        let takes_files = self.host.takes_model_files();
+        let mut take = None;
         let megabytes = missing.iter().map(|s| s.model.size).sum::<u64>() as f64 / 1e6;
         let mut answer = None;
         let mut open = true;
@@ -394,7 +391,7 @@ impl App {
                 let them = if missing.len() == 1 { "It is" } else { "They are" };
                 ui.add(
                     egui::Label::new(format!(
-                        "{what} needs {}. {them} fetched once from Hugging Face and kept on this machine for next time. \
+                        "{what} needs {}. {them} fetched once from Hugging Face and kept where shown, for next time. \
                          The photo never leaves this machine.",
                         described.join(", and ")
                     ))
@@ -419,6 +416,18 @@ impl App {
                             ),
                         };
                         ui.end_row();
+                        if takes_files {
+                            ui.weak("Or");
+                            if ui
+                                .button("Pick the file…")
+                                .on_hover_text("Use a copy downloaded from the address above; it is checked before it is kept")
+                                .accessible_name(format!("Pick a downloaded copy of {}", state.model.name))
+                                .clicked()
+                            {
+                                take = Some(state.model);
+                            }
+                            ui.end_row();
+                        }
                     }
                 });
                 ui.add_space(6.0);
@@ -433,6 +442,9 @@ impl App {
             });
         if !open {
             answer = Some(false);
+        }
+        if let Some(model) = take {
+            self.host.take_model_file(model);
         }
         if let Some(yes) = answer {
             self.answer_fetch(yes);

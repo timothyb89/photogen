@@ -307,6 +307,16 @@ impl Objects {
         Ok(Self { encoder, decoder })
     }
 
+    /// Both halves from their files' bytes, already checked, as a browser
+    /// has them, to run on [`threads`] threads.
+    pub fn from_bytes(encoder: &[u8], decoder: &[u8], watch: Watch) -> Result<Self, Error> {
+        reached(watch, Step::Loading)?;
+        let encoder = runtime::Model::from_bytes(encoder, &[], threads(), 1)?;
+        reached(watch, Step::Loading)?;
+        let decoder = runtime::Model::from_bytes(decoder, &["iou_predictions", "low_res_masks"], threads(), 8)?;
+        Ok(Self { encoder, decoder })
+    }
+
     /// Runs the encoder on `image`: the slow half, once a photo.
     pub fn see(&self, image: &LinearImage, watch: Watch) -> Result<Seen, Error> {
         self.see_within(image, [0, 0, image.width, image.height], watch)

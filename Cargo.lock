@@ -2869,6 +2869,7 @@ dependencies = [
  "js-sys",
  "photogen-core",
  "photogen-io",
+ "photogen-model-worker",
  "photogen-models",
  "photogen-td1s",
  "postcard",
@@ -2912,6 +2913,20 @@ dependencies = [
  "image",
  "photogen-core",
  "serde_json",
+]
+
+[[package]]
+name = "photogen-model-worker"
+version = "0.1.0"
+dependencies = [
+ "js-sys",
+ "photogen-core",
+ "photogen-io",
+ "photogen-models",
+ "postcard",
+ "serde",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]

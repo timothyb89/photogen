@@ -20,7 +20,7 @@ use photogen_core::texture::DepthMap;
 use photogen_core::watch::{Stage, Watch};
 
 pub use crate::library::LibraryFile;
-use crate::maps::{Made, MapJob, MapKind, ModelState};
+use crate::maps::{Made, MapJob, MapKind, ModelState, ModelUse};
 use crate::pick::{PickJob, UsePick};
 use photogen_models::{Answer, Click, ModelFile, Step};
 use crate::pictures::Pictures;
@@ -297,9 +297,21 @@ pub trait Host {
     /// Writes a copy of `library` as one of photogen's own files where the
     /// user says: a download in a browser.
     fn export_library(&mut self, library: Library);
-    /// Whether the image models can run here: on the desktop, not (yet) in
-    /// a browser.
-    fn can_run_models(&self) -> bool;
+    /// Why the models `model_use` needs cannot run here, or none if they
+    /// can: on the desktop all can; in a browser the subject model needs
+    /// more memory than a page is given.
+    fn why_no_model(&self, model_use: ModelUse) -> Option<String>;
+    /// Whether a model file downloaded by hand can be handed over here, by
+    /// [`Host::take_model_file`]: in a browser, which keeps its own copy.
+    /// On the desktop the file is saved where the fetch window says.
+    fn takes_model_files(&self) -> bool {
+        false
+    }
+    /// Asks the user for a downloaded copy of `model`'s file, checks it and
+    /// keeps it, so that it need not be fetched: answered with
+    /// [`Event::Note`] or [`Event::Failed`], and [`Host::model_state`]
+    /// saying it is cached.
+    fn take_model_file(&mut self, _model: &'static ModelFile) {}
     /// Ranks filament sets off the screen's thread; answered with
     /// [`Event::Suggested`].
     fn suggest(&mut self, job: SuggestJob);

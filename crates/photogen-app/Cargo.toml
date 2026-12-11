@@ -43,6 +43,9 @@ rfd = "0.18"
 # browser's storage, drawn through WebGL.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "persistence"] }
+# What the model worker answers, read without the models' runtime, which
+# stays in the worker's own program.
+photogen-model-worker = { path = "../photogen-model-worker" }
 js-sys = "0.3"
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"

@@ -72,6 +72,12 @@ pub struct Startup {
     /// A library to bring into the user's own once the screen has read
     /// what it has.
     pub import: Option<PathBuf>,
+    /// A map to make with its model once the image is in, as "Make" or
+    /// "Find" would, asking first if the model must be fetched.
+    pub make: Option<MapKind>,
+    /// A point to pick the subject at, as shares of the photo seen: the
+    /// picking view is opened, clicked there and its guess used.
+    pub pick: Option<[f32; 2]>,
 }
 
 /// What is kept between runs of the app.
@@ -201,6 +207,10 @@ pub struct App {
     /// A library to bring in once the library has been read, as asked at
     /// start-up.
     import_pending: Option<PathBuf>,
+    /// A map to make, and a point to pick the subject at, once the image
+    /// is in, as asked at start-up; and whether that picking has begun.
+    make_pending: Option<MapKind>,
+    pick_pending: Option<([f32; 2], bool)>,
     /// A settings file whose base, covered and border filaments, positions
     /// in the set, wait for the set.
     positions: Option<Settings>,
@@ -277,6 +287,8 @@ impl App {
         Self {
             export_pending: startup.export,
             import_pending: startup.import,
+            make_pending: startup.make,
+            pick_pending: startup.pick.map(|at| (at, false)),
             host,
             printer,
             image: None,
@@ -677,6 +689,7 @@ impl App {
         self.step_suggestions(ctx, now);
         self.step_meter();
         self.step_picking();
+        self.step_asked_at_start();
         if self.planned_and_current()
             && let Some(path) = self.export_pending.take()
         {
@@ -2004,8 +2017,15 @@ mod tests {
         pick_asks: Vec<(u64, u64, Vec<photogen_models::Click>)>,
         pick_stops: Vec<u64>,
         pick_uses: Vec<crate::pick::UsePick>,
-        /// The models cannot run here, as in a browser.
+        /// The models cannot run here, as in an old browser.
         no_models: bool,
+        /// These uses cannot run here, as the subject model cannot in a
+        /// browser.
+        unavailable: Vec<ModelUse>,
+        /// Model files a downloaded copy was asked for, where the host takes
+        /// them, as a browser does.
+        takes_files: bool,
+        taken: Vec<&'static photogen_models::ModelFile>,
         map_jobs: Vec<MapJob>,
         map_stops: Vec<u64>,
         map_saves: Vec<(Made, String)>,
@@ -2033,8 +2053,15 @@ mod tests {
             self.load_image(file.path().to_path_buf());
         }
         fn export_library(&mut self, _: Library) {}
-        fn can_run_models(&self) -> bool {
-            !self.0.borrow().no_models
+        fn why_no_model(&self, model_use: ModelUse) -> Option<String> {
+            let calls = self.0.borrow();
+            (calls.no_models || calls.unavailable.contains(&model_use)).then(|| format!("{} cannot run here", model_use.doing()))
+        }
+        fn takes_model_files(&self) -> bool {
+            self.0.borrow().takes_files
+        }
+        fn take_model_file(&mut self, model: &'static photogen_models::ModelFile) {
+            self.0.borrow_mut().taken.push(model);
         }
         fn own_library_path(&self) -> Option<PathBuf> {
             Some(MINE.into())
@@ -3208,5 +3235,79 @@ mod tests {
         app.pick(crate::pick::Target::Subject);
         assert!(app.picking().is_none() && app.asking_fetch().is_none());
         assert_eq!(calls.borrow().pick_jobs.len(), 1);
+    }
+
+    #[test]
+    fn a_map_made_and_a_subject_picked_as_asked_at_start_go_through_the_buttons() {
+        let calls = Rc::new(RefCell::new(Calls::default()));
+        with_models(&calls);
+        let startup =
+            Startup { image: Some("frog.jpg".into()), make: Some(MapKind::Depth), pick: Some([0.6, 0.5]), ..Startup::default() };
+        let mut app = App::new(Box::new(Fake(calls.clone())), SNAPMAKER_U1, None, startup);
+        let ctx = egui::Context::default();
+        answer(&calls, own_library(filaments()));
+        frame(&ctx, &mut app, 0.0);
+        assert!(calls.borrow().map_jobs.is_empty(), "not before the image is in");
+        let image = image(60, 45);
+        answer(&calls, Event::Image { path: "frog.jpg".into(), preview: pictures::color_image(&image), image: Arc::new(image) });
+        frame(&ctx, &mut app, 0.1);
+        let job = calls.borrow().map_jobs[0].clone();
+        assert_eq!(job.kind, MapKind::Depth);
+        frame(&ctx, &mut app, 0.2);
+        assert!(calls.borrow().pick_jobs.is_empty(), "one model at a time");
+        let depth = DepthMap::new(60, 45, vec![0.5; 2700]).unwrap();
+        answer(&calls, Event::MapMade { ticket: job.ticket, result: Ok((Made::Depth(depth), 2.0)) });
+        frame(&ctx, &mut app, 0.3);
+        frame(&ctx, &mut app, 0.4);
+        let seeing = calls.borrow().pick_jobs[0].clone();
+        answer(&calls, Event::PickSeen { ticket: seeing.ticket, result: Ok(0.7) });
+        frame(&ctx, &mut app, 0.5);
+        frame(&ctx, &mut app, 0.6);
+        let (ticket, request, clicks) = calls.borrow().pick_asks[0].clone();
+        assert_eq!(clicks, vec![photogen_models::Click::on(0.6, 0.5)]);
+        answer(&calls, Event::PickAnswered { ticket, request, result: Ok((clicked(1), 0.05)) });
+        frame(&ctx, &mut app, 0.7);
+        frame(&ctx, &mut app, 0.8);
+        assert_eq!(calls.borrow().pick_uses.len(), 1, "the model's own choice is used");
+        frame(&ctx, &mut app, 0.9);
+        assert_eq!(calls.borrow().pick_uses.len(), 1, "once");
+        assert!(app.maps_made_here().0);
+    }
+
+    #[test]
+    fn where_only_the_subject_model_cannot_run_the_others_still_do() {
+        let (ctx, mut app, calls) = started();
+        calls.borrow_mut().unavailable = vec![ModelUse::Map(MapKind::Subject)];
+        with_models(&calls);
+        frame(&ctx, &mut app, 0.0);
+        app.make_map(MapKind::Subject);
+        assert!(app.making().is_none() && calls.borrow().map_jobs.is_empty() && app.asking_fetch().is_none());
+        app.make_map(MapKind::Depth);
+        assert_eq!(app.making(), Some(MapKind::Depth));
+        let job = calls.borrow().map_jobs[0].clone();
+        answer(&calls, Event::MapStopped { ticket: job.ticket });
+        frame(&ctx, &mut app, 0.1);
+        app.pick(crate::pick::Target::Subject);
+        assert!(app.picking().is_some() && calls.borrow().pick_jobs.len() == 1);
+    }
+
+    #[test]
+    fn a_model_file_handed_over_by_hand_runs_with_nothing_fetched() {
+        let (ctx, mut app, calls) = started();
+        calls.borrow_mut().takes_files = true;
+        frame(&ctx, &mut app, 0.0);
+        app.make_map(MapKind::Depth);
+        assert_eq!(app.asking_fetch(), Some(ModelUse::Map(MapKind::Depth)));
+        frame(&ctx, &mut app, 0.1);
+        assert!(calls.borrow().map_jobs.is_empty(), "still asking");
+        // The host checked and kept the file the user picked: nothing is
+        // left to fetch, and the run starts without another question.
+        app.host.take_model_file(&photogen_models::DEPTH);
+        let taken = calls.borrow().taken.clone();
+        calls.borrow_mut().cached = taken;
+        frame(&ctx, &mut app, 0.2);
+        assert!(app.asking_fetch().is_none());
+        assert_eq!(calls.borrow().map_jobs.len(), 1);
+        assert_eq!(app.making(), Some(MapKind::Depth));
     }
 }

@@ -78,8 +78,8 @@ impl Host for Holding {
     fn export_library(&mut self, library: Library) {
         self.native.export_library(library);
     }
-    fn can_run_models(&self) -> bool {
-        self.native.can_run_models()
+    fn why_no_model(&self, model_use: ModelUse) -> Option<String> {
+        self.native.why_no_model(model_use)
     }
     fn load_image(&mut self, path: PathBuf) {
         self.native.load_image(path);
