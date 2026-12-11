@@ -28,10 +28,10 @@ use photogen_app::maps::{Made, MapJob, MapKind, ModelState, ModelUse};
 use photogen_app::native::Native;
 use photogen_app::pick::{PickJob, Sight, Target, UsePick};
 use photogen_app::pictures::Picture;
-use photogen_app::solid::{Camera, Orbit, Solid};
+use photogen_app::solid::{Camera, Orbit, Projection, Solid};
 use photogen_app::suggestions::SuggestJob;
 use photogen_app::view::View;
-use photogen_core::export::{EMPTY, PrintVolume, VolumeLayer};
+use photogen_core::export::{CornerShift, EMPTY, PrintVolume, VolumeLayer};
 use photogen_core::filament::Library;
 use photogen_core::job::{Mode, Settings};
 use photogen_core::raster::LinearImage;
@@ -176,10 +176,16 @@ struct Screen {
 }
 
 fn screen(startup: Startup) -> Screen {
+    screen_at(startup, 1.0)
+}
+
+/// The screen drawn at `pixels_per_point` pixels to a point.
+fn screen_at(startup: Startup, pixels_per_point: f32) -> Screen {
     let (hold, held, told) = (Rc::new(Cell::new(false)), Rc::new(RefCell::new(None)), Rc::new(RefCell::new(Vec::new())));
     let fresh = Rc::new(Cell::new(false));
     let host = (hold.clone(), held.clone(), told.clone(), fresh.clone());
-    let harness = Harness::builder().with_size(vec2(1600.0, 1000.0)).wgpu().build_eframe(move |cc| {
+    let builder = Harness::builder().with_size(vec2(1600.0, 1000.0)).with_pixels_per_point(pixels_per_point);
+    let harness = builder.wgpu().build_eframe(move |cc| {
         let native = Native::new(cc.egui_ctx.clone(), SNAPMAKER_U1);
         let host = Holding { native, hold: host.0, held: host.1, told: host.2, fresh: host.3 };
         App::new(Box::new(host), SNAPMAKER_U1, None, startup)
@@ -609,6 +615,143 @@ fn picking() {
     harness.run_steps(3);
 }
 
+/// The 3D view of the frog cut out with a 1.5 mm border and a tab: the
+/// whole piece, the tab and its hole close up, and the border along the
+/// frog's nose, at 100 mm wide; and the time to build the solid and to
+/// draw a frame at 100 and 180 mm, beside the worst case. It needs the
+/// photo, its depth map and mask (PHOTOGEN_APP_IMAGE, PHOTOGEN_APP_DEPTH,
+/// PHOTOGEN_APP_MASK) and HueForge's library. The pictures are
+/// `solid-<view>-<tag>.png`, the tag from PHOTOGEN_APP_TAG. With
+/// PHOTOGEN_APP_SUPERSAMPLE=2 the screen is drawn at twice the pixels and
+/// shrunk back, four samples to a pixel, standing in for the desktop's
+/// multisampling, which the test's renderer does not do.
+#[test]
+#[ignore = "needs a photo, its maps and HueForge's library; see the comment"]
+fn solid_view() {
+    let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("set {name}"));
+    let tag = std::env::var("PHOTOGEN_APP_TAG").unwrap_or_else(|_| "now".into());
+    let samples: u32 = std::env::var("PHOTOGEN_APP_SUPERSAMPLE").ok().map_or(1, |s| s.parse().unwrap());
+    let startup = Startup {
+        image: Some(var("PHOTOGEN_APP_IMAGE").into()),
+        depth: Some(var("PHOTOGEN_APP_DEPTH").into()),
+        mask: Some(var("PHOTOGEN_APP_MASK").into()),
+        calibration: Some(repository().join("calibration.json")),
+        filaments: FILAMENTS.split(',').map(String::from).collect(),
+        ..Startup::default()
+    };
+    let Screen { mut harness, .. } = screen_at(startup, samples as f32);
+    step_until(&mut harness, Duration::from_secs(60), |app| app.maps_loaded() == (true, true));
+    for width in [100.0, 180.0] {
+        let s = harness.state_mut().settings_mut();
+        (s.cutout, s.fit_to_subject, s.width_mm, s.border_mm, s.hang) = (true, true, width, 1.5, Hang::Tab);
+        wait_for_plan(&mut harness);
+        let report = harness.state().report().unwrap().lines();
+        println!("{width} mm: {}", report[0]);
+        harness.state_mut().show_pictures(Picture::Shaded, Picture::Solid);
+        harness.run_steps(3);
+        time_solid(&mut harness);
+        if width == 100.0 {
+            solid_views(&mut harness, &tag, samples);
+        }
+    }
+    time_worst_solid();
+}
+
+/// Pictures of the 3D pane: the whole piece, and close views centred on
+/// the tab and on the border at the frog's nose.
+fn solid_views(harness: &mut Harness<'_, App>, tag: &str, samples: u32) {
+    let start = Camera { turn: 0.35, tilt: 0.7, ..Camera::START };
+    harness.state_mut().set_orbit(Orbit { camera: start, exaggeration: 1.0 });
+    harness.run_steps(3);
+    save_pane(harness, &format!("solid-whole-{tag}"), samples);
+
+    // Where things are, in the solid's millimetres: from the centre of
+    // what is printed, as the solid measures it.
+    let planned = harness.state().outcome().unwrap().planned.clone().unwrap();
+    let volume = planned.volume();
+    let (width, height) = (volume.width, volume.height);
+    let tops: Vec<usize> = (0..width * height).map(|i| volume.layers.iter().take_while(|l| l.cells[i] != EMPTY).count()).collect();
+    let printed: Vec<usize> = (0..width * height).filter(|&i| tops[i] > 0).collect();
+    let (xs, ys) = (printed.iter().map(|i| i % width), printed.iter().map(|i| i / width));
+    let (x0, x1, y0, y1) = (xs.clone().min().unwrap(), xs.max().unwrap() + 1, ys.clone().min().unwrap(), ys.max().unwrap() + 1);
+    let pixel = volume.pixel_mm as f32;
+    let centre = [(x0 + x1) as f32 / 2.0 * pixel, (y0 + y1) as f32 / 2.0 * pixel];
+    let at = |x: usize, row: usize| {
+        let z: f64 = volume.layers.iter().take(tops[row * width + x]).map(|l| l.thickness_mm).sum();
+        [(x as f32 + 0.5) * pixel - centre[0], centre[1] - (row as f32 + 0.5) * pixel, z as f32]
+    };
+    // The tab's hole: what is not printed and cannot be reached from the
+    // edge of the rectangle without crossing the print.
+    let mut outside = vec![false; width * height];
+    let mut todo: Vec<usize> = (0..width * height)
+        .filter(|&i| tops[i] == 0 && (i % width == 0 || i % width == width - 1 || i / width == 0 || i / width == height - 1))
+        .collect();
+    while let Some(i) = todo.pop() {
+        if outside[i] || tops[i] > 0 {
+            continue;
+        }
+        outside[i] = true;
+        let (x, row) = (i % width, i / width);
+        for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+            let (nx, ny) = (x as isize + dx, row as isize + dy);
+            if nx >= 0 && ny >= 0 && (nx as usize) < width && (ny as usize) < height {
+                todo.push(ny as usize * width + nx as usize);
+            }
+        }
+    }
+    let hole: Vec<usize> = (0..width * height).filter(|&i| tops[i] == 0 && !outside[i]).collect();
+    assert!(!hole.is_empty(), "the tab has a hole");
+    let (tab_x, tab_y) = (hole.iter().map(|i| i % width).sum::<usize>() / hole.len(), hole.iter().map(|i| i / width).sum::<usize>() / hole.len());
+    // At the height of the tab just below its hole.
+    let below = (tab_y..height).find(|&row| tops[row * width + tab_x] > 0).unwrap_or(tab_y);
+    let tab = [at(tab_x, tab_y)[0], at(tab_x, tab_y)[1], at(tab_x, below)[2]];
+    // The nose: the leftmost column printed, at its middle.
+    let nose_rows: Vec<usize> = printed.iter().filter(|&&i| i % width == x0).map(|i| i / width).collect();
+    let nose = at(x0 + 1, nose_rows[nose_rows.len() / 2]);
+    println!("printed {x0}..{x1} x {y0}..{y1} of {width} x {height}; hole of {} px about {tab_x}, {tab_y}; nose {nose:?} mm", hole.len());
+    for (name, point, camera) in [
+        ("tab", tab, Camera { turn: 0.3, tilt: 0.75, zoom: 7.0, ..Camera::START }),
+        ("tab-closer", tab, Camera { turn: 0.3, tilt: 0.75, zoom: 16.0, ..Camera::START }),
+        ("nose", nose, Camera { turn: 1.0, tilt: 0.6, zoom: 7.0, ..Camera::START }),
+    ] {
+        let pane = harness.get_by_label_contains("3D picture").rect();
+        let solid = &harness.state().outcome().unwrap().summary.pictures.solid;
+        let orbit = Orbit { camera, exaggeration: 1.0 };
+        let shift = pane.center() - Projection::new(solid, &orbit, pane).point(point);
+        harness.state_mut().set_orbit(Orbit { camera: Camera { shift, ..camera }, exaggeration: 1.0 });
+        harness.run_steps(3);
+        save_pane(harness, &format!("solid-{name}-{tag}"), samples);
+    }
+    harness.state_mut().set_orbit(Orbit::default());
+}
+
+/// Writes the 3D pane alone, shrunk back to a pixel a point when drawn at
+/// more, each pixel the mean of the samples drawn in it.
+fn save_pane(harness: &mut Harness<'_, App>, name: &str, samples: u32) {
+    let pane = harness.get_by_label_contains("3D picture").rect();
+    let drawn = harness.render().expect("the screen renders");
+    let s = samples.max(1);
+    let (left, top) = (pane.min.x.round() as u32, pane.min.y.round() as u32);
+    let (width, height) = (pane.width().round() as u32, pane.height().round() as u32);
+    let picture = image::RgbaImage::from_fn(width, height, |x, y| {
+        let mut sum = [0u32; 4];
+        for dy in 0..s {
+            for dx in 0..s {
+                let p = drawn.get_pixel((left + x) * s + dx, (top + y) * s + dy);
+                for c in 0..4 {
+                    sum[c] += u32::from(p[c]);
+                }
+            }
+        }
+        image::Rgba(sum.map(|v| (v / (s * s)) as u8))
+    });
+    let dir = repository().join("out/app");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("{name}.png"));
+    picture.save(&path).unwrap();
+    println!("wrote {}", path.display());
+}
+
 /// A TD1S reading as the meter's host would hand it over.
 fn td1s_reading(td_mm: f64, hex: &str, line: &str) -> Event {
     let color = photogen_core::color::parse_hex(hex).unwrap();
@@ -751,11 +894,28 @@ fn make_maps_here(harness: &mut Harness<'_, App>, fresh: &Cell<bool>) {
     harness.state_mut().settings_mut().texture_mm = 0.0;
 }
 
-/// How long a solid takes to build and to project for one frame.
-fn time_building_and_projecting(what: &str, volume: &PrintVolume, predicted: &LinearImage, colors: &[[u8; 3]]) -> Solid {
-    let started = Instant::now();
-    let solid = Solid::of(volume, predicted, colors);
-    let built = started.elapsed();
+/// The solid the screen builds for a plan, its outline as the export has it.
+fn build_solid(volume: &PrintVolume, predicted: &LinearImage, colors: &[[u8; 3]], outline: Option<&CornerShift>) -> Solid {
+    Solid::of(volume, predicted, colors, outline)
+}
+
+/// How long a solid takes to build (the fastest of five) and to project
+/// for one frame.
+fn time_building_and_projecting(
+    what: &str,
+    volume: &PrintVolume,
+    predicted: &LinearImage,
+    colors: &[[u8; 3]],
+    outline: Option<&CornerShift>,
+) -> Solid {
+    let mut built = Duration::MAX;
+    let mut solid = None;
+    for _ in 0..5 {
+        let started = Instant::now();
+        solid = Some(build_solid(volume, predicted, colors, outline));
+        built = built.min(started.elapsed());
+    }
+    let solid = solid.unwrap();
     let pane = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
     let frames = 60;
     let (mut triangles, mut tessellating, started) = (0, Duration::ZERO, Instant::now());
@@ -801,7 +961,7 @@ fn time_worst_solid() {
         .collect();
     let volume = PrintVolume { width, height, pixel_mm: 0.4, layers };
     let predicted = LinearImage { width, height, pixels: (0..width * height).map(|i| [(i % 7) as f32 / 7.0, 0.5, 0.5]).collect() };
-    time_building_and_projecting("worst case", &volume, &predicted, &[[30, 30, 30], [230, 230, 230], [240, 220, 40], [20, 160, 230]]);
+    time_building_and_projecting("worst case", &volume, &predicted, &[[30, 30, 30], [230, 230, 230], [240, 220, 40], [20, 160, 230]], None);
 }
 
 /// Prints how long the plan on screen takes to become a solid, and to be
@@ -811,8 +971,12 @@ fn time_solid(harness: &mut Harness<'_, App>) {
     let colors: Vec<[u8; 3]> = outcome.set.iter().map(|f| f.color).collect();
     let planned = outcome.planned.as_ref().unwrap();
     let (volume, predicted) = (planned.volume(), planned.predicted());
-    let what = if planned.texture.is_some() { "textured frog" } else { "frog in relief" };
-    time_building_and_projecting(what, &volume, &predicted, &colors);
+    let what = match (planned.cutout.is_some(), planned.texture.is_some()) {
+        (true, _) => "frog cut out",
+        (false, true) => "textured frog",
+        (false, false) => "frog in relief",
+    };
+    time_building_and_projecting(what, &volume, &predicted, &colors, planned.outline.as_ref());
     let frames = 60;
     let started = Instant::now();
     for frame in 0..frames {

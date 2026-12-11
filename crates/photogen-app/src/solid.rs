@@ -11,9 +11,12 @@
 //! row merged into one top whose colors come from a picture of the
 //! prediction; each frame only projects its corners.
 //!
-//! Columns stand on the lattice of the print's pixels. A cutout's smoothed
-//! outline, once the export moves its corners, would move the corners of
-//! the outermost tops and walls here too.
+//! Columns stand on the lattice of the print's pixels, except where a
+//! cutout's outline is smoothed: there the corners of the pixels are moved
+//! exactly as the export moves them (its `CornerShift`), each such pixel
+//! built on its own as the export builds it, so that the outline, the
+//! hole and the tab are the curves the slicer will show. Walls moved off
+//! the lattice are lit and turned away by their own direction.
 
 use std::f32::consts::FRAC_PI_2;
 
@@ -23,7 +26,7 @@ use eframe::egui::{
     pos2, vec2,
 };
 use photogen_core::color::{linear_to_srgb8, srgb8_to_linear};
-use photogen_core::export::{EMPTY, PrintVolume};
+use photogen_core::export::{CornerShift, EMPTY, PrintVolume};
 use photogen_core::raster::LinearImage;
 
 /// Light on the solid: from the upper left of the image and mostly from
@@ -75,9 +78,13 @@ enum Facing {
     Back,
     /// Toward the image's bottom edge.
     Front,
+    /// A wall the smoothed outline turned off the lattice's directions; its
+    /// own direction is kept in [`Solid::turned`].
+    Turned,
 }
 
 impl Facing {
+    /// The directions of the lattice.
     const ALL: [Self; 5] = [Self::Up, Self::Left, Self::Right, Self::Back, Self::Front];
 
     fn normal(self) -> [f32; 3] {
@@ -87,17 +94,31 @@ impl Facing {
             Self::Right => [1.0, 0.0, 0.0],
             Self::Back => [0.0, 1.0, 0.0],
             Self::Front => [0.0, -1.0, 0.0],
+            Self::Turned => [0.0; 3],
         }
     }
+}
 
-    /// How bright a face looking this way is, a level top being 1, as the
-    /// shaded surface picture lights a slope.
-    fn shade(self) -> f32 {
-        let length = dot(LIGHT, LIGHT).sqrt();
-        let toward_light = dot(self.normal(), LIGHT) / length;
-        let top = LIGHT[2] / length;
-        (AMBIENT + (1.0 - AMBIENT) * (toward_light / top).max(0.0)).min(1.0)
+/// How bright a face looking along `normal` is, a level top being 1, as
+/// the shaded surface picture lights a slope.
+fn shade(normal: [f32; 3]) -> f32 {
+    let length = dot(LIGHT, LIGHT).sqrt();
+    let toward_light = dot(normal, LIGHT) / length;
+    let top = LIGHT[2] / length;
+    (AMBIENT + (1.0 - AMBIENT) * (toward_light / top).max(0.0)).min(1.0)
+}
+
+/// Which way a wall from `a` to `b` on the plan looks: square to it, on
+/// the side `facing` names. A wall on the lattice looks just as `facing`
+/// says; one whose corners the outline moved is turned a little.
+fn wall_normal(facing: Facing, a: [f32; 2], b: [f32; 2]) -> [f32; 3] {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let length = (dx * dx + dy * dy).sqrt();
+    if length < 1e-9 {
+        return facing.normal();
     }
+    let normal = [dy / length, -dx / length, 0.0];
+    if dot(normal, facing.normal()) < 0.0 { normal.map(|v| -v) } else { normal }
 }
 
 fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
@@ -117,6 +138,10 @@ pub struct Solid {
     /// Each face's direction and color, lit.
     facings: Vec<Facing>,
     colors: Vec<Color32>,
+    /// The faces facing [`Facing::Turned`], in order, with the direction
+    /// each looks: only the walls of a smoothed outline, so that a print
+    /// without one pays nothing for them.
+    turned: Vec<(u32, [f32; 3])>,
     /// For each run of level columns in a row, its faces, top first.
     runs: Vec<[u32; 2]>,
     /// For each row of the image, from its top, its runs from the left.
@@ -132,11 +157,26 @@ pub struct Solid {
 impl Solid {
     /// The solid of `volume`, its tops in the colors of `predicted` and its
     /// sides in `filaments`, the sRGB color of each filament the volume
-    /// names.
-    pub fn of(volume: &PrintVolume, predicted: &LinearImage, filaments: &[[u8; 3]]) -> Self {
+    /// names, with the corners of its pixels moved by `outline` as the
+    /// export moves them.
+    pub fn of(volume: &PrintVolume, predicted: &LinearImage, filaments: &[[u8; 3]], outline: Option<&CornerShift>) -> Self {
         let (width, height) = (volume.width, volume.height);
         assert_eq!((predicted.width, predicted.height), (width, height), "one predicted color per column");
         let pixel = volume.pixel_mm as f32;
+        let outline = outline.filter(|o| (o.width, o.height) == (width, height) && o.shift.len() == (width + 1) * (height + 1));
+        // How far each corner of the lattice moves, in pixels, right and
+        // down; and the pixels with a moved corner, which stand alone.
+        let moved = |x: usize, row: usize| outline.map_or([0.0; 2], |o| o.shift[row * (width + 1) + x]);
+        let alone: Vec<bool> = match outline {
+            None => Vec::new(),
+            Some(_) => (0..width * height)
+                .map(|i| {
+                    let (x, row) = (i % width, i / width);
+                    [(x, row), (x + 1, row), (x, row + 1), (x + 1, row + 1)].iter().any(|&(cx, cy)| moved(cx, cy) != [0.0; 2])
+                })
+                .collect(),
+        };
+        let alone = |i: usize| alone.get(i).copied().unwrap_or(false);
         // The height of each layer's top above the bed.
         let mut zs = vec![0.0f32];
         let mut z = 0.0f64;
@@ -160,8 +200,11 @@ impl Solid {
         }
         let size_mm = [(xs[1] - xs[0]) as f32 * pixel, (ys[1] - ys[0]) as f32 * pixel, zs[tallest]];
         let centre = [(xs[0] + xs[1]) as f32 / 2.0 * pixel, (ys[0] + ys[1]) as f32 / 2.0 * pixel];
-        let x_at = |x: usize| x as f32 * pixel - centre[0];
-        let y_at = |row: usize| centre[1] - row as f32 * pixel;
+        // A corner of the lattice on the plan, moved as the export moves it.
+        let corner = |x: usize, row: usize| {
+            let [dx, dy] = moved(x, row);
+            [(x as f64 + dx) as f32 * pixel - centre[0], centre[1] - (row as f64 + dy) as f32 * pixel]
+        };
         let top_at = |x: isize, row: isize| {
             if x < 0 || row < 0 || x as usize >= width || row as usize >= height { 0 } else { tops[row as usize * width + x as usize] }
         };
@@ -171,15 +214,17 @@ impl Solid {
         let surface_rows = surface.height() as f32;
         let uv = |x: usize, row: usize| pos2(x as f32 / width.max(1) as f32, row as f32 / surface_rows);
         let white = pos2(0.5, (height + GAP_ROWS) as f32 / surface_rows + WHITE_ROWS as f32 / 2.0 / surface_rows);
-        let sides: Vec<[Color32; 5]> = filaments.iter().map(|&color| Facing::ALL.map(|f| lit(color, f))).collect();
-        let unknown = Facing::ALL.map(|f| lit(UNKNOWN, f));
+        let sides: Vec<[Color32; 5]> = filaments.iter().map(|&color| Facing::ALL.map(|f| lit(color, f.normal()))).collect();
+        let unknown = Facing::ALL.map(|f| lit(UNKNOWN, f.normal()));
         let side_color = |filament: u8, facing: Facing| sides.get(usize::from(filament)).unwrap_or(&unknown)[facing as usize];
+        let turned_color = |filament: u8, normal: [f32; 3]| lit(filaments.get(usize::from(filament)).copied().unwrap_or(UNKNOWN), normal);
 
         let mut solid = Self {
             corners: Vec::new(),
             uvs: Vec::new(),
             facings: Vec::new(),
             colors: Vec::new(),
+            turned: Vec::new(),
             runs: Vec::new(),
             rows: Vec::with_capacity(height),
             size_mm,
@@ -188,7 +233,9 @@ impl Solid {
         // An exposed side from `a` to `b` on the plan, standing on the layer
         // `from` and reaching column `i`'s top layer `to`, in bands of one
         // filament each.
+        // A wall the outline moved off the lattice looks its own way.
         let side = |solid: &mut Self, facing: Facing, a: [f32; 2], b: [f32; 2], i: usize, from: usize, to: usize| {
+            let normal = (a[0] != b[0] && a[1] != b[1]).then(|| wall_normal(facing, a, b));
             let mut start = from;
             while start < to {
                 let filament = cell(i, start);
@@ -197,12 +244,14 @@ impl Solid {
                     end += 1;
                 }
                 let (low, high) = (zs[start], zs[end]);
-                solid.face(
-                    facing,
-                    [[a[0], a[1], low], [b[0], b[1], low], [b[0], b[1], high], [a[0], a[1], high]],
-                    [white; 4],
-                    side_color(filament, facing),
-                );
+                let corners = [[a[0], a[1], low], [b[0], b[1], low], [b[0], b[1], high], [a[0], a[1], high]];
+                match normal {
+                    Some(normal) => {
+                        solid.turned.push((solid.facings.len() as u32, normal));
+                        solid.face(Facing::Turned, corners, [white; 4], turned_color(filament, normal));
+                    }
+                    None => solid.face(facing, corners, [white; 4], side_color(filament, facing)),
+                }
                 start = end;
             }
         };
@@ -212,28 +261,29 @@ impl Solid {
             while x0 < width {
                 let top = tops[row * width + x0];
                 let mut x1 = x0 + 1;
-                while x1 < width && tops[row * width + x1] == top {
-                    x1 += 1;
+                // A pixel whose corners the outline moves is a run of its
+                // own, as the export builds it alone.
+                if !alone(row * width + x0) {
+                    while x1 < width && tops[row * width + x1] == top && !alone(row * width + x1) {
+                        x1 += 1;
+                    }
                 }
                 if top > 0 {
                     let first_face = solid.facings.len() as u32;
                     let z = zs[top];
-                    let (left, right, back, front) = (x_at(x0), x_at(x1), y_at(row), y_at(row + 1));
                     // The ends of the run, where the row steps down or ends.
-                    for (facing, column, beside, plane) in
-                        [(Facing::Left, x0, x0 as isize - 1, left), (Facing::Right, x1 - 1, x1 as isize, right)]
+                    for (facing, column, beside, edge) in
+                        [(Facing::Left, x0, x0 as isize - 1, x0), (Facing::Right, x1 - 1, x1 as isize, x1)]
                     {
                         let below = top_at(beside, row as isize);
                         if below < top {
-                            side(&mut solid, facing, [plane, back], [plane, front], row * width + column, below, top);
+                            side(&mut solid, facing, corner(edge, row), corner(edge, row + 1), row * width + column, below, top);
                         }
                     }
                     // Its sides toward the rows above and below, in pieces
                     // that each stand on one height and show one set of
                     // bands.
-                    for (facing, beside, plane) in
-                        [(Facing::Back, row as isize - 1, back), (Facing::Front, row as isize + 1, front)]
-                    {
+                    for (facing, beside, edge) in [(Facing::Back, row as isize - 1, row), (Facing::Front, row as isize + 1, row + 1)] {
                         let mut xa = x0;
                         while xa < x1 {
                             let below = top_at(xa as isize, beside);
@@ -249,15 +299,16 @@ impl Solid {
                             {
                                 xb += 1;
                             }
-                            side(&mut solid, facing, [x_at(xa), plane], [x_at(xb), plane], i, below, top);
+                            side(&mut solid, facing, corner(xa, edge), corner(xb, edge), i, below, top);
                             xa = xb;
                         }
                     }
                     // The top last, so that it covers the sides' edges
                     // where faces are grown to close cracks.
+                    let [a, b, c, d] = [corner(x0, row), corner(x1, row), corner(x1, row + 1), corner(x0, row + 1)];
                     solid.face(
                         Facing::Up,
-                        [[left, back, z], [right, back, z], [right, front, z], [left, front, z]],
+                        [[a[0], a[1], z], [b[0], b[1], z], [c[0], c[1], z], [d[0], d[1], z]],
                         [uv(x0, row), uv(x1, row), uv(x1, row + 1), uv(x0, row + 1)],
                         Color32::WHITE,
                     );
@@ -312,7 +363,12 @@ impl Solid {
         for run in self.draw_order(&orbit.camera) {
             let [start, end] = self.runs[run as usize];
             for face in start as usize..end as usize {
-                if !seen[self.facings[face] as usize] {
+                // A wall the outline turned is seen by its own direction.
+                let visible = match self.facings[face] {
+                    Facing::Turned => self.turned_normal(face).is_some_and(|n| projection.sees_normal(n)),
+                    facing => seen[facing as usize],
+                };
+                if !visible {
                     continue;
                 }
                 let first = mesh.vertices.len() as u32;
@@ -325,6 +381,12 @@ impl Solid {
             }
         }
         mesh
+    }
+
+    /// The direction a wall the outline turned looks.
+    fn turned_normal(&self, face: usize) -> Option<[f32; 3]> {
+        let at = self.turned.binary_search_by_key(&(face as u32), |&(f, _)| f).ok()?;
+        Some(self.turned[at].1)
     }
 }
 
@@ -351,9 +413,9 @@ fn surface(predicted: &LinearImage) -> ColorImage {
     ColorImage::from_rgb([width, rows], &rgb)
 }
 
-/// A filament's color as a side looking `facing` shows it.
-fn lit(color: [u8; 3], facing: Facing) -> Color32 {
-    let shade = facing.shade();
+/// A filament's color as a side looking along `normal` shows it.
+fn lit(color: [u8; 3], normal: [f32; 3]) -> Color32 {
+    let shade = shade(normal);
     let [r, g, b] = linear_to_srgb8(srgb8_to_linear(color).map(|c| c * shade));
     Color32::from_rgb(r, g, b)
 }
@@ -489,7 +551,12 @@ impl Projection {
 
     /// Whether faces looking this way are turned toward the eye.
     fn sees(&self, facing: Facing) -> bool {
-        dot(facing.normal(), self.axes[2]) < -1e-4
+        self.sees_normal(facing.normal())
+    }
+
+    /// Whether a face looking along `normal` is turned toward the eye.
+    fn sees_normal(&self, normal: [f32; 3]) -> bool {
+        dot(normal, self.axes[2]) < -1e-4
     }
 }
 
@@ -559,7 +626,7 @@ mod tests {
     }
 
     fn solid(width: usize, height: usize, tops: &[usize]) -> Solid {
-        Solid::of(&volume(width, height, tops), &colors(width, height), &COLORS)
+        Solid::of(&volume(width, height, tops), &colors(width, height), &COLORS, None)
     }
 
     fn pane() -> Rect {
@@ -730,9 +797,9 @@ mod tests {
         assert_ne!(solid.facings[top - 1], Facing::Up);
         assert_eq!(solid.surface.pixels()[(white.y * h as f32) as usize * w], Color32::WHITE);
         let right = (0..solid.faces()).find(|&f| solid.facings[f] == Facing::Right && solid.corners[4 * f][2] >= 1.0).unwrap();
-        assert_eq!(solid.colors[right], lit(COLORS[1], Facing::Right));
-        assert!(lit(COLORS[1], Facing::Right).r() < lit(COLORS[1], Facing::Left).r());
-        assert!(Facing::Left.shade() < 1.0 && Facing::Up.shade() == 1.0);
+        assert_eq!(solid.colors[right], lit(COLORS[1], Facing::Right.normal()));
+        assert!(lit(COLORS[1], Facing::Right.normal()).r() < lit(COLORS[1], Facing::Left.normal()).r());
+        assert!(shade(Facing::Left.normal()) < 1.0 && shade(Facing::Up.normal()) == 1.0);
     }
 
     #[test]
@@ -752,5 +819,118 @@ mod tests {
         let after = Projection::new(&solid, &zoomed, pane());
         assert!(((cursor - after.origin) / after.scale - under).length() < 1e-4);
         assert!((after.scale / before.scale - 3.0).abs() < 1e-4);
+    }
+
+    /// A disc 9 pixels across in a 13 x 11 print, its outline's corners
+    /// moved toward a circle as a smoothed cutout's are, within the limit.
+    fn rounded() -> (PrintVolume, CornerShift) {
+        let (width, height) = (13, 11);
+        let inside = |x: f64, y: f64| (x - 6.5).powi(2) + (y - 5.5).powi(2) <= 20.25;
+        let tops: Vec<usize> = (0..width * height).map(|i| if inside((i % width) as f64 + 0.5, (i / width) as f64 + 0.5) { 3 } else { 0 }).collect();
+        let mut shift = CornerShift::none(width, height);
+        for y in 0..=height {
+            for x in 0..=width {
+                // Corners on the outline move toward the circle of radius 4.5.
+                let pixels = [(x, y), (x.wrapping_sub(1), y), (x, y.wrapping_sub(1)), (x.wrapping_sub(1), y.wrapping_sub(1))];
+                let printed = pixels.iter().filter(|&&(px, py)| px < width && py < height && tops[py * width + px] > 0).count();
+                if printed == 0 || printed == 4 {
+                    continue;
+                }
+                let (dx, dy) = (x as f64 - 6.5, y as f64 - 5.5);
+                let r = (dx * dx + dy * dy).sqrt();
+                let to = (4.5 - r) / r.max(1e-9);
+                shift.shift[y * (width + 1) + x] = [(dx * to).clamp(-0.45, 0.45), (dy * to).clamp(-0.45, 0.45)];
+            }
+        }
+        (volume(width, height, &tops), shift)
+    }
+
+    #[test]
+    fn a_smoothed_outline_is_drawn_where_the_export_puts_it() {
+        let (volume, shift) = rounded();
+        let (width, height) = (volume.width, volume.height);
+        let solid = Solid::of(&volume, &colors(width, height), &COLORS, Some(&shift));
+        // The corners on the plan of the solid, in the export's terms: mm
+        // from the print's lower left, y up.
+        let printed: Vec<usize> = (0..width * height).filter(|&i| volume.layers[0].cells[i] != EMPTY).collect();
+        let (y0, y1) = (printed.iter().map(|i| i / width).min().unwrap(), printed.iter().map(|i| i / width).max().unwrap() + 1);
+        let (x0, x1) = (printed.iter().map(|i| i % width).min().unwrap(), printed.iter().map(|i| i % width).max().unwrap() + 1);
+        let centre = [(x0 + x1) as f64 / 2.0 * PIXEL, (y0 + y1) as f64 / 2.0 * PIXEL];
+        let key = |x: f64, y: f64| ((x * 1e3).round() as i64, (y * 1e3).round() as i64);
+        let drawn: std::collections::BTreeSet<_> = solid
+            .corners
+            .iter()
+            .map(|c| key(f64::from(c[0]) + centre[0], height as f64 * PIXEL - centre[1] + f64::from(c[1])))
+            .collect();
+        // Every corner of the export's meshes, of every filament.
+        let mut exported = std::collections::BTreeSet::new();
+        for filament in 0..2 {
+            for v in volume.mesh_with(filament, Some(&shift)).vertices {
+                exported.insert(key(v[0], v[1]));
+            }
+        }
+        // The outline's moved corners are where the export has them, and
+        // the solid has no corner the export does not.
+        let moved: Vec<_> = (0..=height)
+            .flat_map(|y| (0..=width).map(move |x| (x, y)))
+            .filter(|&(x, y)| shift.shift[y * (width + 1) + x] != [0.0; 2])
+            .map(|(x, y)| {
+                let [dx, dy] = shift.shift[y * (width + 1) + x];
+                key((x as f64 + dx) * PIXEL, (height as f64 - (y as f64 + dy)) * PIXEL)
+            })
+            .collect();
+        assert!(moved.len() > 20);
+        for corner in &moved {
+            assert!(drawn.contains(corner) && exported.contains(corner), "{corner:?}");
+        }
+        assert!(drawn.is_subset(&exported), "{:?}", drawn.difference(&exported).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn walls_the_outline_turns_are_seen_and_lit_by_their_own_direction() {
+        let (volume, shift) = rounded();
+        let (width, height) = (volume.width, volume.height);
+        let solid = Solid::of(&volume, &colors(width, height), &COLORS, Some(&shift));
+        // Every wall off the lattice's directions is a turned one, with a
+        // level direction square to it, and every turned one is off them.
+        let off = |f: usize| {
+            let (a, b) = (solid.corners[4 * f], solid.corners[4 * f + 1]);
+            solid.facings[f] != Facing::Up && a[0] != b[0] && a[1] != b[1]
+        };
+        let turned: Vec<usize> = (0..solid.faces()).filter(|&f| solid.facings[f] == Facing::Turned).collect();
+        assert!(!turned.is_empty());
+        assert_eq!(turned, (0..solid.faces()).filter(|&f| off(f)).collect::<Vec<_>>());
+        for &f in &turned {
+            let n = solid.turned_normal(f).unwrap();
+            let (a, b) = (solid.corners[4 * f], solid.corners[4 * f + 1]);
+            assert!(n[2] == 0.0 && (dot(n, n) - 1.0).abs() < 1e-5 && dot(n, [b[0] - a[0], b[1] - a[1], 0.0]).abs() < 1e-5);
+        }
+        // From straight in front, a wall of the disc's lower left that looks
+        // left and toward the front is seen, though a left wall on the
+        // lattice would not be; drawn, it is in the mesh.
+        let orbit = looking(0.0, 0.3);
+        let front = Projection::new(&solid, &orbit, pane());
+        assert!(!front.sees(Facing::Left));
+        let seen = turned.iter().filter(|&&f| {
+            let n = solid.turned_normal(f).unwrap();
+            n[0] < -0.1 && front.sees_normal(n)
+        });
+        assert!(seen.count() > 0);
+        let drawn = solid.mesh(&orbit, pane(), TextureId::default()).indices.len() / 6;
+        let lattice = (0..solid.faces()).filter(|&f| solid.facings[f] != Facing::Turned && front.sees(solid.facings[f])).count();
+        let turned_seen = turned.iter().filter(|&&f| front.sees_normal(solid.turned_normal(f).unwrap())).count();
+        assert_eq!(drawn, lattice + turned_seen);
+        // A turned wall is lit by its own direction.
+        let between = wall_normal(Facing::Left, [0.0, 0.0], [-1.0, -1.0]);
+        assert!((dot(between, [-1.0, 0.0, 0.0]) - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-6);
+        assert!(between[1] > 0.0, "and toward the back: {between:?}");
+        let shades = [shade(Facing::Left.normal()), shade(between), shade(Facing::Back.normal())];
+        // Turned square to the light, from the upper left, it is brighter
+        // than a wall looking left or back.
+        assert!(shades[1] > shades[0].max(shades[2]), "{shades:?}");
+        // With no outline, nothing is turned and runs merge as before.
+        let plain = Solid::of(&volume, &colors(width, height), &COLORS, None);
+        assert!(plain.faces() < solid.faces() && plain.turned.is_empty());
+        assert!((0..plain.faces()).all(|f| plain.facings[f] != Facing::Turned));
     }
 }

@@ -7,7 +7,7 @@ mod desktop {
     use clap::Parser;
     use eframe::egui;
     use photogen_app::app::{App, Remembered, Startup};
-    use photogen_app::native::{Native, read_settings};
+    use photogen_app::native::{MULTISAMPLING, Native, read_settings};
     use photogen_core::printer::SNAPMAKER_U1;
 
     #[derive(Parser)]
@@ -68,6 +68,10 @@ mod desktop {
                 .with_inner_size([1600.0, 1000.0])
                 .with_min_inner_size([1000.0, 600.0])
                 .with_drag_and_drop(true),
+            // Four samples a pixel smooth the 3D view's edges, which egui
+            // draws as plain triangles with no blending of their own;
+            // everything else egui already smooths itself.
+            multisampling: MULTISAMPLING,
             ..Default::default()
         };
         eframe::run_native(
