@@ -9,10 +9,10 @@ no license file, remote or CI.
 
 - A Cargo workspace (edition 2024) with `photogen-core`, `photogen-io`,
   `photogen-models`, `photogen-td1s`, `photogen-cli` and `photogen-app`.
-- Tests: 163 unit tests in the core, 72 in the app, 19 in the models crate,
+- Tests: 163 unit tests in the core, 72 in the app, 24 in the models crate,
   7 in the file crate, 8 in the meter crate and eight end-to-end tests that
   run the real binary on simulated photos of charts and prints and on a
-  replayed meter: 277 in all (2026-12-10). All pass; clippy is clean; the
+  replayed meter: 282 in all (2026-12-10). All pass; clippy is clean; the
   core builds for `wasm32-unknown-unknown` without default features, and
   so do `photogen-models` (with or without its `run` feature, which
   brings tract) and `photogen-td1s` (its parsing, without its `serial`
@@ -25,16 +25,15 @@ no license file, remote or CI.
   AGENTS.md's checks); the page itself is built with `wasm-bindgen-cli`
   0.2.130, installed with `cargo install`, as
   [ui.md](ui.md) says. The page was checked in headless Chrome, driven
-  through its debugging port by a throwaway PowerShell script, not kept. Three more tests run the real models and are
+  through its debugging port by a throwaway PowerShell script, not kept. Four more tests run the real models and are
   ignored unless asked for (`cargo test --release -p photogen-models --
   --ignored`), since they need the model files; so are the app's
   screenshot tests, one of which also makes both maps for the frog, and
   its test of keeping the subject model loaded (`--test models`).
 - Four Python helpers run with `uv` (`tools/develop_raw.py`,
   `tools/depth_map.py`, `tools/subject_mask.py`, `tools/object_mask.py`),
-  which declare their own dependencies. The depth and subject helpers are
-  now the reference for `photogen depth` and `photogen mask`; the object
-  helper is the only way to pick an object by clicking so far.
+  which declare their own dependencies. The last three are the reference
+  for `photogen depth`, `photogen mask` and `photogen object`.
 - This documentation, with upkeep rules in [../../AGENTS.md](../../AGENTS.md).
 
 ## Decisions waiting on the user
