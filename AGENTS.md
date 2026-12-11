@@ -40,7 +40,10 @@ Python is run only through `uv` (`uv run tools/develop_raw.py ...`).
 - **The core does no I/O** and must keep building for the browser target.
   Reading and writing files belongs in `photogen-io`, which the front ends
   share, running image models and fetching their files in
-  `photogen-models`, and the command line in `photogen-cli`.
+  `photogen-models`, reading the TD1S filament meter in `photogen-td1s`
+  (what it sends is parsed with no I/O and builds for the browser; its
+  serial port is the default `serial` feature), and the command line in
+  `photogen-cli`.
 - **License boundary.** The project is MIT OR Apache-2.0. Do not copy code,
   tables or text from OrcaSlicer or its FullSpectrum fork (AGPL), Lumina
   Layers (GPL), AutoForge (non-commercial) or HueForge. Reading them for

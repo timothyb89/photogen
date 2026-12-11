@@ -1,0 +1,19 @@
+[package]
+name = "photogen-td1s"
+description = "Reading a BIQU AJAX TD1S filament meter for photogen: what it sends, and its serial port"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["serial"]
+# The meter's serial port: finding it by its USB ids and reading it. Off for
+# the browser, where only what the meter sends is parsed.
+serial = ["dep:serialport"]
+
+[dependencies]
+# Without threads, so that parsing builds for the browser.
+photogen-core = { path = "../photogen-core", default-features = false }
+# MPL-2.0, accepted by the user (2026-12-10). Without libudev, so that Linux
+# needs no system package: its port listing then reads USB ids from sysfs.
+serialport = { version = "4.10.1", default-features = false, optional = true }

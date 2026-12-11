@@ -192,6 +192,7 @@ mod tests {
             td_mm,
             owned: true,
             measured: None,
+            readings: Vec::new(),
         };
         vec![
             filament("White", [240, 240, 240], 4.0),

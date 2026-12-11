@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 
 use photogen_core::color::{parse_hex, to_hex};
-use photogen_core::filament::{Filament, Library};
+use photogen_core::filament::{Filament, Library, Reading};
 
 /// Where the library on screen came from.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -72,6 +72,10 @@ pub enum Change {
     Replace { brand: String, name: String, with: Filament },
     Remove { brand: String, name: String },
     SetOwned { brand: String, name: String, owned: bool },
+    /// Keeps a TD1S reading with the filament, its color and TD as they are.
+    Record { brand: String, name: String, reading: Reading },
+    /// Takes a TD1S reading as the filament's color and TD, keeping it.
+    UseReading { brand: String, name: String, reading: Reading },
 }
 
 /// `library` after `change`, or why the change is refused.
@@ -92,12 +96,20 @@ pub fn apply(library: &Library, change: &Change) -> Result<Library, String> {
             }
             // Measured optics belong to the calibration, which finds the
             // filament by brand and name again when the library is reloaded.
-            changed.filaments[at] = Filament { measured: library.filaments[at].measured, ..with.clone() };
+            // Its readings stay with it, with any the form brought.
+            let old = &library.filaments[at];
+            let mut readings = old.readings.clone();
+            readings.extend(with.readings.iter().filter(|r| !old.readings.contains(r)).cloned());
+            changed.filaments[at] = Filament { measured: old.measured, readings, ..with.clone() };
         }
         Change::Remove { brand, name } => {
             changed.filaments.remove(find(brand, name)?);
         }
         Change::SetOwned { brand, name, owned } => changed.filaments[find(brand, name)?].owned = *owned,
+        Change::Record { brand, name, reading } => changed.filaments[find(brand, name)?].record(reading.clone()),
+        Change::UseReading { brand, name, reading } => {
+            changed.filaments[find(brand, name)?].take_reading(reading).map_err(|e| e.to_string())?;
+        }
     }
     Ok(changed)
 }
@@ -128,6 +140,12 @@ pub struct Form {
     pub hex: String,
     pub td_mm: f64,
     pub owned: bool,
+    /// TD1S readings to keep with the filament when it is saved: those that
+    /// filled a new filament's form.
+    pub readings: Vec<Reading>,
+    /// The last TD1S reading taken while the form was open, shown beside
+    /// its values. For a filament being changed it is already kept.
+    pub offered: Option<Reading>,
     /// Why the last attempt to save it was refused.
     pub error: Option<String>,
 }
@@ -144,6 +162,8 @@ impl Form {
             hex: to_hex([128, 128, 128]),
             td_mm: 1.0,
             owned: true,
+            readings: Vec::new(),
+            offered: None,
             error: None,
         }
     }
@@ -159,8 +179,36 @@ impl Form {
             hex: to_hex(f.color),
             td_mm: f.td_mm,
             owned: f.owned,
+            readings: Vec::new(),
+            offered: None,
             error: None,
         }
+    }
+
+    /// The label of the filament being changed, or of the one being added.
+    pub fn title_label(&self) -> String {
+        match &self.editing {
+            Some((brand, name)) => label(brand, name),
+            None => label(&self.brand, &self.name),
+        }
+    }
+
+    /// Fills the color and TD from a TD1S reading.
+    pub fn fill_from(&mut self, reading: &Reading) {
+        self.color = reading.color;
+        self.hex = to_hex(reading.color);
+        self.td_mm = reading.td_mm;
+    }
+
+    /// A TD1S reading taken while the form is open. A new filament's form
+    /// is filled from it, and it is kept with the filament once saved; a
+    /// changed filament's form shows it, to be used with one click.
+    pub fn take_reading(&mut self, reading: Reading) {
+        if self.editing.is_none() {
+            self.fill_from(&reading);
+            self.readings.push(reading.clone());
+        }
+        self.offered = Some(reading);
     }
 
     /// Takes the typed hex color when it reads as one.
@@ -180,6 +228,7 @@ impl Form {
             td_mm: self.td_mm,
             owned: self.owned,
             measured: None,
+            readings: self.readings.clone(),
         }
     }
 
@@ -212,6 +261,7 @@ mod tests {
             td_mm: 1.5,
             owned,
             measured: None,
+            readings: Vec::new(),
         }
     }
 
@@ -260,6 +310,21 @@ mod tests {
         let owned = apply(&library, &Change::SetOwned { brand: "acme".into(), name: "white".into(), owned: true }).unwrap();
         assert!(owned.filaments[1].owned);
         assert!(apply(&library, &Change::Remove { brand: "Acme".into(), name: "Teal".into() }).is_err());
+    }
+
+    #[test]
+    fn a_reading_is_kept_and_taken_only_as_asked() {
+        let library = library();
+        let reading = Reading { td_mm: 3.7, color: [0x7a, 0x29, 0x38], taken: "2026-12-10T14:03:05Z".into(), line: "1,,,,3.7,7A2938".into() };
+        let (brand, name) = ("Acme".to_string(), "White".to_string());
+        let kept = apply(&library, &Change::Record { brand: brand.clone(), name: name.clone(), reading: reading.clone() }).unwrap();
+        assert_eq!((kept.filaments[1].color, kept.filaments[1].readings.len()), ([10, 20, 30], 1));
+        assert!(kept.same_for_planning(&library));
+        let used = apply(&kept, &Change::UseReading { brand: brand.clone(), name: name.clone(), reading: reading.clone() }).unwrap();
+        assert_eq!((used.filaments[1].color, used.filaments[1].td_mm, used.filaments[1].readings.len()), (reading.color, 3.7, 1));
+        let unusable = Reading { td_mm: 0.0, ..reading.clone() };
+        assert!(apply(&kept, &Change::UseReading { brand, name, reading: unusable }).is_err());
+        assert!(apply(&kept, &Change::Record { brand: "Acme".into(), name: "Teal".into(), reading }).is_err());
     }
 
     #[test]

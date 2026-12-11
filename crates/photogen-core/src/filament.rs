@@ -22,6 +22,26 @@ pub struct Filament {
     pub owned: bool,
     /// Optics measured from a calibration print, when there are any.
     pub measured: Option<Optics>,
+    /// What a TD meter said of this filament, oldest first. Kept beside its
+    /// color and TD, which change only when the user takes a reading for
+    /// them: how a meter's numbers relate to measured optics is not known.
+    #[serde(default)]
+    pub readings: Vec<Reading>,
+}
+
+/// One reading of a filament by a TD meter (a BIQU AJAX TD1S), as it was
+/// taken.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Reading {
+    /// Transmission distance in mm, as the meter gives it.
+    pub td_mm: f64,
+    /// The color the meter gives, as sRGB.
+    pub color: [u8; 3],
+    /// When it was taken, as an RFC 3339 time in UTC.
+    pub taken: String,
+    /// The line the meter sent, kept whole because what its other fields
+    /// mean is not known.
+    pub line: String,
 }
 
 impl Filament {
@@ -55,6 +75,32 @@ impl Filament {
     /// estimate.
     pub fn optics(&self, params: &EstimateParams) -> Optics {
         self.measured.unwrap_or_else(|| self.estimated_optics(params))
+    }
+
+    /// Keeps a meter's reading with the filament, leaving its color and TD
+    /// as they are. The same reading twice is kept once.
+    pub fn record(&mut self, reading: Reading) {
+        if !self.readings.contains(&reading) {
+            self.readings.push(reading);
+        }
+    }
+
+    /// Takes a reading's color and TD as the filament's own, keeping the
+    /// reading with it. Refused, with the filament unchanged, when the
+    /// reading's TD could not be planned with.
+    pub fn take_reading(&mut self, reading: &Reading) -> Result<(), Error> {
+        let taken = Filament { color: reading.color, td_mm: reading.td_mm, ..self.clone() };
+        taken.check()?;
+        self.color = reading.color;
+        self.td_mm = reading.td_mm;
+        self.record(reading.clone());
+        Ok(())
+    }
+
+    /// The filament as planning sees it: without its meter readings, which
+    /// planning does not read.
+    pub fn for_planning(&self) -> Filament {
+        Filament { readings: Vec::new(), ..self.clone() }
     }
 }
 
@@ -106,6 +152,19 @@ struct OwnFilament {
     td_mm: f64,
     #[serde(default)]
     owned: bool,
+    /// Left out of the file when there are none, so a library without
+    /// readings is written as it was before readings were kept.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    readings: Vec<OwnReading>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct OwnReading {
+    td_mm: f64,
+    /// As `#rrggbb`.
+    color: String,
+    taken: String,
+    line: String,
 }
 
 /// What bringing one library into another did.
@@ -191,6 +250,7 @@ impl Library {
                 td_mm: f.transmissivity,
                 owned: f.owned,
                 measured: None,
+                readings: Vec::new(),
             };
             filament.check()?;
             filaments.push(filament);
@@ -210,6 +270,11 @@ impl Library {
         }
         let mut library = Self::default();
         for f in file.filaments {
+            let readings = f
+                .readings
+                .into_iter()
+                .map(|r| Ok(Reading { td_mm: r.td_mm, color: parse_hex(&r.color)?, taken: r.taken, line: r.line }))
+                .collect::<Result<_, Error>>()?;
             library.add(Filament {
                 color: parse_hex(&f.color)?,
                 brand: f.brand,
@@ -218,6 +283,7 @@ impl Library {
                 td_mm: f.td_mm,
                 owned: f.owned,
                 measured: None,
+                readings,
             })?;
         }
         Ok(library)
@@ -254,10 +320,27 @@ impl Library {
                     color: to_hex(f.color),
                     td_mm: f.td_mm,
                     owned: f.owned,
+                    readings: f
+                        .readings
+                        .iter()
+                        .map(|r| OwnReading {
+                            td_mm: r.td_mm,
+                            color: to_hex(r.color),
+                            taken: r.taken.clone(),
+                            line: r.line.clone(),
+                        })
+                        .collect(),
                 })
                 .collect(),
         };
         serde_json::to_string_pretty(&file).expect("plain data always serializes")
+    }
+
+    /// Whether planning would see the two libraries as one: the same
+    /// filaments with the same values and optics, meter readings aside.
+    pub fn same_for_planning(&self, other: &Library) -> bool {
+        self.filaments.len() == other.filaments.len()
+            && self.filaments.iter().zip(&other.filaments).all(|(a, b)| a.for_planning() == b.for_planning())
     }
 
     /// Where the filament of this brand and name is, letter case aside.
@@ -412,6 +495,7 @@ mod tests {
             td_mm: 2.0,
             owned: true,
             measured: None,
+            readings: Vec::new(),
         };
         lib.add(teal.clone()).unwrap();
         assert_eq!(lib.find("teal").unwrap(), 3);
@@ -432,6 +516,58 @@ mod tests {
         assert_eq!(mine.import(&theirs, false), Imported { added: 1, already_there: 2 });
         assert_eq!(mine.filaments.len(), 3);
         assert_eq!(mine.filaments[0].td_mm, 4.2);
+    }
+
+    /// A library file as photogen wrote it before readings were kept.
+    const OWN_WITHOUT_READINGS: &str = r##"{
+  "photogen_library": 1,
+  "filaments": [
+    {
+      "brand": "Polymaker",
+      "name": "Cotton White",
+      "material": "PLA",
+      "color": "#e6e1d7",
+      "td_mm": 3.6,
+      "owned": true
+    }
+  ]
+}"##;
+
+    fn reading(td_mm: f64, color: [u8; 3]) -> Reading {
+        Reading { td_mm, color, taken: "2026-12-10T14:03:05Z".into(), line: format!("5856212600,,,,{td_mm},{}", to_hex(color)) }
+    }
+
+    #[test]
+    fn a_library_without_readings_is_written_back_as_it_was() {
+        let lib = Library::from_json(OWN_WITHOUT_READINGS).unwrap();
+        assert!(lib.filaments[0].readings.is_empty());
+        assert_eq!(lib.to_json(), OWN_WITHOUT_READINGS);
+    }
+
+    #[test]
+    fn readings_are_kept_beside_the_filaments_values_and_read_back() {
+        let mut lib = Library::from_json(OWN_WITHOUT_READINGS).unwrap();
+        let white = &mut lib.filaments[0];
+        white.record(reading(3.7, [0x7a, 0x29, 0x38]));
+        white.record(reading(3.7, [0x7a, 0x29, 0x38]));
+        white.record(reading(3.9, [0xe0, 0xe0, 0xd0]));
+        // Recorded, not taken: planning sees the filament as it was.
+        assert_eq!((white.color, white.td_mm, white.readings.len()), ([0xe6, 0xe1, 0xd7], 3.6, 2));
+        let before = Library::from_json(OWN_WITHOUT_READINGS).unwrap();
+        assert!(lib.same_for_planning(&before) && lib != before);
+
+        let json = lib.to_json();
+        assert!(json.contains("\"readings\"") && json.contains("\"line\": \"5856212600,,,,3.7,#7a2938\""));
+        assert_eq!(Library::from_json(&json).unwrap(), lib);
+
+        // Taken as the filament's own only when asked, and only a TD that
+        // could be planned with.
+        let white = &mut lib.filaments[0];
+        assert!(white.take_reading(&reading(0.0, [1, 2, 3])).is_err());
+        assert_eq!((white.color, white.td_mm), ([0xe6, 0xe1, 0xd7], 3.6));
+        white.take_reading(&reading(3.9, [0xe0, 0xe0, 0xd0])).unwrap();
+        assert_eq!((white.color, white.td_mm, white.readings.len()), ([0xe0, 0xe0, 0xd0], 3.9, 2));
+        assert!(!lib.same_for_planning(&before));
     }
 
     #[test]

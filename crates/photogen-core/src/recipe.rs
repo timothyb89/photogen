@@ -437,6 +437,7 @@ pub(crate) mod tests {
             td_mm,
             owned: true,
             measured: None,
+            readings: Vec::new(),
         }
     }
 

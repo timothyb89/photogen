@@ -21,7 +21,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use photogen_app::app::{App, Startup};
 use photogen_app::crop::Handle;
-use photogen_app::host::{Event, ExportRequest, FileKind, Host, Job};
+use photogen_app::host::{Event, ExportRequest, FileKind, Host, Job, MeterNews};
 use photogen_app::maps::{Made, MapJob, MapKind, ModelState};
 use photogen_app::native::Native;
 use photogen_app::pictures::Picture;
@@ -108,9 +108,22 @@ impl Host for Holding {
     fn hueforge_library_path(&self) -> Option<PathBuf> {
         self.native.hueforge_library_path()
     }
-    // The user's own library is never written by taking pictures.
-    fn save_library(&mut self, _: Library, _: PathBuf) {
-        self.told.borrow_mut().push(Event::LibrarySaved(Err("not written while taking screenshots".into())));
+    // The user's own library is never written by taking pictures; a copy
+    // made for them under out/ is.
+    fn save_library(&mut self, library: Library, path: PathBuf) {
+        match path.starts_with(repository().join("out")) {
+            true => self.native.save_library(library, path),
+            false => self.told.borrow_mut().push(Event::LibrarySaved(Err("not written while taking screenshots".into()))),
+        }
+    }
+    fn can_read_meter(&self) -> bool {
+        self.native.can_read_meter()
+    }
+    fn watch_meter(&mut self, port: Option<String>) {
+        self.native.watch_meter(port);
+    }
+    fn stop_meter(&mut self) {
+        self.native.stop_meter();
     }
     fn import_library(&mut self, _: PathBuf, _: PathBuf, _: bool) {
         self.told.borrow_mut().push(Event::LibraryImported(Err("not written while taking screenshots".into())));
@@ -415,6 +428,74 @@ fn screenshots() {
 /// they are on this machine: the question asked before a first fetch, a run
 /// caught part way, the frog with both maps made here in 3D, and the plan
 /// from them checked against the plan from the PNGs saved from them.
+/// A TD1S reading as the meter's host would hand it over.
+fn td1s_reading(td_mm: f64, hex: &str, line: &str) -> Event {
+    let color = photogen_core::color::parse_hex(hex).unwrap();
+    let reading = photogen_core::filament::Reading { td_mm, color, taken: "2026-12-10T15:20:00Z".into(), line: line.into() };
+    Event::Meter(MeterNews::Reading(reading))
+}
+
+/// The library window with the TD1S row, on a copy of HueForge's library
+/// made photogen's own under out/app/. Where the meter is, is what this
+/// machine says; the readings are made up, standing in for the meter.
+#[test]
+#[ignore = "needs HueForge's library; run with --ignored"]
+fn library_with_td1s() {
+    let hueforge = photogen_io::hueforge_library_path().unwrap();
+    let mut library = photogen_io::read_library(&hueforge).expect("HueForge's personal library");
+    library.filaments.retain(|f| f.owned);
+    let path = repository().join("out/app/td1s-library.json");
+    let _ = std::fs::remove_file(&path);
+    photogen_io::save_library(&library, &path).unwrap();
+    let startup = Startup {
+        library: Some(path.clone()),
+        calibration: Some(repository().join("calibration.json")),
+        ..Startup::default()
+    };
+    let Screen { mut harness, told, .. } = screen(startup);
+    step_until(&mut harness, Duration::from_secs(20), |app| app.library().is_some());
+    harness.state_mut().open_library_window(false);
+    // Long enough for the ports to be listed.
+    for _ in 0..10 {
+        std::thread::sleep(Duration::from_millis(100));
+        harness.step();
+    }
+
+    // Cotton White chosen in the list; a reading arrives and is kept with it.
+    let white = |app: &App| {
+        let library = app.library().unwrap();
+        library.filaments[library.position("PolyTerra", "Cotton White").unwrap()].clone()
+    };
+    harness.state_mut().read_meter_into("PolyTerra", "Cotton White");
+    told.borrow_mut().push(td1s_reading(3.9, "#ece8dc", "5856212600,,,,3.9,ECE8DC"));
+    step_until(&mut harness, Duration::from_secs(20), |app| white(app).readings.len() == 1);
+    let kept = white(harness.state());
+    println!("kept with {}: {:?}; its color {:?} and TD {}", kept.label(), kept.readings, kept.color, kept.td_mm);
+    save(&mut harness, "library-td1s");
+
+    // Used as its color and TD, with one click.
+    harness.state_mut().use_last_reading();
+    step_until(&mut harness, Duration::from_secs(20), |app| white(app).td_mm == 3.9);
+    save(&mut harness, "library-td1s-used");
+
+    // The form of a filament being changed, a reading offered in it.
+    let black = harness.state().library().unwrap().filaments.iter().find(|f| f.name == "Charcoal Black").unwrap().label();
+    harness.state_mut().edit_filament(&black);
+    told.borrow_mut().push(td1s_reading(0.4, "#1e1e1e", "5856212601,,,,0.4,1E1E1E"));
+    harness.run_steps(6);
+    save(&mut harness, "library-td1s-edit");
+    harness.state_mut().close_windows();
+
+    // A new filament's form, filled from a reading.
+    harness.state_mut().open_library_window(true);
+    told.borrow_mut().push(td1s_reading(5.2, "#3fa0d8", "5856212602,,,,5.2,3FA0D8"));
+    harness.run_steps(6);
+    save(&mut harness, "library-td1s-add");
+    harness.state_mut().close_windows();
+    harness.run_steps(2);
+    println!("library written to {}", path.display());
+}
+
 fn make_maps_here(harness: &mut Harness<'_, App>, fresh: &Cell<bool>) {
     // As it would be on a machine without the model.
     fresh.set(true);

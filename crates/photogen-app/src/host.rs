@@ -10,7 +10,8 @@ use eframe::egui::{self, ColorImage};
 use serde::{Deserialize, Serialize};
 use photogen_core::Error;
 use photogen_core::cutout::SubjectMask;
-use photogen_core::filament::{Filament, Imported, Library};
+use photogen_core::filament::{Filament, Imported, Library, Reading as MeterReading};
+pub use photogen_td1s::Found;
 use photogen_core::frame::neutral_extremes;
 use photogen_core::job::{Maps, Planned, Settings, run_watched};
 use photogen_core::printer::Printer;
@@ -203,6 +204,25 @@ pub enum Event {
     Failed(String),
     /// A message with nothing else to do, such as a file written.
     Note(String),
+    /// News of the TD1S meter.
+    Meter(MeterNews),
+}
+
+/// What the host hears of the TD1S meter while it listens for it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum MeterNews {
+    /// Where the meter is, if it was found among the ports listed, and
+    /// every port there is. Said again only when it changes.
+    Looked(Found),
+    /// Listening to the meter on this port.
+    Listening(String),
+    /// The port could not be opened, or stopped answering; the host tries
+    /// again shortly.
+    Lost { port: String, why: String },
+    /// A reading, stamped with when it came.
+    Reading(MeterReading),
+    /// A line shaped like a reading that did not read, and why.
+    Unreadable { line: String, why: String },
 }
 
 pub trait Host {
@@ -263,6 +283,15 @@ pub trait Host {
     /// Asks where to save a made map, as `name` by default, and saves it
     /// there as a PNG; answered with [`Event::MapSaved`].
     fn save_map(&mut self, map: Made, name: String);
+    /// Whether a TD1S meter can be read here: on the desktop, not (yet) in
+    /// a browser.
+    fn can_read_meter(&self) -> bool;
+    /// Listens for the TD1S off the screen's thread, on `port` or on the
+    /// port found by its USB ids, until [`Host::stop_meter`]: answered with
+    /// [`Event::Meter`]s. A second call listens again, on the port it names.
+    fn watch_meter(&mut self, port: Option<String>);
+    /// Stops listening for the meter, letting its port go.
+    fn stop_meter(&mut self);
     /// Answers that have arrived since the last call.
     fn poll(&mut self) -> Vec<Event>;
     /// A standing remark on how planning runs here, for the status line,

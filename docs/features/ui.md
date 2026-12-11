@@ -5,7 +5,8 @@ A graphical front end for desktop and the browser.
 **Status:** a desktop planning screen works: it plans, shows and exports
 what `simulate` does, with the same numbers, and shows the print in 3D.
 It suggests filament sets for what is on screen and manages the user's
-own filament library, with HueForge's as an import. It makes depth maps
+own filament library, with HueForge's as an import, reading a TD1S meter
+into it on the desktop (untried with the meter itself). It makes depth maps
 and subject masks with the image models on this machine. The user has tried it
 and found it useful for experimenting; all six of their layout points are
 built, the crop being the one setting with a tool of its own. The same
@@ -169,6 +170,26 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
   changed in place; a HueForge file that was opened is only read, with the
   offer to bring it in. After a change the list is read again, and chosen
   filaments stay chosen by brand and name, a renamed one under its new name.
+- **The TD1S in the library window** (`app/meter.rs`). While the window is
+  open the host listens for a TD1S meter on a thread of its own, finding
+  its port by USB ids among the ports listed, none opened to look, and
+  looking again every 2 s while it is missing or lost. The TD1S row says
+  "listening on COM5", or "not found" with why, and has a port chooser
+  ("found by USB ids", or any port listed). A circle in the list's TD1S
+  column chooses the filament readings go to, beside a count of its
+  readings (the hover lists them). A reading goes to the filament whose
+  form is open, or else to the one chosen, and is kept with it at once;
+  the row shows it with its swatch beside the filament's current TD and
+  color, and "Use as its color and TD" takes it with one click. So reading
+  spools is one click per spool, choosing it, and one more to use a
+  reading. In the add-a-filament form a reading fills color and TD and is
+  kept with the filament when saved; in a filament's form it is kept at
+  once and the form's "Use" puts it in the fields for Save. A reading
+  with no filament to go to is shown with "Add a filament with it…".
+  Readings are written one at a time, each after the last has been read
+  back. A library changed only in its readings is not planned or ranked
+  again. In a browser the row says reading the meter is not available
+  there yet.
 - **The first run.** With no library at all, the Filaments section says
   there are no filaments yet and offers "Add filament…" and "Import…".
 - **Settings.** One control for each field of the core's `Settings`,
@@ -234,15 +255,19 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
 Inside, everything that touches the machine (files, dialogs, the planning
 thread) is behind one interface, `Host`, with two implementations:
 `native.rs` on the desktop and `web.rs` in a browser, chosen when the
-program is built. The screen asks the host one question about where it
-is, whether the image models can run there. A finished plan reaches the
+program is built. The screen asks the host two questions about where it
+is: whether the image models can run there, and whether a TD1S can be
+read there. A finished plan reaches the
 screen as a `Summary` of plain data, made where the plan was made; the
 desktop's host also hands over the plan itself for exporting, and the
 browser's keeps it in the worker. The 3MF's archive is written
 as made on Unix whatever the machine, so a print gives the same file from
 Windows and from a browser. The screen is tested against a stand-in for it, and pictures
-of the screen are made by an ignored test, `tests/screenshots.rs`, which
-writes to `out/app/`.
+of the screen are made by ignored tests in `tests/screenshots.rs`, which
+write to `out/app/`. `library_with_td1s` needs only HueForge's library:
+it copies its owned filaments to `out/app/td1s-library.json` as a library
+of photogen's own, opens the library window, and hands the screen made-up
+readings as the meter's host would (`library-td1s*.png`).
 
 ## Results
 
@@ -482,6 +507,12 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
   form says so. Making one's own library on the first change takes all of
   HueForge's, owned or not; "Make my library from this" can take the owned
   only.
+- **The TD1S row** has been seen only in rendered pictures, with readings
+  made up and handed to the screen as the host would, and against this
+  machine's ports with no meter plugged in. Listening on a real meter,
+  losing it and finding it again are untried. A reading arriving while the
+  filament's form is open goes to the form's filament, not the one chosen
+  in the list.
 - Only an image can be dropped on the window, not a depth map or a mask.
   Dropping onto a map's row would tell them apart, but where the pointer
   is during a file drag is not reliably known on Windows and could not be
@@ -541,6 +572,9 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - [ ] A depth map or subject mask dropped on its own row of the window
 - [ ] Dedicated controls for settings that want more than a slider
 - [x] Library management in the app, with a HueForge library as one thing to import
+- [x] A TD1S row in the library window: the meter found and listened for, readings kept with the chosen filament and used with one click
+- [ ] The TD1S row tried by hand with the meter plugged in
+- [ ] The TD1S read in the browser page, over Web Serial
 - [x] Depth maps made in the app
 - [x] Subject masks made in the app
 - [ ] Fast preview while a control moves, with reuse of palette, ramps and pieces between runs

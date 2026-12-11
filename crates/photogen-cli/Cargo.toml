@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 photogen-core = { path = "../photogen-core" }
 photogen-io = { path = "../photogen-io" }
+photogen-td1s = { path = "../photogen-td1s" }
 anyhow = "1"
 photogen-models = { path = "../photogen-models" }
 clap = { version = "4", features = ["derive"] }
