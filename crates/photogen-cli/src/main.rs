@@ -322,6 +322,10 @@ struct SimulateArgs {
     /// the outline
     #[arg(long, value_name = "MM", default_value_t = 2.5, requires = "keep")]
     tab_blend: f64,
+    /// With --hang tab: the least height in mm, base included, the tab
+    /// stands, the border climbing to it [default: as the border beside it]
+    #[arg(long, value_name = "MM", requires = "keep")]
+    tab_least: Option<f64>,
     /// Also write the print as a 3MF for the slicer, with a description
     /// beside it for comparing a photo of the print with the plan later
     #[arg(long, value_name = "FILE")]
@@ -813,6 +817,7 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
         loop_width_mm: args.loop_width,
         tab_wall_mm: args.tab_wall,
         tab_blend_mm: args.tab_blend,
+        tab_least_mm: args.tab_least,
     };
     if args.depth.is_some() && matches!(args.mode, Mode::Relief) {
         bail!("--depth applies to flat prints; a relief's height already carries its tones");
@@ -947,6 +952,9 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
             println!("{words}");
         }
         for warning in job::width_warnings(&settings, &printer) {
+            println!("Warning: {}", warning.words);
+        }
+        if let Some(warning) = planned.tab_warning() {
             println!("Warning: {}", warning.words);
         }
         // The subject as it is in the image, the border and loop in their

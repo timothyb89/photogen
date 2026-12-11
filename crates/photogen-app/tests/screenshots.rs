@@ -453,6 +453,22 @@ fn screenshots() {
             harness.run_steps(2);
             save(&mut harness, "cutout-tab-level-3d");
             harness.state_mut().settings_mut().border_height = BorderHeight::Follow;
+            // On a 0.6 mm base with no texture the tab is as tall as the border,
+            // noted as thin under its height control; raised, the border
+            // climbs to it.
+            let base = harness.state_mut().settings_mut().base_thickness_mm;
+            (harness.state_mut().settings_mut().texture_mm, harness.state_mut().settings_mut().base_thickness_mm) = (0.0, 0.6);
+            wait_for_plan(&mut harness);
+            harness.run_steps(2);
+            save(&mut harness, "cutout-tab-flat-thin");
+            println!("flat tab: {:?}", harness.state().report().unwrap().hang);
+            harness.state_mut().settings_mut().tab_least_mm = Some(1.6);
+            wait_for_plan(&mut harness);
+            harness.run_steps(2);
+            save(&mut harness, "cutout-tab-flat-raised-3d");
+            println!("raised tab: {:?}", harness.state().report().unwrap().hang);
+            (harness.state_mut().settings_mut().texture_mm, harness.state_mut().settings_mut().tab_least_mm) = (2.1, None);
+            harness.state_mut().settings_mut().base_thickness_mm = base;
             // Widths the nozzle prints as one line, noted beside their controls.
             (harness.state_mut().settings_mut().border_mm, harness.state_mut().settings_mut().tab_wall_mm) = (0.5, 0.6);
             harness.state_mut().settings_mut().hole_mm = 1.5;

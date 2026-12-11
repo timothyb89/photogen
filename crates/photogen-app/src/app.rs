@@ -820,6 +820,7 @@ impl App {
         // noted on a row of their own under their controls, the sentence
         // saying why on hovering.
         let warnings = width_warnings(&self.settings, &self.printer);
+        let thin_tab = self.shown.as_ref().and_then(|shown| shown.outcome.summary.report.tab_warning.clone());
         let note = |ui: &mut Ui, whats: &[Width]| {
             for warning in warnings.iter().filter(|w| whats.contains(&w.what)) {
                 ui.label("");
@@ -945,6 +946,39 @@ impl App {
                 });
                 ui.end_row();
                 note(ui, &[Width::TabWall]);
+
+                ui.label("Tab height").on_hover_text(
+                    "How tall the tab stands: as the border beside it, or at least a height you choose, base included, the border climbing to it gently",
+                );
+                ui.add_enabled_ui(s.hang == Hang::Tab, |ui| {
+                    ui.horizontal(|ui| {
+                        let mut raised = s.tab_least_mm.is_some();
+                        let asked = ui
+                            .checkbox(&mut raised, "at least")
+                            .on_hover_text("Raise the tab to at least this height, base included; the border climbs to it gently");
+                        if asked.changed() {
+                            s.tab_least_mm = raised.then_some(photogen_core::cutout::LOOP_MIN_HEIGHT_MM);
+                        }
+                        match &mut s.tab_least_mm {
+                            Some(mm) => {
+                                ui.add(slider(mm, 0.4..=5.0).suffix(" mm").step_by(0.04).max_decimals(2))
+                                    .accessible_name("Least tab height, base included, in mm");
+                            }
+                            None => {
+                                ui.weak("as the border");
+                            }
+                        }
+                    });
+                });
+                ui.end_row();
+                // A tab thinner than holds a key ring, as last planned.
+                if s.hang == Hang::Tab
+                    && let Some((short, words)) = &thin_tab
+                {
+                    ui.label("");
+                    ui.colored_label(ui.visuals().warn_fg_color, short).on_hover_text(words);
+                    ui.end_row();
+                }
 
                 ui.label("Place").on_hover_text("Where on the outline the hole, loop or tab goes");
                 ui.add_enabled_ui(hanging, |ui| {
@@ -1300,6 +1334,9 @@ impl App {
             }
             if let Some(hang) = &r.hang {
                 ui.label(hang);
+            }
+            if let Some((_, words)) = &r.tab_warning {
+                ui.colored_label(ui.visuals().warn_fg_color, format!("Warning: {words}"));
             }
             for line in &r.detail {
                 ui.label(line);
