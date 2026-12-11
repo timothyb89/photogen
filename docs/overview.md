@@ -68,7 +68,8 @@ filament library ──► optics per filament ──► stack model ──► p
    the scene's depth, so the surface follows the scene; its steep parts
    become cliffs on the picture's edges, and its height can rise in
    terraces. A **cutout** prints only the image's subject, with its
-   outline, its texture spanning the subject's own relief. The depth map and
+   outline, its texture spanning the subject's own relief, and can hang by
+   a hole or a loop. The depth map and
    subject mask come from image models the tool runs itself. See
    [features/depth-and-texture.md](features/depth-and-texture.md).
 7. **Output** is a set of preview images and a 3MF file with one part per

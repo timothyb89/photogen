@@ -366,6 +366,22 @@ pub fn write_3mf_with(volume: &PrintVolume, names: &[String], title: &str, shift
     Ok(zip.finish().map_err(|e| failed(&e))?.into_inner())
 }
 
+/// Every edge of a closed, consistently wound mesh is used once in each
+/// direction.
+#[cfg(test)]
+pub(crate) fn is_closed(mesh: &Mesh) -> bool {
+    let mut edges: HashMap<([i64; 3], [i64; 3]), i32> = HashMap::new();
+    let key = |v: [f64; 3]| v.map(|c| (c * 1e6).round() as i64);
+    for t in &mesh.triangles {
+        for i in 0..3 {
+            let (a, b) = (key(mesh.vertices[t[i] as usize]), key(mesh.vertices[t[(i + 1) % 3] as usize]));
+            *edges.entry((a, b)).or_default() += 1;
+            *edges.entry((b, a)).or_default() -= 1;
+        }
+    }
+    edges.values().all(|&n| n == 0)
+}
+
 #[cfg(test)]
 mod tests {
     use std::io::Read;
@@ -382,21 +398,6 @@ mod tests {
                 .map(|&(thickness_mm, cells)| VolumeLayer { thickness_mm, cells: cells.to_vec() })
                 .collect(),
         }
-    }
-
-    /// Every edge of a closed, consistently wound mesh is used once in each
-    /// direction.
-    fn is_closed(mesh: &Mesh) -> bool {
-        let mut edges: HashMap<([i64; 3], [i64; 3]), i32> = HashMap::new();
-        let key = |v: [f64; 3]| v.map(|c| (c * 1e6).round() as i64);
-        for t in &mesh.triangles {
-            for i in 0..3 {
-                let (a, b) = (key(mesh.vertices[t[i] as usize]), key(mesh.vertices[t[(i + 1) % 3] as usize]));
-                *edges.entry((a, b)).or_default() += 1;
-                *edges.entry((b, a)).or_default() -= 1;
-            }
-        }
-        edges.values().all(|&n| n == 0)
     }
 
     #[test]

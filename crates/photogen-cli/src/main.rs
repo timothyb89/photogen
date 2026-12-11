@@ -20,7 +20,7 @@ use photogen_core::raster::LinearImage;
 use photogen_core::recipe::{EMPTY, StackConfig};
 use photogen_core::suggest::{SuggestOptions, suggest};
 use photogen_core::texture;
-use photogen_core::cutout::{BorderHeight, Part};
+use photogen_core::cutout::{BorderHeight, Hang, Part};
 use photogen_io::{load_depth, load_image, load_mask, save_depth, save_mask, to_rgb_image, write_3mf_file};
 use photogen_models::{ModelFile, Step};
 use std::sync::Mutex;
@@ -46,7 +46,7 @@ enum Command {
     /// in from a HueForge library
     Library(library::LibraryCommand),
     /// Predict how an image prints with a chosen filament set
-    Simulate(SimulateArgs),
+    Simulate(Box<SimulateArgs>),
     /// Rank filament sets from the library for an image
     Suggest(SuggestArgs),
     /// Write a printable chart for measuring how filaments really look when layered
@@ -234,6 +234,23 @@ struct SimulateArgs {
     /// of a smooth curve
     #[arg(long, requires = "keep")]
     stepped_outline: bool,
+    /// With --keep: something to hang the piece by, as a keychain or an
+    /// ornament: a hole through it, or a loop joined to its outline, of the
+    /// border's filament
+    #[arg(long, value_enum, default_value_t = HangArg::None, requires = "keep")]
+    hang: HangArg,
+    /// With --hang: the point, as fractions of the image's width and
+    /// height, nearest which the hole or loop goes on the outline
+    /// [default: straight above the subject's centre of area, so that the
+    /// piece hangs straight]
+    #[arg(long, value_name = "X,Y", requires = "keep")]
+    hang_at: Option<String>,
+    /// With --hang: the diameter in mm of the hole, or of the loop's opening
+    #[arg(long, value_name = "MM", default_value_t = 3.0, requires = "keep")]
+    hole: f64,
+    /// With --hang loop: the width in mm of the loop's ring
+    #[arg(long, value_name = "MM", default_value_t = 1.6, requires = "keep")]
+    loop_width: f64,
     /// Also write the print as a 3MF for the slicer, with a description
     /// beside it for comparing a photo of the print with the plan later
     #[arg(long, value_name = "FILE")]
@@ -414,6 +431,16 @@ enum BorderHeightArg {
     Follow,
     /// One height all the way round
     Level,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum HangArg {
+    /// Nothing to hang it by
+    None,
+    /// A round hole through the piece, inside its outline
+    Hole,
+    /// A ring outside the outline, joined to it
+    Loop,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -604,6 +631,15 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
         }
         None => None,
     };
+    let hang_at = match &args.hang_at {
+        Some(at) => {
+            let usage = "--hang-at takes x,y as fractions of the image's width and height, such as 0.5,0.1";
+            let point: Vec<f64> = at.split(',').map(|v| v.trim().parse()).collect::<Result<_, _>>().context(usage)?;
+            let &[x, y] = point.as_slice() else { bail!(usage) };
+            Some([x, y])
+        }
+        None => None,
+    };
     let covered = args.cover.iter().map(|query| position_in(&library, &set, query, "--cover")).collect::<Result<Vec<_>>>()?;
     if !covered.is_empty() && matches!(args.mode, Mode::Relief) {
         bail!("--cover applies to flat prints; a relief's columns stop at every height, so any layer can be on top");
@@ -655,6 +691,14 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
         border_rise: args.border_rise,
         fit_to_subject: args.fit_subject,
         smooth_outline: !args.stepped_outline,
+        hang: match args.hang {
+            HangArg::None => Hang::None,
+            HangArg::Hole => Hang::Hole,
+            HangArg::Loop => Hang::Loop,
+        },
+        hang_at,
+        hole_mm: args.hole,
+        loop_width_mm: args.loop_width,
     };
     if args.depth.is_some() && matches!(args.mode, Mode::Relief) {
         bail!("--depth applies to flat prints; a relief's height already carries its tones");
@@ -760,14 +804,20 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
             if pieces == 1 { "" } else { "s" },
             args.min_width
         );
-        // The subject as it is in the image, the border in its filament, and
-        // what is cut away hatched, as empty space is in the layer pictures.
+        if let Some(words) = planned.hang_words() {
+            println!("{words}");
+        }
+        // The subject as it is in the image, the border and loop in their
+        // filament, and what is cut away hatched, as empty space is in the
+        // layer pictures.
+        let ring = if args.border > 0.0 { border } else { base };
         let rgb: Vec<u8> = parts
             .iter()
             .enumerate()
             .flat_map(|(i, part)| match part {
                 Part::Kept => linear_to_srgb8(planned.source.pixels[i]),
                 Part::Border => set[border].color,
+                Part::Loop => set[ring].color,
                 Part::Discarded if (i % plan.width + i / plan.width) % 4 == 0 => [96; 3],
                 Part::Discarded => [48; 3],
             })

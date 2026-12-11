@@ -13,14 +13,16 @@ cutout; terraces are an option.
 Cutouts work from a subject mask and three are
 printed, level and with 3 mm of texture, which the user finds quite good;
 a textured cutout's height now spans the subject's own relief, with
-nothing under everything and no notch in its border. The tool makes both maps itself on the desktop, from the command line
+nothing under everything and no notch in its border. A cutout can hang
+by a hole or a loop, planned and exported but not yet printed. The tool makes both maps itself on the desktop, from the command line
 or with a button in the desktop screen; the browser is to come. Objects
 on planes are planned. After the first
 relief print, this is where the user sees relief becoming worthwhile.
 **Code:** `texture.rs`, `cutout.rs`, `job.rs` (`Maps`, `Settings`),
 `export.rs` (`CornerShift`), the `photogen-models` crate, CLI `depth`,
 `mask`, `simulate --depth --texture --texture-smoothing --texture-steps
---texture-steep` and `--keep --border --fit-subject --stepped-outline`;
+--texture-steep` and `--keep --border --fit-subject --stepped-outline
+--hang --hang-at --hole --loop-width`;
 `tools/depth_map.py` and `tools/subject_mask.py` as the reference.
 
 ## Why
@@ -197,8 +199,8 @@ Cutouts, with `simulate --keep MASK`:
   cut-away. Color error counts the subject's pixels only; regions and tool
   changes count everything printed. A textured cutout's `shaded.png`
   shows its border at the height it was built.
-- **Total height.** Where texture or relief makes a print taller than its
-  base and color layers, `simulate`'s `Print:` line, the desktop screen's
+- **Total height.** Where texture, relief or a loop makes a print taller
+  than its base and color layers, `simulate`'s `Print:` line, the desktop screen's
   status line and its statistics give its size as width x depth x height
   in mm, the height being the base and the tallest column
   (`Planned::total_height_mm`), as the export window and `--export`
@@ -223,6 +225,55 @@ Cutouts, with `simulate --keep MASK`:
   layers), so no longer box runs past a moved corner. The plan, the
   pictures, the statistics and the saved description stay pixel by pixel.
   `--stepped-outline` (`Settings::smooth_outline` false) prints the steps.
+- **Hanging** (`--hang hole|loop`, `Settings::hang`, `cutout::Hang`;
+  "Hang by" in the desktop screen): something to hang a cutout by, as a
+  keychain or an ornament. Its place on the outline is, by default, the
+  outermost printed point straight above the subject's centre of area, so
+  the piece hangs straight. `--hang-at X,Y` (`Settings::hang_at`, as
+  fractions of the image) asks for the point of the outline nearest that
+  point instead; the screen sets it by a click on the whole image
+  ("On the picture" beside "Place"), and "Centre" puts it back.
+  - **A hole** (`--hole MM`, `Settings::hole_mm`, 3 mm unless given) goes
+    straight in from its place toward the subject's centre of area, as
+    near the outline as a wall of `cutout::HOLE_WALL_MM` (1.2 mm, three
+    nozzle widths) allows, measured to the outline outside the border. If
+    the piece has no room on that line, it goes to the nearest place with
+    room and the output says so; if none has room, the plan is refused
+    with the largest hole that would fit. It cuts through every layer and
+    the base. It is taken out of the subject before the cut, so what it
+    leaves is tidied with the rest, but the plan's colors and texture are
+    made from the whole subject. The border rings the subject, not the
+    hole; where its nearest part of the subject went with the hole, it
+    follows the subject beside the hole.
+  - **A loop** is a ring (`--loop-width MM`, `Settings::loop_width_mm`,
+    1.6 mm unless given) round an opening of the hole's diameter. It
+    stands out from its place, along the line from the subject's centre
+    of area (straight up by default), just far enough that the opening
+    clears the piece by half the ring's width, so the other half of the
+    ring lies over the piece's edge and the two are one solid. It is of the
+    border's filament, or the base's when there is no border, on the base.
+  - **The loop's height.** Where clear of the piece it stands
+    `cutout::LOOP_MIN_HEIGHT_MM` (1.6 mm with the base), or as tall as the
+    tallest column of the piece it touches if that is taller: as thick as
+    the default ring is wide, so the ring is as stiff across as along,
+    against a 0.6 mm base alone that would bend and snap. From every
+    column of the piece it touches it climbs no faster than a following
+    border does along its length (1.5 layers a pixel, the ends of the
+    climb rounded), so it meets the piece without a step; the piece
+    itself is left as it was.
+  - **Size.** The loop is built after the plan. The print grows to hold
+    it, with a pixel clear round it, and with `--fit-subject` the width
+    asked for is the piece's without its loop: adding or moving a loop
+    does not shrink the picture. The `Print:` line gives the piece's
+    real size, loop included.
+  - **Round.** The corners of the pixel grid along the hole's edge, the
+    loop's opening and its ring's outer edge are moved onto their circles
+    (`Hanging::round_outline`, within the outline's half-pixel limit), and
+    both are centred on a pixel so their discs are even.
+  - **Statistics.** Color error, as before, counts the subject alone, now
+    less the hole. Regions, tool changes and layers count everything
+    printed, loop included. A line says where the hole or loop is, in mm
+    from the piece's top left (`Planned::hang_words`).
 
 ## Results
 
@@ -305,6 +356,17 @@ frog crop.
   or 171 at 3 mm, each way) and few regions (1,182 to 1,212 at 2.1 mm).
   The 2.1 mm export reads as a manifold solid 100.0 x 49.2 x 3.08 mm in
   the slicer, 6,798 mm³ following and 7,372 mm³ level.
+- **Hanging the frog** (2026-12-10, predictions and checks of the
+  exports; the 2.1 mm cutout above): above the subject's centre, 49.4 mm
+  from the left, the hole sits with 1.2 mm of wall; the loop makes the
+  piece 50.0 mm deep instead of 49.2 and stands 13 layers (1.64 mm),
+  climbing from the border's 10 to 11 with no step over 1 layer (2 on a
+  level piece). Color error is unchanged (3.9), tool changes too (123);
+  regions rise by 2. On a level piece the loop adds 8 layers that hold it
+  alone, which the tool-change count takes as 8 more (20 to 28). All six
+  exports read as manifold in the slicer, and the hole's and opening's
+  corners lie on their circles to 5 µm. Plans without a hole or loop are
+  unchanged byte for byte.
 - **Steps show.** Within 0.8 mm of a one-layer step the print is 0.3 to
   0.4 further from its prediction, and about 2 further beside a step of
   two or three layers. In the photo the fastest changes of height carry
@@ -551,6 +613,30 @@ Models in use:
   falls further inside the mask, a strip of the subject still stands at
   the background's depth, and so does the border beside it. A relief
   cutout's border follows its columns as before.
+- **Holes and loops are not printed.** The ring's strength at 1.6 mm wide
+  and 1.64 mm tall, and how the join and the hole's edge feel in the
+  hand, are unknown; so is whether a 3 mm opening takes a split ring.
+- **A loop stands above a level piece.** On a level cutout (1.0 mm on a
+  0.6 mm base) the loop's 1.64 mm adds eight printed layers that hold
+  only the loop; the tool-change count rises by one a layer for them,
+  though the printer keeps one tool through them.
+- **A loop meets a subject's cliff with a step** where there is no border
+  and the subject itself steps at the join; the climb is gentle only from
+  a piece whose own edge is gentle, as a following border's is.
+- **The hole's wall is measured on pixels**, to the pixel outline: the
+  smoothed outline and the hole's moved corners can each lie up to 0.18
+  mm (0.45 of a pixel) off it, so the printed wall can be thinner than
+  1.2 mm by a little in the worst case. The hole's centre is rounded to a
+  pixel, which leaves up to a pixel more wall than asked.
+- **The place is a point, and the direction radial.** A loop stands out
+  along the line from the subject's centre of area through its place, not
+  square to the outline, and in a deep notch of the outline the nearest
+  point may not be where a click meant. The screen marks the point
+  clicked on the whole image, not the outline it goes to; the pictures of
+  the plan show where it went.
+- **One hole or one loop**, not both, and not more than one.
+- A cutout's share "of the image" is of the print's rectangle, which a
+  loop beyond the subject's bounds enlarges.
 - What the models give cannot be edited by hand.
 - A cutout cannot be read by `compare`, which relies on the rectangular
   frame.
@@ -597,7 +683,9 @@ Cutouts:
 - [x] A border whose height changes gently along its length, ramping across the subject's cliffs, with a level mode and a rise multiplier
 - [x] The print's total height shown wherever texture or relief changes it
 - [ ] Print a cutout with a gentle border and judge whether it still catches
-- [ ] A hole, or a loop at the edge, for hanging a cutout as a keychain or ornament
+- [x] A hole, or a loop at the edge, for hanging a cutout as a keychain or ornament: above the subject's centre or where asked, with its wall kept, joined without a step, round and manifold in the export
+- [x] A hole or loop placed by a click on the picture in the desktop screen
+- [ ] Print the frog with a loop or a hole and judge the ring's strength and how the join feels
 - [ ] Edit by hand what the models give: trim the mask, flatten or change the height of chosen parts
 - [x] A cutout sized by its subject: cropped to the mask, with the subject's printed width given
 - [x] Clean outlines on textured and relief cutouts
@@ -646,6 +734,12 @@ Objects on planes:
 - Is a ramp of 1.5 layers a pixel gentle enough not to catch, or should
   the border be rounded across its width too (a fillet at its outer
   edge)? A print will say.
+- Is a loop 1.6 mm wide and 1.64 mm tall strong enough on a keychain,
+  and should it stand at the piece's own height on a level cutout rather
+  than above it? Should a loop's size count in the width asked for when
+  sized by the subject (now it does not)? A print will say.
+- Should a hole have a ring of the border's filament round it, so its
+  wall shows one filament rather than the color layers cut through?
 - Should height follow true depth, or be reshaped so the subject stands
   out and has form? The frog's map argues for some reshaping.
 - Should a plane's edge be a clean wall of one filament, so that the side of

@@ -100,7 +100,7 @@ impl Picture {
             Self::Height => "How high each pixel stands above the base: white is the tallest".into(),
             Self::Ramps => "Which filament ramp each pixel of the relief uses".into(),
             Self::Cutout => {
-                "What is printed: the subject as in the image, its border in the border's filament; the checkerboard is cut away"
+                "What is printed: the subject as in the image, its border and any loop in their filament; the checkerboard is cut away"
                     .into()
             }
             Self::Layer => "The filament in each cell of one printed layer; the checkerboard is empty".into(),
@@ -155,8 +155,11 @@ impl Pictures {
             height: height_map.map(clear),
             ramps: ramps.map(clear),
             cutout: parts.map(|parts| {
-                let color = set.get(border).map_or([255, 0, 255], |f| f.color);
-                cutout_map(&planned.source, parts, color)
+                let color = |f: usize| set.get(f).map_or([255, 0, 255], |f| f.color);
+                // A loop is of whichever filament it was built in: the
+                // border's, or the base's when there is no border.
+                let ring = parts.iter().position(|&p| p == Part::Loop).map(|p| usize::from(planned.plan.stacks[p * planned.plan.depth]));
+                cutout_map(&planned.source, parts, color(border), color(ring.unwrap_or(border)))
             }),
             solid: Solid::of(&planned.volume(), &predicted, &colors),
         }
@@ -200,15 +203,16 @@ fn opaque([r, g, b]: [u8; 3]) -> Color32 {
 }
 
 /// What a cutout prints, as `simulate` writes `cutout.png`: the subject as
-/// it is in `source` and the border in `border`; what is cut away is left
-/// unprinted.
-pub fn cutout_map(source: &LinearImage, parts: &[Part], border: [u8; 3]) -> ColorImage {
+/// it is in `source`, the border in `border` and a loop to hang it by in
+/// `ring`; what is cut away is left unprinted.
+pub fn cutout_map(source: &LinearImage, parts: &[Part], border: [u8; 3], ring: [u8; 3]) -> ColorImage {
     let pixels = parts
         .iter()
         .enumerate()
         .map(|(i, part)| match part {
             Part::Kept => opaque(linear_to_srgb8(source.pixels[i])),
             Part::Border => opaque(border),
+            Part::Loop => opaque(ring),
             Part::Discarded => UNPRINTED,
         })
         .collect();

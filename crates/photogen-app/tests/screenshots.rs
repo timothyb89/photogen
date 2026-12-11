@@ -33,7 +33,7 @@ use photogen_core::filament::Library;
 use photogen_core::job::{Mode, Settings};
 use photogen_core::raster::LinearImage;
 use photogen_core::printer::SNAPMAKER_U1;
-use photogen_core::cutout::BorderHeight;
+use photogen_core::cutout::{BorderHeight, Hang};
 use photogen_core::texture::Steep;
 use photogen_core::watch::Stage;
 use photogen_models::Step;
@@ -381,6 +381,35 @@ fn screenshots() {
                 save(&mut harness, &format!("cutout-border-{name}-3d"));
                 println!("border {name}: {}", harness.state().report().unwrap().lines()[0]);
             }
+            // Hung by a loop and by a hole above the subject's centre, seen
+            // close from behind, where the loop joins the border.
+            (harness.state_mut().settings_mut().border_height, harness.state_mut().settings_mut().border_rise) = (BorderHeight::Follow, 1.0);
+            for (hang, name) in [(Hang::Loop, "loop"), (Hang::Hole, "hole")] {
+                harness.state_mut().settings_mut().hang = hang;
+                wait_for_plan(&mut harness);
+                harness.state_mut().show_pictures(Picture::Shaded, Picture::Solid);
+                // The loop is at the middle of the piece's top edge: below
+                // the middle of the pane seen from behind, above it from in front.
+                let view = |turn: f32, tilt: f32, zoom: f32, shift: f32| Camera { turn, tilt, zoom, shift: vec2(0.0, shift) };
+                let views = [view(std::f32::consts::PI, 0.45, 3.0, -155.0), view(std::f32::consts::PI, 0.3, 6.0, -210.0), view(0.0, 0.45, 3.0, 155.0)];
+                for (i, camera) in views.into_iter().enumerate() {
+                    harness.state_mut().set_orbit(Orbit { camera, exaggeration: 1.0 });
+                    harness.run_steps(2);
+                    save(&mut harness, &format!("cutout-{name}-3d-{i}"));
+                }
+                let report = harness.state().report().unwrap().lines();
+                println!("{name}: {}", report[0]);
+                for line in report.iter().filter(|l| l.starts_with("Hangs by") || l.starts_with("Total")) {
+                    println!("{name}: {line}");
+                }
+            }
+            // Placing it by a click on the picture.
+            harness.state_mut().set_placing(true);
+            harness.state_mut().place_hang([0.6, 0.3]);
+            harness.run_steps(4);
+            save(&mut harness, "cutout-place");
+            harness.state_mut().set_placing(false);
+            (harness.state_mut().settings_mut().hang, harness.state_mut().settings_mut().hang_at) = (Hang::None, None);
             let s = harness.state_mut().settings_mut();
             (s.texture_mm, s.fit_to_subject, s.width_mm, s.border_height, s.border_rise) = (0.0, false, 180.0, BorderHeight::Follow, 1.0);
         }
