@@ -1835,3 +1835,119 @@ pictures, whole and of the head; and the desktop screen's 3D view of the
 - Serial crates checked with `cargo info`: `serial2` 0.2.40 is
   BSD-2-Clause OR Apache-2.0; `serialport` 4.10.1 is MPL-2.0, which would
   be the user's decision.
+
+## 2026-12-10: choosing a model to click on objects with
+
+The aim: the user clicks an object, or a part of one, and gets its mask, to
+put it on a level of its own. `tools/object_mask.py` runs five promptable
+segmentation models (a point or more in, a mask out) through ONNX Runtime
+on the CPU of this machine (16 logical processors, 8 cores). The four test
+images, twelve clicks: the frog, the leaf under it (with and without a "not
+here" click on the frog), the frog's eye, the bird, the ground it stands on
+(with and without a "not" on the bird), the flower's outer petal, a second
+bud, the green sheath (with and without a "not" on the petal) and a rock in
+the stream. Overlays are in `out/object-mask/` (`sheet_*.jpg`: each model's
+chosen guess; `sheet_*_whole_first.jpg`: the first guess of the four
+Hugging Face-style models; `<model>/<case>_overlay.jpg`: one click with
+every guess).
+
+**Licences, as read on 2026-12-10** from each repository's LICENSE file and
+the model cards of the files fetched:
+
+| Model | Code | Weights, as tagged | Fetched from |
+|---|---|---|---|
+| MobileSAM | Apache-2.0 | MIT (`Acly/MobileSAM`, the ONNX export; `dhkim2810/MobileSAM`, the original weights) | `Acly/MobileSAM` |
+| SlimSAM-77 | Apache-2.0 | Apache-2.0 (`Xenova/slimsam-77-uniform`) | same |
+| SAM ViT-B | Apache-2.0 | Apache-2.0 (`facebook/sam-vit-base`, `onnx-community/sam-vit-base-ONNX`) | the latter |
+| SAM 2 tiny | Apache-2.0; its README: "model checkpoints ... are licensed under Apache 2.0" | Apache-2.0 (`onnx-community/sam2-hiera-tiny`, `facebook/sam2-hiera-tiny`) | the former |
+| EfficientSAM | Apache-2.0 | Apache-2.0 (`yunyangx/EfficientSAM`) | same |
+
+- Ruled out on licence: EdgeSAM, whose LICENSE is "S-Lab License 1.0 ...
+  non-commercial purpose", and FastSAM, whose LICENSE is the GNU AGPL v3
+  (both read in the files). TinySAM, SAM-HQ, EfficientViT-SAM and RepViT-SAM
+  have Apache-2.0 LICENSE files and were not tried: no ONNX export of the
+  first, third and fourth turned up in a search of Hugging Face, and SAM-HQ
+  was not looked for.
+- MobileSAM's repository says Apache-2.0 and its README names no licence for
+  the checkpoint; the two Hugging Face cards of the weights say MIT. SAM's
+  README says "The model is licensed under the Apache 2.0 license".
+- **Training data.** SAM was trained on SA-1B, SlimSAM on it too and
+  MobileSAM on 1% of it (100k images, by its README). Meta's dataset page
+  says SA-1B "is intended to be used for computer vision research for the
+  purposes permitted under our Data License", lists "Research purposes
+  only" under use cases and "Limited; see full license language for use" as
+  the licence. The Data License's own text was not found, so whether
+  commercial use is barred was not read. SAM 2 added SA-V, "released under
+  CC BY 4.0" by its README. EfficientSAM's data terms were not read. The
+  user has said dataset terms do not worry them (2026-12-09).
+
+**Files, operators and speed** (ONNX Runtime, 32-bit; encoder once per
+photo, decoder per click; the decoder times include enlarging the mask to
+the photo's size where the model does not, which dominates on the
+18-megapixel frog):
+
+| Model | Encoder / decoder files | Opset, notable operators | Encoder | One click |
+|---|---|---|---|---|
+| MobileSAM | 28 MB / 16 MB | 17; LayerNormalization | 0.21 s | 0.03 to 0.08 s |
+| SlimSAM-77 | 23 MB / 17 MB | 13; Einsum, Erf | 1.05 s | 0.05 to 0.24 s |
+| SAM ViT-B | 359 MB (180 MB at 16 bits) / 17 MB | 18; Einsum, NonZero, GatherND | 1.9 to 3.9 s | 0.05 to 0.40 s |
+| SAM 2 tiny | 134 MB / 21 MB | 17 and 16; the decoder takes three feature maps | 0.6 s | 0.05 to 0.21 s |
+| EfficientSAM tiny | 25 MB / 17 MB | 17; the decoder has `If` | 0.6 s | 0.03 to 0.18 s |
+
+All are two files: an encoder that makes a 256 x 64 x 64 embedding and a
+decoder that takes the points. MobileSAM's encoder normalises and pads
+inside and takes the photo scaled to a 1024 long side; the Hugging Face
+exports take a normalised 1024 square; SAM 2 and EfficientSAM squeeze the
+photo into a square.
+
+**In tract 0.23.11**, the crate the app uses, run in a scratch program (not
+in the repository) with filler inputs of the right shapes, the files loaded
+with output shapes and value info ignored as `photogen-models` does, and
+tract's multithread executor. It shows that the graphs load and run and how
+long they take; outputs were not compared with ONNX Runtime's.
+
+| Model | Loads and runs | Encoder | Decoder |
+|---|---|---|---|
+| MobileSAM | yes, but the decoder fails unless cut before its last `Resize`, whose size comes from a runtime input ("Neither sizes nor scales makes sense"); selecting the outputs `iou_predictions` and `low_res_masks` works and leaves the 256 x 256 masks to enlarge | 0.63 s (8 threads), 0.82 s (4), 1.16 s (1); 2.2 s at 16 threads, more than the 8 cores | 38 ms (4 threads), 66 ms (1) |
+| SlimSAM-77 | yes, whole | 3.2 s (8), 5.7 s (1) | 55 ms |
+| SAM 2 tiny | yes, whole | 1.45 s (4 to 8), 3.9 s (1) | 41 ms |
+| EfficientSAM tiny | encoder yes; decoder fails on a `Resize` of the same kind | 1.0 s | not run |
+| SAM ViT-B | not run | | |
+
+One earlier run of MobileSAM's encoder at 16 threads took 5 s; thread
+counts above the core count are slower and noisy, so the app should not use
+every logical processor for these.
+
+**What the masks looked like** (by eye at about 640 px; each model's most
+confident guess unless stated):
+
+- **MobileSAM**: the whole frog with its legs, not the leaf; the leaf's
+  visible upper part without the frog (the lower leaf, cut off by the dark
+  stem, was not included); the eye alone for a click on it; the whole bird;
+  the outer petal alone, the second bud alone, the whole green sheath, the
+  rock alone. It failed on the ground around the bird, giving one leaf (2
+  of 12 clicks wrong: with and without the "not" on the bird). Its largest
+  guess (0.24 of the photo), or three clicks on the ground with two "not"
+  clicks, gave the ground without the bird, apart from the legs.
+- **SlimSAM-77, SAM 2 tiny, SAM ViT-B**: the confident guess was usually
+  MobileSAM's (frog, eye, petal, rock), but for a click on the bird's
+  plumage it was a white spot on one feather (0.0002 of the photo) and for
+  the ground a single leaf. The first guess, which is the largest, gave the
+  whole bird, but for the eye the whole frog, and for the ground the
+  ground and bird together, which a "not" click on the bird did not undo.
+  SAM ViT-B's frog took in the surrounding leaf (0.36 of the photo against
+  the frog's 0.22). Their confidence does not choose reliably: SAM 2 gave
+  0.00 for the correct whole bird.
+- **EfficientSAM tiny**: ragged, speckled masks, low confidence (0.4 to
+  0.7), the frog and bird mostly not found, the rock and petals
+  incomplete. Not usable as exported.
+- No model kept fine parts (the frog's toes, the bird's barred tail, thin
+  grass).
+
+**Choice: MobileSAM**, with SAM 2 tiny the runner-up. MobileSAM chose best
+by its own confidence, is the smallest to fetch (44 MB) and the fastest in
+tract. SAM 2 tiny loads whole in tract and its licence for code and
+checkpoints is Apache-2.0 throughout, but it is 155 MB and its confidence
+did not pick the right guess. Not checked: that tract's outputs equal ONNX
+Runtime's; edges at full resolution; a browser; SAM ViT-B in tract; other
+MobileSAM exports; SAM-HQ; the Data License text.

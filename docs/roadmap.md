@@ -234,6 +234,15 @@ Open, waiting on the user:
   Eigen, under MPL-2.0, is no longer an obstacle). Not recommended for
   now: tract is fast enough to use and builds from source
   ([depth and texture](features/depth-and-texture.md)).
+- Whether MobileSAM, recommended as the click-to-select model, may ship
+  with the app and be fetched from Hugging Face on first use (about 44 MB).
+  Its code is Apache-2.0 and the copy of its weights fetched carries an MIT
+  tag; it was trained on a 1% sample of SA-1B, whose data licence is
+  "research purposes only" as Meta's page says. The user has said dataset
+  terms do not worry them, as with BiRefNet; this asks for it to be
+  recorded for this model. Runner-up SAM 2 tiny (Apache-2.0 throughout,
+  155 MB) trained on the same data and more ([depth and
+  texture](features/depth-and-texture.md)).
 
 ## Dependencies
 
