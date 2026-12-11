@@ -2769,3 +2769,60 @@ unless said otherwise):
 - From memory, not looked up: a GitHub Pages site published by a workflow
   is uploaded as an artifact, not committed, so builds need not grow the
   repository.
+
+## 2026-12-10: a tab no higher than its border, a least height, and a thin-tab warning
+
+The user found a tab standing above a following border on a piece with
+no depth map and no texture, and decided that a tab stands no higher
+than the border it is part of, in every border mode. The tab's 1.6 mm
+floor is gone: beside a border its plain top is half way between the
+lowest and highest border columns it touches, and nothing more. A least
+height (`--tab-least MM`, "Tab height: at least" in the screen) raises it
+when asked, the border climbing to it at 1.5 layers a pixel; it is off
+unless asked, and older settings files read as off. The ring keeps its
+1.6 mm least.
+
+**Heights**, in layers on the 0.6 mm base, predictions with the
+eight-filament calibration, frog cutout at 100 mm sized by the subject,
+1.5 mm border, tab above the centre unless said:
+
+| Case | Tab before | Border beside it before | Tab now | Border beside it now |
+|---|---|---|---|---|
+| level piece, following border (the user's case) | 13 (1.64 mm) | 12 in all 26 columns (5 without a tab) | 5 (1.00 mm) | 5, as without a tab |
+| level piece, `--tab-least 1.6` | | | 13 (1.64 mm) | 12, climbing from 5 |
+| 2.1 mm, following | 13 (1.64 mm) | 12 in all 26 (10 to 12 without) | 11 (1.48 mm) | 10 to 12, as without |
+| 2.1 mm, at the head's step (`--hang-at 0.272,0.38`) | 18 (2.04 mm) | 17 to 20 | 18 | 17 to 20, unchanged |
+
+No tab column is more than 1 layer from a printed neighbour, 2 at the
+head's step. With the tab as tall as the border, the level piece's plan
+has the regions and tool changes of the plan without a tab (648 regions,
+20 tool changes, against 656 and 28 before); so has the 2.1 mm frog
+(1,181 regions, 123 tool changes, against 1,182 and 123 before). Error is
+unchanged (3.2 mean level, 3.8 at 2.1 mm). Of earlier numbers, these
+change: the tab's 13 layers on the 2.1 mm and level frogs, the 25 and 147
+border columns raised beside it, and the 1,182 regions; the step case's
+18 does not.
+
+**A thin tab** is warned of when its wall beyond the hole, as wide as
+asked and as tall as the tab with the base, is less across than the
+default ring's, 1.6 x 1.6 mm = 2.56 mm²: the ring's least is the
+project's one judgment of what holds a key ring, and a tab backed by the
+piece is no weaker than a ring of the same section. A judgment, not a
+measured strength. With the default 2 mm wall, tabs of 1.28 mm or more
+pass: the 2.1 mm frog's 1.48 mm tab is not warned of, the level frog's
+1.00 mm is: `Warning: The tab stands 1.00 mm with the base, as the border
+beside it does: its 2.0 mm wall beyond the hole is 2.0 mm² across, less
+than the 2.6 mm² of a ring 1.6 mm wide and tall. A least height for the
+tab raises it`. On the app's default 1.0 mm base a level tab is 1.40 mm
+and passes. The screen shows "1.00 mm tall: thin" under "Tab height"
+(`out/app/cutout-tab-flat-thin.png`); raised with "at least" 1.6 mm the
+note goes and the border ramps up to the tab
+(`out/app/cutout-tab-flat-raised-3d.png`).
+
+**Exports**, Snapmaker Orca `--info`, all manifold: `out/hang/frog-tab.3mf`
+(2.1 mm) 100.0 x 49.2 x 3.08 mm, 6,840.2 mm³ in 214,116 facets;
+`out/hang/level-tab.3mf` 100.0 x 49.2 x 1.00 mm, 3,346.7 mm³ in 157,644;
+`out/hang/level-tab-least.3mf` 1.64 mm, 3,370.0 mm³ in 157,848.
+
+**Unchanged** byte for byte against the tool at 1f73197: the six plans
+without a hanging of the earlier entries.

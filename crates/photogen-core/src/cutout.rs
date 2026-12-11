@@ -996,15 +996,17 @@ pub fn build_loop(plan: &mut Plan, parts: &[Part], filament: u8, min_layers: usi
 
 /// Builds a tab, its pixels marked [`Part::Loop`] in `parts`, as part of
 /// the border it swells from, of `filament` (the border's) from the base
-/// up. Its top is plain, one height all across: beside a `level` border,
-/// that border's height; beside a following one, the middle height of the
-/// border columns it touches or `min_layers`, whichever is taller, and the
-/// border then climbs or falls to it on either side no faster than a
-/// following border does along its length ([`BORDER_SLOPE_LAYERS`]). The
-/// subject is left as it was, and nothing of the tab's height comes from
-/// the subject's surface or the depth map. The plan grows taller if the tab
-/// stands above every column. Returns the tab's height, in layers.
-pub fn build_tab(plan: &mut Plan, parts: &[Part], filament: u8, min_layers: usize, level: bool) -> usize {
+/// up. Its top is plain, one height all across: half way between the
+/// lowest and highest border columns it touches, which beside a level
+/// border, or any border on a level piece, is the border's own height; or
+/// `min_layers` if the user asked for a tab at least that tall. The border
+/// then climbs or falls to it on either side no faster than a following
+/// border does along its length ([`BORDER_SLOPE_LAYERS`]); where it already
+/// stands at the tab's height it is left alone. The subject is left as it
+/// was, and nothing of the tab's height comes from the subject's surface or
+/// the depth map. The plan grows taller if the tab stands above every
+/// column. Returns the tab's height, in layers.
+pub fn build_tab(plan: &mut Plan, parts: &[Part], filament: u8, min_layers: usize) -> usize {
     let (width, height, depth) = (plan.width, plan.height, plan.depth);
     let column = |p: usize| plan.stacks[p * depth..(p + 1) * depth].iter().take_while(|&&f| f != EMPTY).count();
     let tab: Vec<bool> = parts.iter().map(|&p| p == Part::Loop).collect();
@@ -1017,7 +1019,7 @@ pub fn build_tab(plan: &mut Plan, parts: &[Part], filament: u8, min_layers: usiz
     // side and falls on the other, each by half the step.
     let (low, high) = (beside.iter().copied().min().unwrap_or(0), beside.iter().copied().max().unwrap_or(0));
     let middle = (low + high).div_ceil(2);
-    let top = if level { middle } else { middle.max(min_layers) };
+    let top = middle.max(min_layers);
     // Within how far of the tab's top the border must stand to meet it
     // gently: cones falling and rising from the top across the border, no
     // steeper than the limit.
@@ -1030,7 +1032,7 @@ pub fn build_tab(plan: &mut Plan, parts: &[Part], filament: u8, min_layers: usiz
     let shaped: Vec<usize> = (0..parts.len())
         .map(|p| match parts[p] {
             Part::Loop => top,
-            Part::Border if !level => {
+            Part::Border => {
                 let (low, high) = (lowest[p].round().max(0.0) as usize, highest[p].round().max(0.0) as usize);
                 column(p).clamp(low, high.max(low))
             }

@@ -125,8 +125,8 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
   printed outline, its
   narrowest part, border and border filament, the border's height and
   rise, and what the piece hangs by: nothing, a hole, a loop or a tab, with the
-  hole's diameter, the loop's ring width, the tab's width and fillet radius and the place (all disabled with
-  no cutout, and the sizes and place with nothing to hang by). A width the nozzle cannot print, or prints as one fragile line, gets a few words in the warning colour on a row under its control, the reason on hovering (`job::width_warnings`, as `simulate` words it). The library (the user's own, or HueForge's if they have not made
+  hole's diameter, the loop's ring width, the tab's width and fillet radius, the tab's height ("at least" ticked with a height, or "as the border", the default) and the place (all disabled with
+  no cutout, and the sizes and place with nothing to hang by). A width the nozzle cannot print, or prints as one fragile line, gets a few words in the warning colour on a row under its control, the reason on hovering (`job::width_warnings`, as `simulate` words it); a tab the last plan made thinner than holds a key ring gets the same under "Tab height" (`Planned::tab_warning`), and the report's warning line. The library (the user's own, or HueForge's if they have not made
   one, unless another is opened) and a calibration file (`calibration.json` in the working folder
   if there is one). The owned filaments with swatch, TD and a mark for
   measured ones: up to one per tool is chosen, one of them as the base,
@@ -719,6 +719,7 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - [x] The crop drawn as a rectangle on the picture
 - [x] A cutout's hole, loop or tab chosen beside the other cutout controls and placed by a click on the picture
 - [x] A width of border, ring, tab or hole that the nozzle prints badly noted under its control
+- [x] A tab's least height chosen beside its other controls, "as the border" unless ticked, with a note under it when the planned tab is thin
 - [x] Unprinted pixels shown over a checkerboard of fixed on-screen size
 - [x] The split between filaments and settings, and the left column's width, dragged and remembered
 - [x] Export in a toolbar, statistics in a right-hand panel that starts closed, their headline in the status line

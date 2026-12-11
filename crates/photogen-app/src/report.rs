@@ -37,6 +37,9 @@ pub struct Report {
     pub cutout: Option<String>,
     /// Where a cutout's hole or loop is, and how it is made.
     pub hang: Option<String>,
+    /// For a tab thinner than holds a key ring: a few words, and the
+    /// sentence `simulate` prints after "Warning:".
+    pub tab_warning: Option<(String, String)>,
     /// Slab order, never-on-top and printable colors when flat; ramps and
     /// heights in relief.
     pub detail: Vec<String>,
@@ -223,6 +226,7 @@ impl Report {
             texture,
             cutout,
             hang: planned.hang_words(),
+            tab_warning: planned.tab_warning().map(|w| (w.short, w.words)),
             detail,
             black: format!(
                 "Colors are judged as the print is seen: the {:.1}% that its darkest tone reflects is taken for black",
@@ -248,6 +252,7 @@ impl Report {
         lines.extend(self.texture.clone());
         lines.extend(self.cutout.clone());
         lines.extend(self.hang.clone());
+        lines.extend(self.tab_warning.as_ref().map(|(_, words)| format!("Warning: {words}")));
         lines.extend(self.detail.iter().cloned());
         lines.push(self.black.clone());
         lines.push(self.stacks.clone());
@@ -348,7 +353,16 @@ mod tests {
         assert!(report.headline.starts_with("a piece "), "{}", report.headline);
         let named = Settings { border_filament: Some(2), ..settings.clone() };
         assert!(Report::of(&planned, &set, &named).cutout.unwrap().contains("border of Yellow"));
-        let bare = Settings { border_mm: 0.0, ..settings };
+        let bare = Settings { border_mm: 0.0, ..settings.clone() };
         assert!(Report::of(&planned, &set, &bare).cutout.unwrap().contains(", with no border;"));
+        assert!(report.tab_warning.is_none());
+
+        // A tab as thin as a 1.0 mm piece is warned of, as `simulate` says it.
+        let thin = Settings { hang: photogen_core::cutout::Hang::Tab, base_thickness_mm: 0.6, ..settings };
+        let planned = run(&image(120, 90), &maps, &set, &SNAPMAKER_U1, &thin).unwrap();
+        let report = Report::of(&planned, &set, &thin);
+        let (short, words) = report.tab_warning.clone().unwrap();
+        assert_eq!(short, "1.00 mm tall: thin");
+        assert!(report.lines().contains(&format!("Warning: {words}")));
     }
 }

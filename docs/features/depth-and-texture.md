@@ -29,7 +29,7 @@ relief print, this is where the user sees relief becoming worthwhile.
 (`objects.rs` for clicks), CLI `depth`, `mask`, `object`, `simulate
 --depth --texture --texture-smoothing --texture-steps --texture-steep`,
 `--level` and `--keep --border --fit-subject --stepped-outline
---hang --hang-at --hole --loop-width --tab-wall --tab-blend`;
+--hang --hang-at --hole --loop-width --tab-wall --tab-blend --tab-least`;
 `tools/depth_map.py`, `tools/subject_mask.py` and `tools/object_mask.py`
 as the reference.
 
@@ -332,16 +332,34 @@ Cutouts, with `simulate --keep MASK`:
     itself is left as it was. So it is under a level border too: a ring is
     not part of the border.
   - **The tab's height** (`cutout::build_tab`). A tab is part of its
-    border, and its top is plain, one height all across. Beside a level
-    border it is that border's height, top flush, whatever the 1.6 mm
-    least. Beside a following border it is half way between the lowest
-    and highest border columns it touches, or 1.6 mm with the base if that
-    is taller, and the border climbs or falls to it on either side no
-    faster than 1.5 layers a pixel, so where the subject steps under the
-    join the border rises on one side and falls on the other, each by
+    border, stands no higher than it in every border mode, and its top is
+    plain, one height all across: half way between the lowest and highest
+    border columns it touches. Beside a level border, or any border on a
+    piece with no texture, that is the border's own height, flush, and the
+    border is left as it was. Where the subject steps under the join the
+    border climbs or falls to the tab on either side no faster than 1.5
+    layers a pixel, rising on one side and falling on the other, each by
     about half the step. Nothing of the tab's height is read from the
     depth map or the subject's surface. With no border, a tab climbs from
-    the subject as a ring does.
+    the subject as a ring does, from the subject's own height.
+  - **A least height for a tab** (`--tab-least MM`,
+    `Settings::tab_least_mm`, "Tab height: at least" in the screen; off
+    unless asked, "as the border", and off in older settings files) raises
+    the tab to that height, base included, and the border climbs to it on
+    either side no faster than 1.5 layers a pixel. The ring keeps its own
+    1.6 mm least and is not changed by it: the ring stands clear of the
+    piece and alone carries the key ring, while a tab is backed along 8 mm
+    of the piece and its border, so it is left as thin as the piece unless
+    asked.
+  - **A thin tab** (`Planned::tab_warning`) is warned of when its wall
+    beyond the hole, as wide as asked and as tall as the tab stands with
+    the base, is less across than `job::SOUND_SECTION_MM2`, 2.56 mm²: that
+    of the ring at its defaults, 1.6 mm wide and 1.6 mm tall, the least
+    judged to hold a key ring. With the default 2 mm wall a tab of 1.28 mm
+    or more is sound; a level piece on a 0.6 mm base, 1.0 mm, is not. The
+    warning says what it is and that a least height raises it: a
+    `Warning:` line in `simulate` and the report, and a note under "Tab
+    height" in the screen, from the last plan.
   - **Size.** The loop or tab is built after the plan. The print grows to
     hold it, with a pixel clear round it, and with `--fit-subject` the
     width asked for is the piece's without its loop or tab: adding or
@@ -521,8 +539,8 @@ frog crop.
   exports read as manifold in the slicer, and the hole's and opening's
   corners lie on their circles to 5 µm. Plans without a hole or loop are
   unchanged byte for byte.
-- **A tab on the frog** (2026-12-10, predictions and checks of the
-  export): the piece stays 100.0 x 49.2 x 3.08 mm, the tab 13 layers
+- **A tab on the frog** (2026-12-10, predictions and checks of the export, its height since changed, see below):
+  the piece stays 100.0 x 49.2 x 3.08 mm, the tab 13 layers
   (1.64 mm) at least, climbing from the border's 10 to 12 with no step
   over 1 layer (2 on a level piece); 1,211 regions, 123 tool changes,
   error 3.9, as without. It meets the piece along 8.4 mm of the former
@@ -532,8 +550,8 @@ frog crop.
   in the slicer; its hole round to 5 µm. The user judged the hole
   "reasonable" and the ring easy to snap off, from the slicer's preview.
   The user found the tab "looks great" in the screen and the slicer.
-- **The tab's plain top** (2026-12-10, predictions, with the eight-filament
-  calibration): on the 2.1 mm frog the tab's 152 columns stood at 10 to 13
+- **The tab's plain top** (2026-12-10, predictions, with the eight-filament calibration, with the 1.6 mm floor since dropped:
+  see below): on the 2.1 mm frog the tab's 152 columns stood at 10 to 13
   layers, climbing from the border, and now all stand at 13, the border
   beside them raised 1 to 2 layers in 25 columns. Placed where the head
   steps down to the back, they stood at 11 to 24 and now all at 18, the
@@ -541,6 +559,19 @@ frog crop.
   lowered by up to 4, no neighbouring columns more than 2 apart. Under a
   level border the tab is flush: all 5 layers on a level piece (before, 5
   to 13), all 31 at 2.1 mm.
+- **A tab no higher than its border** (2026-12-10, predictions, with the
+  eight-filament calibration). The 1.6 mm floor is gone unless asked for.
+  On the level frog with a following border, the user's case, the tab
+  stood at 13 layers (1.64 mm) with the border beside it raised to 12;
+  now it and the border beside it stand at 5 (1.00 mm), the border as
+  without a tab, and the plan's regions and tool changes are those
+  without a tab (648 and 20, against 656 and 28); it is warned of as thin
+  (2.0 mm² across). With `--tab-least 1.6` it is as before: 13 layers, 28
+  tool changes, not warned of. On the 2.1 mm frog the tab stood at 13
+  with the border beside it raised; now at 11 (1.48 mm), the border as
+  without a tab (10 to 12), 1,181 regions and 123 tool changes as without,
+  not warned of. At the head's step it is 18 layers, as before. The
+  exports of both frogs are manifold in the slicer.
 - **Steps show.** Within 0.8 mm of a one-layer step the print is 0.3 to
   0.4 further from its prediction, and about 2 further beside a step of
   two or three layers. In the photo the fastest changes of height carry
@@ -850,8 +881,10 @@ Models in use:
   border, where the subject steps under the join, the border is raised on
   the low side and lowered on the high side, up to half the step each,
   for a few mm, so there it stands above or below the subject beside it.
-  Under a level border a tab is no taller than the border, which on a
-  level piece is 1.0 mm on a 0.6 mm base, thinner than a ring's 1.6 mm.
+- **A tab is as thin as its border unless asked**: on a level piece on a
+  0.6 mm base it is 1.0 mm, warned of but not raised. Its warning's
+  threshold, the default ring's cross-section, is a judgment from the
+  ring's own least, not a measured strength.
 - **Width warnings take widths as whole pixels**, as the border and walls
   are drawn: a width half way between two pixels can fall either side of
   its warning by rounding, and a smoothed outline moves the printed edge
@@ -995,6 +1028,9 @@ Cutouts:
 - [x] A hole or loop placed by a click on the picture in the desktop screen
 - [x] A tab: the outline swelling round a hole with fillets on both sides, one body with the border, joined without a corner or a step, manifold in the export
 - [x] A tab flush with a level border, and with a plain top beside a following one that the border climbs or falls to gently
+- [x] A tab no higher than its border in every border mode, flush on a piece with no texture
+- [x] A least height for a tab, off unless asked, from `simulate` and the screen, the border climbing to it
+- [x] A warning, in `simulate`, the report and the screen, for a tab thinner than the default ring's cross-section
 - [x] Warnings, in `simulate` and beside the screen's controls, for border, ring, tab and hole widths the nozzle cannot print or prints as one line, and for holes too small to pass a key ring
 - [ ] Print the frog with a tab or a hole and judge its strength and how the join feels
 - [ ] Edit by hand what the models give: trim the mask, flatten or change the height of chosen parts
@@ -1054,9 +1090,9 @@ Objects on planes:
   edge)? A print will say.
 - Should the tab replace the ring as what "a loop" means? The agent
   thinks so: it meets the piece along more than twice the length, with no
-  corner, and its wall is wider. Is it strong enough at 1.64 mm, and
-  should a loop or tab stand at the piece's own height on a level cutout
-  rather than above it? Should its size count in the width asked for when
+  corner, and its wall is wider. Is a tab as thin as the border strong
+  enough, and is the warning's threshold (the default ring's
+  cross-section) the right one? Should its size count in the width asked for when
   sized by the subject (now it does not)? A print will say.
 - Should a hole have a ring of the border's filament round it, so its
   wall shows one filament rather than the color layers cut through?
