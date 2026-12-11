@@ -243,6 +243,11 @@ Open, waiting on the user:
   recorded for this model. Runner-up SAM 2 tiny (Apache-2.0 throughout,
   155 MB) trained on the same data and more ([depth and
   texture](features/depth-and-texture.md)).
+- Three choices made by the agent for hanging a cutout, to keep or change
+  after a print: a loop stands at least 1.6 mm with the base (taller than
+  a level 1.0 mm piece); with "size by the subject" the width asked for is
+  the piece's without its loop; and a hole's wall is at least 1.2 mm
+  ([depth and texture](features/depth-and-texture.md)).
 
 ## Dependencies
 

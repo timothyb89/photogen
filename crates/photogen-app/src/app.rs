@@ -13,7 +13,7 @@ use eframe::egui::{
     self, Color32, ColorImage, CursorIcon, Pos2, Rect, RichText, Sense, TextureFilter, TextureHandle,
     TextureOptions, TextureWrapMode, Ui, Vec2, pos2, vec2,
 };
-use photogen_core::cutout::{BorderHeight, SubjectMask};
+use photogen_core::cutout::{BorderHeight, Hang, SubjectMask};
 use photogen_core::filament::Library;
 use photogen_core::job::{Maps, Mode, Order, Settings, TEXTURE_WITH_DEPTH_MM, base_fits_layers};
 use photogen_core::printer::Printer;
@@ -232,6 +232,9 @@ pub struct App {
     crop_shape: bool,
     /// Squares shown where nothing is printed.
     checker: Option<TextureHandle>,
+    /// Whether the middle shows the whole image for placing a cutout's hole
+    /// or loop by clicking on it.
+    placing: bool,
 }
 
 impl App {
@@ -322,6 +325,7 @@ impl App {
             crop_drag: None,
             crop_shape: false,
             checker: None,
+            placing: false,
         }
     }
 
@@ -352,6 +356,23 @@ impl App {
     pub fn set_cropping(&mut self, cropping: bool) {
         self.cropping = cropping;
         self.crop_drag = None;
+        self.placing &= !cropping;
+    }
+
+    /// Shows the whole image in the middle for placing a cutout's hole or
+    /// loop with a click, or the pictures again.
+    pub fn set_placing(&mut self, placing: bool) {
+        self.placing = placing;
+        if placing {
+            self.set_cropping(false);
+        }
+    }
+
+    /// Puts a cutout's hole or loop on the outline nearest `at`, a point
+    /// given as fractions of the image's width and height, as a click on
+    /// the image does.
+    pub fn place_hang(&mut self, at: [f64; 2]) {
+        self.settings.hang_at = Some(at.map(|v| v.clamp(0.0, 1.0)));
     }
 
     /// The crop on screen: the one being dragged, or the one set.
@@ -769,6 +790,7 @@ impl App {
 
     /// The cutout's controls, shown under the subject mask that brings them.
     fn cutout_controls(&mut self, ui: &mut Ui) {
+        let mut place = None;
         let s = &mut self.settings;
         ui.checkbox(&mut s.cutout, "Cut the print to the subject's outline").on_hover_text(
             "Print only the subject, cut to its outline, as the subject mask gives it; nothing is printed elsewhere, not even the base",
@@ -841,8 +863,59 @@ impl App {
                         .accessible_name("Border rise, as a share of the subject's");
                 });
                 ui.end_row();
+
+                ui.label("Hang by").on_hover_text("Something to hang the piece by, as a keychain or an ornament");
+                ui.horizontal(|ui| {
+                    ui.radio_value(&mut s.hang, Hang::None, "Nothing");
+                    ui.radio_value(&mut s.hang, Hang::Hole, "A hole")
+                        .on_hover_text("A round hole through the piece, base and all, with at least 1.2 mm of the piece round it");
+                    ui.radio_value(&mut s.hang, Hang::Loop, "A loop").on_hover_text(
+                        "A ring joined to the outline from outside, of the border's filament, standing at least 1.6 mm and climbing gently from the piece",
+                    );
+                });
+                ui.end_row();
+
+                let hanging = s.hang != Hang::None;
+                ui.label("Hole").on_hover_text("Diameter in mm of the hole, or of the loop's opening");
+                ui.add_enabled_ui(hanging, |ui| {
+                    ui.add(slider(&mut s.hole_mm, 1.0..=8.0).suffix(" mm").step_by(0.1).max_decimals(2))
+                        .accessible_name("Hole diameter in mm");
+                });
+                ui.end_row();
+
+                ui.label("Loop ring").on_hover_text("Width in mm of the loop's ring");
+                ui.add_enabled_ui(s.hang == Hang::Loop, |ui| {
+                    ui.add(slider(&mut s.loop_width_mm, 0.8..=4.0).suffix(" mm").step_by(0.1).max_decimals(2))
+                        .accessible_name("Loop ring width in mm");
+                });
+                ui.end_row();
+
+                ui.label("Place").on_hover_text("Where on the outline the hole or loop goes");
+                ui.add_enabled_ui(hanging, |ui| {
+                    ui.horizontal(|ui| {
+                        let words = match s.hang_at {
+                            None => "above the centre".to_string(),
+                            Some([x, y]) => format!("near {:.0}%, {:.0}%", 100.0 * x, 100.0 * y),
+                        };
+                        ui.label(words);
+                        if ui
+                            .add(egui::Button::selectable(self.placing, "On the picture"))
+                            .on_hover_text("Show the whole image and click where the piece should hang from")
+                            .clicked()
+                        {
+                            place = Some(!self.placing);
+                        }
+                        if s.hang_at.is_some() && ui.small_button("Centre").on_hover_text("Back to straight above the subject's centre").clicked() {
+                            s.hang_at = None;
+                        }
+                    });
+                });
+                ui.end_row();
             });
         });
+        if let Some(placing) = place {
+            self.set_placing(placing);
+        }
     }
 
     fn library_controls(&mut self, ui: &mut Ui) {
@@ -1169,6 +1242,9 @@ impl App {
             if let Some(cutout) = &r.cutout {
                 ui.label(cutout);
             }
+            if let Some(hang) = &r.hang {
+                ui.label(hang);
+            }
             for line in &r.detail {
                 ui.label(line);
             }
@@ -1396,6 +1472,57 @@ impl App {
         }
     }
 
+    /// The middle while placing a cutout's hole or loop: the whole image,
+    /// the crop dimmed around it, and a mark where it was asked for. A
+    /// click puts it on the outline nearest the point clicked.
+    fn place_panel(&mut self, ui: &mut Ui) {
+        let width = ui.available_width();
+        ui.horizontal_wrapped(|ui| {
+            ui.set_max_width(width);
+            if ui.button("Above the centre").on_hover_text("Straight above the subject's centre of area, so that the piece hangs straight").clicked() {
+                self.settings.hang_at = None;
+            }
+            if ui.button("Done").on_hover_text("Back to the pictures").clicked() {
+                self.set_placing(false);
+            }
+            ui.weak("Click near the outline where the piece should hang from; the hole or loop goes on the outline nearest the click.");
+        });
+        let Some(texture) = self.image_preview.clone() else {
+            ui.weak("Open an image to place a hole or loop on it.");
+            return;
+        };
+        let area = ui.available_rect_before_wrap();
+        let response = ui.allocate_rect(area, Sense::click()).accessible_name("Place the hole or loop: click near the outline");
+        let image = View::FIT.placement(area.shrink(12.0), texture.resolution());
+        let rect = crop::on_screen(self.settings.crop.unwrap_or(crop::WHOLE), image);
+        let painter = ui.painter_at(area);
+        painter.rect_filled(area, 0.0, ui.visuals().extreme_bg_color);
+        painter.image(texture.id(), image, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), Color32::WHITE);
+        let dim = Color32::from_black_alpha(120);
+        for outside in [
+            Rect::from_min_max(image.min, pos2(image.max.x, rect.min.y)),
+            Rect::from_min_max(pos2(image.min.x, rect.max.y), image.max),
+            Rect::from_min_max(pos2(image.min.x, rect.min.y), pos2(rect.min.x, rect.max.y)),
+            Rect::from_min_max(pos2(rect.max.x, rect.min.y), pos2(image.max.x, rect.max.y)),
+        ] {
+            painter.rect_filled(outside, 0.0, dim);
+        }
+        if let Some([x, y]) = self.settings.hang_at {
+            let at = pos2(image.min.x + x as f32 * image.width(), image.min.y + y as f32 * image.height());
+            painter.circle_stroke(at, 9.0, egui::Stroke::new(3.0, Color32::BLACK));
+            painter.circle_stroke(at, 9.0, egui::Stroke::new(1.5, Color32::WHITE));
+        }
+        if response.hovered() {
+            ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
+        }
+        if response.clicked()
+            && let Some(pos) = response.interact_pointer_pos()
+        {
+            let at = (pos - image.min) / image.size();
+            self.place_hang([f64::from(at.x), f64::from(at.y)]);
+        }
+    }
+
     /// The texture of a picture of the plan on screen, sent to the
     /// graphics card the first time it is shown.
     fn texture(&mut self, ctx: &egui::Context, picture: Picture) -> Option<TextureHandle> {
@@ -1456,9 +1583,10 @@ impl App {
             .size_range(280.0..=700.0)
             .show_collapsible(ui, &mut open, |ui| self.statistics_panel(ui));
         self.statistics_open = open;
-        egui::CentralPanel::default().show(ui, |ui| match self.cropping {
-            true => self.crop_panel(ui),
-            false => self.pictures_panel(ui),
+        egui::CentralPanel::default().show(ui, |ui| match (self.cropping, self.placing && self.is_cutout()) {
+            (true, _) => self.crop_panel(ui),
+            (false, true) => self.place_panel(ui),
+            (false, false) => self.pictures_panel(ui),
         });
         self.export_report(&ctx);
         self.suggestions_window(&ctx);
@@ -2027,6 +2155,29 @@ mod tests {
         frame(&ctx, &mut app, 1.2);
         frame(&ctx, &mut app, 2.0);
         assert!(!calls.borrow().jobs[1].settings.cutout);
+    }
+
+    #[test]
+    fn a_hole_or_loop_is_placed_by_a_click_and_planned_with_the_cutout() {
+        let (ctx, mut app, calls) = started();
+        let mask = SubjectMask::new(60, 45, vec![1.0; 60 * 45]).unwrap();
+        answer(&calls, Event::Mask { path: "mask.png".into(), mask });
+        frame(&ctx, &mut app, 0.0);
+        app.settings_mut().hang = Hang::Loop;
+        // Placing and cropping take the middle in turn.
+        app.set_cropping(true);
+        app.set_placing(true);
+        assert!(app.placing && !app.cropping);
+        app.set_cropping(true);
+        assert!(!app.placing);
+        // A click anywhere on the image is a point of it; beyond its edge, its edge.
+        app.set_placing(true);
+        app.place_hang([0.25, -0.5]);
+        frame(&ctx, &mut app, 0.1);
+        frame(&ctx, &mut app, 1.0);
+        let job = calls.borrow().jobs.last().unwrap().clone();
+        assert_eq!((job.settings.hang, job.settings.hang_at), (Hang::Loop, Some([0.25, 0.0])));
+        assert!(job.settings.cutout);
     }
 
     #[test]

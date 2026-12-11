@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Error;
 use crate::color::{Lab, linear_to_oklab};
-use crate::cutout::{self, BorderHeight, Part, SubjectMask};
+use crate::cutout::{self, BorderHeight, Hang, Hanging, Part, SubjectMask};
 use crate::export::{CornerShift, PrintVolume, write_3mf_with};
 use crate::filament::Filament;
 use crate::frame::{FrameConfig, FrameFilaments, PrintFile, frame, neutral_extremes};
@@ -169,6 +169,18 @@ pub struct Settings {
     /// border, as smooth curves rather than the pixels' stair steps. The
     /// printed edge then lies within half a pixel of the planned one.
     pub smooth_outline: bool,
+    /// Cutout: what the piece hangs by, as a keychain or an ornament:
+    /// nothing, a hole through it, or a loop joined to its outline.
+    pub hang: Hang,
+    /// Cutout, with a hole or loop: the point, as fractions of the image's
+    /// width and height, nearest which it goes on the outline. When absent,
+    /// straight above the subject's centre of area, so the piece hangs
+    /// straight.
+    pub hang_at: Option<[f64; 2]>,
+    /// Cutout: the diameter in mm of the hole, or of the loop's opening.
+    pub hole_mm: f64,
+    /// Cutout, with a loop: the width in mm of its ring.
+    pub loop_width_mm: f64,
 }
 
 impl Default for Settings {
@@ -205,6 +217,10 @@ impl Default for Settings {
             border_rise: 1.0,
             fit_to_subject: false,
             smooth_outline: true,
+            hang: Hang::None,
+            hang_at: None,
+            hole_mm: 3.0,
+            loop_width_mm: 1.6,
         }
     }
 }
@@ -375,6 +391,8 @@ pub struct Planned {
     /// For a cutout with a smooth outline, how the corners of its pixels
     /// move when it is made into meshes.
     pub outline: Option<CornerShift>,
+    /// For a cutout with a hole or loop to hang it by, where that is.
+    pub hang: Option<Hanging>,
 }
 
 impl Planned {
@@ -426,10 +444,10 @@ impl Planned {
             (None, Detail::Relief { heights, .. }) => heights.iter().map(|&h| f32::from(h)).collect(),
             (None, Detail::Flat { .. }) => return None,
         };
-        // A textured cutout's border stands as it was built, counted from
-        // the color layers as the subject's rise is.
+        // A textured cutout's border and loop stand as they were built,
+        // counted from the color layers as the subject's rise is.
         if let (Some(_), Some(parts)) = (&self.texture, &self.cutout) {
-            for (p, _) in parts.iter().enumerate().filter(|&(_, &part)| part == Part::Border) {
+            for (p, _) in parts.iter().enumerate().filter(|&(_, &part)| matches!(part, Part::Border | Part::Loop)) {
                 heights[p] = self.column_height(p) as f32 - self.config.color_layers as f32;
             }
         }
@@ -442,14 +460,45 @@ impl Planned {
         self.plan.stacks[p * self.plan.depth..(p + 1) * self.plan.depth].iter().take_while(|&&f| f != EMPTY).count()
     }
 
-    /// The piece's height in mm, base and tallest column, when texture or
-    /// relief makes it differ from the base and the color layers alone.
+    /// The piece's height in mm, base and tallest column, when texture,
+    /// relief or a loop makes it differ from the base and the color layers
+    /// alone.
     pub fn total_height_mm(&self) -> Option<f64> {
-        if self.texture.is_none() && matches!(self.detail, Detail::Flat { .. }) {
+        let tallest = (0..self.plan.width * self.plan.height).map(|p| self.column_height(p)).max().unwrap_or(0);
+        let level = self.texture.is_none() && matches!(self.detail, Detail::Flat { .. });
+        if level && tallest <= self.config.color_layers {
             return None;
         }
-        let tallest = (0..self.plan.width * self.plan.height).map(|p| self.column_height(p)).max().unwrap_or(0);
         Some(self.config.base_thickness_mm + tallest as f64 * self.config.layer_height_mm)
+    }
+
+    /// For a cutout with a hole or loop, a sentence on where it is and how
+    /// it is made, its place in mm from the piece's top left corner.
+    pub fn hang_words(&self) -> Option<String> {
+        let hang = self.hang.as_ref()?;
+        let mm = |px: f64| px * self.size.pixel_mm;
+        let [left, top, ..] = self.piece_px().unwrap_or([0; 4]);
+        let at = format!(
+            "centred {:.1} mm from the piece's left and {:.1} mm from its top",
+            mm(hang.centre[0] + 0.5 - left as f64),
+            mm(hang.centre[1] + 0.5 - top as f64)
+        );
+        Some(match hang.kind {
+            Hang::Hole => format!(
+                "Hangs by a {:.1} mm hole, {at}, with {:.1} mm of wall to the outline at its narrowest{}",
+                mm(hang.hole_px),
+                mm(hang.wall_px),
+                if hang.moved { "; there was no room on the line from its place toward the subject's centre, so it is at the nearest place with room" } else { "" }
+            ),
+            Hang::Loop => format!(
+                "Hangs by a loop: a {:.1} mm ring round a {:.1} mm opening, {at}, standing {:.2} mm ({} layers on the base) where clear of the piece",
+                mm(hang.wall_px),
+                mm(hang.hole_px),
+                self.config.base_thickness_mm + hang.layers as f64 * self.config.layer_height_mm,
+                hang.layers
+            ),
+            Hang::None => return None,
+        })
     }
 
     /// For a textured print, how its steps of [`STEP_MEASURED_LAYERS`] or
@@ -644,6 +693,13 @@ pub fn run_watched(
             if !(settings.border_rise.is_finite() && settings.border_rise >= 0.0) {
                 return Err(Error::InvalidPrint("a border's rise is a share of the subject's, 0 or more".into()));
             }
+            let positive = |mm: f64| mm.is_finite() && mm > 0.0;
+            if settings.hang != Hang::None && !(positive(settings.hole_mm) && positive(settings.loop_width_mm)) {
+                return Err(Error::InvalidPrint("a hole, and a loop's opening and ring, need a width above 0".into()));
+            }
+            if settings.hang_at.is_some_and(|at| !at.iter().all(|v| v.is_finite())) {
+                return Err(Error::InvalidPrint("a hole or loop's place is a point given as fractions of the image".into()));
+            }
             if settings.fit_to_subject && settings.width_mm <= 2.0 * settings.border_mm {
                 return Err(Error::InvalidPrint(format!(
                     "a piece {} mm wide has no room for a {} mm border on either side",
@@ -691,16 +747,21 @@ pub fn run_watched(
         }
         _ => settings.crop,
     };
+    let whole = [image.width, image.height];
+    let bounds = match crop {
+        Some(crop) => crop_px(image, crop)?,
+        None => [0, 0, image.width, image.height],
+    };
     let cropped;
     let image = match crop {
-        Some(crop) => {
-            cropped = image.crop(crop_px(image, crop)?);
+        Some(_) => {
+            cropped = image.crop(bounds);
             &cropped
         }
         None => image,
     };
-    let size = printer.print_size(image.width, image.height, settings.width_mm, pixel_mm)?;
-    let source = image.resize(size.width_px, size.height_px);
+    let mut size = printer.print_size(image.width, image.height, settings.width_mm, pixel_mm)?;
+    let mut source = image.resize(size.width_px, size.height_px);
 
     let params = EstimateParams::default();
     let config = settings.stack_config();
@@ -719,6 +780,41 @@ pub fn run_watched(
         }
         None => None,
     };
+    // Where a hole or loop is asked for, in the print's pixels.
+    let hang_at = settings.hang_at.map(|[fx, fy]| {
+        let [left, top, right, bottom] = bounds.map(|v| v as f64);
+        let along = |f: f64, whole: usize, low: f64, high: f64, px: usize| (f * whole as f64 - low) / (high - low) * px as f64 - 0.5;
+        [along(fx, whole[0], left, right, size.width_px), along(fy, whole[1], top, bottom, size.height_px)]
+    });
+    let px = |mm: f64| mm / pixel_mm;
+    // A hole is placed in the piece, border and all, and taken out of the
+    // subject before it is cut, so that what it leaves is tidied with the
+    // rest. The plan itself is made from the whole subject.
+    let hole = match (&kept, settings.hang) {
+        (Some(kept), Hang::Hole) => {
+            let ring = cutout::border(kept, size.width_px, size.height_px, rules.border_px);
+            let printed: Vec<bool> = kept.iter().zip(&ring).map(|(&k, r)| k || r.is_some()).collect();
+            let wall = cutout::HOLE_WALL_MM;
+            match cutout::place_hole(&printed, kept, size.width_px, size.height_px, hang_at, px(settings.hole_mm), px(wall)) {
+                Ok(hole) => Some(hole),
+                Err(room) => {
+                    return Err(Error::InvalidPrint(format!(
+                        "no part of the piece has room for a {} mm hole with {wall} mm of wall round it: the widest takes one of {:.1} mm",
+                        settings.hole_mm,
+                        (2.0 * (room * pixel_mm - wall)).max(0.0)
+                    )));
+                }
+            }
+        }
+        _ => None,
+    };
+    let mut cut: Option<Vec<bool>> = kept.as_ref().map(|kept| {
+        let mut cut = kept.clone();
+        for &[x, y] in hole.iter().flat_map(|hole| &hole.pixels) {
+            cut[y as usize * size.width_px + x as usize] = false;
+        }
+        cut
+    });
     let filled;
     let planning = match &kept {
         Some(kept) => {
@@ -807,21 +903,21 @@ pub fn run_watched(
         }
         None => (plan, None),
     };
-    if let Some(kept) = &kept {
+    if let Some(cut) = &cut {
         reached(watch, Stage::Cutting)?;
-        cutout::empty_outside(&mut plan, kept);
+        cutout::empty_outside(&mut plan, cut);
         if let Some(rise) = &mut texture {
-            for (h, _) in rise.iter_mut().zip(kept).filter(|(_, k)| !**k) {
+            for (h, _) in rise.iter_mut().zip(cut).filter(|(_, k)| !**k) {
                 *h = 0;
             }
         }
         if let Detail::Relief { heights, .. } = &mut detail {
             // As with texture, bumps the outline cuts down to specks are
             // shaved, measured within the subject alone.
-            for (h, _) in heights.iter_mut().zip(kept).filter(|(_, k)| !**k) {
+            for (h, _) in heights.iter_mut().zip(cut).filter(|(_, k)| !**k) {
                 *h = 0;
             }
-            texture::level_within(heights, Some(kept), plan.width, plan.height, plan.depth, area_px(SMALL_REGION_MM2), false);
+            texture::level_within(heights, Some(cut), plan.width, plan.height, plan.depth, area_px(SMALL_REGION_MM2), false);
             for (p, &h) in heights.iter().enumerate() {
                 plan.stacks[p * plan.depth + usize::from(h)..(p + 1) * plan.depth].fill(EMPTY);
             }
@@ -835,9 +931,18 @@ pub fn run_watched(
         // cut first, so nothing joins what is cut away.
         plan.absorb_small_regions(&model, area_px(SMALL_REGION_MM2), &limits);
     }
-    let parts = match &kept {
-        Some(kept) => {
-            let ring = cutout::border(kept, plan.width, plan.height, rules.border_px);
+    let mut parts = match (&kept, &cut) {
+        (Some(kept), Some(cut)) => {
+            // The border rings the whole subject, not a hole in it; where
+            // its nearest part of the subject went with a hole, it follows
+            // the subject beside the hole instead.
+            let mut ring = cutout::border(kept, plan.width, plan.height, rules.border_px);
+            if let Some(hole) = &hole {
+                for &[x, y] in &hole.pixels {
+                    ring[y as usize * plan.width + x as usize] = None;
+                }
+                cutout::repoint(&mut ring, cut, plan.width, plan.height);
+            }
             // A border's rise is counted from what every column has: a flat
             // print's color layers, nothing in relief.
             let floor = match settings.mode {
@@ -846,7 +951,7 @@ pub fn run_watched(
             };
             let shape = cutout::BorderShape { height: settings.border_height, rise: settings.border_rise, floor };
             cutout::build_border(&mut plan, &ring, border_filament as u8, &shape);
-            let parts = cutout::parts(kept, &ring);
+            let parts = cutout::parts(cut, &ring);
             if let Detail::Relief { ramp_of, heights, .. } = &mut detail {
                 // Only the subject is on a ramp; the border stands as it was
                 // built and nothing stands where the print is cut.
@@ -860,11 +965,71 @@ pub fn run_watched(
             }
             Some(parts)
         }
-        None => None,
+        _ => None,
     };
+    let mut hang = hole;
+    if settings.hang == Hang::Loop
+        && let (Some(parts), Some(kept), Some(cut)) = (&mut parts, &kept, &mut cut)
+    {
+        let printed: Vec<bool> = parts.iter().map(|&p| p != Part::Discarded).collect();
+        let (width, height) = (size.width_px, size.height_px);
+        let placed = cutout::place_loop(&printed, kept, width, height, hang_at, px(settings.hole_mm), px(settings.loop_width_mm))
+            .ok_or_else(nothing_left)?;
+        // The print grows to hold the loop, with a pixel clear round it so
+        // that the smoothed outline can curve there.
+        let low = |axis: usize| placed.pixels.iter().map(|p| p[axis]).min().unwrap_or(1);
+        let high = |axis: usize| placed.pixels.iter().map(|p| p[axis]).max().unwrap_or(0);
+        let grown = [
+            (1 - low(0)).max(0) as usize,
+            (1 - low(1)).max(0) as usize,
+            (high(0) + 2 - width as isize).max(0) as usize,
+            (high(1) + 2 - height as isize).max(0) as usize,
+        ];
+        if grown != [0; 4] {
+            plan.stacks = pad(&plan.stacks, width, height, plan.depth, grown, EMPTY);
+            plan.target = pad(&plan.target, width, height, 1, grown, [0.0; 3]);
+            *parts = pad(parts, width, height, 1, grown, Part::Discarded);
+            *cut = pad(cut, width, height, 1, grown, false);
+            source = LinearImage { pixels: pad(&source.pixels, width, height, 1, grown, proof::PAPER), ..source };
+            if let Some(rise) = &mut texture {
+                *rise = pad(rise, width, height, 1, grown, 0);
+            }
+            if let Detail::Relief { ramp_of, heights, .. } = &mut detail {
+                *ramp_of = pad(ramp_of, width, height, 1, grown, NO_RAMP);
+                *heights = pad(heights, width, height, 1, grown, 0);
+            }
+            size.width_px += grown[0] + grown[2];
+            size.height_px += grown[1] + grown[3];
+            (plan.width, plan.height) = (size.width_px, size.height_px);
+            (source.width, source.height) = (size.width_px, size.height_px);
+            if size.width_mm() > printer.bed_mm[0] || size.height_mm() > printer.bed_mm[1] {
+                return Err(Error::InvalidPrint(format!(
+                    "with its loop the print is {:.0} x {:.0} mm, more than the {} bed holds",
+                    size.width_mm(),
+                    size.height_mm(),
+                    printer.name
+                )));
+            }
+        }
+        let placed = placed.moved_by(grown[0], grown[1]);
+        for &[x, y] in &placed.pixels {
+            parts[y as usize * size.width_px + x as usize] = Part::Loop;
+        }
+        // Of the border's filament where there is a border, so that the
+        // loop and the border are one, and otherwise of the base's.
+        let filament = if rules.border_px > 0.0 { border_filament } else { settings.base };
+        let least = ((cutout::LOOP_MIN_HEIGHT_MM - config.base_thickness_mm) / config.layer_height_mm - 1e-9).ceil().max(0.0) as usize;
+        let layers = cutout::build_loop(&mut plan, parts, filament as u8, least);
+        if let Detail::Relief { heights, .. } = &mut detail {
+            for (p, _) in parts.iter().enumerate().filter(|&(_, &part)| part == Part::Loop) {
+                heights[p] = plan.stacks[p * plan.depth..(p + 1) * plan.depth].iter().take_while(|&&f| f != EMPTY).count() as u8;
+            }
+        }
+        hang = Some(Hanging { layers, ..placed });
+    }
     reached(watch, Stage::Measuring)?;
-    let stats = match &kept {
-        Some(kept) => plan::stats_within(&plan, &model, &source, area_px(SMALL_REGION_MM2), kept),
+    let stats = match &cut {
+        Some(cut) => plan::stats_within(&plan, &model, &source, area_px(SMALL_REGION_MM2), cut),
         None => plan::stats(&plan, &model, &source, area_px(SMALL_REGION_MM2)),
     };
     Ok(Planned {
@@ -878,12 +1043,28 @@ pub fn run_watched(
         stats,
         detail,
         texture,
-        outline: parts
-            .as_ref()
-            .filter(|_| settings.smooth_outline)
-            .map(|parts| cutout::smooth_outline(parts, size.width_px, size.height_px)),
+        outline: parts.as_ref().filter(|_| settings.smooth_outline).map(|parts| {
+            let mut outline = cutout::smooth_outline(parts, size.width_px, size.height_px);
+            if let Some(hang) = &hang {
+                hang.round_outline(&mut outline, parts);
+            }
+            outline
+        }),
         cutout: parts,
+        hang,
     })
+}
+
+/// `values`, `width` by `height` pixels of `chunk` values each, with
+/// `fill` added round them: `[left, top, right, bottom]` pixels.
+fn pad<T: Clone>(values: &[T], width: usize, height: usize, chunk: usize, [left, top, right, bottom]: [usize; 4], fill: T) -> Vec<T> {
+    let wide = left + width + right;
+    let mut out = vec![fill; wide * (top + height + bottom) * chunk];
+    for y in 0..height {
+        let to = ((top + y) * wide + left) * chunk;
+        out[to..to + width * chunk].clone_from_slice(&values[y * width * chunk..(y + 1) * width * chunk]);
+    }
+    out
 }
 
 #[cfg(test)]
@@ -1411,6 +1592,240 @@ mod tests {
         assert_eq!((&plain.threemf, &plain.description), (&write_3mf(&plain.volume, &names, "test").unwrap(), &exported.description));
         // A print that is not cut has no outline to smooth.
         assert!(run(&image, &Maps::default(), &filaments, &SNAPMAKER_U1, &small()).unwrap().outline.is_none());
+    }
+
+    /// The cutout of [`subject`] at 32 mm: 80 x 60 print pixels, the
+    /// subject columns 20 to 60 and rows 12 to 48.
+    fn hung(hang: Hang) -> Settings {
+        Settings { width_mm: 32.0, hang, ..cut() }
+    }
+
+    /// The most two neighbouring pixels differ in height, one of them in
+    /// the loop and the other printed.
+    fn steepest_join(planned: &Planned) -> usize {
+        let parts = planned.cutout.as_ref().unwrap();
+        let (width, height) = (planned.plan.width, planned.plan.height);
+        let mut steepest = 0;
+        for p in (0..parts.len()).filter(|&p| parts[p] == Part::Loop) {
+            let (x, y) = ((p % width) as isize, (p / width) as isize);
+            for (dx, dy) in [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)] {
+                let (nx, ny) = (x + dx, y + dy);
+                if nx < 0 || ny < 0 || nx >= width as isize || ny >= height as isize {
+                    continue;
+                }
+                let n = ny as usize * width + nx as usize;
+                if parts[n] != Part::Discarded {
+                    steepest = steepest.max(planned.column_height(p).abs_diff(planned.column_height(n)));
+                }
+            }
+        }
+        steepest
+    }
+
+    #[test]
+    fn plans_without_a_hole_or_loop_are_as_they_were() {
+        let (image, filaments) = (image(120, 90), filaments());
+        let maps = with_subject(slope(120, 90));
+        let plain = Settings { texture_mm: 0.48, border_mm: 0.8, ..hung(Hang::None) };
+        let planned = run(&image, &maps, &filaments, &SNAPMAKER_U1, &plain).unwrap();
+        assert!(planned.hang.is_none() && planned.hang_words().is_none());
+        // The hole's and loop's sizes and place change nothing until one is asked for.
+        let sized = Settings { hole_mm: 5.0, loop_width_mm: 3.0, hang_at: Some([0.1, 0.9]), ..plain.clone() };
+        let again = run(&image, &maps, &filaments, &SNAPMAKER_U1, &sized).unwrap();
+        assert_eq!((&again.plan, &again.cutout, &again.stats, &again.outline), (&planned.plan, &planned.cutout, &planned.stats, &planned.outline));
+        // Nor does one asked for on a print that is not cut out.
+        let whole = run(&image, &Maps::default(), &filaments, &SNAPMAKER_U1, &small()).unwrap();
+        let ignored = run(&image, &maps, &filaments, &SNAPMAKER_U1, &Settings { hang: Hang::Loop, ..small() }).unwrap();
+        assert_eq!((ignored.plan, ignored.cutout, ignored.hang), (whole.plan, None, None));
+        // A settings file saved before holes and loops reads as none, and
+        // one with them survives being saved.
+        let older: Settings = serde_json::from_str(r#"{"cutout": true, "border_mm": 1.5}"#).unwrap();
+        assert_eq!((older.hang, older.hang_at, older.hole_mm, older.loop_width_mm), (Hang::None, None, 3.0, 1.6));
+        let chosen = Settings { hang: Hang::Loop, hang_at: Some([0.25, 0.1]), hole_mm: 4.0, loop_width_mm: 2.0, ..older };
+        assert_eq!(serde_json::from_str::<Settings>(&serde_json::to_string(&chosen).unwrap()).unwrap(), chosen);
+        assert!(serde_json::to_string(&chosen).unwrap().contains(r#""hang":"loop""#));
+    }
+
+    #[test]
+    fn a_hole_goes_through_everything_above_the_subjects_centre_with_a_wall_round_it() {
+        let (image, filaments) = (image(120, 90), filaments());
+        let maps = with_subject(Maps::default());
+        let bare = run(&image, &maps, &filaments, &SNAPMAKER_U1, &Settings { border_mm: 0.8, ..hung(Hang::None) }).unwrap();
+        let planned = run(&image, &maps, &filaments, &SNAPMAKER_U1, &Settings { border_mm: 0.8, ..hung(Hang::Hole) }).unwrap();
+        let hole = planned.hang.as_ref().unwrap();
+        // Straight above the subject's centre (column 39.5), as near the
+        // top as a 1.2 mm wall allows to a pixel, the print the same size.
+        assert_eq!((planned.size.width_px, planned.size.height_px), (80, 60));
+        assert!((hole.centre[0] - 39.5).abs() <= 0.5, "{:?}", hole.centre);
+        assert!(!hole.moved && hole.wall_px * 0.4 >= cutout::HOLE_WALL_MM - 1e-9 && hole.wall_px * 0.4 < cutout::HOLE_WALL_MM + 0.41, "{}", hole.wall_px);
+        // 3 mm across: about 44 pixels, none printed in any layer, base included.
+        assert!((40..=48).contains(&hole.pixels.len()), "{}", hole.pixels.len());
+        let parts = planned.cutout.as_ref().unwrap();
+        let volume = planned.volume();
+        for &[x, y] in &hole.pixels {
+            let p = y as usize * 80 + x as usize;
+            assert_eq!(parts[p], Part::Discarded);
+            assert!(volume.layers.iter().all(|layer| layer.cells[p] == EMPTY));
+        }
+        // Every pixel within the wall of the hole's edge is printed: it does not break out.
+        let wall_px = cutout::HOLE_WALL_MM / 0.4;
+        for (p, part) in parts.iter().enumerate() {
+            let d = ((p % 80) as f64 - hole.centre[0]).hypot((p / 80) as f64 - hole.centre[1]);
+            if d > 7.5 / 2.0 && d < 7.5 / 2.0 + wall_px {
+                assert_ne!(*part, Part::Discarded, "pixel {p}, {d:.1} from the centre");
+            }
+        }
+        assert_eq!(cutout::pieces(parts, 80, 60), 1);
+        // The border outside it is as it was, and the rest of the subject too.
+        let changed = (0..parts.len()).filter(|&p| parts[p] != bare.cutout.as_ref().unwrap()[p]).count();
+        assert_eq!(changed, hole.pixels.iter().filter(|&&[x, y]| bare.cutout.as_ref().unwrap()[y as usize * 80 + x as usize] != Part::Discarded).count());
+        assert!((planned.stats.vs_source.mean - bare.stats.vs_source.mean).abs() < 0.2);
+        let words = planned.hang_words().unwrap();
+        assert!(words.starts_with("Hangs by a 3.0 mm hole") && words.contains("wall"), "{words}");
+
+        // Asked for beside the subject's left edge, it goes there.
+        let left = run(&image, &maps, &filaments, &SNAPMAKER_U1, &Settings { hang_at: Some([0.2, 0.5]), ..hung(Hang::Hole) }).unwrap();
+        let centre = left.hang.as_ref().unwrap().centre;
+        assert!(centre[0] < 32.0 && (centre[1] - 29.5).abs() < 2.0, "{centre:?}");
+
+        // A subject 4.8 mm tall has no room for a 3 mm hole and its two
+        // walls, and is refused, saying what would fit; a 2 mm one fits.
+        let narrow = SubjectMask::new(120, 90, (0..120 * 90).map(|i| if (30..90).contains(&(i % 120)) && (36..54).contains(&(i / 120)) { 1.0 } else { 0.0 }).collect()).unwrap();
+        let narrow = Maps { keep: Some(narrow), ..Maps::default() };
+        let error = run(&image, &narrow, &filaments, &SNAPMAKER_U1, &hung(Hang::Hole)).unwrap_err().to_string();
+        assert!(error.contains("no part of the piece has room") && error.contains("takes one of 2."), "{error}");
+        assert!(run(&image, &narrow, &filaments, &SNAPMAKER_U1, &Settings { hole_mm: 2.0, ..hung(Hang::Hole) }).is_ok());
+        assert!(run(&image, &maps, &filaments, &SNAPMAKER_U1, &Settings { hole_mm: 0.0, ..hung(Hang::Hole) }).is_err());
+    }
+
+    #[test]
+    fn a_loop_stands_out_above_the_subject_and_joins_it_without_a_step() {
+        let (image, filaments) = (image(120, 90), filaments());
+        let maps = with_subject(Maps::default());
+        let bordered = Settings { border_mm: 0.8, ..hung(Hang::Loop) };
+        let bare = run(&image, &maps, &filaments, &SNAPMAKER_U1, &Settings { hang: Hang::None, ..bordered.clone() }).unwrap();
+        let planned = run(&image, &maps, &filaments, &SNAPMAKER_U1, &bordered).unwrap();
+        let ring = planned.hang.as_ref().unwrap();
+        let parts = planned.cutout.as_ref().unwrap();
+        let width = planned.size.width_px;
+        // The print grows upward to hold it, the piece still one piece.
+        assert_eq!(width, 80);
+        assert!(planned.size.height_px > 60);
+        let [_, top, _, _] = planned.piece_px().unwrap();
+        let [_, bare_top, _, bare_bottom] = bare.piece_px().unwrap();
+        assert_eq!(cutout::pieces(parts, width, planned.size.height_px), 1);
+        assert!((ring.centre[0] - 39.5).abs() <= 0.5, "{:?}", ring.centre);
+        assert!(planned.piece_px().unwrap()[3] - top > bare_bottom - bare_top + 10);
+        // Of the border's filament, standing 1.6 mm with the base where it
+        // is clear: 13 layers on a 0.6 mm base would be needed, 8 on 1 mm.
+        assert_eq!(ring.layers, 8);
+        let loop_pixels: Vec<usize> = (0..parts.len()).filter(|&p| parts[p] == Part::Loop).collect();
+        assert!(loop_pixels.len() > 60);
+        assert!(loop_pixels.iter().all(|&p| planned.plan.stacks[p * planned.plan.depth] == 1));
+        assert_eq!(loop_pixels.iter().map(|&p| planned.column_height(p)).max(), Some(8));
+        assert!(steepest_join(&planned) <= 2, "{}", steepest_join(&planned));
+        // Its opening is clear.
+        let centre = ring.centre;
+        for (p, part) in parts.iter().enumerate() {
+            let d = ((p % width) as f64 - centre[0]).hypot((p / width) as f64 - centre[1]);
+            if d < 7.5 / 2.0 - 0.5 {
+                assert_eq!(*part, Part::Discarded);
+            }
+        }
+        // It makes the piece taller and says so; the subject's colors are as they were.
+        assert!((planned.total_height_mm().unwrap() - 1.64).abs() < 1e-9);
+        assert_eq!(planned.stats.vs_source, bare.stats.vs_source);
+        assert!(planned.stats.layers.len() == 8 && bare.stats.layers.len() == 5);
+        assert!(planned.hang_words().unwrap().starts_with("Hangs by a loop: a 1.6 mm ring round a 3.0 mm opening"));
+
+        // With no border it is of the base's filament.
+        let plain = run(&image, &maps, &filaments, &SNAPMAKER_U1, &hung(Hang::Loop)).unwrap();
+        let parts = plain.cutout.as_ref().unwrap();
+        assert!((0..parts.len()).filter(|&p| parts[p] == Part::Loop).all(|p| plain.plan.stacks[p * plain.plan.depth] == 0));
+        assert!(steepest_join(&plain) <= 2);
+
+        // On a textured subject it is as tall as the piece it joins, and
+        // climbs from it gently, sized by the subject or not.
+        for fit_to_subject in [false, true] {
+            let textured = Settings { texture_mm: 1.2, fit_to_subject, ..bordered.clone() };
+            let planned = run(&image, &with_subject(slope(120, 90)), &filaments, &SNAPMAKER_U1, &textured).unwrap();
+            assert!(steepest_join(&planned) <= 2, "{fit_to_subject}: {}", steepest_join(&planned));
+            let ring = planned.hang.as_ref().unwrap();
+            assert!(ring.layers > 8 && ring.layers <= 5 + 15, "{}", ring.layers);
+            assert_eq!(cutout::pieces(planned.cutout.as_ref().unwrap(), planned.size.width_px, planned.size.height_px), 1);
+            assert!(planned.shaded().is_some());
+            // Sized by the subject, the width asked for is the piece's
+            // without its loop, and the loop adds to its height.
+            if fit_to_subject {
+                let [left, top, right, bottom] = planned.piece_px().unwrap();
+                assert!((right - left).abs_diff(80) <= 2, "{}", right - left);
+                assert!(bottom - top > planned.size.height_px - 4);
+            }
+        }
+        // To one side when asked.
+        let side = run(&image, &maps, &filaments, &SNAPMAKER_U1, &Settings { hang_at: Some([0.9, 0.5]), ..bordered.clone() }).unwrap();
+        let centre = side.hang.as_ref().unwrap().centre;
+        assert!(centre[0] > 62.0 && (centre[1] - 29.5).abs() < 2.0, "{centre:?}");
+        assert!(steepest_join(&side) <= 2);
+        // In relief too.
+        let relief = Settings { mode: Mode::Relief, layers: Some(8), ramps: 2, ..bordered };
+        let relief = run(&image, &maps, &filaments, &SNAPMAKER_U1, &relief).unwrap();
+        let Detail::Relief { ramp_of, heights, .. } = &relief.detail else { panic!("not a relief") };
+        let parts = relief.cutout.as_ref().unwrap();
+        for p in (0..parts.len()).filter(|&p| parts[p] == Part::Loop) {
+            assert_eq!((ramp_of[p], usize::from(heights[p])), (NO_RAMP, relief.column_height(p)));
+        }
+        assert!(steepest_join(&relief) <= 2);
+    }
+
+    #[test]
+    fn a_hole_and_a_loop_export_round_and_every_part_closed() {
+        use crate::export::{Mesh, is_closed};
+        let (image, filaments) = (image(120, 90), filaments());
+        let maps = with_subject(slope(120, 90));
+        for hang in [Hang::Hole, Hang::Loop] {
+            let settings = Settings { texture_mm: 0.48, border_mm: 0.8, ..hung(hang) };
+            let planned = run(&image, &maps, &filaments, &SNAPMAKER_U1, &settings).unwrap();
+            let exported = planned.export(&filaments, "test", false).unwrap();
+            let shift = planned.outline.as_ref().unwrap();
+            let meshes: Vec<Mesh> = (0..4).map(|f| exported.volume.mesh_with(f, Some(shift))).collect();
+            assert!(meshes.iter().all(is_closed), "{hang:?}");
+            // The corners of the bottom of the base along the opening's
+            // edge, and along the ring's free side, lie on circles, where
+            // the pixels' corners lie up to half a pixel off them.
+            let ring = planned.hang.as_ref().unwrap();
+            let parts = planned.cutout.as_ref().unwrap();
+            let (width, height, pixel) = (planned.size.width_px, planned.size.height_px, planned.size.pixel_mm);
+            let centre = [ring.centre[0] + 0.5, ring.centre[1] + 0.5];
+            let (inner, outer) = (ring.hole_px / 2.0, ring.hole_px / 2.0 + ring.wall_px);
+            // The most a corner on the edge is off that edge's mean radius,
+            // in mm, with the corners moved by `shift`.
+            let off = |shift: &CornerShift, radius: f64, free_side: bool| {
+                let mut on = Vec::new();
+                for (cy, cx) in (1..height).flat_map(|y| (1..width).map(move |x| (y, x))) {
+                    let around = [(cx - 1, cy - 1), (cx, cy - 1), (cx - 1, cy), (cx, cy)].map(|(x, y)| parts[y * width + x] != Part::Discarded);
+                    let [dx, dy] = shift.shift[cy * (width + 1) + cx];
+                    let [x, y] = [cx as f64 + dx, cy as f64 + dy];
+                    let d = (x - centre[0]).hypot(y - centre[1]);
+                    let edge = around.contains(&true) && around.contains(&false);
+                    if edge && (d - radius).abs() < 1.0 && (!free_side || y < centre[1]) {
+                        let vertex = [x * pixel, (height as f64 - y) * pixel, 0.0];
+                        assert!(meshes[0].vertices.contains(&vertex) || shift.shift.iter().all(|&s| s == [0.0; 2]), "{vertex:?}");
+                        on.push(d);
+                    }
+                }
+                let mean = on.iter().sum::<f64>() / on.len() as f64;
+                assert!(on.len() >= 12 && (mean - radius).abs() < 0.25, "{} corners, {mean:.2} px from the centre", on.len());
+                on.iter().fold(0.0f64, |worst, d| worst.max((d - mean).abs())) * pixel
+            };
+            let still = CornerShift::none(width, height);
+            let (smooth, steps) = (off(shift, inner, false), off(&still, inner, false));
+            assert!(smooth < 0.3 * steps && smooth < 0.05, "{hang:?}: the opening is off a circle by {smooth:.3} mm, {steps:.3} in steps");
+            if hang == Hang::Loop {
+                let (smooth, steps) = (off(shift, outer, true), off(&still, outer, true));
+                assert!(smooth < 0.3 * steps && smooth < 0.05, "the ring is off a circle by {smooth:.3} mm, {steps:.3} in steps");
+            }
+        }
     }
 
     #[test]

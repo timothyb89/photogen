@@ -35,6 +35,8 @@ pub struct Report {
     /// How much of the image a cutout keeps, in how many pieces, and its
     /// border.
     pub cutout: Option<String>,
+    /// Where a cutout's hole or loop is, and how it is made.
+    pub hang: Option<String>,
     /// Slab order, never-on-top and printable colors when flat; ramps and
     /// heights in relief.
     pub detail: Vec<String>,
@@ -220,6 +222,7 @@ impl Report {
             filaments,
             texture,
             cutout,
+            hang: planned.hang_words(),
             detail,
             black: format!(
                 "Colors are judged as the print is seen: the {:.1}% that its darkest tone reflects is taken for black",
@@ -244,6 +247,7 @@ impl Report {
         lines.extend(self.filaments.iter().map(|f| format!("  {f}")));
         lines.extend(self.texture.clone());
         lines.extend(self.cutout.clone());
+        lines.extend(self.hang.clone());
         lines.extend(self.detail.iter().cloned());
         lines.push(self.black.clone());
         lines.push(self.stacks.clone());

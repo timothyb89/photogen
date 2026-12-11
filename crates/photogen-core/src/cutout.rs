@@ -54,6 +54,9 @@ pub enum Part {
     Border,
     /// The subject: printed as planned.
     Kept,
+    /// A loop joined to the outline to hang the piece by, printed in one
+    /// filament from the base up.
+    Loop,
 }
 
 /// Width, in pixels, of the blur a mask gets before it is cut at one half:
@@ -278,7 +281,12 @@ const OUTLINE_GIVE_BACK: f64 = 0.5;
 /// axis, so the printed edge lies within half a pixel of the pixel edge.
 pub fn smooth_outline(parts: &[Part], width: usize, height: usize) -> CornerShift {
     let across = width + 1;
-    let part = |x: usize, y: usize| parts[y * width + x];
+    // A loop meets its border as one solid of one filament, so the line
+    // between them is no line of the outline.
+    let part = |x: usize, y: usize| match parts[y * width + x] {
+        Part::Loop => Part::Border,
+        part => part,
+    };
     // Each corner's neighbours along a line between two kinds of pixel.
     let mut joined: Vec<Vec<usize>> = vec![Vec::new(); across * (height + 1)];
     let mut join = |a: usize, b: usize| {
@@ -588,6 +596,367 @@ fn slope_limited(values: &[f32], inside: &[bool], width: usize, height: usize, a
     out.iter().map(|v| sign * v).collect()
 }
 
+/// What a cutout hangs by, so that it can be a keychain or an ornament.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Hang {
+    /// Nothing: the piece lies or stands.
+    #[default]
+    None,
+    /// A round hole through the piece, base and all, inside its outline.
+    Hole,
+    /// A ring outside the outline, joined to it, of the border's filament
+    /// (the base's when there is no border).
+    Loop,
+}
+
+/// The least wall, in mm, a hole leaves between itself and the outline:
+/// three lines of a 0.4 mm nozzle, as wide as the narrowest part a cutout
+/// keeps by default.
+pub const HOLE_WALL_MM: f64 = 1.2;
+
+/// The least height, in mm with the base, a loop stands where it is clear
+/// of the piece: as thick as the default ring is wide, so that the ring is
+/// as stiff across as along. A ring only as thick as a 0.6 mm base bends at
+/// a touch and snaps.
+pub const LOOP_MIN_HEIGHT_MM: f64 = 1.6;
+
+/// How far, in pixels, the search for a place for a hole or loop moves at
+/// a time along its line.
+const MARCH_PX: f64 = 0.25;
+
+/// Where a cutout's hole or loop is, in pixels of the print: x to the
+/// right and y down, a pixel's centre at whole numbers.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hanging {
+    pub kind: Hang,
+    /// The point of the outline it hangs from.
+    pub attach: [f64; 2],
+    /// The centre of the hole, or of the loop's opening.
+    pub centre: [f64; 2],
+    /// The diameter of the hole, or of the loop's opening.
+    pub hole_px: f64,
+    /// For a hole, the narrowest wall it leaves to the outline; for a loop,
+    /// the width of its ring.
+    pub wall_px: f64,
+    /// For a hole: whether there was no room for it on the line from its
+    /// place on the outline toward the subject's centre of area, so that it
+    /// went to the nearest place with room instead.
+    pub moved: bool,
+    /// The pixels it takes: cut away for a hole, printed for a loop. A
+    /// loop's may lie beyond the print's edges until the print grows to
+    /// hold them.
+    pub pixels: Vec<[isize; 2]>,
+    /// For a loop, how many layers above the base it stands where it is
+    /// clear of the piece; 0 for a hole.
+    pub layers: usize,
+}
+
+impl Hanging {
+    /// The same, with the print grown by `left` and `top` pixels.
+    pub fn moved_by(mut self, left: usize, top: usize) -> Self {
+        let (dx, dy) = (left as f64, top as f64);
+        self.attach = [self.attach[0] + dx, self.attach[1] + dy];
+        self.centre = [self.centre[0] + dx, self.centre[1] + dy];
+        for pixel in &mut self.pixels {
+            *pixel = [pixel[0] + left as isize, pixel[1] + top as isize];
+        }
+        self
+    }
+}
+
+fn distance([ax, ay]: [f64; 2], [bx, by]: [f64; 2]) -> f64 {
+    (ax - bx).hypot(ay - by)
+}
+
+/// The mean position of the pixels in `set`; `None` if there are none.
+fn centre_of(set: &[bool], width: usize) -> Option<[f64; 2]> {
+    let (mut count, mut x, mut y) = (0.0, 0.0, 0.0);
+    for p in (0..set.len()).filter(|&p| set[p]) {
+        (count, x, y) = (count + 1.0, x + (p % width) as f64, y + (p / width) as f64);
+    }
+    (count > 0.0).then(|| [x / count, y / count])
+}
+
+/// Whether the pixel nearest `point` is printed; nothing is beyond the
+/// print's edges.
+fn printed_at(printed: &[bool], width: usize, height: usize, [x, y]: [f64; 2]) -> bool {
+    let (x, y) = (x.round(), y.round());
+    x >= 0.0 && y >= 0.0 && x < width as f64 && y < height as f64 && printed[y as usize * width + x as usize]
+}
+
+/// Printed pixels on the outline: beside one that is not printed, or on
+/// the print's edge.
+fn outline_points(printed: &[bool], width: usize, height: usize) -> Vec<[f64; 2]> {
+    (0..printed.len())
+        .filter(|&p| printed[p])
+        .filter(|&p| {
+            let (x, y) = (p % width, p / width);
+            x == 0 || y == 0 || x + 1 == width || y + 1 == height || crate::plan::neighbours(p, width, height).any(|n| !printed[n])
+        })
+        .map(|p| [(p % width) as f64, (p / width) as f64])
+        .collect()
+}
+
+/// Where a hole or loop hangs from: a point on the outline of what is
+/// `printed`, and the direction out of the piece there. By default the
+/// outermost printed pixel straight above the centre of area of what is
+/// `kept`, the direction straight up, so that the piece hangs straight.
+/// Asked for `at`, the outline pixel nearest it, the direction from the
+/// centre of area through it.
+fn attachment(printed: &[bool], kept: &[bool], width: usize, height: usize, at: Option<[f64; 2]>) -> Option<([f64; 2], [f64; 2])> {
+    const UP: [f64; 2] = [0.0, -1.0];
+    let centre = centre_of(kept, width)?;
+    let outline = outline_points(printed, width, height);
+    let nearest = |to: [f64; 2]| outline.iter().copied().min_by(|a, b| distance(*a, to).total_cmp(&distance(*b, to)));
+    match at {
+        None => {
+            let x = (centre[0].round().max(0.0) as usize).min(width - 1);
+            let attach = match (0..height).find(|&y| printed[y * width + x]) {
+                Some(y) => [x as f64, y as f64],
+                None => nearest([centre[0], -1.0])?,
+            };
+            Some((attach, UP))
+        }
+        Some(at) => {
+            let attach = nearest(at)?;
+            let (dx, dy) = (attach[0] - centre[0], attach[1] - centre[1]);
+            let length = dx.hypot(dy);
+            Some((attach, if length > 1e-9 { [dx / length, dy / length] } else { UP }))
+        }
+    }
+}
+
+/// Places a hole `hole_px` across in the `printed` piece, with at least
+/// `wall_px` of the piece between it and the outline: on the line from
+/// its place on the outline (see [`attachment`]) toward the centre of area
+/// of what is `kept`, as near the outline as that wall allows, or if the
+/// piece has no room on that line, at the nearest place that has.
+///
+/// `Err` holds the most room the piece has anywhere, from a centre to the
+/// outline, when no place has enough.
+pub fn place_hole(
+    printed: &[bool],
+    kept: &[bool],
+    width: usize,
+    height: usize,
+    at: Option<[f64; 2]>,
+    hole_px: f64,
+    wall_px: f64,
+) -> Result<Hanging, f64> {
+    let (attach, out) = attachment(printed, kept, width, height, at).ok_or(0.0)?;
+    // What is not printed beside the piece, beyond the print's edges too.
+    let mut outside: Vec<[f64; 2]> = Vec::new();
+    for p in 0..printed.len() {
+        let (x, y) = ((p % width) as f64, (p / width) as f64);
+        if !printed[p] {
+            if neighbours_within(p, printed, width, height).next().is_some() {
+                outside.push([x, y]);
+            }
+            continue;
+        }
+        for (beyond, point) in [(x == 0.0, [-1.0, y]), (y == 0.0, [x, -1.0]), (p % width + 1 == width, [x + 1.0, y]), (p / width + 1 == height, [x, y + 1.0])] {
+            if beyond {
+                outside.push(point);
+            }
+        }
+    }
+    // From a centre to the outline, which lies half a pixel short of the
+    // nearest pixel not printed.
+    let room = |c: [f64; 2]| outside.iter().map(|&o| distance(o, c)).fold(f64::INFINITY, f64::min) - 0.5;
+    let radius = hole_px / 2.0;
+    let needed = radius + wall_px;
+    // Centred on a pixel, so that its pixels are a disc as even as they
+    // can be, and come out as round as the outline is smoothed.
+    let inward = (0..)
+        .map(|step| step as f64 * MARCH_PX)
+        .map(|t| [(attach[0] - t * out[0]).round(), (attach[1] - t * out[1]).round()])
+        .take_while(|&c| printed_at(printed, width, height, c))
+        .find(|&c| room(c) >= needed);
+    let (centre, moved) = match inward {
+        Some(centre) => (centre, false),
+        None => {
+            let mut places: Vec<[f64; 2]> =
+                (0..printed.len()).filter(|&p| printed[p]).map(|p| [(p % width) as f64, (p / width) as f64]).collect();
+            places.sort_by(|a, b| distance(*a, attach).total_cmp(&distance(*b, attach)));
+            match places.iter().copied().find(|&c| room(c) >= needed) {
+                Some(centre) => (centre, true),
+                None => return Err(places.iter().map(|&c| room(c)).fold(0.0, f64::max)),
+            }
+        }
+    };
+    let pixels = (0..printed.len())
+        .map(|p| [(p % width) as isize, (p / width) as isize])
+        .filter(|&[x, y]| distance([x as f64, y as f64], centre) <= radius)
+        .collect();
+    Ok(Hanging { kind: Hang::Hole, attach, centre, hole_px, wall_px: room(centre) - radius, moved, pixels, layers: 0 })
+}
+
+/// Places a loop outside the `printed` piece: a ring `ring_px` wide around
+/// an opening `hole_px` across, standing out from its place on the outline
+/// (see [`attachment`]) just far enough that the opening clears the piece
+/// by half the ring's width, so the other half of the ring lies over the
+/// piece and the two are one solid. Its pixels are those of the ring not
+/// already printed, and may lie beyond the print's edges. `None` if
+/// nothing is kept.
+pub fn place_loop(
+    printed: &[bool],
+    kept: &[bool],
+    width: usize,
+    height: usize,
+    at: Option<[f64; 2]>,
+    hole_px: f64,
+    ring_px: f64,
+) -> Option<Hanging> {
+    let (attach, out) = attachment(printed, kept, width, height, at)?;
+    let edge = outline_points(printed, width, height);
+    // From a centre to the piece, whose outline lies half a pixel beyond
+    // its outermost pixels.
+    let room = |c: [f64; 2]| {
+        if printed_at(printed, width, height, c) {
+            return 0.0;
+        }
+        edge.iter().map(|&e| distance(e, c)).fold(f64::INFINITY, f64::min) - 0.5
+    };
+    let (inner, outer) = (hole_px / 2.0, hole_px / 2.0 + ring_px);
+    let needed = inner + ring_px / 2.0;
+    let limit = (width + height) as f64 + 2.0 * outer;
+    let centre = (0..)
+        .map(|step| step as f64 * MARCH_PX)
+        .take_while(|&t| t <= limit)
+        // Centred on a pixel, as a hole is.
+        .map(|t| [(attach[0] + t * out[0]).round(), (attach[1] + t * out[1]).round()])
+        .find(|&c| room(c) >= needed)?;
+    let span = |c: f64| (c - outer).floor() as isize..=(c + outer).ceil() as isize;
+    let mut pixels = Vec::new();
+    for y in span(centre[1]) {
+        for x in span(centre[0]) {
+            let d = distance([x as f64, y as f64], centre);
+            if (inner..=outer).contains(&d) && !printed_at(printed, width, height, [x as f64, y as f64]) {
+                pixels.push([x, y]);
+            }
+        }
+    }
+    Some(Hanging { kind: Hang::Loop, attach, centre, hole_px, wall_px: ring_px, moved: false, pixels, layers: 0 })
+}
+
+/// Builds a cutout's loop, its pixels marked [`Part::Loop`] in `parts`, in
+/// the plan, of `filament` from the base up. Where it is clear of the piece
+/// it stands `min_layers` tall, or as tall as the tallest column of the
+/// piece beside it if that is taller. From each column of the piece it
+/// touches it climbs to that height no faster than a following border does
+/// along its length ([`BORDER_SLOPE_LAYERS`]), the ends of the climb
+/// rounded, so that it meets the piece without a step. The plan grows
+/// taller if the loop stands above every column. Returns the loop's height
+/// where it is clear, in layers.
+pub fn build_loop(plan: &mut Plan, parts: &[Part], filament: u8, min_layers: usize) -> usize {
+    let (width, height, depth) = (plan.width, plan.height, plan.depth);
+    let column = |p: usize| plan.stacks[p * depth..(p + 1) * depth].iter().take_while(|&&f| f != EMPTY).count();
+    let ring: Vec<bool> = parts.iter().map(|&p| p == Part::Loop).collect();
+    // The piece's pixels beside the loop: where the two join.
+    let joins: Vec<bool> = (0..parts.len())
+        .map(|p| !ring[p] && parts[p] != Part::Discarded && neighbours_within(p, &ring, width, height).next().is_some())
+        .collect();
+    let top = (0..parts.len()).filter(|&p| joins[p]).map(column).max().unwrap_or(0).max(min_layers);
+    let piece: Vec<f32> = (0..parts.len()).map(|p| if joins[p] { column(p) as f32 } else { 0.0 }).collect();
+    let inside: Vec<bool> = ring.iter().zip(&joins).map(|(&r, &j)| r || j).collect();
+    // The highest surface no higher than the loop's top that climbs from
+    // every column it joins no faster than the limit; the piece stays as
+    // it is.
+    let climb = |values: &[f32]| {
+        let mut out = slope_limited(values, &inside, width, height, false);
+        for p in (0..out.len()).filter(|&p| joins[p]) {
+            out[p] = piece[p];
+        }
+        out
+    };
+    let start: Vec<f32> = (0..parts.len()).map(|p| if ring[p] { top as f32 } else { piece[p] }).collect();
+    let mut aim = climb(&start);
+    for _ in 0..BORDER_ROUNDING_PASSES {
+        let before = aim.clone();
+        for p in (0..aim.len()).filter(|&p| ring[p]) {
+            let (sum, count) = neighbours_within(p, &inside, width, height).fold((before[p], 1.0), |(s, c), n| (s + before[n], c + 1.0));
+            aim[p] = sum / count;
+        }
+    }
+    let aim = climb(&aim);
+    let heights: Vec<usize> = aim.iter().map(|&h| h.round().max(0.0) as usize).collect();
+    let needed = (0..parts.len()).filter(|&p| ring[p]).map(|p| heights[p]).max().unwrap_or(0);
+    if needed > plan.depth {
+        grow(plan, needed);
+    }
+    let depth = plan.depth;
+    for p in (0..parts.len()).filter(|&p| ring[p]) {
+        let column = &mut plan.stacks[p * depth..(p + 1) * depth];
+        column[..heights[p]].fill(filament);
+        column[heights[p]..].fill(EMPTY);
+    }
+    top
+}
+
+impl Hanging {
+    /// Moves the corners along the hole's edge, or along the loop's opening
+    /// and its ring's outer edge, onto their circles, within
+    /// [`MAX_CORNER_SHIFT`], so that they print round rather than as the
+    /// smoothed outline of a disc of pixels. Corners where more than two
+    /// lines of the outline meet stay where they are, as the smoothing
+    /// leaves them.
+    pub fn round_outline(&self, outline: &mut CornerShift, parts: &[Part]) {
+        let (width, height) = (outline.width, outline.height);
+        let kind = |x: usize, y: usize| match parts[y * width + x] {
+            Part::Loop => Part::Border,
+            part => part,
+        };
+        // The centre on the grid of corners, where a pixel's centre lies
+        // half way between two corners.
+        let [cx, cy] = [self.centre[0] + 0.5, self.centre[1] + 0.5];
+        let mut circles = vec![self.hole_px / 2.0];
+        if self.kind == Hang::Loop {
+            circles.push(self.hole_px / 2.0 + self.wall_px);
+        }
+        for y in 1..height {
+            for x in 1..width {
+                let [tl, tr, bl, br] = [kind(x - 1, y - 1), kind(x, y - 1), kind(x - 1, y), kind(x, y)];
+                let lines = [tl != tr, bl != br, tl != bl, tr != br].iter().filter(|&&l| l).count();
+                let around = [tl, tr, bl, br];
+                let cut_edge = around.contains(&Part::Discarded) && around.iter().any(|&p| p != Part::Discarded);
+                if lines != 2 || !cut_edge {
+                    continue;
+                }
+                let (dx, dy) = (x as f64 - cx, y as f64 - cy);
+                let d = dx.hypot(dy);
+                // The circle this corner lies on, if any: one that passes
+                // between the centres of the pixels round it.
+                let centres = [(-0.5, -0.5), (0.5, -0.5), (-0.5, 0.5), (0.5, 0.5)].map(|(ox, oy)| (dx + ox).hypot(dy + oy));
+                let on = circles.iter().copied().find(|&r| centres.iter().any(|&c| c <= r) && centres.iter().any(|&c| c > r));
+                if let Some(r) = on
+                    && d > 0.0
+                {
+                    let shift = [dx * (r / d - 1.0), dy * (r / d - 1.0)];
+                    outline.shift[y * (width + 1) + x] = shift.map(|s| s.clamp(-MAX_CORNER_SHIFT, MAX_CORNER_SHIFT));
+                }
+            }
+        }
+    }
+}
+
+/// Each entry of a `border` that points at a pixel no longer `kept` (one a
+/// hole has taken) pointed at the nearest kept pixel instead, so that the
+/// border there takes its height from the subject beside the hole.
+pub fn repoint(border: &mut [Option<usize>], kept: &[bool], width: usize, height: usize) {
+    let edge: Vec<usize> = (0..kept.len())
+        .filter(|&p| kept[p] && crate::plan::neighbours(p, width, height).any(|n| !kept[n]))
+        .collect();
+    let at = |p: usize| [(p % width) as f64, (p / width) as f64];
+    for (p, nearest) in border.iter_mut().enumerate() {
+        if let Some(n) = *nearest
+            && !kept[n]
+        {
+            *nearest = edge.iter().copied().min_by(|&a, &b| distance(at(a), at(p)).total_cmp(&distance(at(b), at(p))));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -765,6 +1134,110 @@ mod tests {
         assert_eq!(plan.depth, 35);
         assert!((0..ring.len()).filter(|&p| ring[p].is_some()).all(|p| column_height(&plan, p) == 35));
         assert_eq!(column_height(&plan, 15 * plan.width + 60), 25, "the subject is kept");
+    }
+
+    fn shape(width: usize, height: usize, keep: impl Fn(usize, usize) -> bool) -> Vec<bool> {
+        (0..width * height).map(|p| keep(p % width, p / width)).collect()
+    }
+
+    #[test]
+    fn a_hole_keeps_its_wall_and_goes_where_there_is_room() {
+        // An arch: a bar three pixels deep over two legs 14 wide. Straight
+        // above the centre there is only the bar, too thin for a hole 4
+        // across with walls of 2, so the hole goes to the nearest place with
+        // room, at the top of a leg.
+        let (width, height) = (60, 40);
+        let arch = shape(width, height, |x, y| (10..50).contains(&x) && (5..35).contains(&y) && (y < 8 || !(24..36).contains(&x)));
+        let hole = place_hole(&arch, &arch, width, height, None, 4.0, 2.0).unwrap();
+        assert_eq!(hole.attach, [30.0, 5.0]);
+        assert!(hole.moved && hole.wall_px >= 2.0, "{hole:?}");
+        let [x, y] = hole.centre;
+        assert!((x < 24.0 || x >= 36.0) && y < 14.0, "{:?}", hole.centre);
+        for &[px, py] in &hole.pixels {
+            assert!(arch[py as usize * width + px as usize]);
+        }
+        // On a plain block it goes straight down from the top, as near the
+        // outline as the wall allows: the outline half a pixel above row 5,
+        // then 2 of wall and 2 of radius, rounded to the next pixel.
+        let block = shape(width, height, |x, y| (10..50).contains(&x) && (5..35).contains(&y));
+        let hole = place_hole(&block, &block, width, height, None, 4.0, 2.0).unwrap();
+        assert!(!hole.moved && hole.centre == [30.0, 9.0] && (hole.wall_px - 2.5).abs() < 1e-9, "{hole:?}");
+        assert_eq!(hole.pixels.len(), 13);
+        // Asked for on the left side, it goes in from there.
+        let left = place_hole(&block, &block, width, height, Some([2.0, 20.0]), 4.0, 2.0).unwrap();
+        assert_eq!((left.attach, left.centre), ([10.0, 20.0], [14.0, 20.0]));
+        // The print's edges are outline too.
+        let edge = shape(width, height, |x, y| x < 40 && (5..35).contains(&y));
+        let near = place_hole(&edge, &edge, width, height, Some([0.0, 20.0]), 4.0, 2.0).unwrap();
+        assert_eq!(near.centre, [4.0, 20.0]);
+        // A bar too thin anywhere is refused, with the room it has.
+        let bar = shape(width, height, |x, y| (10..50).contains(&x) && (5..10).contains(&y));
+        assert_eq!(place_hole(&bar, &bar, width, height, None, 4.0, 2.0), Err(2.5));
+    }
+
+    #[test]
+    fn a_loop_overlaps_the_piece_and_climbs_from_it_gently() {
+        // A block 40 x 10 whose columns climb from 5 layers on the left to
+        // 25 on the right, two layers every four pixels, then stand.
+        let (width, height) = (60, 40);
+        let block = shape(width, height, |x, y| (10..50).contains(&x) && (20..30).contains(&y));
+        let ring = place_loop(&block, &block, width, height, None, 4.0, 4.0).unwrap();
+        // Above the centre, the opening clear of the piece by half the
+        // ring's width: its centre 2 + 2 from the outline, half a pixel above row 20.
+        assert_eq!((ring.attach, ring.centre), ([30.0, 20.0], [30.0, 15.0]));
+        let mut parts: Vec<Part> = block.iter().map(|&k| if k { Part::Kept } else { Part::Discarded }).collect();
+        for &[x, y] in &ring.pixels {
+            assert!(!block[y as usize * width + x as usize]);
+            parts[y as usize * width + x as usize] = Part::Loop;
+        }
+        assert_eq!(pieces(&parts, width, height), 1);
+        let depth = 30;
+        let mut plan = Plan { width, height, depth, stacks: vec![EMPTY; width * height * depth], target: vec![[0.0; 3]; width * height] };
+        for p in (0..width * height).filter(|&p| block[p]) {
+            let tall = 5 + 2 * ((p % width).saturating_sub(10) / 4).min(10);
+            plan.stacks[p * depth..p * depth + tall].fill(3);
+        }
+        let joined = (0..width * height).filter(|&p| block[p] && neighbours_within(p, &ring_of(&parts), width, height).next().is_some());
+        let tallest = joined.map(|p| column_height(&plan, p)).max().unwrap();
+        // Standing as tall as the tallest column it joins, being more than the least asked.
+        assert_eq!(build_loop(&mut plan, &parts, 1, 8), tallest);
+        let in_loop: Vec<usize> = (0..parts.len()).filter(|&p| parts[p] == Part::Loop).collect();
+        assert_eq!(in_loop.iter().map(|&p| column_height(&plan, p)).max(), Some(tallest));
+        assert!(in_loop.iter().all(|&p| plan.stacks[p * depth] == 1));
+        for &p in &in_loop {
+            for n in neighbours_within(p, &parts.iter().map(|&q| q != Part::Discarded).collect::<Vec<_>>(), width, height) {
+                assert!(column_height(&plan, p).abs_diff(column_height(&plan, n)) <= 2, "{p} {n}");
+            }
+        }
+        // Over a lower piece it stands at the least asked, and grows the plan to hold it.
+        let mut low = Plan { width, height, depth: 5, stacks: vec![EMPTY; width * height * 5], target: vec![[0.0; 3]; width * height] };
+        for p in (0..width * height).filter(|&p| block[p]) {
+            low.stacks[p * 5..p * 5 + 5].fill(3);
+        }
+        assert_eq!(build_loop(&mut low, &parts, 1, 13), 13);
+        assert_eq!(low.depth, 13);
+        let far = 9 * width + 30;
+        assert_eq!((parts[far], column_height(&low, far)), (Part::Loop, 13));
+    }
+
+    fn ring_of(parts: &[Part]) -> Vec<bool> {
+        parts.iter().map(|&p| p == Part::Loop).collect()
+    }
+
+    #[test]
+    fn a_border_beside_a_hole_follows_the_subject_beside_the_hole() {
+        let (width, height) = (20, 10);
+        let kept = shape(width, height, |x, y| (5..15).contains(&x) && (2..8).contains(&y));
+        let mut ring = border(&kept, width, height, 2.0);
+        // A hole takes the top middle of the subject.
+        let cut = shape(width, height, |x, y| kept[y * width + x] && !((8..12).contains(&x) && y < 4));
+        repoint(&mut ring, &cut, width, height);
+        for (p, nearest) in ring.iter().enumerate() {
+            if let Some(n) = nearest {
+                assert!(cut[*n], "pixel {p} points at {n}");
+            }
+        }
+        assert_eq!(ring[width + 9], Some(2 * width + 7), "to the subject beside the hole");
     }
 
     #[test]

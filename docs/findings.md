@@ -1985,3 +1985,84 @@ MobileSAM exports; SAM-HQ; the Data License text.
   (TD 3.9, #ece8dc) is shown beside its library values (TD 2.5, #e6dddb)
   and kept, and "Use as its color and TD" sets them; the add form is
   filled from a reading.
+
+## 2026-12-10: a hole or a loop to hang a cutout by
+
+The user asked for "an ability to add a hole punch (or attach a hole
+along the edge)", so a cutout can be a keychain or an ornament without
+anything sharp to catch on clothing. Both are built (`--hang hole|loop`,
+see [depth and texture](features/depth-and-texture.md)). Predictions from
+the model and checks of the exported files, not prints.
+
+The frog cut out as the user will print it next: `simulate` with the four
+charted filaments and the calibration, `--width-mm 100 --base-thickness
+0.6 --keep out/cutouts/frog-mask.png --border 1.5 --fit-subject --depth
+out/next/frog-depth.png --texture 2.1`, defaults otherwise (a 3 mm hole
+or opening, a 1.6 mm ring, placed above the subject's centre of area); and
+the same with no texture ("level").
+
+| Piece | Size, mm | Printed layers | Regions | Small | Tool changes | Error (mean / 95% / worst) | Slicer: volume, facets |
+|---|---|---|---|---|---|---|---|
+| 2.1 mm, nothing | 100.0 x 49.2 x 3.08 | 31 | 1,210 | 22 | 123 | 3.9 / 10.2 / 32.3 | 6,804.9 mm³, 212,652 |
+| 2.1 mm, loop | 100.0 x 50.0 x 3.08 | 31 | 1,212 | 22 | 123 | 3.9 / 10.2 / 32.3 | 6,840.9 mm³, 214,860 |
+| 2.1 mm, hole | 100.0 x 49.2 x 3.08 | 31 | 1,212 | 24 | 123 | 3.9 / 10.2 / 32.3 | 6,794.2 mm³, 213,036 |
+| level, nothing | 100.0 x 49.2 x 1.00 | 5 | 660 | 12 | 20 | 3.3 / 7.1 / 26.8 | 3,322.8 mm³, 154,824 |
+| level, loop | 100.0 x 50.0 x 1.64 | 13 | 668 | 12 | 28 | 3.3 / 7.1 / 26.8 | 3,356.4 mm³, 157,116 |
+| level, hole | 100.0 x 49.2 x 1.00 | 5 | 662 | 16 | 20 | 3.3 / 7.2 / 26.8 | 3,315.7 mm³, 155,280 |
+
+- **Place.** Both sit 49.4 mm from the piece's left, straight above the
+  subject's centre of area, on the frog's back. The hole's centre is
+  7.8 mm below the piece's top (the head stands higher than the back),
+  with 1.2 mm of wall to the outline at its narrowest, so it cuts into
+  the border and the subject just inside it. The loop's opening is
+  centred 3.0 mm below the new top; it adds 0.8 mm to the piece's height
+  (49.2 to 50.0 mm), since the back there is lower than the head.
+- **The loop's height.** On the 2.1 mm piece the border beside the loop
+  stands 10 to 11 layers above the base; the loop climbs from it to 13
+  (1.64 mm with the base) and the steepest step between a loop pixel and
+  any printed neighbour is 1 layer. On the level piece it climbs from the
+  border's 5 layers to 13, steepest step 2. Counted from the description
+  files by a script outside the tool.
+- **What the loop costs.** At 2.1 mm, nothing: it stands within the
+  texture's 31 layers, in Cotton White, which those layers already hold
+  (123 tool changes either way; 2 more regions). On the level piece it
+  adds 8 printed layers that hold only the loop; the count of tool
+  changes, one per filament in each layer, rises from 20 to 28 for them,
+  though the printer keeps one tool through them.
+- **What the hole costs.** 2 more regions and 2 to 4 more small ones,
+  where it cuts through the subject's layers; the color error is the same.
+- **In the slicer** (Snapmaker Orca's `--info`), all six exports are
+  manifold solids, of the sizes above (the loop's piece reads 50.09 mm
+  deep, its smoothed curve).
+- **Round.** In the 2.1 mm exports, every bottom corner of the base part
+  within 0.2 mm of the hole's 3 mm circle lies on that circle to 5 µm; so
+  do the loop opening's. Along the ring's 6.2 mm outer circle 71 corner
+  vertices are on it to 5 µm, the rest within 0.06 mm, except two at
+  0.15 mm where the ring meets the border's outline. Printed with
+  `--stepped-outline`, no corner of the hole lies on its circle: they are
+  0.09 mm inside it to 0.02 mm outside, as pixel steps are. Measured on
+  the 3MF by a script outside the tool.
+- **Plans with no hole or loop are unchanged**, byte for byte, against
+  the tool at 1f73197 built from the same commit: the 2.1 mm cutout
+  above, the level cutout, the 3 mm cutout without a border, a relief
+  cutout with a border, a crop and a crop at 3 mm (folders, 3MF and
+  description; only the reports' own folder names differ). Both builds
+  give the 2.1 mm cutout as 6,804.9 mm³ in 212,652 facets, against
+  6,797.6 mm³ in 212,556 when it was last read on 2026-12-10, from inputs
+  that have changed since.
+- **Seen by the agent.** In `shaded.png`, enlarged, the loop is a white
+  ring above the back whose lower part merges into the border, and the
+  hole a round white gap just inside the border. In the desktop screen's
+  3D view (`out/app/cutout-loop-3d-*.png`, `cutout-hole-3d-0.png`; the
+  screen's 1 mm base, so 3.48 mm tall, the loop 11 layers there because
+  the border beside it is), from behind and low the ring stands out of
+  the white border wall with its top running on from the border's top,
+  no step to be seen; its side shows the black base under the white, as
+  the border's does. From the front it rises just behind the frog's back
+  with its opening clear. The 3D view draws pixels, not the smoothed
+  outline, so the ring there is stepped. The placing view
+  (`cutout-place.png`) shows the whole photo with the clicked point
+  ringed.
+- Outputs: `out/hang/frog-loop.3mf` and `out/hang/frog-hole.3mf` (and
+  `level-*.3mf`) in the worktree that made them, with descriptions,
+  previews and each run's pictures in `out/hang/<kind>/`.
