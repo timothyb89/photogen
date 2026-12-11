@@ -2570,3 +2570,22 @@ Predictions, from the merged build with the eight-filament
   since the set has no cyan. The depth map raises the head and ball
   toward the viewer; 107 small regions is more than the frog's cutouts
   had, mostly in the fur.
+
+## 2026-12-10: the tab seen in the slicer, and the desktop screen tried
+
+The user's judgments and reports, none from a print:
+
+- **Tabs "look great in the slicer".** The dog cutout with a tab
+  (`out/personal/dog-cutout-3mm-tab.3mf`) is queued to print.
+- The 3MF's objects being named by their filament resolved for the user
+  which object goes on which tool.
+- **In the desktop screen** placing a hole or tab, the border's settings
+  and exporting work as expected. Four things found there:
+  - With a level border, a tab does not stand at the border's height.
+  - A tab's top follows the depth map beyond the subject, so its surface
+    varies where it should not.
+  - The screen accepts border widths that the nozzle prints badly or not
+    at all, without a word.
+  - The 3D view is not antialiased and draws holes and borders far more
+    jagged than the slicer shows the export. Worth polishing if it does
+    not mean forking egui.
