@@ -394,10 +394,10 @@ fn screenshots() {
                 save(&mut harness, &format!("cutout-border-{name}-3d"));
                 println!("border {name}: {}", harness.state().report().unwrap().lines()[0]);
             }
-            // Hung by a loop and by a hole above the subject's centre, seen
-            // close from behind, where the loop joins the border.
+            // Hung by a loop, a tab and a hole above the subject's centre, seen
+            // close from behind, where the loop or tab joins the border.
             (harness.state_mut().settings_mut().border_height, harness.state_mut().settings_mut().border_rise) = (BorderHeight::Follow, 1.0);
-            for (hang, name) in [(Hang::Loop, "loop"), (Hang::Hole, "hole")] {
+            for (hang, name) in [(Hang::Loop, "loop"), (Hang::Tab, "tab"), (Hang::Hole, "hole")] {
                 harness.state_mut().settings_mut().hang = hang;
                 wait_for_plan(&mut harness);
                 harness.state_mut().show_pictures(Picture::Shaded, Picture::Solid);

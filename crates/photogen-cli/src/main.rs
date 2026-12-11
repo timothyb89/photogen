@@ -289,12 +289,13 @@ struct SimulateArgs {
     #[arg(long, requires = "keep")]
     stepped_outline: bool,
     /// With --keep: something to hang the piece by, as a keychain or an
-    /// ornament: a hole through it, or a loop joined to its outline, of the
+    /// ornament: a hole through it, a loop joined to its outline, or a tab
+    /// the outline swells into round a hole; a loop or tab is of the
     /// border's filament
     #[arg(long, value_enum, default_value_t = HangArg::None, requires = "keep")]
     hang: HangArg,
     /// With --hang: the point, as fractions of the image's width and
-    /// height, nearest which the hole or loop goes on the outline
+    /// height, nearest which the hole, loop or tab goes on the outline
     /// [default: straight above the subject's centre of area, so that the
     /// piece hangs straight]
     #[arg(long, value_name = "X,Y", requires = "keep")]
@@ -305,6 +306,13 @@ struct SimulateArgs {
     /// With --hang loop: the width in mm of the loop's ring
     #[arg(long, value_name = "MM", default_value_t = 1.6, requires = "keep")]
     loop_width: f64,
+    /// With --hang tab: the width in mm of the tab round its hole
+    #[arg(long, value_name = "MM", default_value_t = 2.0, requires = "keep")]
+    tab_wall: f64,
+    /// With --hang tab: the radius in mm of the fillets where the tab meets
+    /// the outline
+    #[arg(long, value_name = "MM", default_value_t = 2.5, requires = "keep")]
+    tab_blend: f64,
     /// Also write the print as a 3MF for the slicer, with a description
     /// beside it for comparing a photo of the print with the plan later
     #[arg(long, value_name = "FILE")]
@@ -495,6 +503,9 @@ enum HangArg {
     Hole,
     /// A ring outside the outline, joined to it
     Loop,
+    /// The outline swelling into a rounded tab round a hole, with fillets
+    /// where it meets the outline
+    Tab,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -764,10 +775,13 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
             HangArg::None => Hang::None,
             HangArg::Hole => Hang::Hole,
             HangArg::Loop => Hang::Loop,
+            HangArg::Tab => Hang::Tab,
         },
         hang_at,
         hole_mm: args.hole,
         loop_width_mm: args.loop_width,
+        tab_wall_mm: args.tab_wall,
+        tab_blend_mm: args.tab_blend,
     };
     if args.depth.is_some() && matches!(args.mode, Mode::Relief) {
         bail!("--depth applies to flat prints; a relief's height already carries its tones");
