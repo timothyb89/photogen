@@ -321,7 +321,7 @@ Cutouts, with `simulate --keep MASK`:
     the wall beyond the hole alone holds a key ring. The tab is of the
     border's filament, one body with the border, or the base's with no
     border; its hole goes through the tab and the border under it.
-  - **The loop's height**, and the tab's. Where clear of the piece it stands
+  - **The loop's height.** Where clear of the piece it stands
     `cutout::LOOP_MIN_HEIGHT_MM` (1.6 mm with the base), or as tall as the
     tallest column of the piece it touches if that is taller: as thick as
     the default ring is wide, so the ring is as stiff across as along,
@@ -329,9 +329,19 @@ Cutouts, with `simulate --keep MASK`:
     column of the piece it touches it climbs no faster than a following
     border does along its length (1.5 layers a pixel, the ends of the
     climb rounded), so it meets the piece without a step; the piece
-    itself is left as it was. A tab is built the same way: as tall as the
-    border beside it where that is taller, and otherwise 1.6 mm with the
-    base, climbing from the border as gently.
+    itself is left as it was. So it is under a level border too: a ring is
+    not part of the border.
+  - **The tab's height** (`cutout::build_tab`). A tab is part of its
+    border, and its top is plain, one height all across. Beside a level
+    border it is that border's height, top flush, whatever the 1.6 mm
+    least. Beside a following border it is half way between the lowest
+    and highest border columns it touches, or 1.6 mm with the base if that
+    is taller, and the border climbs or falls to it on either side no
+    faster than 1.5 layers a pixel, so where the subject steps under the
+    join the border rises on one side and falls on the other, each by
+    about half the step. Nothing of the tab's height is read from the
+    depth map or the subject's surface. With no border, a tab climbs from
+    the subject as a ring does.
   - **Size.** The loop or tab is built after the plan. The print grows to
     hold it, with a pixel clear round it, and with `--fit-subject` the
     width asked for is the piece's without its loop or tab: adding or
@@ -348,6 +358,17 @@ Cutouts, with `simulate --keep MASK`:
     less the hole. Regions, tool changes and layers count everything
     printed, loop included. A line says where the hole or loop is, in mm
     from the piece's top left (`Planned::hang_words`).
+- **Widths the nozzle cannot print well** (`job::width_warnings`): the
+  border, a loop's ring, a tab's wall and a hole's wall are printed in
+  whole pixels, so each is taken at its width rounded to whole pixels.
+  Narrower than one line of the printer's nozzle it cannot print; one
+  line wide it is a single wall that can tear or lift; two lines hold. A
+  hole under 2 mm (`job::SMALLEST_USEFUL_HOLE_MM`) may not pass a key
+  ring's wire, about 1.5 mm, since a printed hole comes out a little
+  small, and one under a line closes up. Each is a warning, not a
+  refusal: `simulate` prints a `Warning:` line, and the screen a few
+  words beside the control with the sentence on hovering. None appears
+  at the defaults.
 
 Objects on levels, with `simulate --level MASK:MM` (repeatable, in order;
 `Settings::levels`, one `levels::Level` per mask in `Maps::objects`):
@@ -510,6 +531,16 @@ frog crop.
   stretch without it and 134° where the ring meets the outline. Manifold
   in the slicer; its hole round to 5 µm. The user judged the hole
   "reasonable" and the ring easy to snap off, from the slicer's preview.
+  The user found the tab "looks great" in the screen and the slicer.
+- **The tab's plain top** (2026-12-10, predictions, with the eight-filament
+  calibration): on the 2.1 mm frog the tab's 152 columns stood at 10 to 13
+  layers, climbing from the border, and now all stand at 13, the border
+  beside them raised 1 to 2 layers in 25 columns. Placed where the head
+  steps down to the back, they stood at 11 to 24 and now all at 18, the
+  border on the low side raised by up to 6 layers and on the high side
+  lowered by up to 4, no neighbouring columns more than 2 apart. Under a
+  level border the tab is flush: all 5 layers on a level piece (before, 5
+  to 13), all 31 at 2.1 mm.
 - **Steps show.** Within 0.8 mm of a one-layer step the print is 0.3 to
   0.4 further from its prediction, and about 2 further beside a step of
   two or three layers. In the photo the fastest changes of height carry
@@ -815,6 +846,16 @@ Models in use:
   mm wide and 1.64 mm tall, the tab's, and how the join and the hole's
   edge feel in the hand, are unknown; so is whether a 3 mm opening takes
   a split ring. From the slicer the user finds the ring easy to snap off.
+- **A tab at a step in the subject moves the border.** Beside a following
+  border, where the subject steps under the join, the border is raised on
+  the low side and lowered on the high side, up to half the step each,
+  for a few mm, so there it stands above or below the subject beside it.
+  Under a level border a tab is no taller than the border, which on a
+  level piece is 1.0 mm on a 0.6 mm base, thinner than a ring's 1.6 mm.
+- **Width warnings take widths as whole pixels**, as the border and walls
+  are drawn: a width half way between two pixels can fall either side of
+  its warning by rounding, and a smoothed outline moves the printed edge
+  up to 0.18 mm from them.
 - **A tab's crown is a little flat**: smoothed with the outline, the top
   of its disc lies up to about 0.2 mm inside its circle, since no corner
   moves more than 0.45 of a pixel.
@@ -953,6 +994,8 @@ Cutouts:
 - [x] A hole, or a loop at the edge, for hanging a cutout as a keychain or ornament: above the subject's centre or where asked, with its wall kept, joined without a step, round and manifold in the export
 - [x] A hole or loop placed by a click on the picture in the desktop screen
 - [x] A tab: the outline swelling round a hole with fillets on both sides, one body with the border, joined without a corner or a step, manifold in the export
+- [x] A tab flush with a level border, and with a plain top beside a following one that the border climbs or falls to gently
+- [x] Warnings, in `simulate` and beside the screen's controls, for border, ring, tab and hole widths the nozzle cannot print or prints as one line, and for holes too small to pass a key ring
 - [ ] Print the frog with a tab or a hole and judge its strength and how the join feels
 - [ ] Edit by hand what the models give: trim the mask, flatten or change the height of chosen parts
 - [x] A cutout sized by its subject: cropped to the mask, with the subject's printed width given

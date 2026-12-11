@@ -349,6 +349,84 @@ pub fn base_fits_layers(base_thickness_mm: f64, first_layer_mm: f64, layer_heigh
     layers >= -1e-6 && (layers - layers.round()).abs() <= 1e-6
 }
 
+/// A width of a cutout's own parts that a front end lets the user set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Width {
+    Border,
+    /// A loop's ring.
+    LoopRing,
+    /// A tab's width round its hole.
+    TabWall,
+    /// The wall a hole keeps to the outline.
+    HoleWall,
+    /// The hole itself, or a loop's or tab's opening.
+    Hole,
+}
+
+/// A width that the nozzle cannot print, or prints badly: which, a few
+/// words to show beside its control, and a sentence saying why.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WidthWarning {
+    pub what: Width,
+    pub short: String,
+    pub words: String,
+}
+
+/// The smallest hole, in mm, that passes a key ring's wire (about 1.5 mm)
+/// once printed: a printed hole comes out a little small.
+pub const SMALLEST_USEFUL_HOLE_MM: f64 = 2.0;
+
+/// Warnings for the widths of a cutout's border, loop, tab and hole that
+/// `printer`'s nozzle cannot print or prints as a single fragile line, as
+/// the plan will print them: walls in whole pixels of the print. One line
+/// of the nozzle is the narrowest that prints at all, and a wall one line
+/// wide is a single extrusion that tears or lifts; two lines make a wall
+/// that holds. None for a print that is not cut out, or for widths not in
+/// use.
+pub fn width_warnings(settings: &Settings, printer: &Printer) -> Vec<WidthWarning> {
+    let mut warnings = Vec::new();
+    if !settings.cutout {
+        return warnings;
+    }
+    let (pixel, line) = (settings.pixel_in_force(printer), printer.nozzle_mm);
+    let mut wall = |what: Width, name: &str, mm: f64| {
+        let printed = (mm / pixel).round() * pixel;
+        let (short, why) = if printed <= 0.0 {
+            ("prints as nothing".to_string(), format!("rounds to no whole {pixel} mm pixel, so none is printed"))
+        } else if printed < line - 1e-9 {
+            (format!("{printed:.1} mm: cannot print"), format!("is narrower than one line of the {line} mm nozzle and cannot print"))
+        } else if printed < 2.0 * line - 1e-9 {
+            (format!("{printed:.1} mm: one line"), format!("is one line of the {line} mm nozzle: a single wall, fragile, that can tear or lift"))
+        } else {
+            return;
+        };
+        let words = format!("{name} ({mm} mm) is printed {printed:.1} mm wide in whole {pixel} mm pixels, and {why}");
+        warnings.push(WidthWarning { what, short, words });
+    };
+    if settings.border_mm > 0.0 {
+        wall(Width::Border, "The border", settings.border_mm);
+    }
+    match settings.hang {
+        Hang::Loop => wall(Width::LoopRing, "The loop's ring", settings.loop_width_mm),
+        Hang::Tab => wall(Width::TabWall, "The tab round its hole", settings.tab_wall_mm),
+        Hang::Hole => wall(Width::HoleWall, "The wall round the hole", cutout::HOLE_WALL_MM),
+        Hang::None => {}
+    }
+    if settings.hang != Hang::None && settings.hole_mm < SMALLEST_USEFUL_HOLE_MM {
+        let (short, why) = if settings.hole_mm < line {
+            ("closes up".to_string(), format!("is narrower than one line of the {line} mm nozzle: it closes up as it prints and nothing passes"))
+        } else {
+            (
+                "too small for a key ring".to_string(),
+                format!("is under {SMALLEST_USEFUL_HOLE_MM} mm: a printed hole comes out a little small, and a key ring's wire is about 1.5 mm"),
+            )
+        };
+        let words = format!("The hole ({} mm) {why}", settings.hole_mm);
+        warnings.push(WidthWarning { what: Width::Hole, short, words });
+    }
+    warnings
+}
+
 /// What is particular to the mode a print was planned in.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Detail {
@@ -538,7 +616,7 @@ impl Planned {
                 hang.layers
             ),
             Hang::Tab => format!(
-                "Hangs by a tab: the outline swells round a {:.1} mm hole, {at}, with {:.1} mm of tab round the hole, standing {:.2} mm ({} layers on the base) at least",
+                "Hangs by a tab: the outline swells round a {:.1} mm hole, {at}, with {:.1} mm of tab round the hole, its top standing {:.2} mm ({} layers on the base)",
                 mm(hang.hole_px),
                 mm(hang.wall_px),
                 self.config.base_thickness_mm + hang.layers as f64 * self.config.layer_height_mm,
@@ -1168,9 +1246,18 @@ pub fn run_watched(
         // loop or tab and the border are one, and otherwise of the base's.
         let filament = if rules.border_px > 0.0 { border_filament } else { settings.base };
         let least = ((cutout::LOOP_MIN_HEIGHT_MM - config.base_thickness_mm) / config.layer_height_mm - 1e-9).ceil().max(0.0) as usize;
-        let layers = cutout::build_loop(&mut plan, parts, filament as u8, least);
+        // A tab on a border is part of it: one plain height, the border's
+        // own when it is level, and the following border climbs to it. A
+        // ring, or a tab with no border to belong to, climbs from the piece.
+        let layers = match placed.kind {
+            Hang::Tab if rules.border_px > 0.0 => {
+                let level = settings.border_height == BorderHeight::Level;
+                cutout::build_tab(&mut plan, parts, filament as u8, least, level)
+            }
+            _ => cutout::build_loop(&mut plan, parts, filament as u8, least),
+        };
         if let Detail::Relief { heights, .. } = &mut detail {
-            for (p, _) in parts.iter().enumerate().filter(|&(_, &part)| part == Part::Loop) {
+            for (p, _) in parts.iter().enumerate().filter(|&(_, &part)| matches!(part, Part::Loop | Part::Border)) {
                 heights[p] = plan.stacks[p * plan.depth..(p + 1) * plan.depth].iter().take_while(|&&f| f != EMPTY).count() as u8;
             }
         }
@@ -2031,6 +2118,86 @@ mod tests {
         let relief = Settings { mode: Mode::Relief, layers: Some(8), ramps: 2, ..bordered.clone() };
         assert!(steepest_join(&run(&image, &maps, &filaments, &SNAPMAKER_U1, &relief).unwrap()) <= 2);
         assert!(run(&image, &maps, &filaments, &SNAPMAKER_U1, &Settings { tab_blend_mm: 0.0, ..bordered }).is_err());
+    }
+
+    #[test]
+    fn a_tab_is_part_of_its_border_flush_with_a_level_one_and_plain_on_top() {
+        let (image, filaments) = (image(120, 90), filaments());
+        let tab_heights = |planned: &Planned| -> Vec<usize> {
+            let parts = planned.cutout.as_ref().unwrap();
+            (0..parts.len()).filter(|&p| parts[p] == Part::Loop).map(|p| planned.column_height(p)).collect()
+        };
+        let border_heights = |planned: &Planned| -> Vec<usize> {
+            let parts = planned.cutout.as_ref().unwrap();
+            (0..parts.len()).filter(|&p| parts[p] == Part::Border).map(|p| planned.column_height(p)).collect()
+        };
+        // A level border, on a level piece and a textured one: the tab is
+        // the border's height, every column of it, below the least a ring
+        // takes too.
+        let level = Settings { border_mm: 0.8, border_height: BorderHeight::Level, ..hung(Hang::Tab) };
+        for (maps, texture_mm) in [(with_subject(Maps::default()), 0.0), (with_subject(slope(120, 90)), 1.2)] {
+            let planned = run(&image, &maps, &filaments, &SNAPMAKER_U1, &Settings { texture_mm, ..level.clone() }).unwrap();
+            let border = border_heights(&planned);
+            assert!(border.iter().all(|&h| h == border[0]), "{texture_mm}: the border is level");
+            assert!(tab_heights(&planned).iter().all(|&h| h == border[0]), "{texture_mm}: {:?} against {}", tab_heights(&planned), border[0]);
+            assert_eq!(planned.hang.as_ref().unwrap().layers, border[0]);
+        }
+        // A hole in a level border leaves it level; a ring climbs from it.
+        let holed = run(&image, &with_subject(slope(120, 90)), &filaments, &SNAPMAKER_U1, &Settings { texture_mm: 1.2, hang: Hang::Hole, ..level.clone() }).unwrap();
+        let border = border_heights(&holed);
+        assert!(border.iter().all(|&h| h == border[0]));
+        // Following, on a subject that rises from left to right under the
+        // tab: the tab's top is one height, the border meets it gently.
+        let following = Settings { border_mm: 0.8, texture_mm: 1.2, ..hung(Hang::Tab) };
+        let maps = with_subject(slope(120, 90));
+        let planned = run(&image, &maps, &filaments, &SNAPMAKER_U1, &following).unwrap();
+        let tab = tab_heights(&planned);
+        assert!(tab.iter().all(|&h| h == tab[0]) && tab[0] >= 8, "{tab:?}");
+        assert!(steepest_join(&planned) <= 2);
+        // What the depth map says beyond the subject plays no part.
+        let Some(depth) = &maps.depth else { unreachable!() };
+        let mut rough = depth.clone();
+        for (i, v) in rough.nearness.iter_mut().enumerate() {
+            if subject().coverage[i] == 0.0 {
+                *v = ((i * 7919) % 97) as f32;
+            }
+        }
+        let rough = run(&image, &Maps { depth: Some(rough), ..maps.clone() }, &filaments, &SNAPMAKER_U1, &following).unwrap();
+        assert_eq!((&rough.plan, &rough.cutout), (&planned.plan, &planned.cutout));
+    }
+
+    #[test]
+    fn widths_the_nozzle_cannot_print_well_are_warned_of() {
+        let cut = |settings: Settings| Settings { cutout: true, ..settings };
+        let warned = |settings: Settings| width_warnings(&cut(settings), &SNAPMAKER_U1);
+        // None at the defaults, nor for a print that is not cut out.
+        for hang in [Hang::None, Hang::Hole, Hang::Loop, Hang::Tab] {
+            assert!(warned(Settings { border_mm: 1.5, hang, ..Settings::default() }).is_empty(), "{hang:?}");
+        }
+        assert!(width_warnings(&Settings { border_mm: 0.4, ..Settings::default() }, &SNAPMAKER_U1).is_empty());
+        let only = |settings: Settings| {
+            let warnings = warned(settings);
+            assert_eq!(warnings.len(), 1, "{warnings:?}");
+            warnings.into_iter().next().unwrap()
+        };
+        // A border rounding to one pixel is one line; to none, nothing.
+        let one = only(Settings { border_mm: 0.6, ..Settings::default() });
+        assert_eq!((one.what, one.short.as_str()), (Width::Border, "0.4 mm: one line"));
+        assert!(one.words.starts_with("The border (0.6 mm) is printed 0.4 mm wide in whole 0.4 mm pixels"), "{}", one.words);
+        assert_eq!(only(Settings { border_mm: 0.1, ..Settings::default() }).short, "prints as nothing");
+        // Finer pixels than the nozzle can make a wall it cannot print.
+        let fine = only(Settings { border_mm: 0.2, pixel_mm: Some(0.2), ..Settings::default() });
+        assert_eq!(fine.short, "0.2 mm: cannot print");
+        // The loop's ring, the tab's wall and the hole.
+        assert_eq!(only(Settings { hang: Hang::Loop, loop_width_mm: 0.6, ..Settings::default() }).what, Width::LoopRing);
+        assert_eq!(only(Settings { hang: Hang::Tab, tab_wall_mm: 0.6, ..Settings::default() }).what, Width::TabWall);
+        let small = only(Settings { hang: Hang::Hole, hole_mm: 1.5, ..Settings::default() });
+        assert_eq!((small.what, small.short.as_str()), (Width::Hole, "too small for a key ring"));
+        assert_eq!(only(Settings { hang: Hang::Tab, hole_mm: 0.3, ..Settings::default() }).short, "closes up");
+        // A hole's wall is three lines of a 0.4 mm nozzle, one of a 0.8 mm one.
+        let wide = Printer { nozzle_mm: 0.8, ..SNAPMAKER_U1 };
+        let wall = width_warnings(&cut(Settings { hang: Hang::Hole, pixel_mm: Some(0.4), ..Settings::default() }), &wide);
+        assert_eq!(wall.iter().map(|w| w.what).collect::<Vec<_>>(), [Width::HoleWall]);
     }
 
     #[test]

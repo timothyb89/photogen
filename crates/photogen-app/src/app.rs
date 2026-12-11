@@ -15,7 +15,7 @@ use eframe::egui::{
 };
 use photogen_core::cutout::{BorderHeight, Hang, SubjectMask};
 use photogen_core::filament::Library;
-use photogen_core::job::{Maps, Mode, Order, Settings, TEXTURE_WITH_DEPTH_MM, base_fits_layers};
+use photogen_core::job::{Maps, Mode, Order, Settings, TEXTURE_WITH_DEPTH_MM, Width, base_fits_layers, width_warnings};
 use photogen_core::printer::Printer;
 use photogen_core::raster::LinearImage;
 use photogen_core::texture::{DepthMap, Steep};
@@ -816,6 +816,17 @@ impl App {
     /// The cutout's controls, shown under the subject mask that brings them.
     fn cutout_controls(&mut self, ui: &mut Ui) {
         let mut place = None;
+        // Widths the nozzle cannot print, or prints as one fragile line,
+        // noted on a row of their own under their controls, the sentence
+        // saying why on hovering.
+        let warnings = width_warnings(&self.settings, &self.printer);
+        let note = |ui: &mut Ui, whats: &[Width]| {
+            for warning in warnings.iter().filter(|w| whats.contains(&w.what)) {
+                ui.label("");
+                ui.colored_label(ui.visuals().warn_fg_color, &warning.short).on_hover_text(&warning.words);
+                ui.end_row();
+            }
+        };
         let s = &mut self.settings;
         ui.checkbox(&mut s.cutout, "Cut the print to the subject's outline").on_hover_text(
             "Print only the subject, cut to its outline, as the subject mask gives it; nothing is printed elsewhere, not even the base",
@@ -840,6 +851,7 @@ impl App {
                 ui.add(slider(&mut s.border_mm, 0.0..=5.0).suffix(" mm").step_by(0.1).max_decimals(2))
                     .accessible_name("Border width in mm");
                 ui.end_row();
+                note(ui, &[Width::Border]);
 
                 ui.label("Border filament").on_hover_text("Which of the chosen filaments makes the border");
                 let lightest = "lightest (the planner's choice)";
@@ -906,22 +918,24 @@ impl App {
                 let hanging = s.hang != Hang::None;
                 ui.label("Hole").on_hover_text("Diameter in mm of the hole, or of the loop's opening");
                 ui.add_enabled_ui(hanging, |ui| {
-                    ui.add(slider(&mut s.hole_mm, 1.0..=8.0).suffix(" mm").step_by(0.1).max_decimals(2))
+                    ui.add(slider(&mut s.hole_mm, 0.4..=8.0).suffix(" mm").step_by(0.1).max_decimals(2))
                         .accessible_name("Hole diameter in mm");
                 });
                 ui.end_row();
+                note(ui, &[Width::Hole, Width::HoleWall]);
 
                 ui.label("Loop ring").on_hover_text("Width in mm of the loop's ring");
                 ui.add_enabled_ui(s.hang == Hang::Loop, |ui| {
-                    ui.add(slider(&mut s.loop_width_mm, 0.8..=4.0).suffix(" mm").step_by(0.1).max_decimals(2))
+                    ui.add(slider(&mut s.loop_width_mm, 0.4..=4.0).suffix(" mm").step_by(0.1).max_decimals(2))
                         .accessible_name("Loop ring width in mm");
                 });
                 ui.end_row();
+                note(ui, &[Width::LoopRing]);
 
                 ui.label("Tab").on_hover_text("Width in mm of the tab round its hole, and the radius in mm of the fillets where it meets the outline");
                 ui.add_enabled_ui(s.hang == Hang::Tab, |ui| {
                     ui.horizontal(|ui| {
-                        ui.add(slider(&mut s.tab_wall_mm, 0.8..=5.0).suffix(" mm").step_by(0.1).max_decimals(2))
+                        ui.add(slider(&mut s.tab_wall_mm, 0.4..=5.0).suffix(" mm").step_by(0.1).max_decimals(2))
                             .on_hover_text("Width of the tab round its hole")
                             .accessible_name("Tab width round its hole in mm");
                         ui.add(slider(&mut s.tab_blend_mm, 0.4..=6.0).suffix(" mm").step_by(0.1).max_decimals(2))
@@ -930,6 +944,7 @@ impl App {
                     });
                 });
                 ui.end_row();
+                note(ui, &[Width::TabWall]);
 
                 ui.label("Place").on_hover_text("Where on the outline the hole, loop or tab goes");
                 ui.add_enabled_ui(hanging, |ui| {

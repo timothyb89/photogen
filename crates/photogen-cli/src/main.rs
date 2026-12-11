@@ -946,6 +946,9 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
         if let Some(words) = planned.hang_words() {
             println!("{words}");
         }
+        for warning in job::width_warnings(&settings, &printer) {
+            println!("Warning: {}", warning.words);
+        }
         // The subject as it is in the image, the border and loop in their
         // filament, and what is cut away hatched, as empty space is in the
         // layer pictures.
