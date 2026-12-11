@@ -46,6 +46,17 @@ flat color, and a subject mask beside the image with cutouts from it.
   this machine and writes an 8-bit grayscale PNG that is white where the
   photo's subject is and black elsewhere, soft at the edges. The model
   sees the photo squeezed to 1024 x 1024.
+- **Object mask by clicking (helper only).** `uv run tools/object_mask.py
+  PHOTO OUT.png --point X,Y [--point X,Y ...] [--not X,Y ...]` runs
+  MobileSAM through ONNX Runtime and writes an 8-bit mask, white on the
+  clicked object, with points as shares of the width and height. The
+  encoder sees the photo once (long side 1024); each click runs only the
+  decoder. The model gives four guesses at different sizes; the helper
+  keeps the most confident (`--guess N` another, `--candidates PREFIX`
+  writes all). It is the reference for the app's version, which is not
+  built. Under tract, MobileSAM's decoder must be cut before its last
+  resize (`with_outputs_by_name` on `iou_predictions` and `low_res_masks`)
+  and the 256 x 256 masks enlarged by the app.
 - **In the desktop screen.** "Make" on the depth map row and "Find" on
   the subject mask row run the same models off the screen's thread, one
   at a time, with progress and a stop, after asking before a model is
@@ -463,8 +474,16 @@ Models in use:
   not expect weights to inherit them: it may be shipped (2026-12-09).
   IS-Net was trained on the same data. U²-Net's and IS-Net's authors state no licence for
   their weights, only for their code (Apache-2.0).
-- Objects, planned: a promptable segmentation model under Apache-2.0,
-  which lets the user click the thing they mean.
+- Objects, chosen 2026-12-10 and not yet built into the app: MobileSAM,
+  which lets the user click the thing they mean. Its code is Apache-2.0
+  (LICENSE read in the repository); the ONNX copy fetched
+  (`Acly/MobileSAM`, 28 MB encoder and 16 MB decoder) and the original
+  weights it was exported from (`dhkim2810/MobileSAM`) are tagged MIT on
+  their Hugging Face cards, which is not what the repository's own
+  licence says; both are permissive. It was trained on 1% of SA-1B, whose
+  data licence is "research purposes only" on Meta's page
+  ([findings](../findings.md), 2026-12-10). The runner-up is SAM 2 tiny
+  (Apache-2.0 for code and checkpoints, 155 MB).
 
 ## Dependencies
 
@@ -561,6 +580,16 @@ Models in use:
   "Choice of runtime"). The depth model takes 2 to 3 s against 0.6 s.
 - A stop takes effect between the model's operations, not while tract
   prepares a model for a size (about 10 s for BiRefNet, 0.3 s for depth).
+- **Clicking an object** ([findings](../findings.md), 2026-12-10): a click
+  can mean a part, the whole or more, and the model's own confidence often
+  favours the smallest part. MobileSAM's most confident guess was what
+  the click meant in 10 of 12 test clicks; the two exceptions were clicks
+  on ground cover around a bird, which gave one leaf. Its largest guess, or
+  three clicks on the ground with two "not here" clicks, gave the ground
+  without the bird. A single "not here" click changed nothing visible in
+  these tests, and with the other models' largest guess it did not remove
+  the bird from the ground. Edges at photo size were not examined
+  closely, and no model keeps fine parts such as toes or feathers.
 - The first use of each model needs the network: about 100 and 115 MB.
 - Adding the models made the command-line program 28 MB larger (3.9 to
   32.1 MB), nearly all of it tract.
@@ -582,6 +611,11 @@ Maps:
 - [x] Subject mask from a local model through a helper script (`tools/subject_mask.py`)
 - [x] A subject model whose weights can be shipped, settled with the user (BiRefNet lite)
 - [ ] Object map from a local model
+- [x] A promptable model chosen for clicking on objects, with its licence read and its speed measured (MobileSAM; SAM 2 tiny the runner-up)
+- [x] Object mask from a click through a helper script (`tools/object_mask.py`)
+- [ ] MobileSAM's encoder and decoder run in `photogen-models` through tract, the decoder cut before its last resize, with masks compared against the helper's
+- [ ] MobileSAM's files pinned (repository, commit, size, SHA-256) and fetched like the other models
+- [ ] A way to show the model's guesses (whole, part, sub-part) and let the user pick, since confidence alone chooses a feather spot over a bird on some models
 - [ ] Depth, subject and object models running in the browser
 
 Cutouts:
