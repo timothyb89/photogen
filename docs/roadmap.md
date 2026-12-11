@@ -256,11 +256,14 @@ Open, waiting on the user:
   be chosen close enough to share printed layers of color, since levels
   further apart multiply tool changes ([depth and
   texture](features/depth-and-texture.md)).
-- Three choices made by the agent for hanging a cutout, to keep or change
-  after a print: a loop stands at least 1.6 mm with the base (taller than
-  a level 1.0 mm piece); with "size by the subject" the width asked for is
-  the piece's without its loop; and a hole's wall is at least 1.2 mm
-  ([depth and texture](features/depth-and-texture.md)).
+- Whether the tab replaces the ring as what "a loop" means (the agent
+  recommends it: from the slicer the user found the ring easy to snap
+  off), and choices made by the agent for hanging a cutout, to keep or
+  change after a print: a loop or tab stands at least 1.6 mm with the
+  base (taller than a level 1.0 mm piece); with "size by the subject" the
+  width asked for is the piece's without it; a hole's wall is at least
+  1.2 mm, a tab's 2 mm with 2.5 mm fillets and its hole 0.8 mm from the
+  subject ([depth and texture](features/depth-and-texture.md)).
 
 ## Dependencies
 

@@ -14,7 +14,7 @@ Cutouts work from a subject mask and three are
 printed, level and with 3 mm of texture, which the user finds quite good;
 a textured cutout's height now spans the subject's own relief, with
 nothing under everything and no notch in its border. A cutout can hang
-by a hole or a loop, planned and exported but not yet printed. The tool makes both maps itself on the desktop, from the command line
+by a hole, a loop or a tab, planned and exported but not yet printed; the user finds the hole reasonable and the loop easy to snap off, from the slicer. The tool makes both maps itself on the desktop, from the command line
 or with a button in the desktop screen; the browser is to come. The mask
 of a clicked object is made by the tool from the command line, agreeing
 with the reference helper, and in the desktop screen the subject is picked
@@ -29,7 +29,7 @@ relief print, this is where the user sees relief becoming worthwhile.
 (`objects.rs` for clicks), CLI `depth`, `mask`, `object`, `simulate
 --depth --texture --texture-smoothing --texture-steps --texture-steep`,
 `--level` and `--keep --border --fit-subject --stepped-outline
---hang --hang-at --hole --loop-width`;
+--hang --hang-at --hole --loop-width --tab-wall --tab-blend`;
 `tools/depth_map.py`, `tools/subject_mask.py` and `tools/object_mask.py`
 as the reference.
 
@@ -278,7 +278,7 @@ Cutouts, with `simulate --keep MASK`:
   layers), so no longer box runs past a moved corner. The plan, the
   pictures, the statistics and the saved description stay pixel by pixel.
   `--stepped-outline` (`Settings::smooth_outline` false) prints the steps.
-- **Hanging** (`--hang hole|loop`, `Settings::hang`, `cutout::Hang`;
+- **Hanging** (`--hang hole|loop|tab`, `Settings::hang`, `cutout::Hang`;
   "Hang by" in the desktop screen): something to hang a cutout by, as a
   keychain or an ornament. Its place on the outline is, by default, the
   outermost printed point straight above the subject's centre of area, so
@@ -305,7 +305,23 @@ Cutouts, with `simulate --keep MASK`:
     clears the piece by half the ring's width, so the other half of the
     ring lies over the piece's edge and the two are one solid. It is of the
     border's filament, or the base's when there is no border, on the base.
-  - **The loop's height.** Where clear of the piece it stands
+  - **A tab** (`--hang tab`, `cutout::place_tab`) is the outline swelling
+    out round a hole of the hole's diameter: a disc `--tab-wall`
+    (`Settings::tab_wall_mm`, 2 mm unless given) wider all round than the
+    hole, joined to the outline by fillets of radius `--tab-blend`
+    (`Settings::tab_blend_mm`, 2.5 mm unless given). The fillets come from
+    closing the piece and disc together (growing by the blend radius, then
+    shrinking by as much) near the disc only, which rounds both corners
+    where the disc meets the outline, so the outline's direction runs on
+    through the join. The disc's centre is on the same line as a loop's,
+    as deep in the piece as keeps the hole `cutout::TAB_CLEAR_MM` (0.8 mm,
+    two lines) clear of the subject: the hole cuts only the border and the
+    tab, never the picture, and as much of its rim as possible is the
+    piece's own body. The 2 mm wall is wider than the ring's 1.6 because
+    the wall beyond the hole alone holds a key ring. The tab is of the
+    border's filament, one body with the border, or the base's with no
+    border; its hole goes through the tab and the border under it.
+  - **The loop's height**, and the tab's. Where clear of the piece it stands
     `cutout::LOOP_MIN_HEIGHT_MM` (1.6 mm with the base), or as tall as the
     tallest column of the piece it touches if that is taller: as thick as
     the default ring is wide, so the ring is as stiff across as along,
@@ -313,16 +329,21 @@ Cutouts, with `simulate --keep MASK`:
     column of the piece it touches it climbs no faster than a following
     border does along its length (1.5 layers a pixel, the ends of the
     climb rounded), so it meets the piece without a step; the piece
-    itself is left as it was.
-  - **Size.** The loop is built after the plan. The print grows to hold
-    it, with a pixel clear round it, and with `--fit-subject` the width
-    asked for is the piece's without its loop: adding or moving a loop
-    does not shrink the picture. The `Print:` line gives the piece's
-    real size, loop included.
-  - **Round.** The corners of the pixel grid along the hole's edge, the
-    loop's opening and its ring's outer edge are moved onto their circles
-    (`Hanging::round_outline`, within the outline's half-pixel limit), and
-    both are centred on a pixel so their discs are even.
+    itself is left as it was. A tab is built the same way: as tall as the
+    border beside it where that is taller, and otherwise 1.6 mm with the
+    base, climbing from the border as gently.
+  - **Size.** The loop or tab is built after the plan. The print grows to
+    hold it, with a pixel clear round it, and with `--fit-subject` the
+    width asked for is the piece's without its loop or tab: adding or
+    moving one does not shrink the picture. The `Print:` line gives the
+    piece's real size, loop or tab included.
+  - **Round.** The corners of the pixel grid along the hole's edge, a
+    tab's hole, the loop's opening and its ring's outer edge are moved
+    onto their circles (`Hanging::round_outline`, within the outline's
+    half-pixel limit), and each is centred on a pixel so their discs are
+    even. A tab's crown and fillets are smoothed with the rest of the
+    outline: moved onto its circle, the crown's last corner stood a step
+    off the fillet beside it.
   - **Statistics.** Color error, as before, counts the subject alone, now
     less the hole. Regions, tool changes and layers count everything
     printed, loop included. A line says where the hole or loop is, in mm
@@ -479,6 +500,16 @@ frog crop.
   exports read as manifold in the slicer, and the hole's and opening's
   corners lie on their circles to 5 µm. Plans without a hole or loop are
   unchanged byte for byte.
+- **A tab on the frog** (2026-12-10, predictions and checks of the
+  export): the piece stays 100.0 x 49.2 x 3.08 mm, the tab 13 layers
+  (1.64 mm) at least, climbing from the border's 10 to 12 with no step
+  over 1 layer (2 on a level piece); 1,211 regions, 123 tool changes,
+  error 3.9, as without. It meets the piece along 8.4 mm of the former
+  outline against the ring's 3.2 mm, and in the exported mesh its outline
+  turns at most 16° over 0.4 mm near the join, against 13° on the same
+  stretch without it and 134° where the ring meets the outline. Manifold
+  in the slicer; its hole round to 5 µm. The user judged the hole
+  "reasonable" and the ring easy to snap off, from the slicer's preview.
 - **Steps show.** Within 0.8 mm of a one-layer step the print is 0.3 to
   0.4 further from its prediction, and about 2 further beside a step of
   two or three layers. In the photo the fastest changes of height carry
@@ -780,9 +811,16 @@ Models in use:
   falls further inside the mask, a strip of the subject still stands at
   the background's depth, and so does the border beside it. A relief
   cutout's border follows its columns as before.
-- **Holes and loops are not printed.** The ring's strength at 1.6 mm wide
-  and 1.64 mm tall, and how the join and the hole's edge feel in the
-  hand, are unknown; so is whether a 3 mm opening takes a split ring.
+- **Holes, loops and tabs are not printed.** The ring's strength at 1.6
+  mm wide and 1.64 mm tall, the tab's, and how the join and the hole's
+  edge feel in the hand, are unknown; so is whether a 3 mm opening takes
+  a split ring. From the slicer the user finds the ring easy to snap off.
+- **A tab's crown is a little flat**: smoothed with the outline, the top
+  of its disc lies up to about 0.2 mm inside its circle, since no corner
+  moves more than 0.45 of a pixel.
+- **A tab's hole sits near, not over, the subject**: on the frog it takes
+  only 4 pixels of the former piece, the border being 1.5 mm and the
+  clearance 0.8 mm, so most of the hole's rim is tab.
 - **A loop stands above a level piece.** On a level cutout (1.0 mm on a
   0.6 mm base) the loop's 1.64 mm adds eight printed layers that hold
   only the loop; the tool-change count rises by one a layer for them,
@@ -801,7 +839,7 @@ Models in use:
   point may not be where a click meant. The screen marks the point
   clicked on the whole image, not the outline it goes to; the pictures of
   the plan show where it went.
-- **One hole or one loop**, not both, and not more than one.
+- **One hole, loop or tab**, not two, and not more than one.
 - A cutout's share "of the image" is of the print's rectangle, which a
   loop beyond the subject's bounds enlarges.
 - **Levels are not printed.** How a cliff of a millimetre between two
@@ -914,7 +952,8 @@ Cutouts:
 - [ ] Print a cutout with a gentle border and judge whether it still catches
 - [x] A hole, or a loop at the edge, for hanging a cutout as a keychain or ornament: above the subject's centre or where asked, with its wall kept, joined without a step, round and manifold in the export
 - [x] A hole or loop placed by a click on the picture in the desktop screen
-- [ ] Print the frog with a loop or a hole and judge the ring's strength and how the join feels
+- [x] A tab: the outline swelling round a hole with fillets on both sides, one body with the border, joined without a corner or a step, manifold in the export
+- [ ] Print the frog with a tab or a hole and judge its strength and how the join feels
 - [ ] Edit by hand what the models give: trim the mask, flatten or change the height of chosen parts
 - [x] A cutout sized by its subject: cropped to the mask, with the subject's printed width given
 - [x] Clean outlines on textured and relief cutouts
@@ -970,9 +1009,11 @@ Objects on planes:
 - Is a ramp of 1.5 layers a pixel gentle enough not to catch, or should
   the border be rounded across its width too (a fillet at its outer
   edge)? A print will say.
-- Is a loop 1.6 mm wide and 1.64 mm tall strong enough on a keychain,
-  and should it stand at the piece's own height on a level cutout rather
-  than above it? Should a loop's size count in the width asked for when
+- Should the tab replace the ring as what "a loop" means? The agent
+  thinks so: it meets the piece along more than twice the length, with no
+  corner, and its wall is wider. Is it strong enough at 1.64 mm, and
+  should a loop or tab stand at the piece's own height on a level cutout
+  rather than above it? Should its size count in the width asked for when
   sized by the subject (now it does not)? A print will say.
 - Should a hole have a ring of the border's filament round it, so its
   wall shows one filament rather than the color layers cut through?

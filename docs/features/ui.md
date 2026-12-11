@@ -124,8 +124,8 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
   cutout on, with controls for sizing the print by the subject, smoothing its
   printed outline, its
   narrowest part, border and border filament, the border's height and
-  rise, and what the piece hangs by: nothing, a hole or a loop, with the
-  hole's diameter, the loop's ring width and its place (all disabled with
+  rise, and what the piece hangs by: nothing, a hole, a loop or a tab, with the
+  hole's diameter, the loop's ring width, the tab's width and fillet radius and the place (all disabled with
   no cutout, and the sizes and place with nothing to hang by). The library (the user's own, or HueForge's if they have not made
   one, unless another is opened) and a calibration file (`calibration.json` in the working folder
   if there is one). The owned filaments with swatch, TD and a mark for
@@ -274,9 +274,9 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
   "Whole image" takes it off. Nothing is planned until the drag ends. When
   a cutout is sized by its subject the crop is the area the subject is
   looked for in, and is labelled so.
-- **Placing a hole or loop.** "On the picture" beside the cutout's
+- **Placing a hole, loop or tab.** "On the picture" beside the cutout's
   "Place" shows the whole image, the crop dimmed round it, and a click
-  puts the hole or loop on the outline nearest the point clicked
+  puts the hole, loop or tab on the outline nearest the point clicked
   (`Settings::hang_at`); a ring marks the point. "Above the centre" there,
   or "Centre" beside "Place", goes back to straight above the subject's
   centre of area; "Done" returns to the pictures. Each click is planned.
@@ -679,7 +679,7 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - [ ] One source for the statistics' wording and the diagnostic pictures, shared by CLI and app
 - [x] Every control labelled for screen readers
 - [x] The crop drawn as a rectangle on the picture
-- [x] A cutout's hole or loop chosen beside the other cutout controls and placed by a click on the picture
+- [x] A cutout's hole, loop or tab chosen beside the other cutout controls and placed by a click on the picture
 - [x] Unprinted pixels shown over a checkerboard of fixed on-screen size
 - [x] The split between filaments and settings, and the left column's width, dragged and remembered
 - [x] Export in a toolbar, statistics in a right-hand panel that starts closed, their headline in the status line

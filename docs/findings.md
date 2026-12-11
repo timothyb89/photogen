@@ -2477,3 +2477,70 @@ test `keeping_the_click_model` (two runs).
   COM14", `out/app/library-td1s*.png`, where the readings shown are made
   up).
 - Tests: 286 pass, 7 ignored (the ignored need model files or the screen).
+
+## 2026-12-10: a tab to hang a cutout by, beside the ring
+
+**The user's judgment, from the slicer's preview** of `frog-hole.3mf`
+and `frog-loop.3mf` (the last entry but two): the hole is "reasonable",
+and they liked its centring; the ring looks easy to snap off. They asked
+for a mode merged into the piece, "roughly G1 continuous bump along the
+border". It is built as a tab (`--hang tab`): the outline swells into a
+disc 2 mm wider all round than a 3 mm hole, joined to the outline by
+fillets of 2.5 mm radius, made by closing the piece and disc together near
+the disc; the hole keeps 0.8 mm from the subject. Predictions and checks
+of the exported files, not prints; the 2.1 mm frog as before (100 mm,
+0.6 mm base, 1.5 mm Cotton White border, sized by the subject).
+
+| Piece | Size, mm | Layers | Regions (small) | Tool changes | Error | Slicer |
+|---|---|---|---|---|---|---|
+| 2.1 mm, tab | 100.0 x 49.2 x 3.08 | 31 | 1,211 (22) | 123 | 3.9 / 10.2 / 32.3 | manifold, 6,843.3 mm³, 214,356 facets |
+| level, tab | 100.0 x 49.2 x 1.64 | 13 | 668 (12) | 28 | 3.3 / 7.1 / 26.8 | manifold, 3,357.4 mm³, 156,612 facets |
+
+- **Place**: 49.4 mm from the left, its hole centred 3.8 mm below the
+  piece's top, straight above the subject's centre as the ring and hole
+  are. The tab rises no higher than the head, so the piece keeps its
+  size.
+- **Height**: 13 layers (1.64 mm with the base) at least, the ring's
+  least height, climbing from the border's 10 to 12 layers with no step
+  over 1 layer between neighbours (from the level piece's 5 layers, 2).
+- **Where each meets the piece** (counted on the description files by a
+  script outside the tool: printed pixels just outside the former
+  outline). The ring covers 3.2 mm of it, at 11 layers (1.48 mm with the
+  base), and its far side is 1.6 mm wide and 1.64 mm tall (2.6 mm²); it
+  meets the outline in two re-entrant corners. The tab covers 8.4 mm, at
+  10 to 12 layers (1.40 to 1.56 mm), its hole taking 4 pixels of the
+  former piece; its wall beyond the hole is 2.0 mm wide and 1.64 mm tall
+  (3.3 mm²). On the level piece: 3.2 mm at 1.08 to 1.16 mm for the ring,
+  8.4 mm at 1.00 to 1.08 mm for the tab.
+- **The outline in the exported mesh** (the base part's bottom face drawn
+  at 40 px a mm and traced, script outside the tool): the sharpest turn
+  between stretches 0.4 mm long, within 8 mm of the join, is 16° with the
+  tab, 13° on the same stretch with nothing, and 134° with the ring, at
+  its join. Seen drawn: the ring is a circle standing on the outline with
+  a sharp notch either side; the tab a smooth bump, concave fillets
+  running into a rounded crown. Its crown is a little flat, lying up to
+  about 0.2 mm inside its circle. Moving the crown's corners onto the
+  circle, as the ring's are, left a kink of about 0.15 mm where the
+  crown met the fillet (29° turn), so the crown is left to the outline's
+  smoothing.
+- On a made-up block in the tests, the outline near a tab turns at most
+  29° over two corners, against 83° for a tab with a 0.1 mm fillet and
+  23° at the block's own rounded corners.
+- **The hole**: every bottom corner within 0.2 mm of its 3 mm circle lies
+  on it to 5 µm.
+- **Seen enlarged** in `shaded.png` and `cutout.png`: a white bump on the
+  back with the round hole low in it, just above the subject, and
+  fillets on both sides running into the border.
+- **The desktop screen's 3D view** (`out/app/cutout-tab-3d-*.png`; the
+  screen's 1 mm base, so the tab stands 12 layers there, 1.96 mm): from
+  behind and low, the white border wall swells out into the tab and back
+  with no corner and no step in its top, the hole low in the bump; the
+  black base shows under the white along the tab's side as it does along
+  the border's.
+- **Plans without a hole, loop or tab** are unchanged byte for byte
+  against the tool at 1f73197 for the six cases of the earlier entry.
+- Outputs: `out/hang/frog-tab.3mf` and `level-tab.3mf` with their
+  descriptions, pictures in `out/hang/tab/` and `out/hang/level-tab/`,
+  enlarged views `out/hang/zoom-tab.png` and the traced outlines
+  `out/hang/mesh-compare.png` (nothing, ring, tab), in the worktree that
+  made them.

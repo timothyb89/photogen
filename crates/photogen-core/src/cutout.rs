@@ -608,7 +608,18 @@ pub enum Hang {
     /// A ring outside the outline, joined to it, of the border's filament
     /// (the base's when there is no border).
     Loop,
+    /// The outline swelling out into a rounded bump that holds a hole, of
+    /// the border's filament (the base's when there is no border), meeting
+    /// the outline on either side in a fillet, with no neck and no corner.
+    Tab,
 }
+
+/// How far, in mm, a tab's hole keeps from the subject: two lines of a
+/// 0.4 mm nozzle, so the hole cuts only the border and the tab and never
+/// the picture, while sitting as deep in the piece as that allows. The
+/// deeper it sits, the more of the hole's rim is the piece's own body and
+/// the less of it stands out to be broken.
+pub const TAB_CLEAR_MM: f64 = 0.8;
 
 /// The least wall, in mm, a hole leaves between itself and the outline:
 /// three lines of a 0.4 mm nozzle, as wide as the narrowest part a cutout
@@ -840,6 +851,95 @@ pub fn place_loop(
     Some(Hanging { kind: Hang::Loop, attach, centre, hole_px, wall_px: ring_px, moved: false, pixels, layers: 0 })
 }
 
+/// Places a tab on the `printed` piece: a disc `wall_px` wider all round
+/// than a hole `hole_px` across, its centre on the line through its place
+/// on the outline (see [`attachment`]) as deep in the piece as keeps the
+/// hole `clear_px` from what is `kept`, joined to the outline by fillets
+/// of radius `blend_px`. The fillets come from closing the piece and disc
+/// together (growing by `blend_px`, then shrinking by as much) near the
+/// disc alone, which rounds the two corners where the disc meets the
+/// outline so that the outline's direction runs on through them.
+///
+/// Its pixels are those of the disc and fillets not already printed, and
+/// may lie beyond the print's edges; the hole is not cut from them. `None`
+/// if nothing is kept.
+#[allow(clippy::too_many_arguments)]
+pub fn place_tab(
+    printed: &[bool],
+    kept: &[bool],
+    width: usize,
+    height: usize,
+    at: Option<[f64; 2]>,
+    hole_px: f64,
+    wall_px: f64,
+    blend_px: f64,
+    clear_px: f64,
+) -> Option<Hanging> {
+    let (attach, out) = attachment(printed, kept, width, height, at)?;
+    let subject_edge = outline_points(kept, width, height);
+    let radius = hole_px / 2.0;
+    // From a centre to the subject's outline, half a pixel beyond its
+    // outermost pixels.
+    let room = |c: [f64; 2]| {
+        if printed_at(kept, width, height, c) {
+            return 0.0;
+        }
+        subject_edge.iter().map(|&e| distance(e, c)).fold(f64::INFINITY, f64::min) - 0.5
+    };
+    // From just inside the subject, past any border, outward to the first
+    // place the hole keeps clear of it; centred on a pixel, as a hole is.
+    let border = (0..)
+        .map(|s| [attach[0] - f64::from(s) * out[0], attach[1] - f64::from(s) * out[1]])
+        .take_while(|&c| printed_at(printed, width, height, c) && !printed_at(kept, width, height, c))
+        .count();
+    let start = -(border as f64) - 1.0;
+    let limit = (width + height) as f64;
+    let centre = (0..)
+        .map(|step| start + step as f64 * MARCH_PX)
+        .take_while(|&t| t <= limit)
+        .map(|t| [(attach[0] + t * out[0]).round(), (attach[1] + t * out[1]).round()])
+        .find(|&c| room(c) >= radius + clear_px)?;
+    let outer = radius + wall_px;
+    // The piece and disc closed together, on a window round the disc wide
+    // enough that the growing and shrinking never reach its edge; outside
+    // the print nothing is printed.
+    let reach = (outer + 4.0 * blend_px).ceil() as isize + 2;
+    let [cx, cy] = centre.map(|v| v as isize);
+    let side = (2 * reach + 1) as usize;
+    let at_window = |i: usize| [cx - reach + (i % side) as isize, cy - reach + (i / side) as isize];
+    let from_centre = |[x, y]: [isize; 2]| distance([x as f64, y as f64], centre);
+    let solid: Vec<bool> = (0..side * side)
+        .map(|i| {
+            let p = at_window(i);
+            from_centre(p) <= outer || printed_at(printed, width, height, p.map(|v| v as f64))
+        })
+        .collect();
+    let blend = disc(blend_px);
+    let spread = |grid: &[bool], all: bool| -> Vec<bool> {
+        (0..side * side)
+            .map(|i| {
+                let (x, y) = ((i % side) as isize, (i / side) as isize);
+                let at = |&(dx, dy): &(isize, isize)| {
+                    let (nx, ny) = (x + dx, y + dy);
+                    nx >= 0 && ny >= 0 && nx < side as isize && ny < side as isize && grid[ny as usize * side + nx as usize]
+                };
+                if all { blend.iter().all(at) } else { blend.iter().any(at) }
+            })
+            .collect()
+    };
+    let closed = spread(&spread(&solid, false), true);
+    let pixels = (0..side * side)
+        .filter(|&i| {
+            let p = at_window(i);
+            let near = from_centre(p) <= outer + 2.0 * blend_px;
+            let added = solid[i] || (closed[i] && near);
+            added && !printed_at(printed, width, height, p.map(|v| v as f64))
+        })
+        .map(at_window)
+        .collect();
+    Some(Hanging { kind: Hang::Tab, attach, centre, hole_px, wall_px, moved: false, pixels, layers: 0 })
+}
+
 /// Builds a cutout's loop, its pixels marked [`Part::Loop`] in `parts`, in
 /// the plan, of `filament` from the base up. Where it is clear of the piece
 /// it stands `min_layers` tall, or as tall as the tallest column of the
@@ -895,8 +995,8 @@ pub fn build_loop(plan: &mut Plan, parts: &[Part], filament: u8, min_layers: usi
 }
 
 impl Hanging {
-    /// Moves the corners along the hole's edge, or along the loop's opening
-    /// and its ring's outer edge, onto their circles, within
+    /// Moves the corners along the hole's edge, a tab's hole, or the loop's
+    /// opening and its ring's outer edge, onto their circles, within
     /// [`MAX_CORNER_SHIFT`], so that they print round rather than as the
     /// smoothed outline of a disc of pixels. Corners where more than two
     /// lines of the outline meet stay where they are, as the smoothing
@@ -911,6 +1011,9 @@ impl Hanging {
         // half way between two corners.
         let [cx, cy] = [self.centre[0] + 0.5, self.centre[1] + 0.5];
         let mut circles = vec![self.hole_px / 2.0];
+        // A ring's outer edge. A tab's crown is left to the outline's own
+        // smoothing: moved onto its circle, its last corner stood a step
+        // off the fillet beside it.
         if self.kind == Hang::Loop {
             circles.push(self.hole_px / 2.0 + self.wall_px);
         }

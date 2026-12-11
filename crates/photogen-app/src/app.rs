@@ -897,6 +897,9 @@ impl App {
                     ui.radio_value(&mut s.hang, Hang::Loop, "A loop").on_hover_text(
                         "A ring joined to the outline from outside, of the border's filament, standing at least 1.6 mm and climbing gently from the piece",
                     );
+                    ui.radio_value(&mut s.hang, Hang::Tab, "A tab").on_hover_text(
+                        "The outline swells into a rounded tab round a hole, with fillets where it meets the outline: no neck and no corner",
+                    );
                 });
                 ui.end_row();
 
@@ -915,7 +918,20 @@ impl App {
                 });
                 ui.end_row();
 
-                ui.label("Place").on_hover_text("Where on the outline the hole or loop goes");
+                ui.label("Tab").on_hover_text("Width in mm of the tab round its hole, and the radius in mm of the fillets where it meets the outline");
+                ui.add_enabled_ui(s.hang == Hang::Tab, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.add(slider(&mut s.tab_wall_mm, 0.8..=5.0).suffix(" mm").step_by(0.1).max_decimals(2))
+                            .on_hover_text("Width of the tab round its hole")
+                            .accessible_name("Tab width round its hole in mm");
+                        ui.add(slider(&mut s.tab_blend_mm, 0.4..=6.0).suffix(" mm").step_by(0.1).max_decimals(2))
+                            .on_hover_text("Radius of the fillets where the tab meets the outline")
+                            .accessible_name("Tab fillet radius in mm");
+                    });
+                });
+                ui.end_row();
+
+                ui.label("Place").on_hover_text("Where on the outline the hole, loop or tab goes");
                 ui.add_enabled_ui(hanging, |ui| {
                     ui.horizontal(|ui| {
                         let words = match s.hang_at {
