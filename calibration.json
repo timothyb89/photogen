@@ -31,6 +31,12 @@
     {
       "brand": "PolyTerra",
       "name": "Army Dark Green",
+      "also_named": [
+        {
+          "brand": "Panchroma",
+          "name": "Matte Army Dark Green"
+        }
+      ],
       "k": [
         9.32458413324825,
         10.019261157785948,
@@ -45,6 +51,12 @@
     {
       "brand": "PolyTerra",
       "name": "Charcoal Black",
+      "also_named": [
+        {
+          "brand": "Panchroma",
+          "name": "Matte Charcoal Black"
+        }
+      ],
       "k": [
         55.791169662603224,
         55.80700541391524,
@@ -59,6 +71,12 @@
     {
       "brand": "PolyTerra",
       "name": "Cotton White",
+      "also_named": [
+        {
+          "brand": "Panchroma",
+          "name": "Matte Cotton White"
+        }
+      ],
       "k": [
         0.05428552364776882,
         0.09172352721754029,
@@ -73,6 +91,12 @@
     {
       "brand": "Polymaker",
       "name": "Translucent Magenta",
+      "also_named": [
+        {
+          "brand": "Panchroma",
+          "name": "Translucent Magenta"
+        }
+      ],
       "k": [
         0.24932386861736014,
         3.0246748107909944,

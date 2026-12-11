@@ -2911,6 +2911,7 @@ dependencies = [
  "anyhow",
  "image",
  "photogen-core",
+ "serde",
  "serde_json",
 ]
 

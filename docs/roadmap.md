@@ -227,6 +227,19 @@ Made by the user:
 
 Open, waiting on the user:
 
+- Choices made by the agent in shipping Polymaker's list, to keep or
+  change: only colors with a TD above zero ship (every PolyLite, PolyMax,
+  ABS, PETG, TPU and other line without one is left out); Panchroma CoPE
+  ships beside the PLA, its colors named "CoPE …"; PolyTerra PLA and
+  PolyTerra PLA+ colors are filed under Panchroma Matte and Satin, branded
+  "Panchroma" with Polymaker's own color names ("Matte Charcoal Black"),
+  where HueForge says "PolyTerra Charcoal Black"; where the sheet gives a
+  color twice with different values, the row under the line's own name is
+  kept (Matte Pastel Ice TD 1.8, not 0.1); and four of the measured
+  filaments are taken to be the same as Polymaker's renamed ones
+  (PolyTerra Charcoal Black, Cotton White and Army Dark Green as Panchroma
+  Matte, Polymaker Translucent Magenta as Panchroma Translucent Magenta)
+  ([filament library](features/filament-library.md)).
 
 - Whether to commit the test images (36 MB).
 - Copyright holder for the license files.

@@ -161,6 +161,8 @@ pub enum FileKind {
     Library,
     /// A library to bring into the user's own.
     ImportLibrary,
+    /// A library to choose filaments from in the set-up guide.
+    ChooseFrom,
     Calibration,
     Settings,
 }
@@ -181,8 +183,11 @@ pub enum Event {
     LibraryFailed(String),
     /// A library was written to this file, or why it was not.
     LibrarySaved(Result<PathBuf, String>),
-    /// The user's own library was made from a starter set, or why not.
+    /// The user's own library was made, or why not.
     LibraryStarted(Result<Started, String>),
+    /// A library file read to choose filaments from, as it is, or why it
+    /// could not be read.
+    LibraryRead { path: PathBuf, result: Result<Library, String> },
     /// Filaments were brought into the library at this file, or why not.
     LibraryImported(Result<(Imported, PathBuf), String>),
     /// The ranking started with `ticket`, and how long it took in seconds.
@@ -224,12 +229,12 @@ pub enum Event {
     Meter(MeterNews),
 }
 
-/// A library made from a starter set.
+/// The user's first library, made.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Started {
     /// The library made.
     pub library: PathBuf,
-    /// Its calibration, the set's measured optics, or one that was there.
+    /// Its calibration: the project's measured optics, or one that was there.
     pub calibration: PathBuf,
     /// Whether the calibration was written now.
     pub calibration_written: bool,
@@ -289,11 +294,14 @@ pub trait Host {
     /// `into` lacks into it, all of them or only the owned, making `into`
     /// if it is not there. Answered with [`Event::LibraryImported`].
     fn import_library(&mut self, from: PathBuf, into: PathBuf, owned_only: bool);
-    /// Makes the user's own library at `into` from the starter set
-    /// `photogen_io::starter::starter_sets()[set]`, with its calibration beside
-    /// it unless one is there; a library already at `into` is never
-    /// replaced. Answered with [`Event::LibraryStarted`].
-    fn start_library(&mut self, set: usize, into: PathBuf);
+    /// Makes `library` the user's own at `into`, with the project's
+    /// measured optics beside it unless a calibration is there
+    /// ([`photogen_io::start::start_library`]); a library already at `into`
+    /// is never replaced. Answered with [`Event::LibraryStarted`].
+    fn start_library(&mut self, library: Library, into: PathBuf);
+    /// Reads the library at `path`, HueForge's or photogen's, as it is, with
+    /// no calibration: answered with [`Event::LibraryRead`].
+    fn read_library_file(&mut self, path: PathBuf);
     /// Writes a copy of `library` as one of photogen's own files where the
     /// user says: a download in a browser.
     fn export_library(&mut self, library: Library);

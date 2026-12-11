@@ -394,22 +394,34 @@ impl Host for Web {
         self.shared.borrow_mut().events.push(Event::LibrarySaved(result));
     }
 
-    fn start_library(&mut self, set: usize, into: PathBuf) {
+    fn start_library(&mut self, library: Library, into: PathBuf) {
         // Kept in this browser's storage, the calibration under its own key.
         let result = (|| {
-            let starter = *photogen_io::starter::starter_sets().get(set).ok_or("there is no such starter set")?;
             let key = kept_key(&into).ok_or_else(|| format!("{} is not kept in this browser", into.display()))?;
-            let started = photogen_io::starter::start_library_json(&starter, stored(key).as_deref(), stored(CALIBRATION_KEY).as_deref(), &into)
-                .map_err(|e| format!("{e:#}"))?;
+            let started =
+                photogen_io::start::start_library_json(&library, stored(key).as_deref(), stored(CALIBRATION_KEY).as_deref(), &into)
+                    .map_err(|e| format!("{e:#}"))?;
             let calibration_written = started.calibration.is_some();
             if let Some(json) = &started.calibration {
                 store(CALIBRATION_KEY, json)?;
             }
             store(key, &started.library)?;
-            log(&format!("made {} from the starter set; calibration written: {calibration_written}", into.display()));
+            let count = library.filaments.len();
+            log(&format!("made {} with {count} filaments; calibration written: {calibration_written}", into.display()));
             Ok(Started { library: into, calibration: CALIBRATION.into(), calibration_written })
         })();
         self.shared.borrow_mut().events.push(Event::LibraryStarted(result));
+    }
+
+    fn read_library_file(&mut self, path: PathBuf) {
+        let shared = self.shared.clone();
+        self.spawn(async move {
+            let result = match read(&shared, &path).await {
+                Ok(bytes) => Library::read(&text(bytes)).map_err(|e| format!("reading {}: {e}", path.display())),
+                Err(e) => Err(e),
+            };
+            Some(Event::LibraryRead { path, result })
+        });
     }
 
     fn import_library(&mut self, from: PathBuf, into: PathBuf, owned_only: bool) {

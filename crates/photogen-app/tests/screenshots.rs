@@ -21,7 +21,7 @@ use eframe::egui::epaint::{ClippedShape, TessellationOptions, Tessellator};
 use eframe::egui::{Pos2, Rect, Shape, TextureId, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-use photogen_app::app::{App, Startup};
+use photogen_app::app::{App, GuideStep, Startup};
 use photogen_app::crop::Handle;
 use photogen_app::host::{Event, ExportRequest, FileKind, Host, Job, MeterNews};
 use photogen_app::maps::{Made, MapJob, MapKind, ModelState, ModelUse};
@@ -130,10 +130,10 @@ impl Host for Holding {
             None => self.native.hueforge_library_path(),
         }
     }
-    // Only a newcomer's library, under out/, is made from a starter set.
-    fn start_library(&mut self, set: usize, into: PathBuf) {
+    // Only a newcomer's library, under out/, is made.
+    fn start_library(&mut self, library: Library, into: PathBuf) {
         match into.starts_with(repository().join("out")) {
-            true => self.native.start_library(set, into),
+            true => self.native.start_library(library, into),
             false => self.told.borrow_mut().push(Event::LibraryStarted(Err("not written while taking screenshots".into()))),
         }
     }
@@ -144,6 +144,9 @@ impl Host for Holding {
             true => self.native.save_library(library, path),
             false => self.told.borrow_mut().push(Event::LibrarySaved(Err("not written while taking screenshots".into()))),
         }
+    }
+    fn read_library_file(&mut self, path: PathBuf) {
+        self.native.read_library_file(path);
     }
     fn can_read_meter(&self) -> bool {
         self.native.can_read_meter()
@@ -222,8 +225,14 @@ fn screen_for(startup: Startup, pixels_per_point: f32, newcomer: Option<PathBuf>
     let builder = Harness::builder().with_size(vec2(1600.0, 1000.0)).with_pixels_per_point(pixels_per_point);
     let harness = builder.wgpu().build_eframe(move |cc| {
         let native = Native::new(cc.egui_ctx.clone(), SNAPMAKER_U1);
+        let newcomer = host.4.is_some();
         let host = Holding { native, hold: host.0, held: host.1, told: host.2, fresh: host.3, newcomer: host.4 };
-        App::new(Box::new(host), SNAPMAKER_U1, None, startup)
+        let mut app = App::new(Box::new(host), SNAPMAKER_U1, None, startup);
+        // Only a newcomer's screen is a first run, which the set-up guide opens for.
+        if !newcomer {
+            app.close_wizard();
+        }
+        app
     });
     Screen { harness, hold, held, told, fresh }
 }
@@ -822,8 +831,9 @@ fn save_pane(harness: &mut Harness<'_, App>, name: &str, samples: u32) {
 
 /// A first run on a newcomer's desktop, step by step, from nothing to a
 /// plan exported: no library, no HueForge, no calibration, no image. The
-/// newcomer's library is kept under out/app/first-run/, made afresh each
-/// time; the user's own is not read or written.
+/// set-up guide opens by itself; the newcomer chooses from Polymaker's list.
+/// Their library is kept under out/app/first-run/, made afresh each time;
+/// the user's own is not read or written.
 #[test]
 #[ignore = "needs a photo (PHOTOGEN_APP_IMAGE); run with --ignored"]
 fn first_run() {
@@ -835,28 +845,52 @@ fn first_run() {
     std::fs::create_dir_all(&dir).unwrap();
     let Screen { mut harness, told, .. } = newcomers_screen(dir.clone());
     harness.run_steps(6);
-    save(&mut harness, "first-run-1-nothing");
+    assert!(harness.state().wizard_open(), "the guide opens by itself on a first run");
+    save(&mut harness, "first-run-1-guide");
 
-    // One click makes a library of the measured filaments, with their
-    // measurements beside it.
+    // Polymaker's list, nothing ticked.
     let started = Instant::now();
-    harness.state_mut().start_library(0);
-    step_until(&mut harness, Duration::from_secs(20), |app| app.library().is_some());
+    harness.state_mut().wizard_choose_polymaker();
+    harness.run_steps(12);
+    save(&mut harness, "first-run-2-polymaker");
+
+    // Narrowed to one product line, and some ticked.
+    let ticked = [
+        "Panchroma Matte Charcoal Black",
+        "Panchroma Matte Cotton White",
+        "Panchroma Matte Army Dark Green",
+        "Panchroma Translucent Yellow",
+        "Panchroma Translucent Cyan",
+        "Panchroma Translucent Magenta",
+    ];
+    for label in ticked {
+        harness.state_mut().wizard_tick(label, true);
+    }
+    harness.state_mut().set_wizard_view("", Some("Panchroma Matte PLA"), false);
+    harness.run_steps(4);
+    save(&mut harness, "first-run-3-ticked");
+
+    // Made: the library, with the project's measurements beside it.
+    harness.state_mut().wizard_finish();
+    step_until(&mut harness, Duration::from_secs(20), |app| app.library().is_some() && app.wizard_step() == GuideStep::Done);
     println!("library made and read in {:.2} s", started.elapsed().as_secs_f64());
     let library = harness.state().library().unwrap();
-    assert!(library.filaments.iter().all(|f| f.measured.is_some()), "every starter filament comes with its measurements");
+    let owned: Vec<String> = library.filaments.iter().filter(|f| f.owned).map(|f| f.label()).collect();
+    assert_eq!(owned.len(), ticked.len());
+    assert!(library.filaments.iter().filter(|f| f.owned).all(|f| f.measured.is_some()), "the six ticked are measured");
     assert!(dir.join("library.json").is_file() && dir.join("calibration.json").is_file());
-    save(&mut harness, "first-run-2-library");
+    save(&mut harness, "first-run-4-made");
+    harness.state_mut().close_wizard();
 
     // An image, opened as the dialog would hand it over.
     told.borrow_mut().push(Event::Picked(FileKind::Image, image.into()));
     step_until(&mut harness, Duration::from_secs(60), |app| app.next_step_words(true).is_none());
-    save(&mut harness, "first-run-3-image");
+    save(&mut harness, "first-run-5-image");
 
     // Suggested sets, and the best one used.
     harness.state_mut().open_suggestions();
     step_until(&mut harness, Duration::from_secs(120), |app| app.suggestion_seconds().is_some());
-    save(&mut harness, "first-run-4-suggested");
+    save(&mut harness, "first-run-6-suggested");
     harness.state_mut().use_suggestion(0);
     harness.state_mut().close_windows();
     wait_for_plan(&mut harness);
@@ -864,20 +898,45 @@ fn first_run() {
     for line in harness.state().report().unwrap().lines() {
         println!("{line}");
     }
-    save(&mut harness, "first-run-5-planned");
+    save(&mut harness, "first-run-7-planned");
 
     // Exported for the slicer.
     harness.state_mut().export(Some(dir.join("first-print.3mf")));
     step_until(&mut harness, Duration::from_secs(120), |app| app.export_result().is_some());
     assert_eq!(harness.state().export_result(), Some(Ok(())));
-    save(&mut harness, "first-run-6-exported");
+    save(&mut harness, "first-run-8-exported");
     harness.state_mut().close_export_report();
+
+    // The library window: whose figures each filament carries.
+    harness.state_mut().open_library_window(false);
+    harness.run_steps(4);
+    save(&mut harness, "first-run-9-library");
+    harness.state_mut().close_windows();
 
     // Adding a filament by hand: what color and TD are, and, once, how far
     // to trust them.
     harness.state_mut().open_library_window(true);
     harness.run_steps(4);
-    save(&mut harness, "first-run-7-add-by-hand");
+    save(&mut harness, "first-run-10-add-by-hand");
+}
+
+/// The set-up guide's second step for someone coming from HueForge: their
+/// personal library, read only, with the owned marks it brings to check.
+#[test]
+#[ignore = "needs HueForge's library; run with --ignored"]
+fn first_run_from_hueforge() {
+    let hueforge = photogen_io::hueforge_library_path().unwrap();
+    assert!(hueforge.is_file(), "HueForge's personal library");
+    let dir = repository().join("out/app/first-run-hueforge");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let Screen { mut harness, .. } = newcomers_screen(dir);
+    harness.run_steps(6);
+    harness.state_mut().wizard_choose_file(hueforge);
+    step_until(&mut harness, Duration::from_secs(20), |app| app.wizard_step() == GuideStep::Owned);
+    // The window takes a few frames to grow to its new step.
+    harness.run_steps(12);
+    save(&mut harness, "first-run-hueforge-owned");
 }
 
 /// A TD1S reading as the meter's host would hand it over.

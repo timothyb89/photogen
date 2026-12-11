@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Error;
 use crate::color::{parse_hex, srgb8_to_linear, to_hex};
-use crate::optics::{EstimateParams, Optics, equivalent_td, estimate_optics};
+use crate::optics::{EstimateParams, Optics, estimate_optics};
 
 /// As plain data (serde) a filament carries its measured optics with it,
 /// as a library file does not: for handing a set to another part of a
@@ -133,26 +133,6 @@ pub fn agreement(readings: &[Reading], needed: usize) -> Option<Agreement> {
 }
 
 impl Filament {
-    /// A filament known only from its measured optics: its color is the
-    /// measured color of a thick sample, and its TD the one the optics have
-    /// by the estimate's definition ([`equivalent_td`]), rounded to 0.1 mm
-    /// as TDs are given. Owned, since a measurement is made of a spool in
-    /// hand.
-    pub fn from_measured(brand: &str, name: &str, material: &str, optics: Optics) -> Self {
-        let r_inf = optics.r_inf().map(|v| v as f32);
-        let td = equivalent_td(&optics, &EstimateParams::default());
-        Self {
-            brand: brand.into(),
-            name: name.into(),
-            material: material.into(),
-            color: crate::color::linear_to_srgb8(r_inf),
-            td_mm: ((td * 10.0).round() / 10.0).max(0.1),
-            owned: true,
-            measured: Some(optics),
-            readings: Vec::new(),
-        }
-    }
-
     pub fn label(&self) -> String {
         format!("{} {}", self.brand, self.name).trim().to_string()
     }
@@ -313,10 +293,22 @@ struct CalibrationFile {
 struct CalibrationEntry {
     brand: String,
     name: String,
+    /// Other names the measured filament is sold or listed under, as a
+    /// library may hold it: PolyTerra Charcoal Black is Polymaker's
+    /// Panchroma Matte Charcoal Black now. Written into the file by hand,
+    /// one by one, so that no filament is taken for another by accident.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    also_named: Vec<OtherName>,
     /// Absorption per mm for the linear sRGB red, green and blue channels.
     k: [f64; 3],
     /// Scattering per mm for the same channels.
     s: [f64; 3],
+}
+
+#[derive(Serialize, Deserialize)]
+struct OtherName {
+    brand: String,
+    name: String,
 }
 
 /// Serializes the measured optics of `filaments`, skipping any without.
@@ -326,7 +318,13 @@ pub fn calibration_json(filaments: &[Filament]) -> String {
             .iter()
             .filter_map(|f| {
                 let optics = f.measured?;
-                Some(CalibrationEntry { brand: f.brand.clone(), name: f.name.clone(), k: optics.k, s: optics.s })
+                Some(CalibrationEntry {
+                    brand: f.brand.clone(),
+                    name: f.name.clone(),
+                    also_named: Vec::new(),
+                    k: optics.k,
+                    s: optics.s,
+                })
             })
             .collect(),
     };
@@ -335,8 +333,9 @@ pub fn calibration_json(filaments: &[Filament]) -> String {
 
 impl Library {
     /// Attaches measured optics from a calibration file to the filaments
-    /// with the same brand and name. Returns the labels of entries that
-    /// match nothing in the library.
+    /// with the same brand and name, exactly, or one of the other names the
+    /// entry lists for itself. Returns the labels of entries that match
+    /// nothing in the library.
     pub fn apply_calibration(&mut self, json: &str) -> Result<Vec<String>, Error> {
         let file: CalibrationFile = serde_json::from_str(json.trim_start_matches('\u{feff}'))
             .map_err(|e| Error::InvalidLibrary(format!("calibration file: {e}")))?;
@@ -350,7 +349,11 @@ impl Library {
                 )));
             }
             let mut found = false;
-            for f in self.filaments.iter_mut().filter(|f| f.brand == entry.brand && f.name == entry.name) {
+            let named = |f: &Filament| {
+                (f.brand == entry.brand && f.name == entry.name)
+                    || entry.also_named.iter().any(|other| f.brand == other.brand && f.name == other.name)
+            };
+            for f in self.filaments.iter_mut().filter(|f| named(f)) {
                 f.measured = Some(Optics { k: entry.k, s: entry.s });
                 found = true;
             }
@@ -359,22 +362,6 @@ impl Library {
             }
         }
         Ok(unmatched)
-    }
-
-    /// A library of the filaments a calibration file measured and nothing
-    /// else, each made from its measured optics alone
-    /// ([`Filament::from_measured`]), all of `material`.
-    pub fn from_calibration(json: &str, material: &str) -> Result<Self, Error> {
-        let file: CalibrationFile = serde_json::from_str(json.trim_start_matches('\u{feff}'))
-            .map_err(|e| Error::InvalidLibrary(format!("calibration file: {e}")))?;
-        let mut library = Self::default();
-        for entry in file.filaments {
-            let optics = Optics { k: entry.k, s: entry.s };
-            library.add(Filament::from_measured(&entry.brand, &entry.name, material, optics))?;
-        }
-        // Checked as an overlay would check it.
-        library.apply_calibration(json)?;
-        Ok(library)
     }
 
     /// Reads a HueForge filament library (`personal_library.json` or one of
@@ -607,6 +594,26 @@ mod tests {
         assert!(lib.apply_calibration(negative).is_err());
         assert!(lib.apply_calibration("not json").is_err());
         assert!(lib.filaments.iter().all(|f| f.measured.is_none()));
+    }
+
+    #[test]
+    fn a_measured_filament_is_found_under_the_other_names_it_lists_and_no_others() {
+        let mut lib = Library::from_hueforge_json(SAMPLE).unwrap();
+        // "Other White" is sold as "Acme White" too; "Acme Black" is named
+        // nowhere, and letter case is not loosened.
+        let json = r#"{"filaments": [{"brand": "Other", "name": "White",
+            "also_named": [{"brand": "Acme", "name": "White"}, {"brand": "acme", "name": "black"}],
+            "k": [1, 2, 3], "s": [4, 5, 6]}]}"#;
+        assert!(lib.apply_calibration(json).unwrap().is_empty());
+        let measured: Vec<bool> = lib.filaments.iter().map(|f| f.measured.is_some()).collect();
+        assert_eq!(measured, [true, false, true]);
+        // Listed under another name only, it is still found.
+        let mut acme = Library { filaments: vec![lib.filaments[0].clone()] };
+        acme.filaments[0].measured = None;
+        assert!(acme.apply_calibration(json).unwrap().is_empty());
+        assert!(acme.filaments[0].measured.is_some());
+        // A file without other names is written as before.
+        assert!(!calibration_json(&lib.filaments).contains("also_named"));
     }
 
     #[test]

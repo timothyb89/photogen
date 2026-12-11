@@ -11,11 +11,11 @@ never run, since there is no remote; there is no license file.
 
 - A Cargo workspace (edition 2024) with `photogen-core`, `photogen-io`,
   `photogen-models`, `photogen-td1s`, `photogen-cli` and `photogen-app`.
-- Tests: 179 unit tests in the core, 87 in the app, 26 in the models crate,
-  10 in the file crate, 9 in the meter crate, 1 in the command line and
+- Tests: 179 unit tests in the core, 89 in the app, 26 in the models crate,
+  11 in the file crate, 9 in the meter crate, 1 in the command line and
   nine end-to-end tests that run the real binary on simulated photos of
-  charts and prints, on pictures with masks and on a replayed meter: 321
-  in all (2026-12-10). All pass; clippy is clean; the
+  charts and prints, on pictures with masks and on a replayed meter: 324
+  in all (2026-12-11). All pass; clippy is clean; the
   core builds for `wasm32-unknown-unknown` without default features, and
   so do `photogen-models` (with or without its `run` feature, which
   brings tract) and `photogen-td1s` (its parsing, without its `serial`
@@ -61,8 +61,14 @@ never run, since there is no remote; there is no license file.
 - **License files.** The manifest says MIT OR Apache-2.0; the files need a
   copyright holder.
 - **What to track.** `calibration.json`, the user's measurement data at the
-  repository root, is committed so that the documented commands run. Chart
-  photos live in `out/`, which is ignored.
+  repository root, is committed so that the documented commands run, and
+  built into the tool. Chart photos live in `out/`, which is ignored.
+- **A maker's data in the repository.** Polymaker's published colors and
+  TDs ship inside the tool, by the user's decision of 2026-12-11, as
+  `crates/photogen-io/data/polymaker.json`, with `polymaker.md` beside it
+  saying what it is, whose figures they are, the sheet it came from and
+  when it was converted. A notices file, when there is one, should credit
+  Polymaker for them.
 - **Raw decoding in Rust.** The known Rust raw decoders are LGPL (not
   verified). The user accepts LGPL and MPL-2.0 dependencies
   ([roadmap](../roadmap.md)); an LGPL one stays behind an optional feature

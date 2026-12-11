@@ -14,7 +14,7 @@ use photogen_core::job::{Exported, Settings};
 use photogen_core::raster::LinearImage;
 use photogen_core::texture::DepthMap;
 
-pub mod starter;
+pub mod start;
 
 /// Where HueForge keeps the user's own filament library.
 pub fn hueforge_library_path() -> Result<PathBuf> {

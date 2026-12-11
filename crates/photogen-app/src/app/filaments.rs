@@ -3,7 +3,7 @@
 //! other libraries. HueForge's files are only read; a change is written to
 //! the user's own library.
 
-use photogen_core::filament::{Filament, READINGS_TO_AGREE, agreement};
+use photogen_core::filament::{READINGS_TO_AGREE, agreement};
 use photogen_core::recipe::StackConfig;
 
 use super::*;
@@ -42,7 +42,8 @@ const VALUES_ARE_A_GUIDE: &str = "A color and TD from a maker's page or HueForge
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum NextStep {
     OpenImage,
-    StartLibrary,
+    /// The set-up guide, which makes a first library.
+    SetUp,
     Suggest,
 }
 
@@ -72,6 +73,43 @@ pub(super) struct Saving {
     what: String,
     /// Whether the form that made the change closes once it is written.
     from_form: bool,
+}
+
+impl Saving {
+    /// A write that is no form's change, said as `what` once done.
+    pub(super) fn of(what: impl Into<String>) -> Self {
+        Self { rename: None, what: what.into(), from_form: false }
+    }
+}
+
+/// What is said of a maker's figures wherever they are shown, in a
+/// sentence: whose they are, and that they are a weaker guide than a
+/// measurement.
+pub(super) fn makers_figures_short() -> String {
+    let list = photogen_io::start::polymaker();
+    format!(
+        "The colors and TDs are {}'s own published figures, a weaker guide than a measurement; the {} marked measured \
+         were measured by this project and plan with those measurements.",
+        list.owner,
+        list.filaments.iter().filter(|f| f.filament.measured.is_some()).count()
+    )
+}
+
+/// The same at length, for hovering: where they came from, and how far to
+/// trust them (docs/findings.md, 2026-12-09, "the texture sheet printed
+/// and read").
+pub(super) fn makers_figures_words() -> String {
+    let list = photogen_io::start::polymaker();
+    format!(
+        "The colors and TDs are {}'s own published figures (its sheet {}, converted {}). A maker's figures are a \
+         weaker guide than a measurement: on one printed sheet, colors planned from such values missed by 15.4 on \
+         average, against 2.3 for filaments measured from a printed chart (about 2 is just noticeable). The {} marked \
+         measured were measured by this project and plan with those measurements.",
+        list.owner,
+        list.source,
+        list.converted,
+        list.filaments.iter().filter(|f| f.filament.measured.is_some()).count()
+    )
 }
 
 /// What the screen says of each ranking, shown under the list.
@@ -166,21 +204,6 @@ impl App {
         }
     }
 
-    /// Makes the user's own library from the starter set at `set`, only
-    /// when there is no library at all: one already there, theirs or
-    /// HueForge's, is never replaced.
-    pub fn start_library(&mut self, set: usize) {
-        let Target::Start { into } = self.library_target() else {
-            self.note(true, "There is a library already; a starter set is offered only when there is none");
-            return;
-        };
-        if self.saving.is_some() {
-            return;
-        }
-        self.saving = Some(Saving { rename: None, what: String::new(), from_form: false });
-        self.host.start_library(set, into);
-    }
-
     /// Why the library cannot be changed now.
     fn nowhere(&self) -> String {
         match (&self.library_error, self.library.is_some() || self.no_library) {
@@ -215,6 +238,7 @@ impl App {
         let reading = |path: PathBuf| (Some(&path) != own.as_ref()).then_some(path);
         match event {
             Event::Library { library, unmatched, file } => {
+                self.wizard_first_read(matches!(file, LibraryFile::Own(_)));
                 self.unmatched = unmatched;
                 self.library_error = None;
                 self.no_library = false;
@@ -238,6 +262,7 @@ impl App {
                 }
             }
             Event::NoLibrary => {
+                self.wizard_first_read(false);
                 self.library_reloading = false;
                 self.library = None;
                 self.library_file = None;
@@ -247,6 +272,7 @@ impl App {
             }
             Event::LibrarySaved(result) => {
                 let saving = self.saving.take();
+                self.wizard_written(result.clone());
                 match result {
                     Ok(path) => {
                         if let Some(Saving { rename, what, from_form }) = saving {
@@ -285,9 +311,10 @@ impl App {
             }
             Event::LibraryStarted(result) => {
                 self.saving = None;
+                self.wizard_written(result.as_ref().map(|started| started.library.clone()).map_err(String::clone));
                 match result {
                     Ok(started) => {
-                        // The set's measured optics are used unless a
+                        // The project's measured optics are used unless a
                         // calibration was chosen already.
                         if self.calibration_path.is_none() {
                             self.calibration_path = Some(started.calibration.clone());
@@ -545,17 +572,13 @@ impl App {
         );
         let busy = self.saving.is_some();
         ui.add_space(4.0);
-        for (at, set) in photogen_io::starter::starter_sets().into_iter().enumerate() {
-            let count = set.labels().len();
-            let button = ui
-                .add_enabled(!busy, egui::Button::new(RichText::new(format!("Start with the {count} {}", set.name)).strong()))
-                .on_hover_text(set.labels().join("\n"))
-                .accessible_name(format!("Start with the {count} {}", set.name));
-            if button.clicked() {
-                self.start_library(at);
-            }
-            weak(ui, set.about);
+        let guide = ui
+            .add_enabled(!busy, egui::Button::new(RichText::new("Choose your filaments…").strong()))
+            .on_hover_text("From HueForge's library, or from Polymaker's published colors and TDs, then mark the ones you have");
+        if guide.clicked() {
+            self.open_wizard();
         }
+        weak(ui, "The set-up guide: bring in HueForge's library, or choose from Polymaker's published list, then tick the filaments you have.");
         ui.add_space(4.0);
         if ui
             .add_enabled(!busy, egui::Button::new("Import a library file…"))
@@ -597,9 +620,9 @@ impl App {
         }
         if self.no_library {
             let start = matches!(self.library_target(), Target::Start { .. });
-            let text = "No filaments yet. Start your filament library on the left: the measured filaments are one click, \
-                        or bring in or add your own.";
-            return Some((text.into(), start.then_some(NextStep::StartLibrary)));
+            let text = "No filaments yet. Choose your filaments: from HueForge's library or Polymaker's published list, \
+                        or add your own on the left.";
+            return Some((text.into(), start.then_some(NextStep::SetUp)));
         }
         if let Some(e) = &self.library_error {
             return Some((e.clone(), None));
@@ -644,10 +667,7 @@ impl App {
             ui.add_space(8.0);
             let words = match step {
                 Some(NextStep::OpenImage) => "Open an image…".to_string(),
-                Some(NextStep::StartLibrary) => {
-                    let count = photogen_io::starter::starter_sets().first().map_or(0, |s| s.labels().len());
-                    format!("Start with the {count} measured filaments")
-                }
+                Some(NextStep::SetUp) => "Choose your filaments…".into(),
                 Some(NextStep::Suggest) => "Suggest filaments…".into(),
                 None => return,
             };
@@ -657,7 +677,7 @@ impl App {
         });
         match taken {
             Some(NextStep::OpenImage) => self.host.pick(FileKind::Image),
-            Some(NextStep::StartLibrary) => self.start_library(0),
+            Some(NextStep::SetUp) => self.open_wizard(),
             Some(NextStep::Suggest) => self.open_suggestions(),
             None => {}
         }
@@ -669,25 +689,15 @@ impl App {
         let Some(library) = &self.library else {
             return;
         };
-        // A library that is still a starter set as it came says what it is.
-        let labels = |l: &Library| {
-            let mut labels: Vec<String> = l.filaments.iter().map(Filament::label).collect();
-            labels.sort();
-            labels
-        };
-        let starter = photogen_io::starter::starter_sets().into_iter().find(|s| labels(&s.library()) == labels(library));
-        if starter.is_some() {
-            ui.add(
-                egui::Label::new(
-                    RichText::new(
-                        "The project's measured filaments: good to plan with only if you have them. Untick or remove \
-                         the others under Manage…, and add your own. Their TDs come from the measurements, not makers' \
-                         figures.",
-                    )
-                    .weak(),
-                )
-                .wrap(),
+        // Owned filaments planned from a maker's figures say whose they are.
+        let published = photogen_io::start::polymaker();
+        let makers = library.filaments.iter().filter(|f| f.owned && f.measured.is_none() && published.holds(f)).count();
+        if makers > 0 {
+            let words = format!(
+                "{makers} of these are planned from {}'s published color and TD, a weaker guide than a measurement.",
+                published.owner
             );
+            ui.add(egui::Label::new(RichText::new(words).weak()).wrap()).on_hover_text(makers_figures_words());
         }
         let tools = self.printer.tools;
         let chosen = self.choice.chosen.len();
@@ -764,18 +774,12 @@ impl App {
             Target::Start { into } => {
                 ui.add(
                     egui::Label::new(format!(
-                        "There are no filaments yet. Start with the measured filaments, add your own one by one, or \
+                        "There are no filaments yet. Choose them with the set-up guide, add your own one by one, or \
                          bring them in from a library file; your library will be kept at {}.",
                         shown_path(into)
                     ))
                     .wrap(),
                 );
-                for (at, set) in photogen_io::starter::starter_sets().into_iter().enumerate() {
-                    let words = format!("Start with the {} {}", set.labels().len(), set.name);
-                    if ui.add_enabled(!busy, egui::Button::new(words)).on_hover_text(set.about).clicked() {
-                        self.start_library(at);
-                    }
-                }
             }
             Target::Nowhere => {
                 ui.colored_label(ui.visuals().error_fg_color, self.nowhere());
@@ -791,6 +795,16 @@ impl App {
                     if ui.button(words).on_hover_text("Copy these filaments into your own library, which you can then change").clicked() {
                         self.make_library_own(self.manage.owned_only);
                     }
+                }
+                if ui
+                    .add_enabled(target.editable(), egui::Button::new("Set-up guide…"))
+                    .on_hover_text(
+                        "Choose filaments from HueForge's library or Polymaker's published list, and mark the ones you \
+                         have; filaments already in your library are left as they are",
+                    )
+                    .clicked()
+                {
+                    self.open_wizard();
                 }
                 if ui
                     .add_enabled(target.editable(), egui::Button::new("Add filament…"))
@@ -867,6 +881,7 @@ impl App {
         });
         let editable = target.editable() && !busy;
         let can_read = self.host.can_read_meter();
+        let published = photogen_io::start::polymaker();
         let mut change = None;
         let mut edit = None;
         let mut remove = None;
@@ -901,6 +916,8 @@ impl App {
                     if f.measured.is_some() {
                         ui.label(RichText::new("measured").small().strong())
                             .on_hover_text("Measured from a printed chart; not estimated from color and TD");
+                    } else if published.holds(f) {
+                        ui.label(RichText::new("maker's").small().weak()).on_hover_text(makers_figures_words());
                     } else {
                         ui.label("");
                     }
