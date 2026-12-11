@@ -234,7 +234,19 @@ Open, waiting on the user:
 - Copyright holder for the license files.
 - Whether a library to start from may ship makers' published colors and
   TDs, such as Polymaker's sheet, for people with no HueForge library
+  ([filament library](features/filament-library.md)). The project's own
+  measured filaments now ship as a starter set; makers' lists would be
+  further sets beside it.
+- Whether the starter set's colors and TDs should stay worked out from
+  the measurements (as built: Translucent Yellow shows TD 52.1, where the
+  library entry says 9.2), or be the library entries the measurements
+  overlay, which may come from a maker's or HueForge's list. Planning uses
+  the measurements either way; only what is shown, and the estimate if
+  the calibration were lost, differ
   ([filament library](features/filament-library.md)).
+- Whether the starter set's filaments should arrive marked as owned (as
+  built, so a first plan needs no ticking) or not owned, so that only
+  filaments the user really has are offered.
 - Optional: which owned filaments to chart next. None is needed for the
   next print: the set that suits the user's photos best (Charcoal Black,
   Cotton White, Translucent Magenta, Translucent Yellow) is measured. Sets

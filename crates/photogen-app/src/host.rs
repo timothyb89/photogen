@@ -181,6 +181,8 @@ pub enum Event {
     LibraryFailed(String),
     /// A library was written to this file, or why it was not.
     LibrarySaved(Result<PathBuf, String>),
+    /// The user's own library was made from a starter set, or why not.
+    LibraryStarted(Result<Started, String>),
     /// Filaments were brought into the library at this file, or why not.
     LibraryImported(Result<(Imported, PathBuf), String>),
     /// The ranking started with `ticket`, and how long it took in seconds.
@@ -220,6 +222,17 @@ pub enum Event {
     Note(String),
     /// News of the TD1S meter.
     Meter(MeterNews),
+}
+
+/// A library made from a starter set.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Started {
+    /// The library made.
+    pub library: PathBuf,
+    /// Its calibration, the set's measured optics, or one that was there.
+    pub calibration: PathBuf,
+    /// Whether the calibration was written now.
+    pub calibration_written: bool,
 }
 
 /// What the host hears of the TD1S meter while it listens for it.
@@ -276,6 +289,11 @@ pub trait Host {
     /// `into` lacks into it, all of them or only the owned, making `into`
     /// if it is not there. Answered with [`Event::LibraryImported`].
     fn import_library(&mut self, from: PathBuf, into: PathBuf, owned_only: bool);
+    /// Makes the user's own library at `into` from the starter set
+    /// `photogen_io::starter::starter_sets()[set]`, with its calibration beside
+    /// it unless one is there; a library already at `into` is never
+    /// replaced. Answered with [`Event::LibraryStarted`].
+    fn start_library(&mut self, set: usize, into: PathBuf);
     /// Writes a copy of `library` as one of photogen's own files where the
     /// user says: a download in a browser.
     fn export_library(&mut self, library: Library);

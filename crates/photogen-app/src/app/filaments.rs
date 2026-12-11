@@ -3,7 +3,7 @@
 //! other libraries. HueForge's files are only read; a change is written to
 //! the user's own library.
 
-use photogen_core::filament::{READINGS_TO_AGREE, agreement};
+use photogen_core::filament::{Filament, READINGS_TO_AGREE, agreement};
 use photogen_core::recipe::StackConfig;
 
 use super::*;
@@ -22,6 +22,30 @@ pub(super) struct SuggestKey {
     ask: Ask,
 }
 
+/// Whether something said once has been said.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Told {
+    #[default]
+    NotYet,
+    /// In the form open now.
+    Showing,
+    Done,
+}
+
+/// What the add form says once, the first time a filament is added by hand.
+const VALUES_ARE_A_GUIDE: &str = "A color and TD from a maker's page or HueForge's lists are a rough guide. On one \
+    printed sheet, colors planned from such values missed by 15.4 on average, against 2.3 for filaments measured from \
+    a printed chart (about 2 is just noticeable). The tool plans with what it has; measuring a filament means printing \
+    a chart (`photogen calibration`) and reading its photo (`photogen calibrate`), from the command line for now.";
+
+/// A step toward a first plan that a button can take.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum NextStep {
+    OpenImage,
+    StartLibrary,
+    Suggest,
+}
+
 /// The library window's state.
 #[derive(Default)]
 pub(super) struct Manage {
@@ -35,6 +59,9 @@ pub(super) struct Manage {
     pub(super) owned_only: bool,
     /// What the last change or import came to, and whether it failed.
     pub(super) said: Option<(bool, String)>,
+    /// Whether the add form has said that typed-in values are a rough
+    /// guide: it says so in the first one opened, once a run.
+    pub(super) values_told: Told,
 }
 
 /// A change or import being written.
@@ -139,6 +166,21 @@ impl App {
         }
     }
 
+    /// Makes the user's own library from the starter set at `set`, only
+    /// when there is no library at all: one already there, theirs or
+    /// HueForge's, is never replaced.
+    pub fn start_library(&mut self, set: usize) {
+        let Target::Start { into } = self.library_target() else {
+            self.note(true, "There is a library already; a starter set is offered only when there is none");
+            return;
+        };
+        if self.saving.is_some() {
+            return;
+        }
+        self.saving = Some(Saving { rename: None, what: String::new(), from_form: false });
+        self.host.start_library(set, into);
+    }
+
     /// Why the library cannot be changed now.
     fn nowhere(&self) -> String {
         match (&self.library_error, self.library.is_some() || self.no_library) {
@@ -236,6 +278,28 @@ impl App {
                         self.manage.said = Some((false, format!("{said}. Saved to {}", into.display())));
                         self.library_path = reading(into);
                         self.forget_missing = true;
+                        self.reload_library();
+                    }
+                    Err(e) => self.refused(false, e),
+                }
+            }
+            Event::LibraryStarted(result) => {
+                self.saving = None;
+                match result {
+                    Ok(started) => {
+                        // The set's measured optics are used unless a
+                        // calibration was chosen already.
+                        if self.calibration_path.is_none() {
+                            self.calibration_path = Some(started.calibration.clone());
+                        }
+                        let kept = match started.calibration_written {
+                            true => format!("its measurements in {}", started.calibration.display()),
+                            false => format!("the calibration already at {} left as it was", started.calibration.display()),
+                        };
+                        let said = format!("Made your library at {}, with {kept}", started.library.display());
+                        self.note(false, said.clone());
+                        self.manage.said = Some((false, said));
+                        self.library_path = reading(started.library);
                         self.reload_library();
                     }
                     Err(e) => self.refused(false, e),
@@ -467,22 +531,182 @@ impl App {
     /// The first-run offer in the filaments section, when there is no
     /// library at all.
     pub(super) fn first_run(&mut self, ui: &mut Ui) {
-        ui.label("There are no filaments yet.");
-        ui.add(
-            egui::Label::new(
-                "Add the filaments you have, with the color and TD (transmission distance) their maker gives, \
-                 or bring them in from a library file, such as one of HueForge's.",
-            )
-            .wrap(),
+        let wrapped = |ui: &mut Ui, text: &str| {
+            ui.add(egui::Label::new(text).wrap());
+        };
+        let weak = |ui: &mut Ui, text: &str| {
+            ui.add(egui::Label::new(RichText::new(text).weak()).wrap());
+        };
+        ui.label(RichText::new("No filaments yet").strong());
+        wrapped(
+            ui,
+            "photogen plans a print from the filaments you will print it with: each one's color, and how much light \
+             gets through it (its TD, transmission distance, in mm). Start your filament library one of these ways:",
         );
-        ui.horizontal(|ui| {
-            if ui.button("Add filament…").on_hover_text("Type in a filament's color and TD").clicked() {
-                self.open_library_window(true);
+        let busy = self.saving.is_some();
+        ui.add_space(4.0);
+        for (at, set) in photogen_io::starter::starter_sets().into_iter().enumerate() {
+            let count = set.labels().len();
+            let button = ui
+                .add_enabled(!busy, egui::Button::new(RichText::new(format!("Start with the {count} {}", set.name)).strong()))
+                .on_hover_text(set.labels().join("\n"))
+                .accessible_name(format!("Start with the {count} {}", set.name));
+            if button.clicked() {
+                self.start_library(at);
             }
-            if ui.button("Import…").on_hover_text("Bring filaments in from a library file: HueForge's or photogen's").clicked() {
-                self.host.pick(FileKind::ImportLibrary);
+            weak(ui, set.about);
+        }
+        ui.add_space(4.0);
+        if ui
+            .add_enabled(!busy, egui::Button::new("Import a library file…"))
+            .on_hover_text("A HueForge library (personal_library.json, or one of its vendor files), or another of photogen's")
+            .clicked()
+        {
+            self.host.pick(FileKind::ImportLibrary);
+        }
+        weak(ui, "If you use HueForge, bring in its filament library; the filaments you marked as owned there come with it.");
+        ui.add_space(4.0);
+        if ui.add_enabled(!busy, egui::Button::new("Add a filament by hand…")).clicked() {
+            self.open_library_window(true);
+        }
+        let by_hand = match self.host.can_read_meter() {
+            true => "Type in its color and TD from the maker's page or HueForge's lists, or read them with a TD1S meter \
+                     plugged in by USB.",
+            false => "Type in its color and TD from the maker's page or HueForge's lists.",
+        };
+        weak(ui, by_hand);
+        if busy {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Making your library…");
+            });
+        }
+    }
+
+    /// What stands between the screen and a first plan, in words, with the
+    /// button that takes the step when there is one; `None` once a plan can
+    /// be made. The source pane speaks for the image, the other for the rest.
+    pub(super) fn next_step(&self, source: bool) -> Option<(String, Option<NextStep>)> {
+        if source {
+            return self.image.is_none().then(|| {
+                ("No image yet. Open a photo to plan a print of it, or drop one on the window.".into(), Some(NextStep::OpenImage))
+            });
+        }
+        if self.shown.is_some() {
+            return None;
+        }
+        if self.no_library {
+            let start = matches!(self.library_target(), Target::Start { .. });
+            let text = "No filaments yet. Start your filament library on the left: the measured filaments are one click, \
+                        or bring in or add your own.";
+            return Some((text.into(), start.then_some(NextStep::StartLibrary)));
+        }
+        if let Some(e) = &self.library_error {
+            return Some((e.clone(), None));
+        }
+        if self.library.is_none() {
+            return Some(("Reading the filament library…".into(), None));
+        }
+        if self.image.is_none() {
+            return Some(("Open an image to plan a print of it.".into(), None));
+        }
+        if self.choice.chosen.is_empty() {
+            let text = format!(
+                "Choose the filaments to print with: tick up to {} on the left, or let Suggest… rank sets of them by how \
+                 closely they print this image.",
+                self.printer.tools
+            );
+            return Some((text, Some(NextStep::Suggest)));
+        }
+        if let Some(e) = &self.plan_error {
+            return Some((format!("This print cannot be planned: {e}"), None));
+        }
+        Some(("Planning… The prediction appears here.".into(), None))
+    }
+
+    /// The next step toward a first plan in words, as an empty picture pane
+    /// says it: for the image when `source`, otherwise for the rest.
+    pub fn next_step_words(&self, source: bool) -> Option<String> {
+        self.next_step(source).map(|(words, _)| words)
+    }
+
+    /// The next step drawn in an empty picture pane, where the eye goes on a
+    /// first run, with its button.
+    pub(super) fn next_step_pane(&mut self, ui: &mut Ui, pane: Rect, source: bool) {
+        let Some((text, step)) = self.next_step(source) else {
+            return;
+        };
+        let inner = pane.shrink2(vec2((pane.width() * 0.12).min(80.0), 0.0));
+        let mut taken = None;
+        ui.scope_builder(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::top_down(egui::Align::Center)), |ui| {
+            ui.add_space(inner.height() * 0.35);
+            ui.add(egui::Label::new(RichText::new(text).size(16.0).color(ui.visuals().weak_text_color())).wrap());
+            ui.add_space(8.0);
+            let words = match step {
+                Some(NextStep::OpenImage) => "Open an image…".to_string(),
+                Some(NextStep::StartLibrary) => {
+                    let count = photogen_io::starter::starter_sets().first().map_or(0, |s| s.labels().len());
+                    format!("Start with the {count} measured filaments")
+                }
+                Some(NextStep::Suggest) => "Suggest filaments…".into(),
+                None => return,
+            };
+            if ui.add_enabled(self.saving.is_none(), egui::Button::new(RichText::new(words).size(15.0))).clicked() {
+                taken = step;
             }
         });
+        match taken {
+            Some(NextStep::OpenImage) => self.host.pick(FileKind::Image),
+            Some(NextStep::StartLibrary) => self.start_library(0),
+            Some(NextStep::Suggest) => self.open_suggestions(),
+            None => {}
+        }
+    }
+
+    /// The next step toward a plan, where the filaments are listed: none
+    /// owned, none chosen, or fewer than the tools could print.
+    pub(super) fn filaments_next_step(&self, ui: &mut Ui) {
+        let Some(library) = &self.library else {
+            return;
+        };
+        // A library that is still a starter set as it came says what it is.
+        let labels = |l: &Library| {
+            let mut labels: Vec<String> = l.filaments.iter().map(Filament::label).collect();
+            labels.sort();
+            labels
+        };
+        let starter = photogen_io::starter::starter_sets().into_iter().find(|s| labels(&s.library()) == labels(library));
+        if starter.is_some() {
+            ui.add(
+                egui::Label::new(
+                    RichText::new(
+                        "The project's measured filaments: good to plan with only if you have them. Untick or remove \
+                         the others under Manage…, and add your own. Their TDs come from the measurements, not makers' \
+                         figures.",
+                    )
+                    .weak(),
+                )
+                .wrap(),
+            );
+        }
+        let tools = self.printer.tools;
+        let chosen = self.choice.chosen.len();
+        let text = if !library.filaments.iter().any(|f| f.owned) {
+            "None of these filaments is marked as one you have, so none is offered. Tick the ones you have under Manage…"
+                .to_string()
+        } else if chosen == 0 && self.image.is_none() {
+            "Next: open an image above. Then tick the filaments to print with, or let Suggest… pick them.".to_string()
+        } else if chosen == 0 {
+            format!(
+                "Next: tick up to {tools} filaments to print with, one per tool, or press Suggest… to rank sets of \
+                 them by how closely they print this image."
+            )
+        } else if chosen < tools.min(library.filaments.iter().filter(|f| f.owned).count()) {
+            format!("{chosen} of {tools} tools used: more filaments give more colors to mix.")
+        } else {
+            return;
+        };
+        ui.add(egui::Label::new(RichText::new(text).color(ui.visuals().warn_fg_color)).wrap());
     }
 
     /// The library window: what can be done with the library, then the
@@ -540,12 +764,18 @@ impl App {
             Target::Start { into } => {
                 ui.add(
                     egui::Label::new(format!(
-                        "There are no filaments yet. Add them one by one, or bring them in from a library file; \
-                         your library will be kept at {}.",
+                        "There are no filaments yet. Start with the measured filaments, add your own one by one, or \
+                         bring them in from a library file; your library will be kept at {}.",
                         shown_path(into)
                     ))
                     .wrap(),
                 );
+                for (at, set) in photogen_io::starter::starter_sets().into_iter().enumerate() {
+                    let words = format!("Start with the {} {}", set.labels().len(), set.name);
+                    if ui.add_enabled(!busy, egui::Button::new(words)).on_hover_text(set.about).clicked() {
+                        self.start_library(at);
+                    }
+                }
             }
             Target::Nowhere => {
                 ui.colored_label(ui.visuals().error_fg_color, self.nowhere());
@@ -739,6 +969,10 @@ impl App {
 
     /// The form adding or changing one filament, in a window of its own.
     fn form_window(&mut self, ctx: &egui::Context) {
+        let adding = self.manage.form.as_ref().is_some_and(|f| f.editing.is_none());
+        if self.manage.values_told == Told::Showing && !adding {
+            self.manage.values_told = Told::Done;
+        }
         let Some(form) = &self.manage.form else {
             return;
         };
@@ -763,6 +997,18 @@ impl App {
         }
         if matches!(self.library_target(), Target::MakeOwn { .. }) {
             notes.push("Saving makes your own library from HueForge's; HueForge's file is not changed.");
+        }
+        if form.editing.is_none() {
+            notes.push(
+                "Color is that of a thick piece of the filament; TD (transmission distance) is how thick a layer must \
+                 be before it hides what is under it. Both come from the maker's page, HueForge's filament lists, or a \
+                 TD1S meter.",
+            );
+        }
+        // Said once a run, in the first form that adds a filament by hand.
+        if form.editing.is_none() && self.manage.values_told != Told::Done {
+            self.manage.values_told = Told::Showing;
+            notes.push(VALUES_ARE_A_GUIDE);
         }
         egui::Window::new(title)
             .id(egui::Id::unique("filament form"))

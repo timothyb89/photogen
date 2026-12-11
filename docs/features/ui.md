@@ -259,8 +259,38 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
   back. A library changed only in its readings is not planned or ranked
   again. In a browser the row says reading the meter is not available
   there yet.
-- **The first run.** With no library at all, the Filaments section says
-  there are no filaments yet and offers "Add filament…" and "Import…".
+- **The first run.** With no library at all (no library of one's own and,
+  on the desktop, no HueForge library to read), the Filaments section
+  says what a filament library is for (each filament's color and its TD,
+  in a sentence) and offers three ways in, each with a line saying who it
+  is for: "Start with the 8 measured filaments", "Import a library file…"
+  (HueForge's, for those who have it) and "Add a filament by hand…"
+  (color and TD from the maker's page, HueForge's lists, or, on the
+  desktop, a TD1S). The starter set is the project's own: the filaments
+  in `calibration.json`, built into the tool (`photogen_io::starter`), its
+  colors and TDs worked out from the measurements, never a maker's list.
+  One click makes the user's own library from it, with its calibration
+  beside it (`calibration.json` beside the library on the desktop, the
+  browser's storage in a browser), and uses that calibration unless one
+  was chosen; a library or calibration already there is never written
+  over. While the library is still exactly the starter set, the Filaments
+  section says it is only good to plan with for someone who has those
+  filaments, and that its TDs are not makers' figures. The library
+  window's empty state offers the same start.
+- **The next step, where the user looks.** Until a plan is on screen the
+  picture panes say what is missing, with a button that does it: "No
+  image yet…" with "Open an image…" in the source pane; in the other,
+  "No filaments yet…" with the starter button, "Open an image to plan a
+  print of it", "Choose the filaments to print with…" with "Suggest
+  filaments…", the core's refusal, or "Planning…". Above the filament
+  list an orange line says the same for the list: open an image first,
+  tick up to four or press Suggest…, how many tools are used of four, or
+  that no filament is marked as owned. Once planned, the prediction's
+  caption says "Next: Export 3MF… (top left) makes the file for the
+  slicer" until something is exported. The add-a-filament form says what
+  color and TD are and where they come from, and the first one opened in
+  a run says once how far typed-in values can be trusted (15.4 against
+  2.3 on a printed sheet) and what measures a filament today.
 - **Settings.** One control for each field of the core's `Settings`,
   starting from `Settings::default()`. Layers, smoothness, smallest region
   and pixel size have an "auto" box that leaves the choice to the core and
@@ -743,7 +773,8 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - [ ] The worker's planning time measured with the page drawn on a graphics card
 - [x] Measure planning time in the browser for the default print
 - [x] The browser page tried by hand in a real browser, opening, saving and the library window included
-- [ ] A first run that shows someone with no filament library how to proceed
+- [x] A first run that shows someone with no filament library how to proceed: a measured starter set, the ways in explained, the next step said where they look
+- [ ] The first run tried by a newcomer (someone other than the user), on the desktop and in a browser
 - [ ] The image models run in the browser page
 - [ ] Detail slider wired to the core's detail control
 - [x] Filament screen: library and calibration loading, measured marks, and suggestions for the image, crop and subject on screen
