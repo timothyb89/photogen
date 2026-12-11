@@ -2,8 +2,10 @@
 
 The repository, its checks, its license and its documentation.
 
-**Status:** code, tests and docs are committed (from 2026-12-08); there is
-no license file, remote or CI.
+**Status:** code, tests and docs are committed (from 2026-12-08); one
+command runs each build and check (`just`); workflows that run the checks
+and publish the browser page to Cloudflare Pages are written and have
+never run, since there is no remote; there is no license file.
 
 ## What exists
 
@@ -35,6 +37,20 @@ no license file, remote or CI.
   `tools/depth_map.py`, `tools/subject_mask.py`, `tools/object_mask.py`),
   which declare their own dependencies. The last three are the reference
   for `photogen depth`, `photogen mask` and `photogen object`.
+- A `justfile`: `just check` (tests, clippy with warnings as failures, and
+  the four builds for the browser), `just app`, `just cli`, `just web-tools`,
+  `just web` (the page into `out/web/`) and `just serve`. Its recipes are
+  plain commands, run by PowerShell on Windows and sh elsewhere. `just
+  check` and `just web` were run on this Windows machine (2026-12-10); the
+  sh side has not been run.
+- Two GitHub workflows, written from the actions' documentation and never
+  run: `ci.yml` runs `just check` on Windows for every push and pull
+  request; `publish.yml` builds the page on Linux with `just web` and
+  uploads `out/web` to Cloudflare Pages with `cloudflare/wrangler-action`
+  when master changes. The second needs two secrets
+  (`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`) and a variable
+  (`CLOUDFLARE_PAGES_PROJECT`), and the Pages project's production branch
+  set to `master`.
 - This documentation, with upkeep rules in [../../AGENTS.md](../../AGENTS.md).
 
 ## Decisions waiting on the user
@@ -59,6 +75,7 @@ no license file, remote or CI.
 - [x] First commit (2026-12-08); work is committed as it is finished
 - [ ] License files
 - [ ] A notices file naming the MPL and LGPL code a build includes, shipped with the app and the browser page
-- [ ] Continuous integration running tests, clippy and the browser-target check
-- [ ] One command for each build (desktop, browser page), in place of the documented shell lines
-- [ ] The browser page built and published by a workflow, once hosting is chosen
+- [ ] Continuous integration running tests, clippy and the browser-target check (written: `.github/workflows/ci.yml`; not yet run)
+- [x] One command for each build (desktop, browser page), in place of the documented shell lines
+- [ ] The browser page built and published to Cloudflare Pages by a workflow (written: `.github/workflows/publish.yml`; not yet run)
+- [ ] A remote on GitHub, with the Cloudflare token, account and project name the publishing workflow needs

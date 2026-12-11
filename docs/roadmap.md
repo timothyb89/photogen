@@ -222,13 +222,10 @@ Made by the user:
 | 2026-12-10 | A tab stands no higher than the border it is part of, in every border mode; a tab taller than a level piece's border was reported as a fault. |
 | 2026-12-10 | The first run needs attention: the screen does not show someone with no filament library how to proceed. The browser's largest gaps are the image models, then reading the TD1S there. |
 | 2026-12-10 | Backlog, once hosting is settled: build tooling beyond documented shell lines (a justfile, say) and a workflow that builds and publishes. |
+| 2026-12-10 | The browser page is hosted on Cloudflare Pages, built and published by GitHub Actions. The model files come from Hugging Face for now; Cloudflare R2 is the fallback if that fails. |
 
 Open, waiting on the user:
 
-- Where the browser page is hosted. Compared on 2026-12-10 (findings):
-  Cloudflare Pages suits it best if the models need threads, which need
-  response headers GitHub Pages cannot set; otherwise either works. To be
-  settled once the models are timed in a browser.
 
 - Whether to commit the test images (36 MB).
 - Copyright holder for the license files.

@@ -16,12 +16,15 @@ first, then [TODO.md](TODO.md) for the current state.
 
 ## Commands
 
-Run all of these before calling work finished:
+Run all of these before calling work finished; `just check` runs them all
+(the `justfile` at the root holds one command for each build and check):
 
 ```sh
 cargo test --release
-cargo clippy --all-targets
+cargo clippy --all-targets -- -D warnings
 cargo check -p photogen-core --target wasm32-unknown-unknown --no-default-features
+cargo check -p photogen-models --target wasm32-unknown-unknown --no-default-features
+cargo check -p photogen-td1s --target wasm32-unknown-unknown --no-default-features
 cargo check -p photogen-app --target wasm32-unknown-unknown
 ```
 

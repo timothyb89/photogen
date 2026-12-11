@@ -38,26 +38,21 @@ ready-loaded.
 
 ### In a browser
 
-Once, install the target and the tool that writes the page's script, at
+The `justfile` at the repository's root holds the commands. Once per
+machine, install the target and the tool that writes the page's script, at
 the version of `wasm-bindgen` in `Cargo.lock`:
 
 ```sh
-rustup target add wasm32-unknown-unknown
-cargo install wasm-bindgen-cli --version 0.2.130 --locked
+just web-tools
 ```
 
-Build both programs, the page's and its worker's, into `out/web/` and
-serve them from there with any static server (here Python's, through
-`uv`); no special headers are needed:
+Build both programs, the page's and its worker's, into `out/web/`, and
+serve them from there to try the page (any static server will do; this one
+is Python's, through `uv`); no special headers are needed:
 
 ```sh
-cargo build --release -p photogen-app --target wasm32-unknown-unknown
-for program in photogen-app photogen-worker; do
-  wasm-bindgen --target web --no-typescript --remove-name-section --remove-producers-section \
-    --out-dir out/web target/wasm32-unknown-unknown/release/$program.wasm
-done
-cp crates/photogen-app/web/index.html crates/photogen-app/web/worker.js out/web/
-uv run --no-project python -m http.server 8765 --bind 127.0.0.1 --directory out/web
+just web
+just serve
 ```
 
 and open <http://127.0.0.1:8765/>. Files can also be named in the address,
