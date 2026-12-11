@@ -4,7 +4,7 @@ The state of each area in one line. Details, task lists and open questions
 are in the linked plan. The order of work is in
 [docs/roadmap.md](docs/roadmap.md).
 
-Last updated: 2026-12-10. Overall: 126 of 189 tasks done.
+Last updated: 2026-12-10. Overall: 130 of 197 tasks done.
 
 ## Areas
 
@@ -16,12 +16,12 @@ Last updated: 2026-12-10. Overall: 126 of 189 tasks done.
 | Flat mode | Plan a level-topped print with color mixed through thin layers. | 8 / 12 | 1 photo and 3 test panels printed and judged; the defaults stand | [plan](docs/features/flat-mode.md) |
 | Relief mode | Plan a print whose height carries the tones, with color by region. | 6 / 10 | 1 panel printed: matches its prediction to 2.0, but judged odd and worse at blending color; not the default | [plan](docs/features/relief-mode.md) |
 | Tone and detail | Fit tones to the printable range while keeping contrast and texture. | 8 / 11 | Planning in as-viewed color looks about the same to the user; less smoothing looks worse at 0.4 mm | [plan](docs/features/tone-and-detail.md) |
-| Filament library | Hold filament data and suggest sets for an image. | 7 / 10 | The tool keeps its own library, managed from the CLI or the desktop screen, with HueForge as an import; suggestions cover flat mode only, rank the frog's sets in 0.5 s in the screen, and predict the charted four turn skin green | [plan](docs/features/filament-library.md) |
+| Filament library | Hold filament data and suggest sets for an image. | 10 / 15 | The tool keeps its own library, managed from the CLI or the desktop screen, with HueForge as an import and TD1S readings kept beside each filament's values (built, untried on the meter); suggestions cover flat mode only, rank the frog's sets in 0.5 s in the screen, and predict the charted four turn skin green | [plan](docs/features/filament-library.md) |
 | Export and printers | Hand the slicer a file that prints as planned. | 7 / 9 | 2 charts, 1 photo and two four-panel test sheets printed; 1 printer profile | [plan](docs/features/export.md) |
 | Manual swaps | Use more filaments than toolheads through planned swaps. | 0 / 3 | Not started | [plan](docs/features/manual-swaps.md) |
 | Depth and texture | Shape prints by the scene's depth and objects: texture, objects on planes, cutouts. | 38 / 59 | Texture from depth is printed and liked: color holds (1.8 to 3.3 from prediction, level 2.0), and at 3 mm, with steep parts as cliffs on the picture's edges, the printed frog cutout is "quite good"; cutouts work from a mask, sized by the subject, with a border and a smooth printed outline, and three are printed; a textured cutout now spans its subject's own relief (the printed relief in 31 layers instead of 43, 123 tool changes instead of 141) with a border that costs no tool changes, has no notch and ramps gently where the subject steps (no step over 2 layers, against 17), and the total height is shown; the tool makes both maps itself on the desktop, from the CLI or the screen (a mask in 24 s) | [plan](docs/features/depth-and-texture.md) |
-| User interface | Offer the tool on desktop and in the browser. | 25 / 37 | A desktop planning screen plans, shows and exports what `simulate` does, with the same numbers, shows the print in 3D, suggests filament sets, manages the library and makes depth maps and subject masks; the same screen runs in a browser with the same numbers and 3MF, planning the frog in a web worker (3.2 to 8.2 s in headless Chrome) while the page shows the stage and can stop it | [plan](docs/features/ui.md) |
-| Infrastructure | Keep the repository checked, licensed and documented. | 3 / 5 | 254 tests pass; committed; no license files | [plan](docs/features/infrastructure.md) |
+| User interface | Offer the tool on desktop and in the browser. | 26 / 40 | A desktop planning screen plans, shows and exports what `simulate` does, with the same numbers, shows the print in 3D, suggests filament sets, manages the library and makes depth maps and subject masks; the same screen runs in a browser with the same numbers and 3MF, planning the frog in a web worker (3.2 to 8.2 s in headless Chrome) while the page shows the stage and can stop it | [plan](docs/features/ui.md) |
+| Infrastructure | Keep the repository checked, licensed and documented. | 3 / 5 | 269 tests pass; committed; no license files | [plan](docs/features/infrastructure.md) |
 
 ## Now
 
@@ -50,4 +50,4 @@ Last updated: 2026-12-10. Overall: 126 of 189 tasks done.
 - A copyright holder for the license files. ([infrastructure](docs/features/infrastructure.md))
 - Whether an LGPL raw decoder is acceptable in the main tool; recommended yes, as an optional feature outside the core. ([calibration](docs/features/calibration.md))
 - Optional: whether a mask in about 8 s instead of 24 s is worth moving the models to ONNX Runtime, which brings Eigen's MPL-2.0 and a prebuilt native library; not recommended for now. ([depth and texture](docs/features/depth-and-texture.md))
-- TD1S readings of the four charted filaments (Charcoal Black, Cotton White, Translucent Yellow, Translucent Cyan) and the four on the charts now printing, now that it has arrived; reading it from the tool is being built. ([filament library](docs/features/filament-library.md))
+- The TD1S's first run with the tool, which has not met the meter yet: plug it in and run `photogen td1s --raw`, push one strand through, and send back what it prints (the ports listed, and every line received). If it shows nothing, also try `--port COMn` with the port Device Manager gives it. Then `photogen library import --owned-only` (you have no library of your own yet) and `photogen library read "charcoal black" "cotton white" "translucent yellow" "translucent cyan"` plus the four on the charts now printing; readings are kept beside the values, and `--use` would take them. The desktop screen's "Manage…" window has the same, one click per spool. ([filament library](docs/features/filament-library.md))

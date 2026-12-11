@@ -95,6 +95,12 @@ impl App {
                 let mark = if *owned { "owned" } else { "not owned" };
                 (format!("Marked {} as {mark}", named(brand, name)), None)
             }
+            Change::Record { brand, name, reading } => {
+                (format!("Kept the TD1S reading ({}) with {}", meter::reading_words(reading), named(brand, name)), None)
+            }
+            Change::UseReading { brand, name, reading } => {
+                (format!("{} now has the TD1S reading's {}", named(brand, name), meter::reading_words(reading)), None)
+            }
         };
         let from_form = self.manage.form.is_some() && matches!(change, Change::Add(_) | Change::Replace { .. });
         let path = target.writes_to().cloned().expect("an editable library has somewhere to be written");
@@ -176,11 +182,18 @@ impl App {
                 if std::mem::take(&mut self.forget_missing) {
                     self.choice.forget_missing(&library);
                 }
+                // A library changed only in its meter readings plans as it
+                // did, so it is not planned or ranked again.
+                let same = self.library.as_ref().is_some_and(|old| old.same_for_planning(&library));
                 self.library = Some(library);
                 self.library_file = Some(file);
-                self.loads[2] += 1;
+                self.library_reloading = false;
+                if !same {
+                    self.loads[2] += 1;
+                }
             }
             Event::NoLibrary => {
+                self.library_reloading = false;
                 self.library = None;
                 self.library_file = None;
                 self.library_error = None;
@@ -588,6 +601,9 @@ impl App {
             };
         }
 
+        ui.separator();
+        self.meter_row(ui, target.editable());
+
         if let Some((brand, name)) = self.manage.removing.clone() {
             let label = format!("{brand} {name}").trim().to_string();
             ui.horizontal(|ui| {
@@ -617,13 +633,21 @@ impl App {
             ui.weak(format!("{shown} shown of {}; {owned} owned", library.filaments.len()));
         });
         let editable = target.editable() && !busy;
+        let can_read = self.host.can_read_meter();
         let mut change = None;
         let mut edit = None;
         let mut remove = None;
+        let mut read_into = None;
         egui::ScrollArea::vertical().id_salt("library list").auto_shrink([false, true]).show(ui, |ui| {
-            egui::Grid::new("library list").num_columns(9).striped(true).spacing([10.0, 4.0]).show(ui, |ui| {
-                for heading in ["", "Brand", "Name", "Material", "TD mm", "Owned", "", "", ""] {
-                    ui.weak(heading);
+            egui::Grid::new("library list").num_columns(10).striped(true).spacing([10.0, 4.0]).show(ui, |ui| {
+                for heading in ["", "Brand", "Name", "Material", "TD mm", "Owned", "", "TD1S", "", ""] {
+                    match heading {
+                        "TD1S" => ui.weak(heading).on_hover_text(
+                            "Readings from a TD1S meter kept with each filament; choose a filament with its circle \
+                             and the meter's readings are kept with it",
+                        ),
+                        _ => ui.weak(heading),
+                    };
                 }
                 ui.end_row();
                 for f in library.filaments.iter().filter(|f| library::matches(f, &self.manage.filter)) {
@@ -647,6 +671,24 @@ impl App {
                     } else {
                         ui.label("");
                     }
+                    ui.horizontal(|ui| {
+                        if can_read {
+                            let chosen = self.meter.target.as_ref().is_some_and(|(b, n)| *b == f.brand && *n == f.name);
+                            let radio = ui
+                                .add_enabled(target.editable(), egui::RadioButton::new(chosen, ""))
+                                .on_hover_text("Keep the TD1S's readings with this filament")
+                                .accessible_name(format!("Read the TD1S into {label}"));
+                            if radio.clicked() {
+                                read_into = Some((f.brand.clone(), f.name.clone()));
+                            }
+                        }
+                        if let Some(last) = f.readings.last() {
+                            let all: Vec<String> =
+                                f.readings.iter().map(|r| format!("{}: {}", r.taken, meter::reading_words(r))).collect();
+                            ui.label(RichText::new(format!("{}", f.readings.len())).small())
+                                .on_hover_text(format!("TD1S readings, the latest {}:\n{}", meter::reading_words(last), all.join("\n")));
+                        }
+                    });
                     if ui.add_enabled(editable, egui::Button::new("Edit…").small()).accessible_name(format!("Edit {label}")).clicked() {
                         edit = Some(f.clone());
                     }
@@ -667,6 +709,9 @@ impl App {
         }
         if remove.is_some() {
             self.manage.removing = remove;
+        }
+        if let Some((brand, name)) = read_into {
+            self.read_meter_into(&brand, &name);
         }
     }
 
@@ -744,6 +789,30 @@ impl App {
                         .on_hover_text("Only filaments you have are offered for printing and suggested");
                     ui.end_row();
                 });
+                if let Some(reading) = form.offered.clone() {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("TD1S:");
+                        swatch(ui, reading.color);
+                        ui.label(meter::reading_words(&reading))
+                            .on_hover_text(format!("Taken {}; the meter sent {:?}", reading.taken, reading.line));
+                        match form.editing {
+                            None => {
+                                ui.weak("filled in above; kept with the filament when it is saved.");
+                            }
+                            Some(_) => {
+                                ui.weak("kept with it.");
+                                let in_form = form.color == reading.color && form.td_mm == reading.td_mm;
+                                let button = ui
+                                    .add_enabled(!in_form, egui::Button::new("Use"))
+                                    .on_hover_text("Put the reading's color and TD in the form; Save keeps them")
+                                    .accessible_name("Use the TD1S reading in the form");
+                                if button.clicked() {
+                                    form.fill_from(&reading);
+                                }
+                            }
+                        }
+                    });
+                }
                 for note in &notes {
                     ui.add(egui::Label::new(RichText::new(*note).weak()).wrap());
                 }
@@ -772,7 +841,7 @@ impl App {
 }
 
 /// A small square of a filament's color.
-fn swatch(ui: &mut Ui, color: [u8; 3]) {
+pub(super) fn swatch(ui: &mut Ui, color: [u8; 3]) {
     let (rect, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
     ui.painter().rect_filled(rect, 2.0, Color32::from_rgb(color[0], color[1], color[2]));
 }

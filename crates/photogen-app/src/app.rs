@@ -30,10 +30,12 @@ use crate::host::{Event, ExportReport, ExportRequest, FileKind, Host, Job, Libra
 use crate::suggestions::Suggesting;
 
 mod filaments;
+mod meter;
 mod models;
 
 use crate::maps::MapKind;
 use filaments::{Manage, Saving, SuggestKey};
+use meter::MeterState;
 use models::{MapSource, Making};
 use crate::pictures::{self, Picture};
 use crate::report::{self, Report};
@@ -173,6 +175,11 @@ pub struct App {
     saving: Option<Saving>,
     /// The library window.
     manage: Manage,
+    /// The TD1S meter, read in the library window.
+    meter: MeterState,
+    /// Whether the library has been asked for and not yet read, after
+    /// which a change made now would start from what it was.
+    library_reloading: bool,
     /// Filament sets suggested for the image.
     suggesting: Suggesting<SuggestKey>,
     /// Counts rankings started, to tell their answers apart.
@@ -278,6 +285,8 @@ impl App {
             forget_missing: false,
             saving: None,
             manage: Manage::default(),
+            meter: MeterState::default(),
+            library_reloading: true,
             suggesting: {
                 let mut suggesting = Suggesting::new(printer.tools);
                 if startup.suggest {
@@ -457,9 +466,11 @@ impl App {
             | Event::NoLibrary
             | Event::LibrarySaved(_)
             | Event::LibraryImported(_)) => self.handle_library(event),
+            Event::Meter(news) => self.handle_meter(news),
             Event::LibraryFailed(e) => {
                 // Planning with another library's optics would mislead, so
                 // nothing is planned until one can be read.
+                self.library_reloading = false;
                 self.library = None;
                 self.library_file = None;
                 self.library_error = Some(capitalize(&e));
@@ -553,6 +564,7 @@ impl App {
     }
 
     fn reload_library(&mut self) {
+        self.library_reloading = true;
         self.host.load_library(self.library_path.clone(), self.calibration_path.clone());
     }
 
@@ -617,6 +629,7 @@ impl App {
             ctx.request_repaint_after_secs(wait as f32 + 0.01);
         }
         self.step_suggestions(ctx, now);
+        self.step_meter();
         if self.planned_and_current()
             && let Some(path) = self.export_pending.take()
         {
@@ -1759,6 +1772,9 @@ mod tests {
         map_jobs: Vec<MapJob>,
         map_stops: Vec<u64>,
         map_saves: Vec<(Made, String)>,
+        /// Each time the meter was listened for, and on which port.
+        meter_watches: Vec<Option<String>>,
+        meter_stops: usize,
         answers: Vec<Event>,
     }
 
@@ -1829,6 +1845,15 @@ mod tests {
             let mut calls = self.0.borrow_mut();
             calls.exports.push(request.framed);
             calls.export_plans.push((request.ticket, request.planned.is_some()));
+        }
+        fn can_read_meter(&self) -> bool {
+            !self.0.borrow().no_models
+        }
+        fn watch_meter(&mut self, port: Option<String>) {
+            self.0.borrow_mut().meter_watches.push(port);
+        }
+        fn stop_meter(&mut self) {
+            self.0.borrow_mut().meter_stops += 1;
         }
         fn poll(&mut self) -> Vec<Event> {
             std::mem::take(&mut self.0.borrow_mut().answers)
@@ -2278,6 +2303,137 @@ mod tests {
         app.saving = None;
         app.import_library("hueforge.json".into(), false);
         assert_eq!(calls.borrow().imports, [("hueforge.json".into(), MINE.into(), false)]);
+    }
+
+    fn meter_reading(td_mm: f64, color: [u8; 3], second: u32) -> photogen_core::filament::Reading {
+        photogen_core::filament::Reading {
+            td_mm,
+            color,
+            taken: format!("2026-12-10T14:03:{second:02}Z"),
+            line: format!("5856212600,,,,{td_mm},{}", to_hex(color)),
+        }
+    }
+
+    fn reading_arrives(calls: &Rc<RefCell<Calls>>, reading: &photogen_core::filament::Reading) {
+        answer(calls, Event::Meter(crate::host::MeterNews::Reading(reading.clone())));
+    }
+
+    /// The last change written is read back, as the host would.
+    fn written_and_read(calls: &Rc<RefCell<Calls>>) -> Library {
+        let (saved, path) = written(calls);
+        answer(calls, Event::LibrarySaved(Ok(path)));
+        answer(calls, own_library(saved.filaments.clone()));
+        saved
+    }
+
+    #[test]
+    fn a_reading_from_the_meter_is_kept_with_the_chosen_filament_and_used_only_when_asked() {
+        let (ctx, mut app, calls) = started();
+        frame(&ctx, &mut app, 0.0);
+        frame(&ctx, &mut app, 0.5);
+        let job = calls.borrow().jobs[0].clone();
+        answer(&calls, planned(&job));
+        frame(&ctx, &mut app, 0.55);
+        let planned = calls.borrow().jobs.len();
+        assert!(calls.borrow().meter_watches.is_empty(), "the meter is listened for only in the library window");
+
+        app.open_library_window(false);
+        frame(&ctx, &mut app, 0.6);
+        assert_eq!(calls.borrow().meter_watches, [None]);
+        let found = photogen_td1s::Found::among(Vec::new());
+        answer(&calls, Event::Meter(crate::host::MeterNews::Looked(found)));
+        answer(&calls, Event::Meter(crate::host::MeterNews::Listening("COM7".into())));
+        frame(&ctx, &mut app, 0.7);
+
+        // With no filament chosen, a reading is shown and kept with none.
+        let first = meter_reading(3.7, [0x7a, 0x29, 0x38], 1);
+        reading_arrives(&calls, &first);
+        frame(&ctx, &mut app, 0.8);
+        assert_eq!(app.last_reading(), Some((&first, None)));
+        assert!(calls.borrow().saved.is_empty());
+
+        // Chosen in the list: kept with it, its color and TD as they were.
+        app.read_meter_into("Test", "White");
+        let second = meter_reading(4.1, [0xf0, 0xf0, 0xe8], 2);
+        let third = meter_reading(4.2, [0xf1, 0xf1, 0xe9], 3);
+        reading_arrives(&calls, &second);
+        reading_arrives(&calls, &third);
+        frame(&ctx, &mut app, 0.9);
+        let white = |library: &Library| library.filaments[library.position("Test", "White").unwrap()].clone();
+        let before = white(app.library().unwrap());
+        // One write at a time: the second waits for the first to be read back.
+        assert_eq!(calls.borrow().saved.len(), 1);
+        let saved = written_and_read(&calls);
+        assert_eq!(white(&saved).readings, std::slice::from_ref(&second));
+        assert_eq!((white(&saved).color, white(&saved).td_mm), (before.color, before.td_mm));
+        frame(&ctx, &mut app, 1.0);
+        frame(&ctx, &mut app, 1.1);
+        assert_eq!(calls.borrow().saved.len(), 2);
+        let saved = written_and_read(&calls);
+        assert_eq!(white(&saved).readings, [second.clone(), third.clone()]);
+        frame(&ctx, &mut app, 1.2);
+        assert_eq!(app.last_reading(), Some((&third, Some("Test White".into()))));
+
+        // Readings alone change nothing planning reads: nothing is planned again.
+        frame(&ctx, &mut app, 2.0);
+        assert_eq!(calls.borrow().jobs.len(), planned);
+
+        // One click takes the reading as the filament's color and TD.
+        app.use_last_reading();
+        let saved = written_and_read(&calls);
+        assert_eq!((white(&saved).color, white(&saved).td_mm, white(&saved).readings.len()), (third.color, 4.2, 2));
+        frame(&ctx, &mut app, 2.1);
+        frame(&ctx, &mut app, 3.0);
+        assert_eq!(calls.borrow().jobs.len(), planned + 1, "a new color and TD are planned with");
+
+        // A filament's form: a new one is filled from the reading, and keeps it.
+        app.open_library_window(true);
+        let fourth = meter_reading(0.6, [0x20, 0x20, 0x20], 4);
+        reading_arrives(&calls, &fourth);
+        frame(&ctx, &mut app, 3.1);
+        let form = app.manage.form.as_mut().unwrap();
+        assert_eq!((form.color, form.td_mm, form.hex.as_str()), ([0x20; 3], 0.6, "#202020"));
+        form.name = "Grey".into();
+        let change = form.change();
+        let Change::Add(grey) = &change else { panic!("a new filament is added") };
+        assert_eq!(grey.readings, [fourth]);
+
+        // A filament being changed: kept with it at once, used in the form on asking.
+        app.manage.form = None;
+        app.edit_filament("Test Black");
+        let fifth = meter_reading(0.35, [0x10, 0x10, 0x10], 5);
+        reading_arrives(&calls, &fifth);
+        frame(&ctx, &mut app, 3.2);
+        let saved = written_and_read(&calls);
+        let black = &saved.filaments[saved.position("Test", "Black").unwrap()];
+        assert_eq!(black.readings, std::slice::from_ref(&fifth));
+        assert_ne!(black.color, fifth.color, "kept, not taken");
+        let form = app.manage.form.as_mut().unwrap();
+        assert_eq!(form.offered.as_ref(), Some(&fifth));
+        form.fill_from(&fifth);
+        let Change::Replace { with, .. } = form.change() else { panic!("changing replaces") };
+        let replaced = crate::library::apply(&saved, &Change::Replace { brand: "Test".into(), name: "Black".into(), with }).unwrap();
+        let black = &replaced.filaments[replaced.position("Test", "Black").unwrap()];
+        assert_eq!((black.color, black.readings.len()), (fifth.color, 1), "its readings stay with it");
+
+        // Choosing a port listens there; closing the window lets the meter go.
+        app.choose_meter_port(Some("COM9".into()));
+        assert_eq!(calls.borrow().meter_watches.last(), Some(&Some("COM9".into())));
+        app.close_windows();
+        frame(&ctx, &mut app, 3.3);
+        assert_eq!(calls.borrow().meter_stops, 1);
+    }
+
+    #[test]
+    fn in_a_browser_the_meter_is_not_listened_for() {
+        let calls = Rc::new(RefCell::new(Calls { no_models: true, ..Calls::default() }));
+        let mut app = App::new(Box::new(Fake(calls.clone())), SNAPMAKER_U1, None, Startup::default());
+        let ctx = egui::Context::default();
+        answer(&calls, own_library(filaments()));
+        app.open_library_window(false);
+        frame(&ctx, &mut app, 0.0);
+        frame(&ctx, &mut app, 0.1);
+        assert!(calls.borrow().meter_watches.is_empty());
     }
 
     /// The models on this machine already, so nothing is asked.

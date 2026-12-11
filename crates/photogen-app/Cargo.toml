@@ -20,6 +20,8 @@ photogen-io = { path = "../photogen-io" }
 # Only the models' names and steps are used in a browser, so tract is left
 # out of the page; running them is the desktop's.
 photogen-models = { path = "../photogen-models", default-features = false }
+# What the TD1S meter sends, everywhere; its serial port only on the desktop.
+photogen-td1s = { path = "../photogen-td1s", default-features = false }
 anyhow = "1"
 image = { version = "0.25", default-features = false, features = ["png"] }
 serde = { version = "1", features = ["derive"] }
@@ -32,6 +34,7 @@ postcard = { version = "1", default-features = false, features = ["alloc"] }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 photogen-core = { path = "../photogen-core", features = ["parallel"] }
 photogen-models = { path = "../photogen-models", features = ["fetch", "run"] }
+photogen-td1s = { path = "../photogen-td1s", features = ["serial"] }
 clap = { version = "4", features = ["derive"] }
 eframe = { version = "0.38", default-features = false, features = ["default_fonts", "wgpu", "persistence", "accesskit"] }
 rfd = "0.18"

@@ -902,6 +902,7 @@ mod tests {
             td_mm,
             owned: true,
             measured: None,
+            readings: Vec::new(),
         };
         vec![
             filament("Black", [20, 20, 20], 0.3),

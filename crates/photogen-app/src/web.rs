@@ -439,6 +439,16 @@ impl Host for Web {
 
     fn stop_map(&mut self, _: u64) {}
 
+    // Reading the TD1S through the browser's Web Serial is still to come;
+    // the library window says so.
+    fn can_read_meter(&self) -> bool {
+        false
+    }
+
+    fn watch_meter(&mut self, _: Option<String>) {}
+
+    fn stop_meter(&mut self) {}
+
     fn save_map(&mut self, map: Made, name: String) {
         let (kind, bytes) = match &map {
             Made::Depth(depth) => (MapKind::Depth, photogen_io::depth_png(depth)),

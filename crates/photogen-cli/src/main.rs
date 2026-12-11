@@ -30,6 +30,7 @@ use photogen_core::validation::{
 };
 
 mod library;
+mod td1s;
 
 #[derive(Parser)]
 #[command(name = "photogen", version, about = "Plan multi-filament photo prints")]
@@ -45,6 +46,9 @@ enum Command {
     /// Keep your own list of filaments: add, change, remove, or bring them
     /// in from a HueForge library
     Library(library::LibraryCommand),
+    /// Listen to a BIQU AJAX TD1S filament meter and show each reading;
+    /// `photogen library read` keeps readings with filaments
+    Td1s(td1s::Td1sArgs),
     /// Predict how an image prints with a chosen filament set
     Simulate(SimulateArgs),
     /// Rank filament sets from the library for an image
@@ -473,7 +477,22 @@ fn load_library(args: &LibraryArgs) -> Result<Library> {
 
 fn describe(f: &Filament) -> String {
     let source = if f.measured.is_some() { "  measured" } else { "" };
-    format!("{:<34} {}  TD {:<5} {}{source}", f.label(), to_hex(f.color), f.td_mm, f.material)
+    format!("{:<34} {}  TD {:<5} {}{source}{}", f.label(), to_hex(f.color), f.td_mm, f.material, readings_words(f))
+}
+
+/// The TD1S readings kept with a filament, the latest in full; nothing
+/// when there are none.
+fn readings_words(f: &Filament) -> String {
+    match f.readings.last() {
+        None => String::new(),
+        Some(last) => {
+            let count = match f.readings.len() {
+                1 => "1 TD1S reading".to_string(),
+                n => format!("{n} TD1S readings"),
+            };
+            format!("  ({count}, latest TD {} {})", last.td_mm, to_hex(last.color))
+        }
+    }
 }
 
 fn filaments(args: &LibraryArgs) -> Result<()> {
@@ -1888,6 +1907,7 @@ fn main() -> Result<()> {
     match &Cli::parse().command {
         Command::Filaments(args) => filaments(args),
         Command::Library(command) => library::run(command),
+        Command::Td1s(args) => td1s::run(args),
         Command::Simulate(args) => simulate(args),
         Command::Suggest(args) => suggest_sets(args),
         Command::Calibration(args) => calibration(args),

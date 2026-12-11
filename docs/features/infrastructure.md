@@ -8,13 +8,19 @@ no license file, remote or CI.
 ## What exists
 
 - A Cargo workspace (edition 2024) with `photogen-core`, `photogen-io`,
-  `photogen-models`, `photogen-cli` and `photogen-app`.
-- Tests: 141 unit tests in the core, 62 in the app, 19 in the models crate,
-  7 in the file crate and seven end-to-end tests that run the real binary on
-  simulated photos of charts and prints. All pass; clippy is clean; the
+  `photogen-models`, `photogen-td1s`, `photogen-cli` and `photogen-app`.
+- Tests: 156 unit tests in the core, 71 in the app, 19 in the models crate,
+  7 in the file crate, 8 in the meter crate and eight end-to-end tests that
+  run the real binary on simulated photos of charts and prints and on a
+  replayed meter: 269 in all (2026-12-10). All pass; clippy is clean; the
   core builds for `wasm32-unknown-unknown` without default features, and
-  so does `photogen-models` (with or without its `run` feature, which
-  brings tract). The app builds for the browser
+  so do `photogen-models` (with or without its `run` feature, which
+  brings tract) and `photogen-td1s` (its parsing, without its `serial`
+  feature).
+- One dependency is outside MIT, Apache-2.0 and BSD: `serialport` 4.10.1
+  (MPL-2.0), for the TD1S, accepted by the user. It is used without its
+  `libudev` feature, so Linux needs no system package. It brings
+  `unescaper` on Linux, which is MIT OR GPL-3.0-only and so usable as MIT. The app builds for the browser
   (`cargo check -p photogen-app --target wasm32-unknown-unknown`, in
   AGENTS.md's checks); the page itself is built with `wasm-bindgen-cli`
   0.2.130, installed with `cargo install`, as
@@ -22,8 +28,8 @@ no license file, remote or CI.
   through its debugging port by a throwaway PowerShell script, not kept. Three more tests run the real models and are
   ignored unless asked for (`cargo test --release -p photogen-models --
   --ignored`), since they need the model files; so are the app's
-  screenshot test, which also makes both maps for the frog, and its test of
-  keeping the subject model loaded (`--test models`).
+  screenshot tests, one of which also makes both maps for the frog, and
+  its test of keeping the subject model loaded (`--test models`).
 - Three Python helpers run with `uv` (`tools/develop_raw.py`,
   `tools/depth_map.py`, `tools/subject_mask.py`), which declare their own
   dependencies. The last two are now the reference for `photogen depth`

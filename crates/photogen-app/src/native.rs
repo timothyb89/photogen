@@ -7,16 +7,17 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use eframe::egui;
+use photogen_td1s::{Heard, Meter};
 use photogen_core::filament::Library;
 use photogen_core::job::Settings;
 use photogen_core::printer::Printer;
 use photogen_core::watch::Stage;
 use photogen_models::Step;
 
-use crate::host::{Event, ExportReport, ExportRequest, FileKind, Host, Job, LibraryFile, Outcome, ended};
+use crate::host::{Event, ExportReport, ExportRequest, FileKind, Host, Job, LibraryFile, MeterNews, Outcome, ended};
 use crate::maps::{self, Made, MapJob, MapKind, ModelState};
 use crate::pictures::printed_extent;
 use crate::suggestions::SuggestJob;
@@ -34,12 +35,14 @@ pub struct Native {
     /// The model run last started, and the flag that stops it.
     making: Option<(u64, Arc<AtomicBool>)>,
     subject: Arc<KeptSubject>,
+    /// The flag that stops listening for the TD1S, while it is listened for.
+    meter: Option<Arc<AtomicBool>>,
 }
 
 impl Native {
     pub fn new(ctx: egui::Context, printer: Printer) -> Self {
         let (send, receive) = channel();
-        Self { printer, ctx, send, receive, planning: None, making: None, subject: Arc::default() }
+        Self { printer, ctx, send, receive, planning: None, making: None, subject: Arc::default(), meter: None }
     }
 
     /// Runs `work` on its own thread and delivers its answer.
@@ -367,7 +370,134 @@ impl Host for Native {
         self.spawn(move || Event::Exported(export(&request, path).map_err(|e| format!("{e:#}"))));
     }
 
+    fn can_read_meter(&self) -> bool {
+        true
+    }
+
+    fn watch_meter(&mut self, port: Option<String>) {
+        self.stop_meter();
+        let stop = Arc::new(AtomicBool::new(false));
+        self.meter = Some(stop.clone());
+        let (send, ctx) = (self.send.clone(), self.ctx.clone());
+        std::thread::spawn(move || {
+            let tell = |news: MeterNews| {
+                let _ = send.send(Event::Meter(news));
+                ctx.request_repaint();
+            };
+            listen(port, &stop, &tell);
+        });
+    }
+
+    fn stop_meter(&mut self) {
+        if let Some(stop) = self.meter.take() {
+            stop.store(true, Ordering::Relaxed);
+        }
+    }
+
     fn poll(&mut self) -> Vec<Event> {
         self.receive.try_iter().collect()
+    }
+}
+
+/// How long to wait before looking for the meter again, or opening its
+/// port again after it was lost.
+const METER_RETRY: Duration = Duration::from_secs(2);
+
+/// Listens for the TD1S on `port`, or on the port found by its USB ids,
+/// telling `tell` what it hears, until `stop` is set. Ports are only
+/// listed to find it, never opened, and a lost or missing meter is looked
+/// for again every two seconds.
+pub fn listen(port: Option<String>, stop: &AtomicBool, tell: &dyn Fn(MeterNews)) {
+    let stopped = || stop.load(Ordering::Relaxed);
+    // Waits, a little at a time so that a stop is heard; says whether to go on.
+    let wait = |how_long: Duration| {
+        let until = Instant::now() + how_long;
+        while Instant::now() < until && !stopped() {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        !stopped()
+    };
+    let mut last_found = None;
+    while !stopped() {
+        let found = photogen_td1s::serial::find();
+        if last_found.as_ref() != Some(&found) {
+            tell(MeterNews::Looked(found.clone()));
+            last_found = Some(found.clone());
+        }
+        let Some(port) = port.clone().or(found.port) else {
+            if wait(METER_RETRY) {
+                continue;
+            }
+            return;
+        };
+        let mut meter = match photogen_td1s::serial::open(&port) {
+            Ok(meter) => meter,
+            Err(e) => {
+                tell(MeterNews::Lost { port, why: e.to_string() });
+                if wait(METER_RETRY) {
+                    continue;
+                }
+                return;
+            }
+        };
+        tell(MeterNews::Listening(port.clone()));
+        if let Some(why) = hear(&mut meter, &stopped, tell) {
+            tell(MeterNews::Lost { port, why });
+            // Looked for afresh: it may come back on another port.
+            last_found = None;
+            if !wait(METER_RETRY) {
+                return;
+            }
+        }
+    }
+}
+
+/// Tells what the meter sends until `stopped`, or until it stops answering,
+/// which is returned as why.
+pub fn hear<R: std::io::Read>(meter: &mut Meter<R>, stopped: &dyn Fn() -> bool, tell: &dyn Fn(MeterNews)) -> Option<String> {
+    while !stopped() {
+        let received = match meter.receive() {
+            Ok(Some(received)) => received,
+            Ok(None) => return Some("the port closed; was the meter unplugged?".into()),
+            Err(e) => return Some(e.to_string()),
+        };
+        for heard in received.heard {
+            match heard {
+                Heard::Reading(reading) => tell(MeterNews::Reading(reading.taken(photogen_td1s::serial::now()))),
+                Heard::Unreadable { line, why } => tell(MeterNews::Unreadable { line, why }),
+                Heard::Message(_) => {}
+            }
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::collections::VecDeque;
+
+    use super::*;
+    use photogen_td1s::Chunks;
+
+    #[test]
+    fn what_a_meter_sends_reaches_the_screen_as_readings_with_their_time() {
+        // A reading split across reads, a message for the meter's screen,
+        // a wait, a line that does not read, and then the meter unplugged.
+        let chunks = ["clearScreen\r\n58562", "12600,,,,3.7,7A", "", "2938\r\n1,,,,x,000000\n"];
+        let mut meter = Meter::new(Chunks(chunks.iter().map(|c| c.as_bytes().to_vec()).collect()));
+        let told = RefCell::new(Vec::new());
+        let why = hear(&mut meter, &|| false, &|news| told.borrow_mut().push(news));
+        assert_eq!(why.as_deref(), Some("the port closed; was the meter unplugged?"));
+        let told = told.into_inner();
+        assert_eq!(told.len(), 2, "{told:?}");
+        let MeterNews::Reading(reading) = &told[0] else { panic!("{told:?}") };
+        assert_eq!((reading.td_mm, reading.color, reading.line.as_str()), (3.7, [0x7a, 0x29, 0x38], "5856212600,,,,3.7,7A2938"));
+        assert!(reading.taken.starts_with("20") && reading.taken.ends_with('Z'), "{}", reading.taken);
+        assert!(matches!(&told[1], MeterNews::Unreadable { line, .. } if line == "1,,,,x,000000"));
+
+        // Told to stop, it stops before reading.
+        let mut meter = Meter::new(Chunks(VecDeque::from([b"1,,,,1,000000\n".to_vec()])));
+        assert_eq!(hear(&mut meter, &|| true, &|_| panic!("nothing is heard once stopped")), None);
     }
 }

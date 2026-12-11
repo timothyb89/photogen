@@ -85,6 +85,7 @@ See [features/validation.md](features/validation.md).
 | `crates/photogen-core` | The library: model, planners, charts, photo reading, export. No I/O. |
 | `crates/photogen-io` | The files the front ends share: reading libraries, images and depth maps, writing exported prints. |
 | `crates/photogen-models` | Depth maps and subject masks from image models run on this machine (tract), and fetching and checking their files. |
+| `crates/photogen-td1s` | Reading a BIQU AJAX TD1S filament meter: what it sends, parsed with no I/O (builds for the browser), and its serial port, found by its USB ids, behind the default `serial` feature. |
 | `crates/photogen-cli` | The `photogen` command-line tool. |
 | `crates/photogen-app` | The planning screen, in egui, with filament suggestions, library management and (on the desktop) depth maps and subject masks made by the models. Desktop: `cargo run --release -p photogen-app`. Browser: built into `out/web/` and served from there, as [features/ui.md](features/ui.md) says under "In a browser"; the page is `crates/photogen-app/web/index.html`. |
 | `tools/develop_raw.py` | Develops a camera raw file to linear data and finds a chart's corners. Run with `uv run`. |
@@ -101,7 +102,7 @@ See [features/validation.md](features/validation.md).
 |---|---|
 | `color` | sRGB, linear RGB and Oklab conversions; color difference. |
 | `optics` | Layer reflectance and transmittance; estimating optics from color and TD. |
-| `filament` | Library import, lookup, and the calibration overlay. |
+| `filament` | Library files, import, lookup, TD1S readings kept with a filament, and the calibration overlay. |
 | `recipe` | The stack model and the palette of all stacks for flat mode. |
 | `job` | One planning run from image, filaments and settings to a plan, its statistics and previews, and its export for the slicer; what every front end calls. |
 | `watch` | The stages of a planning run, for a front end to show and to stop one. |
@@ -123,7 +124,9 @@ See [features/validation.md](features/validation.md).
 
 | Command | What it does |
 |---|---|
-| `filaments` | Lists a library, marking measured filaments. |
+| `filaments` | Lists a library, marking measured filaments and those with TD1S readings. |
+| `library` | Keeps the user's own library: add, change, remove, import from HueForge's, and `read` filaments with a TD1S. |
+| `td1s` | Listens to a TD1S filament meter and shows each reading, or everything it sends with `--raw`. |
 | `simulate` | Plans an image with a filament set, level or with texture from a depth map, whole or cut to its subject by a mask; writes previews and optionally a 3MF with a frame and a description. |
 | `suggest` | Ranks filament sets from the library for an image (flat mode only). |
 | `calibration` | Writes a printable calibration chart. |

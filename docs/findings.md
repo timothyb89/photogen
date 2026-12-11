@@ -1835,3 +1835,37 @@ pictures, whole and of the head; and the desktop screen's 3D view of the
 - Serial crates checked with `cargo info`: `serial2` 0.2.40 is
   BSD-2-Clause OR Apache-2.0; `serialport` 4.10.1 is MPL-2.0, which would
   be the user's decision.
+
+## 2026-12-10: reading the TD1S, built and tried without the meter
+
+- **Built:** `photogen td1s`, `photogen library read`, readings kept in
+  photogen's library file, and a TD1S row in the desktop screen's library
+  window ([filament library](features/filament-library.md),
+  [UI](features/ui.md)). The meter was **not** plugged in; nothing below
+  was read from it.
+- **Serial crate:** `serialport` 4.10.1 (MPL-2.0), accepted by the user in
+  place of `serial2`, because its port listing reports USB vendor and
+  product ids on Windows, Linux and macOS. Used without its default
+  `libudev` feature: on Linux it then reads the ids from sysfs, so no
+  system package is needed. Of what it brings, only `unescaper` (Linux
+  only) is not plainly MIT, Apache-2.0 or BSD: it is MIT OR GPL-3.0-only.
+- **This machine's ports, listed without opening any** (`photogen td1s
+  --timeout 1`, 0.35 s): COM3, COM8 and COM10 to COM13 as "unknown" (the
+  listing does not call the Bluetooth links Bluetooth on Windows) and COM5
+  as USB 28DE:1304. No port is a TD1S (E4B2:0045), which is said, with the
+  list. A named port that does not exist (COM250) fails at once: "The
+  system cannot find the file specified".
+- **Against stand-ins** (the tests; 269 pass): the unofficial reader's
+  test line `5856212600,,,,3.7,7A2938` parses to TD 3.7, #7a2938; a reading
+  split across reads is heard once, whole; `clearScreen` is a message;
+  lines with too few fields, a TD that is not a number, or a color that is
+  not six hex digits are reported with why. `photogen library read white
+  black --replay FILE` keeps a reading with each and leaves their color
+  and TD; `--use` takes them; a library without readings is written byte
+  for byte as before.
+- **Screenshots** (`library_with_td1s`, `out/app/library-td1s*.png`),
+  with made-up readings handed to the screen: the row says "not found: no
+  port is a TD1S (USB E4B2:0045)…", a reading for the chosen Cotton White
+  (TD 3.9, #ece8dc) is shown beside its library values (TD 2.5, #e6dddb)
+  and kept, and "Use as its color and TD" sets them; the add form is
+  filled from a reading.

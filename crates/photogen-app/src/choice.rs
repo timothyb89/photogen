@@ -200,6 +200,7 @@ mod tests {
             td_mm: 1.0,
             owned: true,
             measured: None,
+            readings: Vec::new(),
         };
         Library { filaments: ["Black", "White", "Yellow", "Cyan", "Magenta"].map(filament).to_vec() }
     }
