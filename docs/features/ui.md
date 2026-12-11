@@ -6,7 +6,9 @@ A graphical front end for desktop and the browser.
 what `simulate` does, with the same numbers, and shows the print in 3D.
 It suggests filament sets for what is on screen and manages the user's
 own filament library, with HueForge's as an import, reading a TD1S meter
-into it on the desktop (untried with the meter itself). It makes depth maps
+into it on the desktop, a filament taking only the median of readings that
+agree (the meter found and opened here, its readings not yet taken by
+hand in the window). It makes depth maps
 and subject masks with the image models on this machine, and lets the user
 pick the subject by clicking it, the model's guess shown over the photo
 within a click's 0.05 to 0.3 s (untried with a mouse). The user has tried it
@@ -233,18 +235,26 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
   open the host listens for a TD1S meter on a thread of its own, finding
   its port by USB ids among the ports listed, none opened to look, and
   looking again every 2 s while it is missing or lost. The TD1S row says
-  "listening on COM5", or "not found" with why, and has a port chooser
+  "listening on COM14", or "not found" with why, and has a port chooser
   ("found by USB ids", or any port listed). A circle in the list's TD1S
-  column chooses the filament readings go to, beside a count of its
-  readings (the hover lists them). A reading goes to the filament whose
-  form is open, or else to the one chosen, and is kept with it at once;
-  the row shows it with its swatch beside the filament's current TD and
-  color, and "Use as its color and TD" takes it with one click. So reading
-  spools is one click per spool, choosing it, and one more to use a
-  reading. In the add-a-filament form a reading fills color and TD and is
-  kept with the filament when saved; in a filament's form it is kept at
-  once and the form's "Use" puts it in the fields for Save. A reading
-  with no filament to go to is shown with "Add a filament with it…".
+  column chooses the filament readings go to, beside "agreeing/all" and
+  "settled" once three agree (the hover lists every reading, the set-aside
+  and ceiling ones marked). A reading goes to the filament whose form is
+  open, or else to the one chosen, and is kept with it at once. The row
+  shows it with its swatch, "Set aside: it disagrees with the others" or
+  "the meter's ceiling: suspect" when it is, then how many agree: "2 of 3
+  readings agree; 1 set aside. Push it through again", or once settled,
+  the median with its swatch beside the filament's current TD and color.
+  "Use the settled value as its color and TD" takes the median with one
+  click; it is disabled, saying why, until three agree. Agreement follows
+  the rule in [filament library](filament-library.md#td1s). So reading a
+  spool is one click to choose it, three or more pushes of the strand, and
+  one click to use the value. In the add-a-filament form every reading is
+  kept with the filament when saved, and the color and TD are filled once
+  three agree; in a filament's form a reading is kept at once and, once
+  its readings settle, the form's "Use" puts the median in the fields for
+  Save. A reading with no filament to go to is shown with "Add a filament
+  with it…".
   Readings are written one at a time, each after the last has been read
   back. A library changed only in its readings is not planned or ranked
   again. In a browser the row says reading the meter is not available
@@ -593,12 +603,13 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
   form says so. Making one's own library on the first change takes all of
   HueForge's, owned or not; "Make my library from this" can take the owned
   only.
-- **The TD1S row** has been seen only in rendered pictures, with readings
-  made up and handed to the screen as the host would, and against this
-  machine's ports with no meter plugged in. Listening on a real meter,
-  losing it and finding it again are untried. A reading arriving while the
-  filament's form is open goes to the form's filament, not the one chosen
-  in the list.
+- **The TD1S row** has been seen in rendered pictures with the meter
+  plugged in: the host found it on COM14 by its USB ids and opened it
+  ("listening on COM14"), but no strand was pushed, so the readings shown
+  were made up and handed to the screen as the host would. Readings from
+  the meter itself, losing it and finding it again, and the row driven by
+  hand are untried. A reading arriving while the filament's form is open
+  goes to the form's filament, not the one chosen in the list.
 - Only an image can be dropped on the window, not a depth map or a mask.
   Dropping onto a map's row would tell them apart, but where the pointer
   is during a file drag is not reliably known on Windows and could not be
@@ -677,6 +688,7 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - [ ] Dedicated controls for settings that want more than a slider
 - [x] Library management in the app, with a HueForge library as one thing to import
 - [x] A TD1S row in the library window: the meter found and listened for, readings kept with the chosen filament and used with one click
+- [x] The TD1S row shows how many readings agree, marks the odd ones, and uses only a settled value
 - [ ] The TD1S row tried by hand with the meter plugged in
 - [ ] The TD1S read in the browser page, over Web Serial
 - [x] Depth maps made in the app

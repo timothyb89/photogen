@@ -3,6 +3,7 @@
 //! other libraries. HueForge's files are only read; a change is written to
 //! the user's own library.
 
+use photogen_core::filament::{READINGS_TO_AGREE, agreement};
 use photogen_core::recipe::StackConfig;
 
 use super::*;
@@ -98,8 +99,10 @@ impl App {
             Change::Record { brand, name, reading } => {
                 (format!("Kept the TD1S reading ({}) with {}", meter::reading_words(reading), named(brand, name)), None)
             }
-            Change::UseReading { brand, name, reading } => {
-                (format!("{} now has the TD1S reading's {}", named(brand, name), meter::reading_words(reading)), None)
+            Change::UseSettled { brand, name } => {
+                let settled = changed.filaments.iter().find(|f| f.brand == *brand && f.name == *name);
+                let value = settled.map_or_else(String::new, |f| format!(" (TD {} mm, {})", f.td_mm, to_hex(f.color)));
+                (format!("{} now has the settled TD1S value{value}", named(brand, name)), None)
             }
         };
         let from_form = self.manage.form.is_some() && matches!(change, Change::Add(_) | Change::Replace { .. });
@@ -682,11 +685,30 @@ impl App {
                                 read_into = Some((f.brand.clone(), f.name.clone()));
                             }
                         }
-                        if let Some(last) = f.readings.last() {
-                            let all: Vec<String> =
-                                f.readings.iter().map(|r| format!("{}: {}", r.taken, meter::reading_words(r))).collect();
-                            ui.label(RichText::new(format!("{}", f.readings.len())).small())
-                                .on_hover_text(format!("TD1S readings, the latest {}:\n{}", meter::reading_words(last), all.join("\n")));
+                        if let Some(agreed) = f.agreement() {
+                            let all: Vec<String> = f
+                                .readings
+                                .iter()
+                                .enumerate()
+                                .map(|(i, r)| {
+                                    let mark = if agreed.set_aside.contains(&i) { "  (set aside)" } else { "" };
+                                    let ceiling = if r.at_ceiling() { "  (the meter's ceiling)" } else { "" };
+                                    format!("{}: {}{mark}{ceiling}", r.taken, meter::reading_words(r))
+                                })
+                                .collect();
+                            // Agreeing of all, and whether settled: "3/5 settled".
+                            let mark = if agreed.settled() { " settled" } else { "" };
+                            let count = format!("{}/{}{mark}", agreed.agreeing.len(), f.readings.len());
+                            let settled = match agreed.settled() {
+                                true => format!("settled on TD {} mm, {}", agreed.td_mm, to_hex(agreed.color)),
+                                false => format!("not settled: {} must agree", agreed.needed),
+                            };
+                            ui.label(RichText::new(count).small()).on_hover_text(format!(
+                                "TD1S readings: {} of {} agree, {settled}.\n{}",
+                                agreed.agreeing.len(),
+                                f.readings.len(),
+                                all.join("\n")
+                            ));
                         }
                     });
                     if ui.add_enabled(editable, egui::Button::new("Edit…").small()).accessible_name(format!("Edit {label}")).clicked() {
@@ -729,6 +751,11 @@ impl App {
         let busy = self.saving.is_some();
         let measured = form.editing.as_ref().is_some_and(|(brand, name)| {
             self.library.as_ref().and_then(|l| l.position(brand, name).map(|at| l.filaments[at].measured.is_some())) == Some(true)
+        });
+        // How the TD1S readings kept with the filament being changed agree.
+        let kept = form.editing.as_ref().and_then(|(brand, name)| {
+            let library = self.library.as_ref()?;
+            library.filaments[library.position(brand, name)?].agreement()
         });
         let mut notes = Vec::new();
         if measured {
@@ -790,28 +817,51 @@ impl App {
                     ui.end_row();
                 });
                 if let Some(reading) = form.offered.clone() {
+                    // How the readings agree: the form's own for a new
+                    // filament, the kept ones for a filament being changed.
+                    let agreed = match form.editing {
+                        None => agreement(&form.readings, READINGS_TO_AGREE),
+                        Some(_) => kept.clone(),
+                    };
                     ui.horizontal_wrapped(|ui| {
                         ui.label("TD1S:");
                         swatch(ui, reading.color);
                         ui.label(meter::reading_words(&reading))
                             .on_hover_text(format!("Taken {}; the meter sent {:?}", reading.taken, reading.line));
-                        match form.editing {
-                            None => {
-                                ui.weak("filled in above; kept with the filament when it is saved.");
+                        if reading.at_ceiling() {
+                            ui.colored_label(ui.visuals().warn_fg_color, "the meter's ceiling: suspect");
+                        }
+                        ui.weak(match form.editing {
+                            None => "kept with the filament when it is saved.",
+                            Some(_) => "kept with it.",
+                        });
+                    });
+                    if let Some(agreed) = agreed {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(meter::agreement_words(&agreed));
+                            if !agreed.settled() {
+                                ui.weak(match form.editing {
+                                    None => "The form is filled once they do.",
+                                    Some(_) => "Push it through again.",
+                                });
+                                return;
                             }
-                            Some(_) => {
-                                ui.weak("kept with it.");
-                                let in_form = form.color == reading.color && form.td_mm == reading.td_mm;
+                            swatch(ui, agreed.color);
+                            ui.label(format!("TD {} mm, {}.", agreed.td_mm, to_hex(agreed.color)));
+                            let in_form = form.color == agreed.color && form.td_mm == agreed.td_mm;
+                            if form.editing.is_some() {
                                 let button = ui
                                     .add_enabled(!in_form, egui::Button::new("Use"))
-                                    .on_hover_text("Put the reading's color and TD in the form; Save keeps them")
-                                    .accessible_name("Use the TD1S reading in the form");
+                                    .on_hover_text("Put the settled color and TD in the form; Save keeps them")
+                                    .accessible_name("Use the settled TD1S value in the form");
                                 if button.clicked() {
-                                    form.fill_from(&reading);
+                                    form.fill_from(&agreed);
                                 }
+                            } else {
+                                ui.weak("Filled in above.");
                             }
-                        }
-                    });
+                        });
+                    }
                 }
                 for note in &notes {
                     ui.add(egui::Label::new(RichText::new(*note).weak()).wrap());

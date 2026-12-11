@@ -7,7 +7,7 @@
 
 use std::collections::VecDeque;
 
-use photogen_core::filament::Reading;
+use photogen_core::filament::{Agreement, Reading};
 
 use super::*;
 use crate::host::{Found, MeterNews};
@@ -119,12 +119,14 @@ impl App {
         self.meter.last = Some((reading, goes_to));
     }
 
-    /// Takes the last reading as its filament's color and TD.
-    pub fn use_last_reading(&mut self) {
-        let Some((reading, Some((brand, name)))) = self.meter.last.clone() else {
+    /// Takes the settled value of the last reading's filament, the median
+    /// of its readings that agree, as its color and TD. Refused, and said,
+    /// until enough agree.
+    pub fn use_settled(&mut self) {
+        let Some((_, Some((brand, name)))) = self.meter.last.clone() else {
             return;
         };
-        if let Err(e) = self.change_library(Change::UseReading { brand, name, reading }) {
+        if let Err(e) = self.change_library(Change::UseSettled { brand, name }) {
             self.manage.said = Some((true, e));
         }
     }
@@ -191,29 +193,26 @@ impl App {
             library.position(b, n).map(|at| library.filaments[at].clone())
         });
         let busy = self.saving.is_some();
+        // How the filament's kept readings agree, once this one is kept
+        // with them.
+        let agreed = now.as_ref().and_then(|f| f.agreement().map(|a| (a, f.readings.iter().position(|r| *r == reading))));
         let mut used = false;
         ui.horizontal_wrapped(|ui| {
             ui.label("Last reading:");
             filaments::swatch(ui, reading.color);
             ui.label(reading_words(&reading)).on_hover_text(format!("Taken {}; the meter sent {:?}", reading.taken, reading.line));
+            if reading.at_ceiling() {
+                ui.colored_label(ui.visuals().warn_fg_color, "the meter's ceiling: suspect")
+                    .on_hover_text("The meter gives no TD above this; one reading of a TD 5.3 filament gave it");
+            }
             match (&goes_to, &now) {
                 (Some(_), Some(f)) => {
-                    ui.label(format!("for {}, which has", f.label()));
-                    filaments::swatch(ui, f.color);
-                    ui.label(format!("TD {} mm, {}.", f.td_mm, to_hex(f.color)));
-                    let in_use = f.color == reading.color && f.td_mm == reading.td_mm;
-                    // With its form open, the form's own Use puts it there.
-                    let free = editable && !busy && !in_use && self.manage.form.is_none();
-                    let button = ui
-                        .add_enabled(free, egui::Button::new(if in_use { "In use" } else { "Use as its color and TD" }))
-                        .on_disabled_hover_text("Use it in the open form, or close the form first")
-                        .on_hover_text(match f.measured.is_some() {
-                            true => "Take this reading as the filament's color and TD. It is measured from a chart, \
-                                     and planning keeps using its measured optics either way",
-                            false => "Take this reading as the filament's color and TD, which planning estimates its optics from",
-                        })
-                        .accessible_name(format!("Use the reading as {}'s color and TD", f.label()));
-                    used = button.clicked();
+                    ui.label(format!("for {}.", f.label()));
+                    if let Some((agreed, Some(at))) = &agreed
+                        && agreed.set_aside.contains(at)
+                    {
+                        ui.colored_label(ui.visuals().warn_fg_color, "Set aside: it disagrees with the others.");
+                    }
                 }
                 (Some(_), None) => {
                     ui.weak("for a filament that is no longer in the library.");
@@ -231,8 +230,55 @@ impl App {
                 }
             }
         });
+        let (Some(f), Some((agreed, _))) = (&now, &agreed) else {
+            return;
+        };
+        ui.horizontal_wrapped(|ui| {
+            ui.label(agreement_words(agreed));
+            if agreed.settled() {
+                filaments::swatch(ui, agreed.color);
+                ui.label(format!("TD {} mm, {}; it has", agreed.td_mm, to_hex(agreed.color)));
+                filaments::swatch(ui, f.color);
+                ui.label(format!("TD {} mm, {}.", f.td_mm, to_hex(f.color)));
+            } else {
+                ui.weak("Push it through again.");
+            }
+            let in_use = agreed.settled() && f.color == agreed.color && f.td_mm == agreed.td_mm;
+            // With its form open, the form's own Use puts it there.
+            let free = editable && !busy && agreed.settled() && !in_use && self.manage.form.is_none();
+            let why_not = match (agreed.settled(), self.manage.form.is_some()) {
+                (false, _) => format!("Not settled: {} readings must agree, and {} do", agreed.needed, agreed.agreeing.len()),
+                (true, true) => "Use it in the open form, or close the form first".into(),
+                (true, false) => "Its color and TD are the settled value already".into(),
+            };
+            let button = ui
+                .add_enabled(free, egui::Button::new(if in_use { "In use" } else { "Use the settled value as its color and TD" }))
+                .on_disabled_hover_text(why_not)
+                .on_hover_text(match f.measured.is_some() {
+                    true => "Take the median of the readings that agree as the filament's color and TD. It is measured \
+                             from a chart, and planning keeps using its measured optics either way",
+                    false => "Take the median of the readings that agree as the filament's color and TD, which planning \
+                              estimates its optics from",
+                })
+                .accessible_name(format!("Use the settled TD1S value as {}'s color and TD", f.label()));
+            used = button.clicked();
+        });
         if used {
-            self.use_last_reading();
+            self.use_settled();
         }
+    }
+}
+
+/// How far a filament's readings agree, in words: `6 readings agree; 2
+/// set aside. Settled on`, or `2 of 3 readings agree; 1 set aside.`
+pub(super) fn agreement_words(agreed: &Agreement) -> String {
+    let aside = match agreed.set_aside.len() {
+        0 => String::new(),
+        n => format!("; {n} set aside"),
+    };
+    let have = agreed.agreeing.len().min(agreed.needed);
+    match agreed.settled() {
+        true => format!("{} readings agree{aside}. Settled on", agreed.agreeing.len()),
+        false => format!("{have} of {} readings agree{aside}.", agreed.needed),
     }
 }

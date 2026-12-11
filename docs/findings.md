@@ -2426,3 +2426,54 @@ test `keeping_the_click_model` (two runs).
   the frog's edge, a few screen pixels, as the 256 x 256 mask is. Nothing
   was fetched: the model files were already in this machine's cache, so a
   real download's progress in the view was not seen.
+
+## 2026-12-10: the TD1S read for the first time, and readings that must agree
+
+- **The user's first run** (`photogen td1s --raw`, Windows), as they
+  reported it: the meter was **found on COM14 by its USB ids** (E4B2:0045)
+  and opened with **DTR and RTS raised**, and it sent lines in the
+  **expected format**. Each reading came after **two `clearScreen`
+  lines**. The user reports "a nonzero read error rate".
+- **One spool, Panchroma Translucent Cyan (library TD 5.3, #08abfb), read
+  eight times**, in order:
+
+  | Line | TD | Color |
+  |---|---|---|
+  | `50591149876,,,,11.1,665E96` | 11.1 | #665e96 (purple) **far off** |
+  | `51805838229,,,,5.3,2B74F9` | 5.3 | #2b74f9 |
+  | `52416587514,,,,5.4,2A73F6` | 5.4 | #2a73f6 |
+  | `53085622368,,,,100,5B486D` | 100 | #5b486d (dull purple) **far off**, at the meter's ceiling |
+  | `55713881523,,,,5.3,2A71F2` | 5.3 | #2a71f2 |
+  | `56714637104,,,,5.3,2B72F4` | 5.3 | #2b72f4 |
+  | `57413461233,,,,5.4,2B74F9` | 5.4 | #2b74f9 |
+  | `58076283358,,,,5.4,2B72F5` | 5.4 | #2b72f5 |
+
+  Six agree: TD 5.3 to 5.4 (2%), colors at most **1.3** apart (100 times
+  Oklab distance, measured in `the_first_spool_read_settles_on_its_six_close_readings`).
+  The two outliers are far off in both: the nearer is **15.2** from the
+  six in color and 5.7 mm in TD. Why is not known: perhaps a strand not
+  fully in, perhaps the meter. The first field rises by about 1e9 a
+  second, so it may be the meter's clock in nanoseconds; a guess from the
+  spacing, not a fact. The `--raw` output then showed bytes as the port
+  handed them over ("c", then "learScreen\n"), which read as a parsing
+  bug though the lines were put together correctly.
+- **What was built from it:** a filament's readings settle when three
+  agree (TD within 0.2 mm or 5%, color within 3), at their median; the rest
+  are set aside, kept but never used, and only a settled value can become
+  a filament's color and TD ([filament library](features/filament-library.md#td1s)).
+  `library read` asks for a spool until it settles. `--raw` now shows whole
+  lines; `--bytes` shows the pieces.
+- **The eight lines replayed** (each after two `clearScreen`, the first
+  letter of each `clearScreen` in a read of its own): settled on six, the
+  first and fourth set aside, at **TD 5.3, #2b72f5** (within 1 of #2b73f6).
+  Read in order with three to agree, the spool settles at the fifth
+  reading, on TD 5.3, #2a73f6. The meter's settled color is 14.5 from the
+  library's #08abfb; the meter may read a strand differently from a thick
+  sample, so this says nothing yet about either.
+- **On this machine with the meter plugged in, no strand pushed:**
+  `photogen td1s --raw --timeout 4` listed COM14 as USB E4B2:0045 among
+  eight ports, opened it as found by its USB ids, and heard nothing in
+  4 s; the desktop screen's host also found and opened it ("listening on
+  COM14", `out/app/library-td1s*.png`, where the readings shown are made
+  up).
+- Tests: 286 pass, 7 ignored (the ignored need model files or the screen).

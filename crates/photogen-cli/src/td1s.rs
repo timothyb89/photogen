@@ -3,8 +3,9 @@
 //! a meter once sent.
 
 use std::collections::VecDeque;
-use std::io::Read;
+use std::io::{BufRead, Read};
 use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
@@ -21,10 +22,14 @@ pub struct MeterArgs {
     /// Give up waiting for a reading after this many seconds [default: wait]
     #[arg(long, value_name = "SECONDS")]
     pub timeout: Option<f64>,
-    /// Show everything received from the meter, as it comes, on the error
-    /// stream: for finding out what it sends
+    /// Show every line received from the meter, messages included, as each
+    /// one completes, on the error stream: for finding out what it sends
     #[arg(long)]
     pub raw: bool,
+    /// Show the bytes as the port hands them over, however a line is split
+    /// between them, on the error stream: for when lines never seem to end
+    #[arg(long)]
+    pub bytes: bool,
     /// Read what a meter sent from this file instead of from the meter, to
     /// try the command without one
     #[arg(long, value_name = "FILE", conflicts_with = "port")]
@@ -40,20 +45,30 @@ pub struct Td1sArgs {
     once: bool,
 }
 
+/// What came while waiting: a reading, or a line the user typed.
+pub enum Next {
+    Reading(Reading),
+    Typed(String),
+}
+
 /// The meter being listened to, with readings heard but not yet taken.
 pub struct Listener {
     meter: Meter<Box<dyn Read + Send>>,
     waiting: VecDeque<Reading>,
     raw: bool,
+    bytes: bool,
     timeout: Option<Duration>,
     replay: bool,
+    /// Whether the replayed file has been read to its end.
+    ended: bool,
 }
 
 impl Listener {
     /// Opens the meter the arguments name, saying where on the error stream.
     pub fn open(args: &MeterArgs) -> Result<Self> {
         let timeout = args.timeout.map(Duration::from_secs_f64);
-        let listener = |meter, replay| Self { meter, waiting: VecDeque::new(), raw: args.raw, timeout, replay };
+        let listener =
+            |meter, replay| Self { meter, waiting: VecDeque::new(), raw: args.raw, bytes: args.bytes, timeout, replay, ended: false };
         if let Some(path) = &args.replay {
             let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
             let source: Box<dyn Read + Send> = Box::new(std::io::Cursor::new(text.into_bytes()));
@@ -70,7 +85,7 @@ impl Listener {
                 found.ports_in_words()
             ),
         };
-        if args.raw || args.port.is_none() {
+        if args.raw || args.bytes || args.port.is_none() {
             eprintln!("Serial ports here: {}", found.ports_in_words());
         }
         if let (None, Some(note)) = (&args.port, &found.note) {
@@ -81,13 +96,26 @@ impl Listener {
         Ok(listener(meter, false))
     }
 
-    /// The next reading, waiting at most the timeout from now. Lines that
-    /// look like readings but do not read are told on the error stream.
+    /// The next reading, waiting at most the timeout from now.
     pub fn next(&mut self) -> Result<Reading> {
+        match self.next_or_typed(None)? {
+            Next::Reading(reading) => Ok(reading),
+            Next::Typed(_) => unreachable!("nothing is typed without a keyboard to type on"),
+        }
+    }
+
+    /// The next reading, or a line typed meanwhile on `typed`, waiting at
+    /// most the timeout from now. Lines that look like readings but do not
+    /// read are told on the error stream.
+    pub fn next_or_typed(&mut self, typed: Option<&Receiver<String>>) -> Result<Next> {
         let started = Instant::now();
         loop {
             if let Some(reading) = self.waiting.pop_front() {
-                return Ok(reading);
+                return Ok(Next::Reading(reading));
+            }
+            match typed.map(Receiver::try_recv) {
+                Some(Ok(line)) => return Ok(Next::Typed(line)),
+                Some(Err(TryRecvError::Empty | TryRecvError::Disconnected)) | None => {}
             }
             if let Some(timeout) = self.timeout
                 && started.elapsed() >= timeout
@@ -97,21 +125,35 @@ impl Listener {
                     true => String::new(),
                     false => format!("; {} received with no line ending yet", shown(pending)),
                 };
-                bail!("no reading from the TD1S in {:.0} s{unfinished}. Run `photogen td1s --raw` to see what it sends", timeout.as_secs_f64());
+                let hint = match self.raw || self.bytes {
+                    true => "",
+                    false => ". Run `photogen td1s --raw` to see what it sends",
+                };
+                bail!("no reading from the TD1S in {:.0} s{unfinished}{hint}", timeout.as_secs_f64());
             }
             let Some(received) = self.meter.receive().context("reading the TD1S")? else {
                 match self.replay {
-                    true => bail!("the replayed file holds no more readings"),
+                    true => {
+                        self.ended = true;
+                        bail!("the replayed file holds no more readings")
+                    }
                     false => bail!("the TD1S's port closed: was it unplugged?"),
                 }
             };
-            if self.raw && !received.bytes.is_empty() {
-                eprintln!("received {}", shown(&received.bytes));
+            if self.bytes && !received.bytes.is_empty() {
+                eprintln!("bytes {}", shown(&received.bytes));
             }
             for heard in received.heard {
+                if self.raw {
+                    let kind = match &heard {
+                        Heard::Reading(_) => "a reading",
+                        Heard::Message(_) => "a message",
+                        Heard::Unreadable { .. } => "does not read",
+                    };
+                    eprintln!("line {:<34} {kind}", heard.line());
+                }
                 match heard {
                     Heard::Reading(reading) => self.waiting.push_back(reading),
-                    Heard::Message(text) if self.raw => eprintln!("  a message, not a reading: {text:?}"),
                     Heard::Message(_) => {}
                     Heard::Unreadable { line, why } => eprintln!("note: a line from the TD1S did not read, as {why}: {line:?}"),
                 }
@@ -120,18 +162,43 @@ impl Listener {
     }
 }
 
-/// A reading in words: `TD 3.7  #7a2938`.
+/// Lines typed at the keyboard, as they are entered. When there is no
+/// keyboard (input closed), none ever come.
+pub fn typed_lines() -> Receiver<String> {
+    let (send, receive) = channel();
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lock().lines() {
+            let Ok(line) = line else { return };
+            if send.send(line.trim().to_lowercase()).is_err() {
+                return;
+            }
+        }
+    });
+    receive
+}
+
+/// A reading in words: `TD 3.7  #7a2938`, saying when its TD is at the
+/// meter's ceiling.
 pub fn words(reading: &Reading) -> String {
-    format!("TD {}  {}", reading.td_mm, to_hex(reading.color))
+    let suspect = match reading.td_mm >= photogen_core::filament::METER_CEILING_MM {
+        true => "  (the meter's ceiling: suspect)",
+        false => "",
+    };
+    format!("TD {}  {}{suspect}", reading.td_mm, to_hex(reading.color))
 }
 
 pub fn run(args: &Td1sArgs) -> Result<()> {
     let mut listener = Listener::open(&args.meter)?;
-    if !args.meter.raw {
+    if !args.meter.raw && !args.meter.bytes {
         eprintln!("Push a filament through the meter; each reading is shown as it comes. Ctrl+C ends.");
     }
     loop {
-        let reading = listener.next()?;
+        let reading = match listener.next() {
+            Ok(reading) => reading,
+            // A replayed file is listened to to its end.
+            Err(_) if listener.replay && listener.ended => return Ok(()),
+            Err(e) => return Err(e),
+        };
         println!("{}  ({})", words(&reading), reading.line);
         if args.once {
             return Ok(());

@@ -7,9 +7,10 @@ image.
 in from HueForge's, and flat-mode suggestions work for a whole image, a
 crop or a cutout's subject, from the command line and the desktop screen,
 which also manages the library. A TD1S meter is read into the library from
-the command line and the desktop screen, written and tested against a
-stand-in only: the meter has not yet been plugged into this machine. A
-library to start from is planned.
+the command line and the desktop screen; the user's first run found it and
+read it, and since two of one spool's first eight readings were far off, a
+filament takes a value from it only once three readings agree. A library
+to start from is planned.
 **Code:** `filament.rs`, `suggest.rs`; library files in `photogen-io`; the
 meter in `photogen-td1s`; CLI `filaments`, `library` (with `read`), `td1s`
 and `suggest`; in the app, `library.rs`, `suggestions.rs`,
@@ -76,10 +77,14 @@ and `suggest`; in the app, `library.rs`, `suggestions.rs`,
 - In the desktop screen, sets of four from the 22 owned filaments are
   ranked for the frog in 0.4 to 0.5 s, the same sets and scores as
   `photogen suggest` ([findings](../findings.md), 2026-12-09).
-- Reading the TD1S is built but untried on the device. On this machine,
-  without the meter, `photogen td1s` lists the seven serial ports in
-  0.35 s, opening none, and says no port is a TD1S; readings replayed from
-  a file and fed to the screen by a stand-in are kept and used as designed
+- The TD1S was read by the tool for the first time on 2026-12-10, on
+  Windows: found on COM14 by its USB ids, with DTR and RTS raised, sending
+  the expected lines, two `clearScreen` before each reading. One spool
+  (Translucent Cyan, library TD 5.3), read eight times: six readings at
+  TD 5.3 to 5.4 within 1.3 of each other in color, two far off (TD 11.1
+  and TD 100, both purplish). Settled, the six give TD 5.3, #2b72f5; that
+  color is 14.5 from the library's #08abfb, as measured by the meter,
+  which may read the strand differently from a thick sample
   ([findings](../findings.md), 2026-12-10).
 
 ## Known limits
@@ -100,16 +105,21 @@ and `suggest`; in the app, `library.rs`, `suggestions.rs`,
   on one photo).
 - Suggestions try every member of a set as the base and often choose a
   translucent or colored one. Nothing printed supports that yet.
-- **The TD1S has not been read by this tool yet.** Finding its port by USB
-  ids, raising DTR and RTS, and the line format all come from an
-  unofficial reader of it and are untested against the device; the code
-  was tested against stand-ins (chunks of bytes, a replayed file). On
-  this Windows machine the port listing gives Bluetooth ports as
-  "unknown", not "Bluetooth".
-- A line counts as ended at `\n` or `\r`. A meter that ends its lines some
-  other way is heard only every 4096 bytes; `--raw` shows the bytes as they
-  come, and a timeout says what arrived with no line ending.
-- Readings are kept per product (brand and name), not per spool.
+- **The meter gives far-off readings** at some rate: two of the first
+  eight of one spool. Why is not known (a strand not fully in, or the
+  meter). The agreement rule below keeps them out; its tolerances rest on
+  that one spool and may need widening for others, especially very
+  translucent or very dark ones.
+- Verified with the meter only on Windows and only with one spool: finding
+  it on Linux and macOS, losing it and finding it again, and the TD1S row
+  driven by hand are untried. On Windows the port listing gives Bluetooth
+  ports as "unknown", not "Bluetooth".
+- What the line's first field means is a guess: it rises by about 1e9 a
+  second, so perhaps the meter's clock in nanoseconds. The second to
+  fourth fields were empty in every line seen.
+- Readings are kept per product (brand and name), not per spool, and all
+  of a filament's readings are judged together: a new spool of another
+  batch must outnumber the old one's agreeing readings to settle.
 - In a browser the meter is not read; the library window says so. Reading
   it over Web Serial is a task under [UI](ui.md).
 
@@ -118,15 +128,43 @@ and `suggest`; in the app, `library.rs`, `suggestions.rs`,
 The user has a BIQU AJAX TD1S, which reports a color and a TD per
 filament in seconds, over USB serial as well as on its screen.
 
-**What is known of it** comes from reading an unofficial MIT-licensed
-reader (`j-mak/biqu-td1s`), not from the maker or the device
+**What is known of it** came first from an unofficial MIT-licensed reader
+(`j-mak/biqu-td1s`), and the user's first run bore it out
 ([findings](../findings.md), 2026-12-10): a USB serial device, vendor
 0xE4B2, product 0x0045, at 115200 baud, sending lines of text. A reading is
 a comma-separated line of at least six fields, the fifth the TD and the
-sixth six hex digits of color, with or without `#`
-(`5856212600,,,,3.7,7A2938`). What the first four fields mean is not known,
-so the whole line is kept. Lines without a comma, such as `clearScreen`,
-are messages for its own screen and ignored.
+sixth six hex digits of color (`51805838229,,,,5.3,2B74F9`). What the first
+four fields mean is not known, so the whole line is kept. Lines without a
+comma, such as the two `clearScreen` that come before each reading, are
+messages for its own screen and ignored. Its TD tops out at 100.
+
+**Which readings count.** A filament's readings are judged together
+(`filament::agreement`). Two readings agree when their TDs are within
+0.2 mm or 5% of the larger, whichever is wider, and their colors within a
+color difference of 3. The largest group of readings within tolerance of
+one of them (of equal groups, the one around the latest) is the agreeing
+group; the rest are **set aside**: kept in the file, shown, never used.
+Once **three** agree the filament is **settled**, and its value is the
+group's median: the lower middle TD, which is one the meter gave, and the
+lower middle of each color channel. Only a settled value can become the
+filament's color and TD. A reading at the ceiling, TD 100, is called
+suspect wherever it is shown. The numbers, from the first spool read
+(constants in `filament.rs`):
+
+- **Three to agree:** two of the eight readings were far off; with three,
+  two bad readings would have to agree with each other and with a good
+  one to pass, and a third push of the strand costs seconds.
+- **TD within 0.2 mm or 5%:** the meter gives TD in 0.1 mm steps and the
+  six good readings spread over one step (5.3 to 5.4, 2%); 0.2 mm allows
+  two steps, and 5%, 2.5 times that spread, covers translucent filaments
+  whose TD runs to tens of mm. The outliers were 5.7 mm and more away.
+- **Color within 3:** the six good readings were at most 1.3 apart; the
+  nearer outlier was 15.2 from them. 3 is over twice the one and a fifth
+  of the other.
+
+Nothing is stored about agreement: it is worked out from the readings each
+time, so libraries recorded before the rule load as they are and are
+judged by it.
 
 **How it is read** (`photogen-td1s`). Parsing a line, and splitting bytes
 into lines however they arrive, is pure and builds for the browser. With
@@ -142,32 +180,41 @@ time it came (RFC 3339, UTC).
 list of readings, oldest first: TD, color, when, and the line as sent.
 They sit beside its color and TD and change neither: planning reads only
 color, TD and measured optics, and a library changed only in its readings
-is not planned again on the desktop screen. A reading becomes the
-filament's color and TD only when the user says so (`--use`, or "Use").
-Charted filaments keep their measured optics from `calibration.json`
-either way. A library without readings is written exactly as before, and
+is not planned again on the desktop screen. The settled value becomes the
+filament's color and TD only when the user says so (`--use`, or "Use the
+settled value"). Charted filaments keep their measured optics from
+`calibration.json` either way. A library without readings is written exactly as before, and
 files written before readings were kept read unchanged.
 
 **From the command line.**
 
-- `photogen td1s` finds the meter, waits, and prints each reading;
-  `--port`, `--once`, `--timeout SECONDS`, and `--raw`, which shows every
-  chunk of bytes received and every message on the error stream.
-  `--replay FILE` reads what a meter sent from a file instead.
+- `photogen td1s` finds the meter, waits, and prints each reading, a TD of
+  100 marked "the meter's ceiling: suspect"; `--port`, `--once`,
+  `--timeout SECONDS`; `--raw` shows each whole line as it completes,
+  messages included, and `--bytes` the bytes as the port hands them over,
+  however a line is split between them. `--replay FILE` reads what a
+  meter sent from a file instead.
 - `photogen library read "NAME" ["NAME"…]` goes through filaments in the
-  order given: for each it says which to push through, waits for a
-  reading, prints it beside the library's TD and color with the TD's
-  difference and the color difference, keeps it, and saves the library
-  before the next. `--use` also takes each as the filament's color and TD.
-  Every name is checked before the first reading. It works on photogen's
-  own library; with none yet, it says to import one first.
-- `photogen filaments` and the library commands add `(N TD1S readings,
-  latest TD … #…)` to a filament with readings, and nothing otherwise.
+  order given, asking for each spool until three of its readings agree
+  (`--agree N` for more). Every reading is kept and saved at once, and
+  each is answered with how many agree and which are set aside, then
+  "Push it through again". Once settled it prints the median beside the
+  library's TD and color, with the TD's difference and the color
+  difference. Typing `s` and Enter skips a filament, its readings kept;
+  `a` and Enter accepts the largest agreeing group so far, however small.
+  `--use` takes each settled or accepted value as the filament's color and
+  TD. Every name is checked before the first reading. It works on
+  photogen's own library; with none yet, it says to import one first.
+- `photogen filaments` and the library commands add `(N TD1S readings: K
+  agree on TD … #…, J set aside)` or `(N TD1S readings, not settled: K of
+  3 agree)` to a filament with readings, and nothing otherwise.
 
 **In the desktop screen**, see [UI](ui.md): the library window's TD1S row
 says whether the meter is found and on which port, readings go to the
-filament whose form is open or to the one chosen in the list, are kept at
-once, and "Use as its color and TD" takes one with a click.
+filament whose form is open or to the one chosen in the list and are kept
+at once, the row says how many agree and marks a set-aside or suspect
+reading, and "Use the settled value as its color and TD" takes the median
+with a click, disabled until three agree.
 
 **Planned use:**
 
@@ -195,7 +242,9 @@ thick-sample color.
 - [x] TD1S readings kept with a filament in photogen's library, beside its color and TD, taken as them only when asked
 - [x] Read the TD1S from the command line: `photogen td1s`, and `photogen library read` for several filaments in one run
 - [x] Read the TD1S into the library from the desktop screen's library window
-- [ ] The TD1S read by this tool on the device itself: port found by USB ids, line format confirmed
+- [x] The TD1S read by this tool on the device itself: port found by USB ids, line format confirmed
+- [x] A far-off reading never becomes a filament's value: readings settle when three agree, the rest set aside
+- [ ] The agreement tolerances checked on more spools, the very translucent and the very dark among them
 - [ ] The four charted filaments, and the four on the charts now printing, read with the TD1S and compared with their measured optics
 - [ ] TD1S readings per spool rather than per product, if batches turn out to differ
 - [ ] Have suggestions explain trade-offs (for example CMY with a black or white key against a set picked for the image)

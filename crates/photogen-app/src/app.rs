@@ -2573,30 +2573,53 @@ mod tests {
         frame(&ctx, &mut app, 2.0);
         assert_eq!(calls.borrow().jobs.len(), planned);
 
-        // One click takes the reading as the filament's color and TD.
-        app.use_last_reading();
+        // Two that agree are not enough to use: refused, and nothing written.
+        let writes = calls.borrow().saved.len();
+        app.use_settled();
+        assert_eq!(calls.borrow().saved.len(), writes);
+        assert!(app.manage.said.as_ref().is_some_and(|(error, said)| *error && said.contains("only 2 of its 2")), "{:?}", app.manage.said);
+
+        // A far-off reading is set aside; a third that agrees settles it.
+        let odd = meter_reading(11.1, [0x66, 0x5e, 0x96], 4);
+        let agreeing = meter_reading(4.1, [0xf0, 0xf1, 0xe8], 5);
+        for (reading, time) in [(&odd, 2.1), (&agreeing, 2.2)] {
+            reading_arrives(&calls, reading);
+            frame(&ctx, &mut app, time);
+            written_and_read(&calls);
+            frame(&ctx, &mut app, time + 0.01);
+        }
+        let agreed = white(app.library().unwrap()).agreement().unwrap();
+        assert_eq!((agreed.agreeing.as_slice(), agreed.set_aside.as_slice(), agreed.settled()), (&[0, 1, 3][..], &[2][..], true));
+
+        // One click takes the settled value, the median, not the latest reading.
+        app.use_settled();
         let saved = written_and_read(&calls);
-        assert_eq!((white(&saved).color, white(&saved).td_mm, white(&saved).readings.len()), (third.color, 4.2, 2));
-        frame(&ctx, &mut app, 2.1);
+        assert_eq!((white(&saved).color, white(&saved).td_mm, white(&saved).readings.len()), ([0xf0, 0xf1, 0xe8], 4.1, 4));
+        frame(&ctx, &mut app, 2.3);
         frame(&ctx, &mut app, 3.0);
         assert_eq!(calls.borrow().jobs.len(), planned + 1, "a new color and TD are planned with");
 
-        // A filament's form: a new one is filled from the reading, and keeps it.
+        // A new filament's form keeps every reading, and is filled only once
+        // three agree.
         app.open_library_window(true);
-        let fourth = meter_reading(0.6, [0x20, 0x20, 0x20], 4);
-        reading_arrives(&calls, &fourth);
-        frame(&ctx, &mut app, 3.1);
+        let greys = [(0.6, [0x20; 3]), (0.6, [0x21, 0x21, 0x21]), (0.65, [0x20; 3])];
+        for (n, (td_mm, color)) in greys.into_iter().enumerate() {
+            reading_arrives(&calls, &meter_reading(td_mm, color, 10 + n as u32));
+            frame(&ctx, &mut app, 3.1 + n as f64 * 0.01);
+            let form = app.manage.form.as_ref().unwrap();
+            let filled = (form.color, form.td_mm);
+            assert_eq!(filled, if n < 2 { ([128; 3], 1.0) } else { ([0x20; 3], 0.6) }, "after {} readings", n + 1);
+        }
         let form = app.manage.form.as_mut().unwrap();
-        assert_eq!((form.color, form.td_mm, form.hex.as_str()), ([0x20; 3], 0.6, "#202020"));
         form.name = "Grey".into();
         let change = form.change();
         let Change::Add(grey) = &change else { panic!("a new filament is added") };
-        assert_eq!(grey.readings, [fourth]);
+        assert_eq!(grey.readings.len(), 3);
 
-        // A filament being changed: kept with it at once, used in the form on asking.
+        // A filament being changed: kept with it at once; its form shows it.
         app.manage.form = None;
         app.edit_filament("Test Black");
-        let fifth = meter_reading(0.35, [0x10, 0x10, 0x10], 5);
+        let fifth = meter_reading(0.35, [0x10, 0x10, 0x10], 20);
         reading_arrives(&calls, &fifth);
         frame(&ctx, &mut app, 3.2);
         let saved = written_and_read(&calls);
@@ -2605,11 +2628,10 @@ mod tests {
         assert_ne!(black.color, fifth.color, "kept, not taken");
         let form = app.manage.form.as_mut().unwrap();
         assert_eq!(form.offered.as_ref(), Some(&fifth));
-        form.fill_from(&fifth);
         let Change::Replace { with, .. } = form.change() else { panic!("changing replaces") };
         let replaced = crate::library::apply(&saved, &Change::Replace { brand: "Test".into(), name: "Black".into(), with }).unwrap();
         let black = &replaced.filaments[replaced.position("Test", "Black").unwrap()];
-        assert_eq!((black.color, black.readings.len()), (fifth.color, 1), "its readings stay with it");
+        assert_eq!(black.readings.len(), 1, "its readings stay with it");
 
         // Choosing a port listens there; closing the window lets the meter go.
         app.choose_meter_port(Some("COM9".into()));
