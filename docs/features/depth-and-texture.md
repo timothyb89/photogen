@@ -17,7 +17,9 @@ nothing under everything and no notch in its border. A cutout can hang
 by a hole or a loop, planned and exported but not yet printed. The tool makes both maps itself on the desktop, from the command line
 or with a button in the desktop screen; the browser is to come. The mask
 of a clicked object is made by the tool from the command line, agreeing
-with the reference helper; the screen is to come. Objects
+with the reference helper, and in the desktop screen the subject is picked
+by clicking it, the model's guess shown within a click's 0.05 to 0.3 s;
+several objects are to come. Objects
 on planes are planned. After the first
 relief print, this is where the user sees relief becoming worthwhile.
 **Code:** `texture.rs`, `cutout.rs`, `job.rs` (`Maps`, `Settings`),
@@ -61,11 +63,20 @@ flat color, and a subject mask beside the image with cutouts from it.
   times each half. `uv run tools/object_mask.py` with the same options
   does it through ONNX Runtime and is the reference.
   - The model is two files kept apart (`Objects` in `photogen-models`):
-    the encoder sees the photo once (`see`, giving a `Seen` of about 4 MB
-    to keep), shrunk with Pillow's bilinear filter so its long side is
-    1024, each side rounded half up; the decoder answers each set of
-    clicks (`answer`), placed by the shrunk photo's own size, with four
-    guesses (`Answer`), each a confidence and a 256 x 256 mask.
+    the encoder sees the photo once (`see`, or `see_within` for a crop of
+    it, giving a `Seen` of about 4 MB to keep), shrunk with Pillow's
+    bilinear filter so its long side is 1024, each side rounded half up;
+    the decoder answers each set of clicks (`answer`), placed by the shrunk
+    photo's own size, with four guesses (`Answer`), each a confidence and a
+    256 x 256 mask.
+  - The photo is shrunk in one pass (`prepare::srgb_8bit_shrunk`): each
+    row of the part seen turned to 8-bit sRGB and resampled across, then
+    down, the rows shared over the processors (none started where there
+    are none, as in a browser). It gives the values the two steps gave
+    apart exactly, without copying a crop or holding the photo as sRGB.
+  - For a screen, `Answer::preview` gives a guess's 256 x 256 mask cut to
+    the cells over the photo, as shares, to draw as it is; `Answer::share`
+    its share of the photo from those cells. Neither enlarges to the photo.
   - tract cannot run the decoder file's last steps, whose size comes from
     an input at run time, so the decoder gives only `iou_predictions` and
     `low_res_masks` and `Answer::mask` enlarges a guess as those steps
@@ -85,7 +96,12 @@ flat color, and a subject mask beside the image with cutouts from it.
   the subject mask row run the same models off the screen's thread, one
   at a time, with progress and a stop, after asking before a model is
   first fetched. The subject is looked for within the crop in force and
-  placed back in the whole image ([UI](ui.md)).
+  placed back in the whole image. "Pick…" beside "Find" opens a view of
+  the photo within the crop where a click says "this is it" and a
+  right-click or Shift-click "not this"; the click model sees the photo
+  once, answers each change to the clicks off the screen's thread, and its
+  guess in use shows as a tint at once, stepped smaller or larger; "Use"
+  makes it the subject mask as one from "Find" would be ([UI](ui.md)).
 - **The models.** All three run in the `photogen-models` crate, which the
   command line and the desktop app use, through
   [tract](https://github.com/sonos/tract), an ONNX runtime written in
@@ -457,9 +473,17 @@ frog crop.
   frog, where the leaf's pale blotches hover about one half; the
   differences come from decoding the JPEG. The encoder runs in 0.65 to
   0.72 s on 8 threads and 1.2 s on one, a click in 42 to 48 ms and 70 ms,
-  after 0.45 s shrinking the frog's 18-megapixel photo and, once a shape,
-  0.13 s and 0.12 s preparing. Loaded and after a photo and a click the
-  model holds about 120 MB, with a peak of 266 MB while the encoder runs.
+  after shrinking the frog's 18-megapixel photo and, once a shape, 0.13 s
+  and 0.12 s preparing. Shrinking took 0.45 s; in one pass over the
+  processors it takes 0.07 s, with the same values. Loaded and after a
+  photo and a click the model holds about 120 MB, with a peak of 266 MB
+  while the encoder runs.
+- **Picking in the desktop screen** ([findings](../findings.md),
+  2026-12-10, with other work running on this desktop): the frog seen 1.0
+  s after the view opens, the first tint 1.2 s; then a click's tint 0.05
+  to 0.07 s after it, 0.15 to 0.3 s for the first click of a new number of
+  clicks; the mask at the photo's size 0.1 to 0.2 s after "Use", planning
+  as its saved PNG does. The model and the photo seen hold about 160 MB.
 
 ## Idea
 
@@ -573,8 +597,8 @@ Models in use:
   not expect weights to inherit them: it may be shipped (2026-12-09).
   IS-Net was trained on the same data. U²-Net's and IS-Net's authors state no licence for
   their weights, only for their code (Apache-2.0).
-- Objects, chosen 2026-12-10 and run by the tool from the command line,
-  not yet in the screen: MobileSAM, which lets the user click the thing
+- Objects, chosen 2026-12-10 and run by the tool from the command line
+  and in the desktop screen: MobileSAM, which lets the user click the thing
   they mean. Whether it may ship is still the user's to say; the command
   fetches it on first use as it does the other models. Its code is Apache-2.0
   (LICENSE read in the repository); the ONNX copy fetched
@@ -715,12 +739,14 @@ Models in use:
   these tests, and with the other models' largest guess it did not remove
   the bird from the ground. Edges at photo size were not examined
   closely, and no model keeps fine parts such as toes or feathers.
+- **Picking in the screen is untried with a mouse** and picks only the
+  subject mask so far; see [UI](ui.md) for its limits.
 - **The click model's mask is a 256 x 256 answer enlarged**, so its edge
   is soft over several pixels of a large photo: each of its pixels spans
   four of the encoder's, about 20 of the frog's across.
-- **Shrinking a large photo for the click model takes longer than running
-  it**: 0.45 s for the frog's 18 megapixels, against 0.7 s for the
-  encoder. A screen that keeps the photo shrunk could skip it.
+- **The previous mask is not passed back** to the click model with a new
+  click, which the model allows and might steady its answer; the
+  reference helper does not either, and it was not tried.
 - **The tool's JPEG decoding differs from Pillow's** by a few levels in
   about one value in eight, so its masks differ from the helper's in a
   few pixels where the model is unsure (0.22% of the photo at most in the
@@ -754,8 +780,9 @@ Maps:
 - [x] MobileSAM's encoder and decoder run in `photogen-models` through tract, the decoder cut before its last resize, with masks compared against the helper's
 - [x] MobileSAM's files pinned (repository, commit, size, SHA-256) and fetched like the other models
 - [x] Object mask from clicks made by the tool itself from the command line (`photogen object`), every guess listed with its share and confidence
-- [ ] Object masks made in the desktop screen by clicking the photo, the encoder run once a photo and the decoder on each click
-- [ ] A way to show the model's guesses (whole, part, sub-part) and let the user pick, since confidence alone chooses a feather spot over a bird on some models
+- [x] The subject mask made in the desktop screen by clicking the photo, the encoder run once a photo and the decoder on each click
+- [x] A way to show the model's guesses (whole, part, sub-part) and let the user pick, since confidence alone chooses a feather spot over a bird on some models
+- [x] The click model's photo shrunk in one pass over the processors, with the same values (0.07 s for the frog against 0.45 s)
 - [ ] Depth, subject and object models running in the browser
 
 Cutouts:

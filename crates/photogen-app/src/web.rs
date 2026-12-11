@@ -24,7 +24,9 @@ use wasm_bindgen_futures::{JsFuture, spawn_local};
 use crate::app::{App, Remembered, Startup};
 use crate::host::{Event, ExportRequest, FileKind, Host, Job, LibraryFile};
 use crate::maps::{Made, MapJob, MapKind, ModelState};
+use crate::pick::{PickJob, UsePick};
 use crate::pictures::Picture;
+use photogen_models::{Click, ModelFile};
 use crate::suggestions::SuggestJob;
 
 mod planning;
@@ -428,8 +430,8 @@ impl Host for Web {
         hand_over(&self.shared, &self.ctx, Work::Rank(job));
     }
 
-    fn model_state(&self, kind: MapKind) -> ModelState {
-        ModelState { model: kind.model(), path: None, cached: false }
+    fn model_state(&self, model: &'static ModelFile) -> ModelState {
+        ModelState { model, path: None, cached: false }
     }
 
     fn make_map(&mut self, job: MapJob) {
@@ -438,6 +440,25 @@ impl Host for Web {
     }
 
     fn stop_map(&mut self, _: u64) {}
+
+    // Picking by clicking is the desktop's for now; the screen does not ask
+    // for it here, and says why.
+    fn see_for_picking(&mut self, job: PickJob) {
+        let error = "picking by clicking runs in the desktop app only, for now".to_string();
+        self.shared.borrow_mut().events.push(Event::PickSeen { ticket: job.ticket, result: Err(error) });
+    }
+
+    fn stop_seeing(&mut self, _: u64) {}
+
+    fn answer_clicks(&mut self, ticket: u64, request: u64, _: Vec<Click>) {
+        let error = "picking by clicking runs in the desktop app only, for now".to_string();
+        self.shared.borrow_mut().events.push(Event::PickAnswered { ticket, request, result: Err(error) });
+    }
+
+    fn make_picked(&mut self, pick: UsePick) {
+        let error = "picking by clicking runs in the desktop app only, for now".to_string();
+        self.shared.borrow_mut().events.push(Event::PickMade { ticket: pick.ticket, result: Err(error) });
+    }
 
     // Reading the TD1S through the browser's Web Serial is still to come;
     // the library window says so.

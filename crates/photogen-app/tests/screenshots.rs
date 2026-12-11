@@ -7,6 +7,8 @@
 //!   cargo test --release -p photogen-app --test screenshots -- --ignored --nocapture
 //! ```
 //!
+//! `picking` needs only the photo, the click model and HueForge's library;
+//! its clicks are on the frog photo unless PHOTOGEN_APP_PICK gives others.
 //! The pictures are written to `out/app/`. Every one is also checked for
 //! controls a screen reader could not name.
 
@@ -22,8 +24,9 @@ use egui_kittest::kittest::Queryable;
 use photogen_app::app::{App, Startup};
 use photogen_app::crop::Handle;
 use photogen_app::host::{Event, ExportRequest, FileKind, Host, Job, MeterNews};
-use photogen_app::maps::{Made, MapJob, MapKind, ModelState};
+use photogen_app::maps::{Made, MapJob, MapKind, ModelState, ModelUse};
 use photogen_app::native::Native;
+use photogen_app::pick::{PickJob, Sight, Target, UsePick};
 use photogen_app::pictures::Picture;
 use photogen_app::solid::{Camera, Orbit, Solid};
 use photogen_app::suggestions::SuggestJob;
@@ -36,7 +39,7 @@ use photogen_core::printer::SNAPMAKER_U1;
 use photogen_core::cutout::{BorderHeight, Hang};
 use photogen_core::texture::Steep;
 use photogen_core::watch::Stage;
-use photogen_models::Step;
+use photogen_models::{Click, ModelFile, Step};
 
 const FILAMENTS: &str = "charcoal black,cotton white,translucent yellow,translucent cyan";
 
@@ -131,8 +134,8 @@ impl Host for Holding {
     fn suggest(&mut self, job: SuggestJob) {
         self.native.suggest(job);
     }
-    fn model_state(&self, kind: MapKind) -> ModelState {
-        let state = self.native.model_state(kind);
+    fn model_state(&self, model: &'static ModelFile) -> ModelState {
+        let state = self.native.model_state(model);
         ModelState { cached: state.cached && !self.fresh.get(), ..state }
     }
     fn make_map(&mut self, job: MapJob) {
@@ -143,6 +146,18 @@ impl Host for Holding {
     }
     fn save_map(&mut self, map: Made, name: String) {
         self.native.save_map(map, name);
+    }
+    fn see_for_picking(&mut self, job: PickJob) {
+        self.native.see_for_picking(job);
+    }
+    fn stop_seeing(&mut self, ticket: u64) {
+        self.native.stop_seeing(ticket);
+    }
+    fn answer_clicks(&mut self, ticket: u64, request: u64, clicks: Vec<Click>) {
+        self.native.answer_clicks(ticket, request, clicks);
+    }
+    fn make_picked(&mut self, pick: UsePick) {
+        self.native.make_picked(pick);
     }
     fn poll(&mut self) -> Vec<Event> {
         let mut events = self.native.poll();
@@ -453,10 +468,147 @@ fn screenshots() {
     save(&mut harness, "first-run");
 }
 
-/// A depth map and the subject mask made in the screen by the models, if
-/// they are on this machine: the question asked before a first fetch, a run
-/// caught part way, the frog with both maps made here in 3D, and the plan
-/// from them checked against the plan from the PNGs saved from them.
+/// Picking the subject by clicking it, with the click model if it is on
+/// this machine: the question asked before a first fetch, the photo seen,
+/// a click on the frog, on the leaf, and on the leaf with a "not" on the
+/// frog, the times from click to tint, and a picked mask used, checked
+/// against the plan from its saved PNG. Clicks are made through the
+/// screen's own calls, not the pointer. Shares of the frog photo; another
+/// photo can be given its own with PHOTOGEN_APP_PICK="x,y;x,y".
+#[test]
+#[ignore = "needs a photo, the click model and HueForge's library; see the module's comment"]
+fn picking() {
+    let Ok(image) = std::env::var("PHOTOGEN_APP_IMAGE") else {
+        panic!("set PHOTOGEN_APP_IMAGE to a photo");
+    };
+    let points: Vec<(f32, f32)> = std::env::var("PHOTOGEN_APP_PICK")
+        .unwrap_or_else(|_| "0.594,0.508;0.105,0.60".into())
+        .split(';')
+        .map(|p| {
+            let (x, y) = p.split_once(',').expect("x,y");
+            (x.trim().parse().unwrap(), y.trim().parse().unwrap())
+        })
+        .collect();
+    let (subject, other) = (points[0], points[1]);
+    let startup = Startup {
+        image: Some(image.into()),
+        calibration: Some(repository().join("calibration.json")),
+        filaments: FILAMENTS.split(',').map(String::from).collect(),
+        ..Startup::default()
+    };
+    let Screen { mut harness, fresh, .. } = screen(startup);
+    wait_for_plan(&mut harness);
+
+    // As it would be on a machine without the model: asked first.
+    fresh.set(true);
+    harness.state_mut().pick(Target::Subject);
+    harness.run_steps(3);
+    assert_eq!(harness.state().asking_fetch(), Some(ModelUse::Pick));
+    save(&mut harness, "pick-fetch-ask");
+    harness.state_mut().answer_fetch(false);
+    assert!(harness.state().picking().is_none());
+    fresh.set(false);
+
+    let opened = Instant::now();
+    harness.state_mut().pick(Target::Subject);
+    harness.run_steps(2);
+    if harness.state().asking_fetch().is_some() {
+        println!("the click model is not on this machine; `photogen object` fetches it");
+        harness.state_mut().answer_fetch(false);
+        return;
+    }
+    let ready = |app: &App| matches!(app.picking().map(|p| &p.sight), Some(Sight::Ready(_)));
+    step_until(&mut harness, Duration::from_secs(120), ready);
+    let seen = opened.elapsed();
+    println!("picking: the photo seen {:.2} s after opening, the model loaded first ({:?})", seen.as_secs_f64(), harness.state().picking().unwrap().sight);
+
+    // Each click, timed from the click to the frame that draws its tint.
+    let click = |harness: &mut Harness<'_, App>, x: f32, y: f32, object: bool| {
+        let clicked = Instant::now();
+        harness.state_mut().pick_click(x, y, object);
+        let limit = Instant::now() + Duration::from_secs(30);
+        while !harness.state().picking().unwrap().current() {
+            assert!(Instant::now() < limit, "no answer");
+            harness.step();
+        }
+        harness.step();
+        let tinted = clicked.elapsed().as_secs_f64();
+        harness.run_steps(2);
+        let picking = harness.state().picking().unwrap();
+        let (_, answer, guess) = picking.shown().unwrap();
+        let shares: Vec<String> = (0..answer.guesses.len()).map(|n| format!("{:.3}", answer.share(n))).collect();
+        println!(
+            "  click at {x},{y} ({}): tinted {tinted:.3} s after the click, the model {:.3} s; guess {guess}, shares {}",
+            if object { "this" } else { "not this" },
+            harness.state().pick_seconds().unwrap(),
+            shares.join(" ")
+        );
+        tinted
+    };
+    let first = click(&mut harness, subject.0, subject.1, true);
+    println!("picking: first tint {:.2} s after opening on a new photo", opened.elapsed().as_secs_f64());
+    save(&mut harness, "pick-frog");
+    harness.state_mut().pick_step(1);
+    harness.run_steps(3);
+    save(&mut harness, "pick-frog-larger");
+    harness.state_mut().pick_clear();
+    let leaf = click(&mut harness, other.0, other.1, true);
+    save(&mut harness, "pick-leaf");
+    let not = click(&mut harness, subject.0, subject.1, false);
+    save(&mut harness, "pick-leaf-not-frog");
+    // Undone back to the frog alone, which is asked about again.
+    let undone = Instant::now();
+    for _ in 0..3 {
+        harness.state_mut().pick_undo();
+    }
+    assert_eq!(harness.state().picking().unwrap().clicks(), [Click::on(subject.0, subject.1)], "undone back to the frog");
+    while !harness.state().picking().unwrap().current() {
+        assert!(undone.elapsed() < Duration::from_secs(30), "no answer");
+        harness.step();
+    }
+    harness.step();
+    let again = undone.elapsed().as_secs_f64();
+    println!("picking: click to tint {first:.3}, {leaf:.3}, {not:.3} s; undo to tint {again:.3} s");
+
+    // Used: the subject mask, planned as its saved PNG plans.
+    harness.state_mut().pick_clear();
+    click(&mut harness, subject.0, subject.1, true);
+    let used = Instant::now();
+    harness.state_mut().use_pick();
+    step_until(&mut harness, Duration::from_secs(60), |app| app.picking().is_none());
+    println!("picking: the mask at the photo's size in {:.2} s", used.elapsed().as_secs_f64());
+    assert_eq!(harness.state().maps_made_here(), (false, true));
+    wait_for_plan(&mut harness);
+    harness.state_mut().show_pictures(Picture::Cutout, Picture::Predicted);
+    harness.run_steps(3);
+    save(&mut harness, "pick-used");
+    let made = harness.state().report().unwrap().lines();
+    let mask_png = repository().join("out/app/picked-mask.png");
+    photogen_io::save_mask(harness.state().maps_on_screen().1.unwrap(), &mask_png).unwrap();
+    harness.state_mut().open_mask(mask_png);
+    step_until(&mut harness, Duration::from_secs(60), |app| app.maps_made_here() == (false, false));
+    wait_for_plan(&mut harness);
+    assert_eq!(harness.state().report().unwrap().lines(), made, "the saved mask plans the same print");
+    println!("the plan from the saved PNG matches the plan from the mask picked here");
+
+    // Opened again on the same photo: nothing to see again.
+    let opened = Instant::now();
+    harness.state_mut().pick(Target::Subject);
+    step_until(&mut harness, Duration::from_secs(60), ready);
+    println!("picking: reopened on the same photo, ready in {:.3} s ({:?})", opened.elapsed().as_secs_f64(), harness.state().picking().unwrap().sight);
+    // A crop changed underneath: seen again within it, the model kept.
+    let changed = Instant::now();
+    harness.state_mut().settings_mut().crop = Some([0.3, 0.2, 0.9, 0.85]);
+    harness.step();
+    step_until(&mut harness, Duration::from_secs(60), ready);
+    println!("picking: seen again within a new crop in {:.2} s", changed.elapsed().as_secs_f64());
+    click(&mut harness, (subject.0 - 0.3) / 0.6, (subject.1 - 0.2) / 0.65, true);
+    save(&mut harness, "pick-cropped");
+    harness.state_mut().cancel_picking();
+    harness.state_mut().settings_mut().crop = None;
+    harness.run_steps(3);
+}
+
 /// A TD1S reading as the meter's host would hand it over.
 fn td1s_reading(td_mm: f64, hex: &str, line: &str) -> Event {
     let color = photogen_core::color::parse_hex(hex).unwrap();
@@ -525,12 +677,16 @@ fn library_with_td1s() {
     println!("library written to {}", path.display());
 }
 
+/// A depth map and the subject mask made in the screen by the models, if
+/// they are on this machine: the question asked before a first fetch, a run
+/// caught part way, the frog with both maps made here in 3D, and the plan
+/// from them checked against the plan from the PNGs saved from them.
 fn make_maps_here(harness: &mut Harness<'_, App>, fresh: &Cell<bool>) {
     // As it would be on a machine without the model.
     fresh.set(true);
     harness.state_mut().make_map(MapKind::Subject);
     harness.run_steps(3);
-    assert_eq!(harness.state().asking_fetch(), Some(MapKind::Subject));
+    assert_eq!(harness.state().asking_fetch(), Some(ModelUse::Map(MapKind::Subject)));
     save(harness, "model-fetch-ask");
     harness.state_mut().answer_fetch(false);
     fresh.set(false);

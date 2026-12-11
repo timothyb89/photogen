@@ -5,16 +5,18 @@
 use photogen_models::Step;
 
 use super::*;
-use crate::maps::{Made, MapJob, MapKind, step_words};
+use crate::maps::{Made, MapJob, MapKind, ModelUse, step_words};
+use crate::pick::Target;
 
 /// Where a depth map or subject mask on screen came from.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum MapSource {
     /// Opened from this file.
     File(PathBuf),
-    /// Made here by a model: a subject mask within the crop then in force.
-    /// Saved to a file, once it has been.
-    Made { crop: Option<[f64; 4]>, saved: Option<PathBuf> },
+    /// Made here by a model: a subject mask within the crop then in force,
+    /// found by the subject model or picked by clicking. Saved to a file,
+    /// once it has been.
+    Made { crop: Option<[f64; 4]>, saved: Option<PathBuf>, picked: bool },
 }
 
 /// A model run going on.
@@ -39,6 +41,14 @@ const FIND_HELP: &str = "Find the photo's subject with BiRefNet lite, run on thi
 const NO_MODELS_HERE: &str = "The image models run in the desktop app only, for now. Open a map made there, \
     or by `photogen depth` or `photogen mask`";
 
+/// Why "Pick…" does nothing where the models cannot run.
+pub(super) const NO_PICKING_HERE: &str = "Picking by clicking is not available here yet: it runs in the desktop app only, \
+    for now. Open a mask made there, or by `photogen object`";
+
+const PICK_HELP: &str = "Pick the subject yourself by clicking it, with MobileSAM run on this machine: \
+    a click says \"this is it\", a right-click or Shift-click \"not this\", and the mask shows at once. \
+    It looks within the crop if one is set";
+
 const MAKE_HELP: &str = "Estimate how near each part of the photo is with Depth Anything V2 Small, run on this machine; \
     it takes a few seconds. The whole photo is used, whatever the crop";
 
@@ -46,27 +56,32 @@ impl App {
     /// Makes a depth map or finds the subject with a model, once the user
     /// has agreed to fetching the model if it is not on this machine yet.
     pub fn make_map(&mut self, kind: MapKind) {
-        if self.making.is_some() || self.image.is_none() || !self.host.can_run_models() {
+        if self.making.is_some() || self.picking.is_some() || self.image.is_none() || !self.host.can_run_models() {
             return;
         }
-        if self.host.model_state(kind).cached {
+        if self.models_here(ModelUse::Map(kind)) {
             self.start_map(kind);
         } else {
-            self.asking_fetch = Some(kind);
+            self.asking_fetch = Some(ModelUse::Map(kind));
         }
+    }
+
+    /// Whether every model file `use` needs is on this machine already.
+    pub(super) fn models_here(&self, model_use: ModelUse) -> bool {
+        model_use.files().iter().all(|&file| self.host.model_state(file).cached)
     }
 
     /// The user's answer to fetching a model: fetch it and run, or not.
     pub fn answer_fetch(&mut self, yes: bool) {
-        if let Some(kind) = self.asking_fetch.take()
-            && yes
-        {
-            self.start_map(kind);
+        match self.asking_fetch.take() {
+            Some(ModelUse::Map(kind)) if yes => self.start_map(kind),
+            Some(ModelUse::Pick) if yes => self.start_picking(),
+            _ => {}
         }
     }
 
-    /// Whether the screen is asking before fetching a model, and for which map.
-    pub fn asking_fetch(&self) -> Option<MapKind> {
+    /// Whether the screen is asking before fetching a model, and for what.
+    pub fn asking_fetch(&self) -> Option<ModelUse> {
         self.asking_fetch
     }
 
@@ -163,9 +178,11 @@ impl App {
                     Ok((made, seconds)) => {
                         self.map_said.insert(kind, (false, format!("Made in {seconds:.0} s")));
                         match made {
-                            Made::Depth(depth) => self.set_depth(Some((MapSource::Made { crop: None, saved: None }, depth))),
+                            Made::Depth(depth) => {
+                                self.set_depth(Some((MapSource::Made { crop: None, saved: None, picked: false }, depth)));
+                            }
                             Made::Mask(mask) => {
-                                self.set_mask(Some((MapSource::Made { crop: making.crop, saved: None }, mask)));
+                                self.set_mask(Some((MapSource::Made { crop: making.crop, saved: None, picked: false }, mask)));
                             }
                         }
                     }
@@ -229,11 +246,12 @@ impl App {
                     MapKind::Subject => ("Find", FIND_HELP),
                 };
                 let models = self.host.can_run_models();
-                let free = models && self.making.is_none() && self.image.is_some();
+                let free = models && self.making.is_none() && self.picking.is_none() && self.image.is_some();
                 let why_not = match (&self.making, &self.image) {
                     _ if !models => NO_MODELS_HERE.to_string(),
                     (_, None) => "Open an image first".to_string(),
                     (Some(m), _) => format!("One model runs at a time: wait for the {} or stop it", m.kind.noun()),
+                    _ if self.picking.is_some() => "One model runs at a time: finish picking first".to_string(),
                     _ => String::new(),
                 };
                 let make = ui
@@ -246,6 +264,22 @@ impl App {
                     });
                 if make.clicked() {
                     self.make_map(kind);
+                }
+                if kind == MapKind::Subject {
+                    let why_not = match (&self.making, &self.image) {
+                        _ if !models => NO_PICKING_HERE.to_string(),
+                        (_, None) => "Open an image first".to_string(),
+                        (Some(m), _) => format!("One model runs at a time: wait for the {} or stop it", m.kind.noun()),
+                        _ => "Picking now, in the middle".to_string(),
+                    };
+                    let pick = ui
+                        .add_enabled(free, egui::Button::new("Pick…"))
+                        .on_hover_text(PICK_HELP)
+                        .on_disabled_hover_text(why_not)
+                        .accessible_name("Pick the subject by clicking it");
+                    if pick.clicked() {
+                        self.pick(Target::Subject);
+                    }
                 }
                 if source.is_some() && ui.button("Clear").accessible_name(format!("Clear the {noun}")).clicked() {
                     match kind {
@@ -260,12 +294,14 @@ impl App {
                     Some(MapSource::File(path)) => {
                         ui.add(egui::Label::new(file_name(path)).truncate()).on_hover_text(path.display().to_string());
                     }
-                    Some(MapSource::Made { saved, crop }) => {
+                    Some(MapSource::Made { saved, crop, picked }) => {
                         if ui.button("Save…").on_hover_text(format!("Write the {noun} as a PNG, to use again or touch up elsewhere")).accessible_name(format!("Save the {noun}")).clicked() {
                             self.save_made(kind);
                         }
-                        let made = match (kind, crop) {
-                            (MapKind::Subject, Some(_)) => "made here, within the crop",
+                        let made = match (kind, crop, picked) {
+                            (MapKind::Subject, Some(_), true) => "picked here, within the crop",
+                            (MapKind::Subject, None, true) => "picked here",
+                            (MapKind::Subject, Some(_), false) => "made here, within the crop",
                             _ => "made here",
                         };
                         let shown = match saved {
@@ -280,7 +316,7 @@ impl App {
             if let Some(making) = self.making.as_ref().filter(|m| m.kind == kind) {
                 let stopping = making.stopping;
                 let (words, share) = match making.step {
-                    Some(step) => step_words(kind.model(), step),
+                    Some(step) => step_words(kind.model().name, step),
                     None => ("Starting…".to_string(), None),
                 };
                 ui.horizontal(|ui| {
@@ -307,11 +343,21 @@ impl App {
                 };
             }
             if kind == MapKind::Subject && self.mask_stale() {
+                let picked = matches!(source, Some(MapSource::Made { picked: true, .. }));
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new("Found within a different crop").color(ui.visuals().warn_fg_color))
-                        .on_hover_text("The crop has changed since the subject was found; finding it again within the new crop may fit it better");
-                    if ui.add_enabled(self.making.is_none(), egui::Button::new("Find again")).on_hover_text(FIND_HELP).clicked() {
-                        self.make_map(MapKind::Subject);
+                    let free = self.making.is_none() && self.picking.is_none();
+                    if picked {
+                        ui.label(RichText::new("Picked within a different crop").color(ui.visuals().warn_fg_color))
+                            .on_hover_text("The crop has changed since the subject was picked; picking it again within the new crop may fit it better");
+                        if ui.add_enabled(free, egui::Button::new("Pick again")).on_hover_text(PICK_HELP).clicked() {
+                            self.pick(Target::Subject);
+                        }
+                    } else {
+                        ui.label(RichText::new("Found within a different crop").color(ui.visuals().warn_fg_color))
+                            .on_hover_text("The crop has changed since the subject was found; finding it again within the new crop may fit it better");
+                        if ui.add_enabled(free, egui::Button::new("Find again")).on_hover_text(FIND_HELP).clicked() {
+                            self.make_map(MapKind::Subject);
+                        }
                     }
                 });
             }
@@ -321,11 +367,16 @@ impl App {
     /// Asks before a model is first fetched: what, how big, from where and
     /// where it will be kept.
     pub(super) fn fetch_window(&mut self, ctx: &egui::Context) {
-        let Some(kind) = self.asking_fetch else {
+        let Some(model_use) = self.asking_fetch else {
             return;
         };
-        let state = self.host.model_state(kind);
-        let model = state.model;
+        // Only what is missing is fetched, and so named.
+        let missing: Vec<_> =
+            model_use.files().iter().map(|&file| self.host.model_state(file)).filter(|state| !state.cached).collect();
+        if missing.is_empty() {
+            return;
+        }
+        let megabytes = missing.iter().map(|s| s.model.size).sum::<u64>() as f64 / 1e6;
         let mut answer = None;
         let mut open = true;
         egui::Window::new("Fetch a model?")
@@ -335,39 +386,44 @@ impl App {
             .default_width(560.0)
             .default_pos(ctx.content_rect().center() - vec2(280.0, 150.0))
             .show(ctx, |ui| {
-                let what = match kind {
-                    MapKind::Depth => "Making a depth map",
-                    MapKind::Subject => "Finding the subject",
-                };
+                let what = model_use.doing();
+                let described: Vec<String> = missing
+                    .iter()
+                    .map(|s| format!("{}, a model file of {:.0} MB published under the {} licence", s.model.name, s.model.size as f64 / 1e6, s.model.licence))
+                    .collect();
+                let them = if missing.len() == 1 { "It is" } else { "They are" };
                 ui.add(
                     egui::Label::new(format!(
-                        "{what} needs {}, a model file of {:.0} MB published under the {} licence. \
-                         It is fetched once from Hugging Face and kept on this machine for next time. \
+                        "{what} needs {}. {them} fetched once from Hugging Face and kept on this machine for next time. \
                          The photo never leaves this machine.",
-                        model.name,
-                        model.size as f64 / 1e6,
-                        model.licence
+                        described.join(", and ")
                     ))
                     .wrap(),
                 );
                 ui.add_space(4.0);
                 egui::Grid::new("fetch").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
-                    ui.weak("From");
-                    ui.add(egui::Label::new(model.url()).wrap());
-                    ui.end_row();
-                    ui.weak("Kept at");
-                    match &state.path {
-                        Some(path) => ui.add(egui::Label::new(path.display().to_string()).wrap()),
-                        None => ui.colored_label(
-                            ui.visuals().error_fg_color,
-                            "No folder can be found to keep it in; set PHOTOGEN_MODELS to one",
-                        ),
-                    };
-                    ui.end_row();
+                    for state in &missing {
+                        if missing.len() > 1 {
+                            ui.strong(state.model.name);
+                            ui.end_row();
+                        }
+                        ui.weak("From");
+                        ui.add(egui::Label::new(state.model.url()).wrap());
+                        ui.end_row();
+                        ui.weak("Kept at");
+                        match &state.path {
+                            Some(path) => ui.add(egui::Label::new(path.display().to_string()).wrap()),
+                            None => ui.colored_label(
+                                ui.visuals().error_fg_color,
+                                "No folder can be found to keep it in; set PHOTOGEN_MODELS to one",
+                            ),
+                        };
+                        ui.end_row();
+                    }
                 });
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if ui.button(format!("Fetch {:.0} MB and run", model.size as f64 / 1e6)).clicked() {
+                    if ui.button(format!("Fetch {megabytes:.0} MB and run")).clicked() {
                         answer = Some(true);
                     }
                     if ui.button("Not now").clicked() {

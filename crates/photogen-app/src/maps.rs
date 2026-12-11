@@ -9,7 +9,7 @@ use photogen_core::cutout::SubjectMask;
 use photogen_core::job::crop_px;
 use photogen_core::raster::LinearImage;
 use photogen_core::texture::DepthMap;
-use photogen_models::{DEPTH, ModelFile, SUBJECT, Step};
+use photogen_models::{DEPTH, ModelFile, OBJECT_DECODER, OBJECT_ENCODER, SUBJECT, Step};
 
 /// Which map a model makes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -34,6 +34,35 @@ impl MapKind {
         match self {
             Self::Depth => "depth map",
             Self::Subject => "subject mask",
+        }
+    }
+}
+
+/// What a model is fetched and run for: a map made whole, or objects
+/// picked by clicking them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModelUse {
+    Map(MapKind),
+    /// Picking an object by clicking it, with MobileSAM's two halves.
+    Pick,
+}
+
+impl ModelUse {
+    /// The model files it needs.
+    pub fn files(self) -> &'static [&'static ModelFile] {
+        match self {
+            Self::Map(MapKind::Depth) => &[&DEPTH],
+            Self::Map(MapKind::Subject) => &[&SUBJECT],
+            Self::Pick => &[&OBJECT_ENCODER, &OBJECT_DECODER],
+        }
+    }
+
+    /// What it is for, in words, as the start of a sentence.
+    pub fn doing(self) -> &'static str {
+        match self {
+            Self::Map(MapKind::Depth) => "Making a depth map",
+            Self::Map(MapKind::Subject) => "Finding the subject",
+            Self::Pick => "Picking an object by clicking it",
         }
     }
 }
@@ -87,20 +116,18 @@ pub fn placed(mask: &SubjectMask, rect: [usize; 4], width: usize, height: usize)
     SubjectMask::new(width, height, coverage).expect("values come from a mask")
 }
 
-/// Where a run has got to, in words, and how far through as a share when
-/// that is known.
-pub fn step_words(model: &ModelFile, step: Step) -> (String, Option<f32>) {
+/// Where a run of the model called `name` has got to, in words, and how
+/// far through as a share when that is known.
+pub fn step_words(name: &str, step: Step) -> (String, Option<f32>) {
     const MB: f64 = 1e6;
     match step {
-        Step::Checking => (format!("Checking {}…", model.name), None),
+        Step::Checking => (format!("Checking {name}…"), None),
         Step::Fetching { done, total } => (
-            format!("Fetching {}: {:.0} of {:.0} MB", model.name, done as f64 / MB, total as f64 / MB),
+            format!("Fetching {name}: {:.0} of {:.0} MB", done as f64 / MB, total as f64 / MB),
             Some(done as f32 / total.max(1) as f32),
         ),
-        Step::Loading => (format!("Loading {}…", model.name), None),
-        Step::Running { done, total } => {
-            (format!("Running {}", model.name), Some(done as f32 / total.max(1) as f32))
-        }
+        Step::Loading => (format!("Loading {name}…"), None),
+        Step::Running { done, total } => (format!("Running {name}"), Some(done as f32 / total.max(1) as f32)),
         Step::Finishing => ("Bringing it to the photo's size…".into(), None),
     }
 }
@@ -151,11 +178,14 @@ mod tests {
 
     #[test]
     fn steps_are_told_in_words_with_their_progress() {
-        let (words, share) = step_words(&DEPTH, Step::Fetching { done: 49_530_419, total: 99_060_839 });
+        let (words, share) = step_words(DEPTH.name, Step::Fetching { done: 49_530_419, total: 99_060_839 });
         assert_eq!(words, "Fetching Depth Anything V2 Small: 50 of 99 MB");
         assert!((share.unwrap() - 0.5).abs() < 1e-3);
-        assert_eq!(step_words(&SUBJECT, Step::Running { done: 3, total: 4 }).1, Some(0.75));
-        assert_eq!(step_words(&SUBJECT, Step::Loading).1, None);
+        assert_eq!(step_words(SUBJECT.name, Step::Running { done: 3, total: 4 }).1, Some(0.75));
+        assert_eq!(step_words(SUBJECT.name, Step::Loading).1, None);
+        // Picking needs both of the click model's halves.
+        assert_eq!(ModelUse::Pick.files(), [&OBJECT_ENCODER, &OBJECT_DECODER]);
+        assert_eq!(ModelUse::Map(MapKind::Subject).files(), [&SUBJECT]);
         // Within a percent, a step shows the same, so is not sent again.
         assert!(same_on_screen(Step::Running { done: 1000, total: 4000 }, Step::Running { done: 1001, total: 4000 }));
         assert!(!same_on_screen(Step::Running { done: 1000, total: 4000 }, Step::Running { done: 1040, total: 4000 }));

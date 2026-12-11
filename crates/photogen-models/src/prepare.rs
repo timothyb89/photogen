@@ -173,6 +173,87 @@ fn resize_with(
     out
 }
 
+/// The pixels `rect` (left, top, right, bottom) of `image` as 0..1 sRGB
+/// values shrunk to `to_width` by `to_height` as whole 8-bit levels: the
+/// same values as [`resize_8bit_with`] gives from [`srgb_values`] of the
+/// cropped photo, made without copying the crop or holding the whole photo
+/// as sRGB, and spread over the processors the system offers. For a large
+/// photo this is several times quicker than the two steps apart.
+pub fn srgb_8bit_shrunk(
+    image: &LinearImage,
+    rect: [usize; 4],
+    to_width: usize,
+    to_height: usize,
+    filter: Filter,
+) -> Vec<f32> {
+    let [left, top, right, bottom] = rect;
+    assert!(left < right && top < bottom && right <= image.width && bottom <= image.height, "rect lies outside the image");
+    assert!(to_width > 0 && to_height > 0, "target size must be non-zero");
+    let (width, height) = (right - left, bottom - top);
+    let level = |v: f32| (v * 255.0 + 0.5).floor().clamp(0.0, 255.0) / 255.0;
+    let across = (to_width != width).then(|| weights(width, to_width, filter));
+    let out_width = if across.is_some() { to_width } else { width };
+    // Across, row by row: each source row turned to 8-bit sRGB, then
+    // resampled as `resize_with` does it, sum for sum.
+    let wide = in_parallel(height, out_width * 3, &|y, out| {
+        let start = (top + y) * image.width + left;
+        let row: Vec<f32> = image.pixels[start..start + width].iter().flat_map(|p| p.map(|v| level(linear_to_srgb(v)))).collect();
+        match &across {
+            None => out.copy_from_slice(&row),
+            Some(across) => {
+                for (x, (first, w)) in across.iter().enumerate() {
+                    for c in 0..3 {
+                        let sum: f32 = w.iter().enumerate().map(|(k, w)| w * row[(first + k) * 3 + c]).sum();
+                        out[x * 3 + c] = level(sum);
+                    }
+                }
+            }
+        }
+    });
+    if to_height == height {
+        return wide;
+    }
+    let down = weights(height, to_height, filter);
+    let stride = out_width * 3;
+    in_parallel(to_height, stride, &|y, dest| {
+        let (first, w) = &down[y];
+        for (k, w) in w.iter().enumerate() {
+            let source = &wide[(first + k) * stride..(first + k + 1) * stride];
+            for (d, s) in dest.iter_mut().zip(source) {
+                *d += w * s;
+            }
+        }
+        for v in dest.iter_mut() {
+            *v = level(*v);
+        }
+    })
+}
+
+/// `rows` rows of `stride` values, each filled by `fill` from zeros, the
+/// rows shared out in bands over the processors the system offers (one,
+/// with no thread started, where it offers none, as in a browser).
+fn in_parallel(rows: usize, stride: usize, fill: &(dyn Fn(usize, &mut [f32]) + Sync)) -> Vec<f32> {
+    let mut out = vec![0.0; rows * stride];
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(rows.max(1));
+    if threads <= 1 || stride == 0 {
+        for (y, row) in out.chunks_mut(stride.max(1)).enumerate() {
+            fill(y, row);
+        }
+        return out;
+    }
+    let band = rows.div_ceil(threads);
+    std::thread::scope(|scope| {
+        for (b, chunk) in out.chunks_mut(band * stride).enumerate() {
+            scope.spawn(move || {
+                for (i, row) in chunk.chunks_mut(stride).enumerate() {
+                    fill(b * band + i, row);
+                }
+            });
+        }
+    });
+    out
+}
+
 /// Interleaved 0..1 sRGB values as a model's input: each channel measured
 /// against the training photos' mean and spread, laid out channel by
 /// channel (batch, channel, row, column).
@@ -283,6 +364,31 @@ mod tests {
         let flat = vec![0.3; 7 * 5 * 3];
         for v in resize(&flat, 7, 5, 3, 3, 11) {
             assert!(close(v, 0.3));
+        }
+    }
+
+    #[test]
+    fn shrinking_a_part_in_one_pass_gives_the_two_steps_values_exactly() {
+        // A photo of uneven values, so that every weight and rounding shows.
+        let (width, height) = (97, 61);
+        let rgb: Vec<u8> = (0..width * height * 3).map(|i| ((i * 7919 + i / 3 * 31) % 256) as u8).collect();
+        let image = LinearImage::from_srgb8(width, height, &rgb);
+        for (rect, to) in [
+            ([0, 0, 97, 61], (40, 25)),
+            ([10, 5, 90, 50], (33, 17)),
+            // Across only, down only, and neither.
+            ([3, 2, 80, 60], (20, 58)),
+            ([3, 2, 80, 60], (77, 9)),
+            ([3, 2, 80, 60], (77, 58)),
+            // Enlarged, as a small crop is to the click model's side.
+            ([50, 30, 60, 36], (64, 38)),
+        ] {
+            for filter in [Filter::Bilinear, Filter::Bicubic] {
+                let part = image.crop(rect);
+                let apart = resize_8bit_with(&srgb_values(&part), part.width, part.height, to.0, to.1, filter);
+                let together = srgb_8bit_shrunk(&image, rect, to.0, to.1, filter);
+                assert_eq!(apart, together, "{rect:?} to {to:?} with {filter:?}");
+            }
         }
     }
 

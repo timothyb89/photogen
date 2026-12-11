@@ -2155,3 +2155,80 @@ helper's differ by 0.01 at most, in three of 32):
 - The models crate's existing tests that run the real models still pass
   with the runtime shared, at their former times (subject 23.3 s first,
   13.9 s next).
+
+## 2026-12-10: picking the subject by clicking it, in the desktop screen
+
+"Pick…" on the subject mask row of the desktop screen runs MobileSAM as
+`photogen object` does, through the desktop's own host: the photo within
+the crop seen once, each change to the clicks answered off the screen's
+thread, the guess in use drawn as a tint from the model's 256 x 256 mask.
+The frog photo (5221 x 3480), whole unless said. Measured on this desktop
+(8 cores, 16 logical processors) **while other agents' builds ran on it**:
+the processor was 70 to 100% busy in the samples, so these times are
+noisy and probably high. Times from the screenshot test `picking` (two
+runs; clicks made through the screen's own calls, not the pointer, timed
+from the call to the end of the frame that draws the tint) and the app's
+test `keeping_the_click_model` (two runs).
+
+- **Shrinking the photo for the encoder** now takes 0.07 s for the frog
+  (`photogen object`, two runs), against 0.43 to 0.45 s before (entry
+  above): one pass from linear light to 8-bit sRGB and the bilinear
+  shrink, rows shared over the processors. A unit test checks that it
+  gives exactly the values of the two steps apart, on uneven photos,
+  crops, both filters and enlarging. The same runs: encoder 0.64 to 0.65
+  s, preparing it 0.12 to 0.13 s, a click 40 to 42 ms, the kept mask guess
+  2 at confidence 1.01, as before.
+- **Time to the first tint on a new photo**: from opening the view to the
+  photo seen, 0.99 and 1.04 s (the model read and prepared, the photo
+  shrunk, the encoder run); the first click's tint 0.16 and 0.19 s later,
+  so 1.15 and 1.23 s from opening. In the memory runs seeing took 0.97 s
+  and, with the machine busiest, 4.9 s.
+- **Click to tint**: 0.046 s for the leaf, the decoder already prepared
+  for one click (the model 0.042 s), and 0.043 and 0.072 s from an undo to
+  its tint. The first click of each new number of clicks waits for the
+  decoder to be prepared for it: 0.16 to 0.19 s for the first click on the
+  frog, 0.16 and 0.29 s for the "not" on the frog (two clicks). In the
+  memory runs, once prepared, 0.044 to 0.055 s for one, two and three
+  clicks, and 0.19 to 0.25 s the first time (0.47 to 0.64 s in the busiest
+  run).
+- **Reopened** on the same photo and crop: ready in 0.004 and 0.005 s,
+  nothing seen again. **A new crop** (0.3, 0.2 to 0.9, 0.85) under the
+  open view: seen again in 1.08 and 1.35 s with the model kept (0.99 and
+  3.7 s in the memory runs), a click there then 0.04 to 0.07 s.
+- **Use**: the guess brought to the photo's size and placed back, 0.11 and
+  0.17 s. The plan from the picked frog (a piece 123.2 x 58.0 mm, 3.4
+  mean, 95% under 8.0, 20 tool changes) matches line for line the plan
+  from its PNG saved and opened again.
+- **The guesses** (share of the photo by the low mask's cells): a click on
+  the frog's back gives 0.218, 0.132, 0.217 and 0.560; guesses 0 and 2 are
+  the same whole frog, so the screen counts three sizes; the model's choice
+  is the whole frog (22%), "Larger" the frog and most of the leaf (56%).
+  The leaf at 0.105, 0.60 gives 0.242, 0.123, 0.244, 0.456, the model's
+  choice its upper part without the frog (24%); with a "not" on the frog,
+  the single answer, 15%, the leaf's upper left. Within the crop above, a
+  click on the back gives the back and head without the legs (28% of the
+  crop) as the model's choice; "Larger" there has the whole frog.
+- **Memory** (the test process's working set, sampled from outside every
+  0.25 to 1.3 s): the photo read, 214 MB; the model loaded and the photo
+  seen, 308 MB; after clicks of one, two and three points, 377 MB; the
+  photo let go, the model and a crop seen held, 176 MB; the model let go,
+  18 MB. So picking holds about 90 MB after seeing and about 160 MB once
+  three numbers of clicks are prepared, beyond the photo. The peak while
+  the encoder ran was not caught at this sampling. The screen keeps the
+  model and the last photo seen until it closes, as it keeps the subject
+  model.
+- **Seen by the agent** (`out/app/pick-*.png` in the worktree that made
+  them): `pick-fetch-ask` asks before fetching, naming both files, their
+  addresses and where they are kept, 45 MB together; `pick-frog` tints the
+  whole frog blue, legs and eye included, with the leaf clear, and the
+  click marked green; `pick-frog-larger` tints the frog and the leaf
+  around it; `pick-leaf` tints the leaf's upper part, the frog left
+  clear; `pick-leaf-not-frog` shows the red "not" mark on the frog and a
+  smaller tint over the leaf's upper left; `pick-cropped` shows the crop
+  enlarged with the back and head tinted; `pick-used` the cutout planned
+  from the picked mask, the row's "picked here" cut short to "pick…" for
+  want of room beside five buttons, with
+  "Picked" under it. The tint is soft at
+  the frog's edge, a few screen pixels, as the 256 x 256 mask is. Nothing
+  was fetched: the model files were already in this machine's cache, so a
+  real download's progress in the view was not seen.

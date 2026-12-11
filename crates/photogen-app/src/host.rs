@@ -21,7 +21,8 @@ use photogen_core::watch::{Stage, Watch};
 
 pub use crate::library::LibraryFile;
 use crate::maps::{Made, MapJob, MapKind, ModelState};
-use photogen_models::Step;
+use crate::pick::{PickJob, UsePick};
+use photogen_models::{Answer, Click, ModelFile, Step};
 use crate::pictures::Pictures;
 use crate::report::Report;
 use crate::suggestions::{SuggestJob, Suggested};
@@ -193,6 +194,19 @@ pub enum Event {
     MapStopped { ticket: u64 },
     /// A made map was written to this file, or why it was not.
     MapSaved { kind: MapKind, result: Result<PathBuf, String> },
+    /// Seeing the photo for picking, started with `ticket`, has reached `step`.
+    PickStep { ticket: u64, step: Step },
+    /// The photo was seen for picking, in this many seconds (none if it had
+    /// been seen already), or could not be.
+    PickSeen { ticket: u64, result: Result<f64, String> },
+    /// Seeing the photo for picking was stopped, as asked.
+    PickStopped { ticket: u64 },
+    /// The click model's answer to request `request` on the photo seen
+    /// under `ticket`, with how long it took in seconds, or why there is none.
+    PickAnswered { ticket: u64, request: u64, result: Result<(Answer, f64), String> },
+    /// A picked guess at the whole image's size, as its PNG would read, or
+    /// why it could not be made.
+    PickMade { ticket: u64, result: Result<SubjectMask, String> },
     Settings(Box<Settings>),
     /// The plan started with `ticket` has reached `stage`.
     Stage { ticket: u64, stage: Stage },
@@ -271,9 +285,9 @@ pub trait Host {
     /// Ranks filament sets off the screen's thread; answered with
     /// [`Event::Suggested`].
     fn suggest(&mut self, job: SuggestJob);
-    /// Whether the model that makes `kind` is on this machine, and where it
-    /// is kept.
-    fn model_state(&self, kind: MapKind) -> ModelState;
+    /// Whether the model file `model` is on this machine, and where it is
+    /// kept.
+    fn model_state(&self, model: &'static ModelFile) -> ModelState;
     /// Makes a map with a model off the screen's thread, fetching the model
     /// first if it is not on this machine: answered with
     /// [`Event::MapStep`]s, then [`Event::MapMade`] or [`Event::MapStopped`].
@@ -283,6 +297,20 @@ pub trait Host {
     /// Asks where to save a made map, as `name` by default, and saves it
     /// there as a PNG; answered with [`Event::MapSaved`].
     fn save_map(&mut self, map: Made, name: String);
+    /// Has the click model see the photo within the crop, off the screen's
+    /// thread, fetching the model first if it is not on this machine:
+    /// answered with [`Event::PickStep`]s, then [`Event::PickSeen`] or
+    /// [`Event::PickStopped`]. A photo and crop seen last time are not seen
+    /// again.
+    fn see_for_picking(&mut self, job: PickJob);
+    /// Asks the seeing started with `ticket` to stop.
+    fn stop_seeing(&mut self, ticket: u64);
+    /// Answers `clicks`, shares of the part seen, on the photo seen under
+    /// `ticket`, off the screen's thread: [`Event::PickAnswered`].
+    fn answer_clicks(&mut self, ticket: u64, request: u64, clicks: Vec<Click>);
+    /// Brings a picked guess to the photo's size and places it in the whole
+    /// image, off the screen's thread: [`Event::PickMade`].
+    fn make_picked(&mut self, pick: UsePick);
     /// Whether a TD1S meter can be read here: on the desktop, not (yet) in
     /// a browser.
     fn can_read_meter(&self) -> bool;

@@ -13,6 +13,7 @@ pub mod crossing;
 pub mod host;
 pub mod library;
 pub mod maps;
+pub mod pick;
 pub mod pictures;
 pub mod report;
 pub mod schedule;

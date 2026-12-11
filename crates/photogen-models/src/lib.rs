@@ -30,7 +30,7 @@ pub mod prepare;
 #[cfg(feature = "run")]
 mod runtime;
 
-pub use objects::{Answer, Choice, Click, Guess};
+pub use objects::{Answer, Choice, Click, Guess, Preview};
 #[cfg(feature = "run")]
 pub use objects::{Objects, Seen};
 
@@ -405,6 +405,19 @@ mod with_models {
         let started = Instant::now();
         objects.see(&image, &unwatched).unwrap();
         println!("objects: encoder again {:?}", started.elapsed());
+        // Seeing a part of the photo is seeing that part cut out.
+        let rect = [50, 20, 250, 180];
+        let within = objects.see_within(&image, rect, &unwatched).unwrap();
+        assert_eq!(within.size(), (200, 160));
+        let cut = objects.see(&image.crop(rect), &unwatched).unwrap();
+        let click = [Click::on(0.5, 0.5)];
+        let (a, b) = (objects.answer(&within, &click, &unwatched).unwrap(), objects.answer(&cut, &click, &unwatched).unwrap());
+        assert_eq!(a, b);
+        // Its preview covers the part, and the disc is about a fifth of it.
+        let preview = a.preview(a.choose(Choice::Auto).unwrap());
+        assert_eq!((preview.width, preview.height), (256, 205));
+        let share = a.share(a.choose(Choice::Auto).unwrap());
+        assert!((0.2..0.3).contains(&share), "{share}");
     }
 
     #[test]
