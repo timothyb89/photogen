@@ -50,4 +50,4 @@ Last updated: 2026-12-10. Overall: 126 of 189 tasks done.
 - A copyright holder for the license files. ([infrastructure](docs/features/infrastructure.md))
 - Whether an LGPL raw decoder is acceptable in the main tool; recommended yes, as an optional feature outside the core. ([calibration](docs/features/calibration.md))
 - Optional: whether a mask in about 8 s instead of 24 s is worth moving the models to ONNX Runtime, which brings Eigen's MPL-2.0 and a prebuilt native library; not recommended for now. ([depth and texture](docs/features/depth-and-texture.md))
-- TD1S readings of the four charted filaments, once it arrives. ([filament library](docs/features/filament-library.md))
+- TD1S readings of the four charted filaments (Charcoal Black, Cotton White, Translucent Yellow, Translucent Cyan) and the four on the charts now printing, now that it has arrived; reading it from the tool is being built. ([filament library](docs/features/filament-library.md))

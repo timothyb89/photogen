@@ -87,8 +87,9 @@ are planned.
 
 ## TD1S
 
-The user has a BIQU AJAX TD1S on order, which reports a color and a TD per
-filament in seconds. Planned use:
+The user has a BIQU AJAX TD1S, which reports a color and a TD per
+filament in seconds, over USB serial as well as on its screen. Nothing is
+read with it yet. Planned use:
 
 1. Measure the four charted filaments with it.
 2. Tune the conversion from color and TD to optics against their fitted

@@ -1817,3 +1817,21 @@ pictures, whole and of the head; and the desktop screen's 3D view of the
   in it as in a dish.
 - In the shaded pictures a level border stands above the subject beside
   it nearly everywhere, which draws a dark line along its inner edge.
+
+## 2026-12-10: the gentle border seen in the slicer; the TD1S arrives
+
+- **The user's judgment, from the slicer's preview only:** both cutouts
+  with the new border (following and level) "look good". Neither is
+  printed yet, so whether the border still catches on fabric is open.
+- The second step chart is printing. Neither chart has been photographed.
+- **The TD1S has arrived.** Nothing is read with it yet. What is known of
+  how it talks comes from reading an unofficial MIT-licensed reader
+  (`j-mak/biqu-td1s`), not from the device: it appears as a USB serial
+  port (vendor 0xE4B2, product 0x0045) at 115200 baud and sends one line
+  of comma-separated text per reading, with the TD in the fifth field and
+  the color as six hex digits in the sixth
+  (`5856212600,,,,3.7,7A2938` is that project's test line). It was not
+  plugged into this machine when its ports were listed.
+- Serial crates checked with `cargo info`: `serial2` 0.2.40 is
+  BSD-2-Clause OR Apache-2.0; `serialport` 4.10.1 is MPL-2.0, which would
+  be the user's decision.
