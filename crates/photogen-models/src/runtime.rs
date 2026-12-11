@@ -28,6 +28,11 @@ pub struct Model {
     ready: Mutex<Vec<(Vec<Vec<usize>>, Plan)>>,
 }
 
+/// Every processor the system offers: one in a browser without threads.
+fn all_threads() -> usize {
+    std::thread::available_parallelism().map_or(1, |n| n.get())
+}
+
 fn model_error(error: impl std::fmt::Display) -> Error {
     Error::Model(format!("{error:#}"))
 }
@@ -36,21 +41,35 @@ impl Model {
     /// Reads a model of one image input that runs on every processor the
     /// system offers and keeps one prepared size.
     pub fn read(path: &Path) -> Result<Self, Error> {
-        let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
-        Self::read_with(path, &[], threads, 1)
+        Self::read_with(path, &[], all_threads(), 1)
+    }
+
+    /// [`Model::read`] from the file's bytes.
+    pub fn read_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        Self::from_bytes(bytes, &[], all_threads(), 1)
     }
 
     /// Reads a model that gives only the outputs named in `outputs` (all of
     /// them when it is empty), runs on `threads` threads and keeps `keep`
     /// prepared shapes.
     pub fn read_with(path: &Path, outputs: &[&str], threads: usize, keep: usize) -> Result<Self, Error> {
+        let bytes = std::fs::read(path).map_err(|e| Error::io(path, e))?;
+        Self::from_bytes(&bytes, outputs, threads, keep).map_err(|e| match e {
+            Error::Model(why) => Error::Model(format!("reading {}: {why}", path.display())),
+            e => e,
+        })
+    }
+
+    /// [`Model::read_with`] from the file's bytes, already in memory, as a
+    /// browser has them.
+    pub fn from_bytes(mut bytes: &[u8], outputs: &[&str], threads: usize, keep: usize) -> Result<Self, Error> {
         // The files carry the shapes they were exported at; the real ones
         // follow from the inputs, so those hints are left out.
         let mut graph = tract_onnx::onnx()
             .with_ignore_output_shapes(true)
             .with_ignore_value_info(true)
-            .model_for_path(path)
-            .map_err(|e| Error::Model(format!("reading {}: {e:#}", path.display())))?;
+            .model_for_read(&mut bytes)
+            .map_err(model_error)?;
         if !outputs.is_empty() {
             graph = graph.with_outputs_by_name(outputs).map_err(model_error)?;
         }

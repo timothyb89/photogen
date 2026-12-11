@@ -26,6 +26,7 @@ use photogen_core::texture::DepthMap;
 #[cfg(feature = "fetch")]
 pub mod fetch;
 pub mod objects;
+pub mod place;
 pub mod prepare;
 #[cfg(feature = "run")]
 mod runtime;
@@ -202,6 +203,13 @@ impl Depth {
         Ok(Self { model: runtime::Model::read(path)? })
     }
 
+    /// The model from its file's bytes, already checked, as a browser has
+    /// them.
+    pub fn from_bytes(bytes: &[u8], watch: Watch) -> Result<Self, Error> {
+        reached(watch, Step::Loading)?;
+        Ok(Self { model: runtime::Model::read_bytes(bytes)? })
+    }
+
     /// How near each point of `image` is, lighter nearer, stretched to use
     /// 0..1, at the image's own size.
     pub fn estimate(&self, image: &LinearImage, watch: Watch) -> Result<DepthMap, Error> {
@@ -232,6 +240,13 @@ impl Subject {
     pub fn load(path: &Path, watch: Watch) -> Result<Self, Error> {
         reached(watch, Step::Loading)?;
         Ok(Self { model: runtime::Model::read(path)? })
+    }
+
+    /// The model from its file's bytes, already checked, as a browser has
+    /// them.
+    pub fn from_bytes(bytes: &[u8], watch: Watch) -> Result<Self, Error> {
+        reached(watch, Step::Loading)?;
+        Ok(Self { model: runtime::Model::read_bytes(bytes)? })
     }
 
     /// How much of each point of `image` is its subject, from 0 to 1, at

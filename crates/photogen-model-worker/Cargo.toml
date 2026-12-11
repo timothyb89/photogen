@@ -1,0 +1,30 @@
+[package]
+name = "photogen-model-worker"
+description = "The browser worker that runs photogen's image models beside the planning page, and what it says to the page"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+# The worker's program itself: the models' runtime (tract). Off for the page,
+# which only reads the worker's replies, so that its program stays small.
+run = ["photogen-models/run"]
+
+# Built only as the worker's program for a browser: on the desktop the app
+# runs the models on threads of its own.
+[[bin]]
+name = "photogen-model-worker"
+path = "src/main.rs"
+required-features = ["run"]
+
+[dependencies]
+photogen-core = { path = "../photogen-core", default-features = false }
+photogen-io = { path = "../photogen-io" }
+photogen-models = { path = "../photogen-models", default-features = false }
+serde = { version = "1", features = ["derive"] }
+postcard = { version = "1", default-features = false, features = ["alloc"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+web-sys = { version = "0.3", features = ["DedicatedWorkerGlobalScope", "WorkerGlobalScope", "Performance", "console"] }

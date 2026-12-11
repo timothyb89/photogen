@@ -2915,6 +2915,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "photogen-model-worker"
+version = "0.1.0"
+dependencies = [
+ "js-sys",
+ "photogen-core",
+ "photogen-io",
+ "photogen-models",
+ "postcard",
+ "serde",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "photogen-models"
 version = "0.1.0"
 dependencies = [

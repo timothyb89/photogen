@@ -6,7 +6,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use photogen_core::cutout::SubjectMask;
-use photogen_core::job::crop_px;
 use photogen_core::raster::LinearImage;
 use photogen_core::texture::DepthMap;
 use photogen_models::{DEPTH, ModelFile, OBJECT_DECODER, OBJECT_ENCODER, SUBJECT, Step};
@@ -97,24 +96,7 @@ pub struct ModelState {
     pub cached: bool,
 }
 
-/// The pixels of `image` the subject model looks within: the crop's, or
-/// none for the whole image.
-pub fn subject_rect(image: &LinearImage, crop: Option<[f64; 4]>) -> Result<Option<[usize; 4]>, String> {
-    crop.map(|crop| crop_px(image, crop)).transpose().map_err(|e| e.to_string())
-}
-
-/// A mask found within the pixels `rect` of an image `width` by `height`,
-/// placed back in the whole image: nothing is kept outside the crop.
-pub fn placed(mask: &SubjectMask, rect: [usize; 4], width: usize, height: usize) -> SubjectMask {
-    let [left, top, right, bottom] = rect;
-    assert_eq!((mask.width, mask.height), (right - left, bottom - top), "the mask is the crop's size");
-    let mut coverage = vec![0.0; width * height];
-    for y in top..bottom {
-        let row = &mask.coverage[(y - top) * mask.width..(y - top + 1) * mask.width];
-        coverage[y * width + left..y * width + right].copy_from_slice(row);
-    }
-    SubjectMask::new(width, height, coverage).expect("values come from a mask")
-}
+pub use photogen_models::place::{placed, subject_rect};
 
 /// Where a run of the model called `name` has got to, in words, and how
 /// far through as a share when that is known.
