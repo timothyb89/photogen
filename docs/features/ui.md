@@ -17,13 +17,16 @@ built, the crop being the one setting with a tool of its own. The same
 screen runs in a browser from a folder of static files, with the same
 numbers and a byte-identical 3MF, planning, ranking and exporting in a web
 worker so the page stays live, shows the stage and can stop a plan; it
-does not run the image models.
+makes depth maps and picks the subject by clicking in a second worker,
+loaded only when first asked for, with the desktop's maps and plans (in
+headless Chrome; untried by hand), but cannot run the subject model.
 **Code:** the `photogen-app` crate (egui): `native.rs` answers the screen
 on the desktop and `web.rs` in a browser, with `web/planning.rs` handing
 work to the worker; `crossing.rs` (what crosses to the worker and back,
 and the worker's side), `web_worker.rs` and `worker_main.rs` (the
 worker's program, `photogen-worker`); the page and the worker's loader in
-`crates/photogen-app/web/`; `job.rs` (`Settings`, `run`, `Planned`,
+`crates/photogen-app/web/`; `web/models.rs` and the `photogen-model-worker`
+crate (with `web/models.js`) for the image models in a browser; `job.rs` (`Settings`, `run`, `Planned`,
 `Exported`) and `watch.rs` (`Stage`) in the core; the `photogen-io` crate
 for files, read from paths or from bytes; `photogen-models` for the maps;
 `pick.rs` (one picking's state: clicks, undo, the model's answers and the
@@ -46,9 +49,12 @@ the version of `wasm-bindgen` in `Cargo.lock`:
 just web-tools
 ```
 
-Build both programs, the page's and its worker's, into `out/web/`, and
-serve them from there to try the page (any static server will do; this one
-is Python's, through `uv`); no special headers are needed:
+Build the three programs, the page's, its planning worker's and the model
+worker's (`just web-models` alone, built with WebAssembly SIMD in
+`target/models/` so that the page's program is not rebuilt), into
+`out/web/`, and serve them from there to try the page (any static server
+will do; this one is Python's, through `uv`); no special headers are
+needed:
 
 ```sh
 just web
@@ -61,8 +67,11 @@ does; the page fetches them from its own server and nothing else:
 `?image=dev/frog.jpg&library=dev/library.json&calibration=dev/calibration.json&filaments=charcoal%20black,cotton%20white,translucent%20yellow,translucent%20cyan`,
 with `depth=`, `keep=` (a mask), `settings=`, `export=frog.3mf` (download
 the first plan), `pictures=Predicted print,3D`, `import=` (bring a library
-into the browser's own), `suggest`, `fresh` (ignore what was
+into the browser's own), `suggest`, `make=depth` (press "Make" once the
+image is in), `pick=0.594,0.508` (open "Pick…", click there as shares of
+the photo seen, and use the model's choice), `fresh` (ignore what was
 remembered) and `noworker` (plan on the page itself, for comparison).
+`make` and `pick` ask before fetching a model, as the buttons do.
 Put the files under `out/web/dev/`.
 
 In the page, `web.rs` answers what `native.rs` answers on the desktop:
@@ -102,9 +111,33 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
   page's thread as before, and the status line says so. Times go to the
   browser's console, with the statistics and, for an export, the 3MF's
   length and FNV-1a fingerprint.
-- **The image models** are not run: "Make", "Find" and "Pick…" are
-  disabled with a sentence saying so ("Pick…" says picking by clicking is
-  not available there yet), and opening a map file works.
+- **The image models** run in a second worker of their own
+  (`web/models.rs` on the page; the `photogen-model-worker` crate and its
+  loader `models.js` in the worker), started the first time "Make" or
+  "Pick…" is used, so its program (21 MB, 3.9 MB gzipped, with the models'
+  runtime) is downloaded by no one else. "Make" and "Pick…" work as on the
+  desktop, with the same question before a model is first fetched; "Find"
+  is disabled, its hover saying the subject model needs more memory at
+  once than a browser gives a page and pointing to "Pick…". The page looks
+  in its own storage at start for files kept from earlier visits. The
+  question names each file, its size and licence, the Hugging Face address
+  and "this browser/models/<file>" as where it is kept, and offers "Pick
+  the file…" for a copy downloaded by hand; once every file is there the
+  run starts without another question. The worker fetches each file with
+  progress on the row, checks its size and SHA-256 as the desktop does,
+  and keeps it in the page's private file system (the origin's own
+  storage), chosen over Cache Storage because the headless Chrome here
+  refused to open Cache Storage at all while the private file system
+  worked, and because it holds plain files under their pinned names. Where
+  the browser will not keep a file (storage refused or full), it is used
+  for that visit only and the page says so. Stop ends the worker, taking
+  the models it had read; otherwise the worker stays, with its models and
+  the photo it saw, while the page is open, so that picking again on the
+  same photo and crop starts at once. A model that fails inside the
+  program (as the subject model does, out of memory) ends the worker with
+  the program's own message. Clicks are answered and "Use" makes the
+  mask in the worker too, so the page is never held by a model. Maps made
+  here are rounded as their PNGs store them, as on the desktop.
 - **The TD1S** is read over Web Serial (`web/meter.rs`) in browsers that
   have it (Chrome, Edge and Opera on the desktop) and on a page served
   over https or from this machine. The browser lists the ports and the
@@ -482,6 +515,18 @@ From [findings](../findings.md), 2026-12-09:
   the page and 0.03 s in the worker, the depth map 0.14 s, and reading a
   plan's summary (3.6 to 12.6 MB) 0.01 s. The worker's program is 0.8 MB
   (0.3 MB gzipped); the page's grew to 7.6 MB.
+- The image models in the page (2026-12-11, headless Chrome on this
+  desktop, software drawing, one thread, the frog, model files already
+  kept by the page): picking, from opening the view to the photo seen
+  6.0 s, with the worker started, the files read and checked and the model
+  read, while the first plan ran beside it; the first click's tint 0.36 s
+  after it (6.4 s from opening); later clicks 0.14 to 0.31 s; "Use"
+  0.30 s. "Make" gave the depth map 11.1 s after it was pressed. The plans
+  from both match the command line's from the desktop's maps line for
+  line (textured 3.6 mean, 95% under 8.2, 59 tool changes; cut out, a
+  piece 123.2 x 58.0 mm, 3.3 and 7.9 flat, 3.5 and 8.7 textured). The
+  subject model fails there, out of memory. The page's own program grew
+  by 50 KB (20 KB gzipped).
 
 ## Idea
 
@@ -594,9 +639,9 @@ What this gives up, and how the plan guards against it:
   web worker, across a message boundary: the job's settings serialize,
   and the result crosses as the app's plain `Summary`.
 - **Models in a browser** run through `photogen-models`, whose runtime
-  (tract) compiles for the browser; its speed there is unmeasured, and a
-  web inference library is the fallback
-  ([depth and texture](depth-and-texture.md)).
+  (tract) compiles for the browser, in a worker of their own; a web
+  inference library remains the fallback if a model needs more than tract
+  gives there ([depth and texture](depth-and-texture.md)).
 - **If the browser build disappoints**, a web front end can replace it over
   the same job without touching the core or the desktop UI.
 
@@ -624,8 +669,9 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
   it from the page drawing its spinner in software meanwhile; on a real
   graphics card that drawing should cost little, which has not been
   measured.
-- **The photo is held twice in a browser**, by the page and by the
-  worker: 218 MB each for the frog as linear color. Stopping a plan ends
+- **The photo is held three times in a browser** once a model has run,
+  by the page, the planning worker and the model worker: 218 MB each for
+  the frog as linear color. Stopping a plan ends
   the worker, so the next plan hands the photo over again (0.05 s) and
   starts a worker (under 0.1 s); a ranking or export the worker had in
   hand starts again in the fresh one. The worker keeps only the last plan
@@ -639,6 +685,19 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
   downloads by a person, the library window's storage and the drawing on
   a real graphics card have been exercised only through the code shared
   with the desktop, the stand-in tests and one import by address.
+- **The image models in a browser** were run only through the address
+  (`make=depth`, `pick=…`) in headless Chrome, with the model files put
+  in the page's storage by a scratch page that hands them over as "Pick
+  the file…" does. Fetching from Hugging Face in the page (progress, a
+  stop part way, storage refused or full), the question window and "Pick
+  the file…" by hand, clicking with a mouse, and other browsers are
+  untried. The model worker holds 0.6 GB after picking and 1.1 GB after
+  both models, and keeps it while the page is open (WebAssembly's memory
+  does not shrink); Stop is the only way to give it back. Without threads
+  the click model sees the photo in 2.4 to 2.7 s, not the desktop's 0.7.
+  "Find" cannot run in a browser at all: BiRefNet lite asks for 822 MB at
+  once while running and the worker, with WebAssembly's 4 GB, cannot have
+  it, on a small image as on the frog.
 - In a browser only the 3MF is exported, without the preview and
   description that `photogen compare` reads. A library opened from a file
   is changed in the page for that visit only; the user's own, in the
@@ -795,7 +854,10 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - [x] The browser page tried by hand in a real browser, opening, saving and the library window included
 - [x] A first run that shows someone with no filament library how to proceed: a measured starter set, the ways in explained, the next step said where they look
 - [ ] The first run tried by a newcomer (someone other than the user), on the desktop and in a browser
-- [ ] The image models run in the browser page
+- [x] "Make" and "Pick…" run their models in the browser page, in a worker loaded only when first asked for, with the files fetched after the same question, checked and kept in the page's storage, or picked from disk
+- [ ] "Find" in the browser page (the subject model runs out of WebAssembly's memory there)
+- [ ] The image models in the browser fetched from Hugging Face and driven by hand in a real browser
+- [ ] The image models on threads in a cross-origin isolated build of the page, if the user wants it (measured: three to five times as fast)
 - [ ] Detail slider wired to the core's detail control
 - [x] Filament screen: library and calibration loading, measured marks, and suggestions for the image, crop and subject on screen
 - [ ] Suggestions in the filament screen that give their reasons

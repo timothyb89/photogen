@@ -1,10 +1,11 @@
 //! The browser's answers to the screen's requests: the page's own file
 //! picker and drag and drop, downloads for what is saved, the browser's
-//! storage for the user's own library and calibration, and planning in a
-//! worker beside the page (see `planning`). Nothing the user opens leaves
-//! the page; the only
+//! storage for the user's own library and calibration, planning in a
+//! worker beside the page (see `planning`) and the image models in another
+//! (see `models`). Nothing the user opens leaves the page; the only
 //! requests made are for files on the page's own server, when the address
-//! names them (see [`startup_from_address`]).
+//! names them (see [`startup_from_address`]), and for the pinned model
+//! files from Hugging Face, once the user has agreed.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -23,13 +24,14 @@ use wasm_bindgen_futures::{JsFuture, spawn_local};
 
 use crate::app::{App, Remembered, Startup};
 use crate::host::{Event, ExportRequest, FileKind, Host, Job, LibraryFile, Started};
-use crate::maps::{Made, MapJob, MapKind, ModelState};
+use crate::maps::{Made, MapJob, MapKind, ModelState, ModelUse};
 use crate::pick::{PickJob, UsePick};
 use crate::pictures::Picture;
 use photogen_models::{Click, ModelFile};
 use crate::suggestions::SuggestJob;
 
 mod meter;
+mod models;
 mod planning;
 use planning::{Helper, State, Work, hand_over, stop};
 
@@ -56,6 +58,8 @@ struct Shared {
     /// Whether the first frame has been drawn, for the time it took.
     drawn: bool,
     helper: Helper,
+    /// The image models' worker.
+    models: models::Models,
 }
 
 pub struct Web {
@@ -74,13 +78,16 @@ impl Web {
             stopped: HashSet::new(),
             drawn: false,
             helper: Helper::new(printer),
+            models: models::Models::default(),
         };
         // `?noworker` plans on the page itself, for comparing the two.
         let search = window().location().search().unwrap_or_default();
         if search.trim_start_matches('?').split('&').any(|pair| pair == "noworker") {
             shared.helper.state = State::Unavailable("the page's address asked for no worker".into());
         }
-        Self { ctx, shared: Rc::new(RefCell::new(shared)), meter: meter::WebMeter::default() }
+        let shared = Rc::new(RefCell::new(shared));
+        models::look_for_kept(&shared, &ctx);
+        Self { ctx, shared, meter: meter::WebMeter::default() }
     }
 
     /// Runs `work` as a task of the page and delivers its answer, if any.
@@ -443,8 +450,18 @@ impl Host for Web {
         self.shared.borrow_mut().events.push(event);
     }
 
-    fn can_run_models(&self) -> bool {
-        false
+    // The models run in a worker of their own (`web/models.rs`), all but
+    // the subject model.
+    fn why_no_model(&self, model_use: ModelUse) -> Option<String> {
+        models::why_not(model_use)
+    }
+
+    fn takes_model_files(&self) -> bool {
+        true
+    }
+
+    fn take_model_file(&mut self, model: &'static ModelFile) {
+        models::take_file(&self.shared, &self.ctx, model);
     }
 
     fn suggest(&mut self, job: SuggestJob) {
@@ -452,33 +469,31 @@ impl Host for Web {
     }
 
     fn model_state(&self, model: &'static ModelFile) -> ModelState {
-        ModelState { model, path: None, cached: false }
+        models::state(&self.shared, model)
     }
 
     fn make_map(&mut self, job: MapJob) {
-        let error = "the image models run in the desktop app only, for now".to_string();
-        self.shared.borrow_mut().events.push(Event::MapMade { ticket: job.ticket, result: Err(error) });
+        models::make_map(&self.shared, &self.ctx, job);
     }
 
-    fn stop_map(&mut self, _: u64) {}
+    fn stop_map(&mut self, ticket: u64) {
+        models::stop(&self.shared, &self.ctx, ticket);
+    }
 
-    // Picking by clicking is the desktop's for now; the screen does not ask
-    // for it here, and says why.
     fn see_for_picking(&mut self, job: PickJob) {
-        let error = "picking by clicking runs in the desktop app only, for now".to_string();
-        self.shared.borrow_mut().events.push(Event::PickSeen { ticket: job.ticket, result: Err(error) });
+        models::see(&self.shared, &self.ctx, job);
     }
 
-    fn stop_seeing(&mut self, _: u64) {}
+    fn stop_seeing(&mut self, ticket: u64) {
+        models::stop(&self.shared, &self.ctx, ticket);
+    }
 
-    fn answer_clicks(&mut self, ticket: u64, request: u64, _: Vec<Click>) {
-        let error = "picking by clicking runs in the desktop app only, for now".to_string();
-        self.shared.borrow_mut().events.push(Event::PickAnswered { ticket, request, result: Err(error) });
+    fn answer_clicks(&mut self, ticket: u64, request: u64, clicks: Vec<Click>) {
+        models::answer_clicks(&self.shared, &self.ctx, ticket, request, clicks);
     }
 
     fn make_picked(&mut self, pick: UsePick) {
-        let error = "picking by clicking runs in the desktop app only, for now".to_string();
-        self.shared.borrow_mut().events.push(Event::PickMade { ticket: pick.ticket, result: Err(error) });
+        models::use_guess(&self.shared, &self.ctx, pick);
     }
 
     // The TD1S over Web Serial, where the browser has it (`web/meter.rs`).
@@ -544,8 +559,9 @@ fn opened(shared: &Rc<RefCell<Shared>>, kind: FileKind, name: &str, bytes: Vec<u
 /// desktop's command line does: `?image=frog.jpg&library=library.json&
 /// calibration=calibration.json&filaments=a,b,c&depth=…&keep=…&settings=…
 /// &export=frog.3mf&pictures=Predicted print,3D&suggest&import=library.json
-/// &fresh&noworker`. Paths are relative to the page; nothing is
-/// fetched from anywhere else.
+/// &make=depth&pick=0.59,0.51&fresh&noworker`. Paths are relative to the
+/// page; nothing else is fetched from anywhere but the page's server, but
+/// for the model files, after the same question "Make" asks.
 pub fn startup_from_address() -> (Startup, bool) {
     let search = window().location().search().unwrap_or_default();
     let mut startup = Startup::default();
@@ -574,6 +590,17 @@ pub fn startup_from_address() -> (Startup, bool) {
             "fresh" => fresh = true,
             "suggest" => startup.suggest = true,
             "import" => startup.import = path(),
+            "make" => {
+                startup.make = match value.as_str() {
+                    "depth" => Some(MapKind::Depth),
+                    "subject" => Some(MapKind::Subject),
+                    _ => None,
+                }
+            }
+            "pick" => {
+                let numbers: Vec<f32> = value.split(',').filter_map(|v| v.trim().parse().ok()).collect();
+                startup.pick = <[f32; 2]>::try_from(numbers).ok();
+            }
             // Read by the host when it starts.
             "noworker" => {}
             _ => log(&format!("the address's {key} is not understood, and is left alone")),

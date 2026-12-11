@@ -9,7 +9,7 @@
 //! model files and hands their bytes to [`web`]'s functions.
 
 pub mod crossing;
-#[cfg(feature = "run")]
+#[cfg(any(feature = "run", test))]
 pub mod work;
 #[cfg(all(feature = "run", target_arch = "wasm32"))]
 pub mod web;

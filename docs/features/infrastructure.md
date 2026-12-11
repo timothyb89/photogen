@@ -10,16 +10,20 @@ never run, since there is no remote; there is no license file.
 ## What exists
 
 - A Cargo workspace (edition 2024) with `photogen-core`, `photogen-io`,
-  `photogen-models`, `photogen-td1s`, `photogen-cli` and `photogen-app`.
-- Tests: 179 unit tests in the core, 87 in the app, 26 in the models crate,
-  10 in the file crate, 9 in the meter crate, 1 in the command line and
-  nine end-to-end tests that run the real binary on simulated photos of
-  charts and prints, on pictures with masks and on a replayed meter: 321
-  in all (2026-12-10). All pass; clippy is clean; the
+  `photogen-models`, `photogen-model-worker` (the image models' worker
+  program for the browser page, and what it says to the page),
+  `photogen-td1s`, `photogen-cli` and `photogen-app`.
+- Tests: 179 unit tests in the core, 90 in the app, 26 in the models crate,
+  3 in the model worker crate, 10 in the file crate, 9 in the meter crate,
+  1 in the command line and nine end-to-end tests that run the real binary
+  on simulated photos of charts and prints, on pictures with masks and on
+  a replayed meter: 327 in all (2026-12-11). All pass; clippy is clean; the
   core builds for `wasm32-unknown-unknown` without default features, and
   so do `photogen-models` (with or without its `run` feature, which
   brings tract) and `photogen-td1s` (its parsing, without its `serial`
-  feature).
+  feature). The model worker's program is built for the browser by `just
+  web-models`, with WebAssembly SIMD (`+simd128`, about three times as
+  fast for the models; every current browser has it).
 - One dependency is outside MIT, Apache-2.0 and BSD: `serialport` 4.10.1
   (MPL-2.0), for the TD1S, accepted by the user. It is used without its
   `libudev` feature, so Linux needs no system package. It brings
@@ -28,7 +32,7 @@ never run, since there is no remote; there is no license file.
   AGENTS.md's checks); the page itself is built with `wasm-bindgen-cli`
   0.2.130, installed with `cargo install`, as
   [ui.md](ui.md) says. The page was checked in headless Chrome, driven
-  through its debugging port by a throwaway PowerShell script, not kept. Four more tests run the real models and are
+  through its debugging port by a throwaway PowerShell script, not kept. Five more tests run the real models and are
   ignored unless asked for (`cargo test --release -p photogen-models --
   --ignored`), since they need the model files; so are the app's
   screenshot tests, one of which also makes both maps for the frog and one
@@ -39,11 +43,13 @@ never run, since there is no remote; there is no license file.
   which declare their own dependencies. The last three are the reference
   for `photogen depth`, `photogen mask` and `photogen object`.
 - A `justfile`: `just check` (tests, clippy with warnings as failures, and
-  the four builds for the browser), `just app`, `just cli`, `just web-tools`,
-  `just web` (the page into `out/web/`) and `just serve`. Its recipes are
-  plain commands, run by PowerShell on Windows and sh elsewhere. `just
-  check` and `just web` were run on this Windows machine (2026-12-10); the
-  sh side has not been run.
+  the five builds for the browser, the model worker's program among them),
+  `just app`, `just cli`, `just web-tools`, `just web` (the page and both
+  workers into `out/web/`), `just web-models` (the model worker alone) and
+  `just serve`. Its recipes are plain commands, run by PowerShell on
+  Windows and sh elsewhere. `just check` and `just web` were run on this
+  Windows machine with the model worker (2026-12-11); the sh side has not
+  been run.
 - Two GitHub workflows, written from the actions' documentation and never
   run: `ci.yml` runs `just check` on Windows for every push and pull
   request; `publish.yml` builds the page on Linux with `just web` and

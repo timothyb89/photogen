@@ -25,3 +25,15 @@ pub fn placed(mask: &SubjectMask, rect: [usize; 4], width: usize, height: usize)
     SubjectMask::new(width, height, coverage).expect("values come from a mask")
 }
 
+/// Guess `guess` of the click model's `answer` at the size of an image
+/// `width` by `height`, placed back from the pixels `rect` it was picked
+/// within (none for the whole image).
+#[cfg(feature = "run")]
+pub fn picked(answer: &crate::Answer, guess: usize, rect: Option<[usize; 4]>, width: usize, height: usize) -> SubjectMask {
+    let part = answer.mask(guess);
+    match rect {
+        Some(rect) => placed(&part, rect, width, height),
+        None => part,
+    }
+}
+

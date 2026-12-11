@@ -2895,3 +2895,76 @@ without a hanging of the earlier entries.
   counts as a user gesture. The meter is plugged into this machine on
   COM14.
 - Tests: 321 pass, 11 ignored.
+
+## 2026-12-11: the image models in the browser page
+
+Measured in headless Chrome on this desktop (Windows, 16 logical
+processors), the page served from this machine; the frog (5221 x 3480),
+with the model files given to the page from this machine's cache, so no
+download from Hugging Face was made or timed. The table is from a scratch
+page driving the model worker alone (`--disable-gpu`); the page's own
+figures follow. Times in seconds; "read" is reading the model from bytes
+already checked, "run" the model itself. The desktop column is from
+`photogen depth` and `photogen object` run the same day.
+
+| Step | Desktop (8 threads) | Browser, no SIMD | Browser, SIMD | Browser, SIMD and 16 threads |
+|---|---|---|---|---|
+| Click model read | 0.04 | 1.87 | 1.83 to 1.87 | 1.83 |
+| Photo seen (encoder) | 0.73 | 8.1 to 8.4 | 2.4 to 2.9 | 0.72 to 0.92 |
+| A click answered | 0.05 | 0.37 to 0.53 | 0.14 to 0.31 | 0.05 to 0.20 |
+| A guess brought to the photo's size | 0.04 | 0.40 | 0.25 to 0.28 | 0.22 |
+| Depth model read | 2.0 with its run | — | 3.3 to 3.4 | 3.0 |
+| Depth map run | (above) | — | 5.7 to 6.7 | 1.3 to 1.4 |
+| Subject model read | — | — | 10.7 to 13.3 | — |
+| Subject model run | about 24 | — | fails after 18 to 20 | — |
+
+- In the click rows the first click of a new number of clicks is the
+  slower end (the decoder is prepared for it). Reading a file kept by the
+  page and checking its SHA-256 adds 1.6 to 1.9 s for the depth model and
+  about 0.6 s for the click model's two files.
+- SIMD (`-C target-feature=+simd128`, tract's WebAssembly kernels) made
+  the encoder three times as fast; it is what `just web-models` builds.
+- **The subject model cannot run**: it panics asking for 822,083,584 bytes
+  in one piece, on the frog and on a 600 x 400 picture alike, with
+  Chrome's processes near 4 GB. A 32-bit WebAssembly program has 4 GB at
+  most.
+- Memory of the model worker's program (it never shrinks): 609 MB after
+  the click model saw the frog, 682 MB after a guess was used, 957 MB with
+  the depth model alone, 1118 MB with both. All of Chrome's processes
+  together peaked at 1.06 GB (picking), 1.46 GB (depth), 1.73 GB (both)
+  and 3.97 GB (the subject model, failing).
+- Threads: built with nightly Rust 1.100 (`-Z build-std`, `+atomics,
+  +bulk-memory`, the linker told to share and import memory and to export
+  its thread-local symbols), `wasm-bindgen-rayon` 1.3 (MIT OR Apache-2.0)
+  and served with `Cross-Origin-Opener-Policy: same-origin` and
+  `Cross-Origin-Embedder-Policy: require-corp`; a pool of 16 threads.
+  Its loader imports the program by a path that assumes a bundler, which
+  had to be changed by hand. About an hour's work; not kept in the
+  repository. Whether the page can still fetch from Hugging Face under
+  these headers was not tried.
+- Maps against the desktop's for the frog: the browser's depth map
+  differs by at most one level of 65535, in 0.53% of pixels (mean 0.005
+  levels); the mask picked at (0.594, 0.508) by one level of 255 in
+  0.0005% of pixels, the same guess (2 of 4) chosen.
+- In the page itself (software drawing, the first plan running in the
+  planning worker beside the model worker): "Make" gave the depth map
+  11.1 s after it was asked for, with the worker started and the file read
+  and checked; picking saw the photo 6.0 s after the view opened, the first
+  click's tint followed 0.36 s later, and "Use" took 0.30 s. With a build
+  running on this machine the same steps took 19.5 s and 10.3 s. Plans
+  from them match the command line's from the desktop's maps line for
+  line: with texture, 180 x 120 x 2.20 mm, 3.6 mean, 95% under 8.2, 59
+  tool changes; cut to the picked frog, a piece 123.2 x 58.0 mm, 3.3 and
+  7.9 with 20 tool changes flat, and 3.5 and 8.7 with 60 textured.
+- Storage: in this headless Chrome, Cache Storage could not be opened at
+  all ("Unexpected internal error"), in the page or the worker, while the
+  origin's private file system worked (quota 10.7 GB); the model files are
+  kept there.
+- Sizes, gzipped at level 9: the page's program 8.08 MB raw before this
+  change and 8.13 MB after (2.81 and 2.83 MB gzipped), its script 89 KB
+  (13 KB) with a 0.5 KB snippet added; the planning worker unchanged at
+  0.9 MB (0.35 MB). The model worker, fetched only when a model is first
+  asked for: 21.3 MB (3.85 MB gzipped), with 16 KB of script and a 10 KB
+  loader. The page had grown from 7.6 MB since the last record through
+  other work.
+- Tests: 327 pass, 12 ignored.

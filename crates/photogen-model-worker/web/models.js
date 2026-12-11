@@ -91,7 +91,7 @@ async function handle(message) {
     case "run":
       await run(message);
       // How much memory the program holds now, which only grows.
-      self.postMessage({ ticket: message.ticket, memory: program.memory.buffer.byteLength });
+      self.postMessage({ ticket: message.ticket, task: message.task, memory: program.memory.buffer.byteLength });
       return;
     default:
       throw new Error(`the model worker was asked to ${message.kind}, which it does not do`);
@@ -100,7 +100,7 @@ async function handle(message) {
 
 async function run(message) {
   const ticket = message.ticket;
-  if (!models.loaded(message.model)) {
+  if (message.model && !models.loaded(message.model)) {
     const bytes = [];
     for (const file of message.files) {
       bytes.push(await file_bytes(ticket, file));
@@ -116,8 +116,8 @@ async function run(message) {
       return models.see(ticket, message.crop);
     case "answer":
       return models.answer(ticket, message.request, new Float32Array(message.clicks));
-    case "picked":
-      return models.picked(ticket, message.request, message.guess);
+    case "use":
+      return models.use_guess(ticket, new Uint8Array(message.bytes));
     default:
       throw new Error(`there is no task ${message.task}`);
   }
@@ -181,8 +181,13 @@ async function check(file, bytes) {
 }
 
 // Keeps a checked file for the next visit, or for this one where the
-// browser will not keep it.
+// browser will not keep it, and tells the page it need not be fetched.
 async function keep(ticket, file, bytes) {
+  await keep_for_later(ticket, file, bytes);
+  self.postMessage({ kept: [file.key] });
+}
+
+async function keep_for_later(ticket, file, bytes) {
   const store = await folder();
   try {
     if (!store) throw new Error(no_folder);

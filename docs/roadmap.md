@@ -282,6 +282,20 @@ Open, waiting on the user:
   width asked for is the piece's without it; a hole's wall is at least
   1.2 mm, a tab's 2 mm with 2.5 mm fillets and its hole 0.8 mm from the
   subject ([depth and texture](features/depth-and-texture.md)).
+- Whether the browser page should run its image models on threads.
+  Measured in headless Chrome on the frog: picking's photo seen in 0.8 s
+  instead of 2.5, a click answered in 0.05 s instead of 0.14, a depth map
+  run in 1.3 s instead of 6. It needs the page cross-origin isolated (two
+  headers, which Cloudflare Pages can set from a `_headers` file), the
+  model worker's program built with a nightly Rust and the standard
+  library rebuilt, and `wasm-bindgen-rayon` (MIT OR Apache-2.0); the
+  page's own program and the planning worker could stay as they are.
+  Fetching the model files from Hugging Face under isolation should work,
+  as the fetch is a CORS one, but was not tried
+  ([depth and texture](features/depth-and-texture.md)).
+- Whether to look for a smaller subject model for the browser, where
+  BiRefNet lite runs out of memory, or leave "Find" to the desktop and
+  "Pick…" to the browser ([depth and texture](features/depth-and-texture.md)).
 
 ## Dependencies
 

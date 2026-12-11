@@ -20,7 +20,7 @@ use photogen_core::watch::Stage;
 use photogen_models::{Answer, Click, ModelFile, OBJECT_DECODER, OBJECT_ENCODER, Step};
 
 use crate::host::{Event, ExportReport, ExportRequest, FileKind, Host, Job, LibraryFile, MeterNews, Outcome, Started, ended};
-use crate::maps::{self, Made, MapJob, MapKind, ModelState};
+use crate::maps::{self, Made, MapJob, MapKind, ModelState, ModelUse};
 use crate::pick::{PickJob, UsePick};
 use crate::pictures::printed_extent;
 use crate::suggestions::SuggestJob;
@@ -218,12 +218,7 @@ pub fn answer(ticket: u64, clicks: &[Click], kept: &KeptObjects) -> Result<Answe
 /// was picked within, as its PNG would read, so that planning with it gives
 /// the plan its saved file gives.
 pub fn picked(pick: &UsePick) -> SubjectMask {
-    let part = pick.answer.mask(pick.guess);
-    let mask = match pick.rect {
-        Some(rect) => maps::placed(&part, rect, pick.width, pick.height),
-        None => part,
-    };
-    photogen_io::mask_as_saved(&mask)
+    photogen_io::mask_as_saved(&photogen_models::place::picked(&pick.answer, pick.guess, pick.rect, pick.width, pick.height))
 }
 
 pub use photogen_io::read_settings;
@@ -335,8 +330,8 @@ impl Host for Native {
         });
     }
 
-    fn can_run_models(&self) -> bool {
-        true
+    fn why_no_model(&self, _: ModelUse) -> Option<String> {
+        None
     }
 
     fn model_state(&self, model: &'static ModelFile) -> ModelState {

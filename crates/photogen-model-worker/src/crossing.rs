@@ -102,6 +102,18 @@ impl AnswerData {
     }
 }
 
+/// A guess the page asks to have brought to the image's size: the answer
+/// it is in, which guess, the pixels of the crop the photo was seen within
+/// (none for all of it) and the whole image's size.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct UseData {
+    pub answer: AnswerData,
+    pub guess: usize,
+    pub rect: Option<[usize; 4]>,
+    pub width: usize,
+    pub height: usize,
+}
+
 /// What the worker tells the page about the run started with `ticket`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Reply {
@@ -110,7 +122,8 @@ pub enum Reply {
     /// A depth map or subject mask of the whole image, as its PNG would
     /// read, and the seconds the run took; or why there is none.
     Made { ticket: u64, result: Result<(Map, f64), String> },
-    /// The photo was seen for picking, in this many seconds.
+    /// The photo was seen for picking, in this many seconds; 0 when the
+    /// same photo and crop had been seen already.
     Seen { ticket: u64, result: Result<f64, String> },
     /// The answer to the clicks of `request`, and the seconds it took.
     Answered { ticket: u64, request: u64, result: Result<(AnswerData, f64), String> },

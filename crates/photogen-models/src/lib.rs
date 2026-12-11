@@ -436,6 +436,22 @@ mod with_models {
     }
 
     #[test]
+    #[ignore = "needs the depth and click models; see the module's note"]
+    fn models_read_from_their_bytes_answer_as_read_from_their_files() {
+        // As a browser reads them, having kept the files itself.
+        let image = disc(120, 80);
+        let bytes = |file: &ModelFile| std::fs::read(model(file)).unwrap();
+        let from_file = depth(&image, &model(&DEPTH), &unwatched).unwrap();
+        assert_eq!(Depth::from_bytes(&bytes(&DEPTH), &unwatched).unwrap().estimate(&image, &unwatched).unwrap(), from_file);
+        let read = Objects::load(&model(&OBJECT_ENCODER), &model(&OBJECT_DECODER), &unwatched).unwrap();
+        let taken = Objects::from_bytes(&bytes(&OBJECT_ENCODER), &bytes(&OBJECT_DECODER), &unwatched).unwrap();
+        let click = [Click::on(0.5, 0.5)];
+        let answer = |objects: &Objects| objects.answer(&objects.see(&image, &unwatched).unwrap(), &click, &unwatched).unwrap();
+        assert_eq!(answer(&taken), answer(&read));
+        assert!(Depth::from_bytes(b"not a model", &unwatched).is_err());
+    }
+
+    #[test]
     #[ignore = "needs the depth model; see the module's note"]
     fn a_run_stops_part_way_when_asked() {
         let image = disc(100, 100);

@@ -150,32 +150,37 @@ pub fn subject(ticket: u32, within: Option<Vec<f64>>) {
     post(&Reply::Made { ticket, result: result.map(|map| (map, now() - started)) });
 }
 
-/// Sees the image held, within `crop`, for the picking `ticket`.
+/// Sees the image held, within `crop`, for the picking `ticket`, unless it
+/// was seen within that crop already.
 #[wasm_bindgen]
 pub fn see(ticket: u32, within: Option<Vec<f64>>) {
     let ticket = u64::from(ticket);
     let started = now();
-    let result = watched(ticket, |watch| MODELS.with(|m| m.borrow_mut().see(ticket, crop(within), watch)));
-    post(&Reply::Seen { ticket, result: result.map(|()| now() - started) });
+    let crop = crop(within);
+    let result = match MODELS.with(|m| m.borrow_mut().seen_already(ticket, crop)) {
+        true => Ok(0.0),
+        false => watched(ticket, |watch| MODELS.with(|m| m.borrow_mut().see(ticket, crop, watch))).map(|()| now() - started),
+    };
+    post(&Reply::Seen { ticket, result });
 }
 
 /// Answers clicks on the photo seen for the picking `ticket`: three values
 /// each, x and y as shares of the part seen, and 1 on the object or 0 not.
 #[wasm_bindgen]
 pub fn answer(ticket: u32, request: u32, clicks: Vec<f32>) {
-    let ticket = u64::from(ticket);
-    let request = u64::from(request);
+    let (ticket, request) = (u64::from(ticket), u64::from(request));
     let started = now();
-    let clicks: Vec<Click> = clicks.chunks_exact(3).map(|c| Click { x: c[0], y: c[1], object: c[2] > 0.5 }).collect();
-    let result = MODELS.with(|m| m.borrow_mut().answer(ticket, request, &clicks));
+    let clicks: Vec<Click> = clicks.as_chunks::<3>().0.iter().map(|&[x, y, on]| Click { x, y, object: on > 0.5 }).collect();
+    let result = MODELS.with(|m| m.borrow().answer(ticket, &clicks));
     post(&Reply::Answered { ticket, request, result: result.map(|a| (a, now() - started)) });
 }
 
-/// Brings guess `guess` of the answer to `request` to the image's size.
+/// Brings the guess the page asks for (a [`crossing::UseData`]) to the
+/// image's size, for the picking `ticket`.
 #[wasm_bindgen]
-pub fn picked(ticket: u32, request: u32, guess: usize) {
+pub fn use_guess(ticket: u32, asked: &[u8]) {
     let ticket = u64::from(ticket);
-    let request = u64::from(request);
-    let result = MODELS.with(|m| m.borrow().picked(ticket, request, guess));
+    let result = crossing::decode(asked).and_then(crate::work::picked);
     post(&Reply::Picked { ticket, result });
 }
+

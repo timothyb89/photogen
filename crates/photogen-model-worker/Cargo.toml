@@ -24,6 +24,10 @@ photogen-models = { path = "../photogen-models", default-features = false }
 serde = { version = "1", features = ["derive"] }
 postcard = { version = "1", default-features = false, features = ["alloc"] }
 
+# The worker's work is tested on the desktop, which needs the runtime.
+[dev-dependencies]
+photogen-models = { path = "../photogen-models", default-features = false, features = ["run"] }
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = "0.3"
 wasm-bindgen = "0.2"

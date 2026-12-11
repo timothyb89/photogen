@@ -31,6 +31,7 @@ check-browser:
     cargo check -p photogen-models --target wasm32-unknown-unknown --no-default-features
     cargo check -p photogen-td1s --target wasm32-unknown-unknown --no-default-features
     cargo check -p photogen-app --target wasm32-unknown-unknown
+    cargo check -p photogen-model-worker --features run --target wasm32-unknown-unknown
 
 # Run the desktop app.
 app *args:
@@ -50,14 +51,23 @@ web: && _web-files
     cargo build --release -p photogen-app --target wasm32-unknown-unknown
     wasm-bindgen --target web --no-typescript --remove-name-section --remove-producers-section --out-dir {{ web_out }} target/wasm32-unknown-unknown/release/photogen-app.wasm
     wasm-bindgen --target web --no-typescript --remove-name-section --remove-producers-section --out-dir {{ web_out }} target/wasm32-unknown-unknown/release/photogen-worker.wasm
+    just web-models
+
+# The image models' worker program, loaded only when a model is asked for.
+# Built with WebAssembly's SIMD (in every current browser), which runs the
+# models about three times as fast, in a folder of its own so that the
+# page's program is not rebuilt with it.
+web-models:
+    cargo build --release -p photogen-model-worker --features run --target wasm32-unknown-unknown --target-dir target/models --config "target.wasm32-unknown-unknown.rustflags=['-C','target-feature=+simd128']"
+    wasm-bindgen --target web --no-typescript --remove-name-section --remove-producers-section --out-dir {{ web_out }} target/models/wasm32-unknown-unknown/release/photogen-model-worker.wasm
 
 [unix]
 _web-files:
-    cp crates/photogen-app/web/index.html crates/photogen-app/web/worker.js {{ web_out }}/
+    cp crates/photogen-app/web/index.html crates/photogen-app/web/worker.js crates/photogen-model-worker/web/models.js {{ web_out }}/
 
 [windows]
 _web-files:
-    Copy-Item crates/photogen-app/web/index.html, crates/photogen-app/web/worker.js {{ web_out }}/
+    Copy-Item crates/photogen-app/web/index.html, crates/photogen-app/web/worker.js, crates/photogen-model-worker/web/models.js {{ web_out }}/
 
 # Serve the built page at http://127.0.0.1:8765 to try it.
 serve:

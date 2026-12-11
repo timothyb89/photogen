@@ -1,18 +1,13 @@
 //! The model worker's work, apart from the browser: the models it has
-//! read, the image it holds, the photo seen for picking and the answers
-//! given since, and each run made exactly as the desktop makes it (the
-//! same crop, the same placing back, maps rounded as their PNGs store
-//! them), so that a map made in a browser plans the print the desktop's
-//! does. It is tested on the desktop.
+//! read, the image it holds, the photo seen for picking, and each run made
+//! exactly as the desktop makes it (the same crop, the same placing back,
+//! maps rounded as their PNGs store them), so that a map made in a browser
+//! plans the print the desktop's does. It is tested on the desktop.
 
 use photogen_core::raster::LinearImage;
-use photogen_models::{Answer, Click, Depth, Objects, Seen, Subject, Watch, place};
+use photogen_models::{Click, Depth, Objects, Seen, Subject, Watch, place};
 
-use crate::crossing::{AnswerData, Map};
-
-/// The answers kept for "Use": the latest few, as the page uses only the
-/// one it shows.
-const ANSWERS_KEPT: usize = 4;
+use crate::crossing::{AnswerData, Map, UseData};
 
 /// Which model a run needs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,14 +28,16 @@ impl Model {
     }
 }
 
-/// A photo seen for picking: under which picking, within which pixels of
-/// the image, and the encoder's sight of it.
+/// A photo seen for picking: under which picking, within which crop of the
+/// image held, and the encoder's sight of it.
 struct Sight {
     ticket: u64,
-    rect: Option<[usize; 4]>,
+    crop: Option<[f64; 4]>,
     seen: Seen,
 }
 
+/// What the worker holds between requests. The models stay read until the
+/// page ends the worker; the photo seen, until another image or crop is.
 #[derive(Default)]
 pub struct Models {
     depth: Option<Depth>,
@@ -48,7 +45,6 @@ pub struct Models {
     objects: Option<Objects>,
     image: Option<LinearImage>,
     sight: Option<Sight>,
-    answers: Vec<(u64, u64, Answer)>,
 }
 
 fn said(e: impl std::fmt::Display) -> String {
@@ -61,7 +57,6 @@ impl Models {
     pub fn hold(&mut self, image: LinearImage) {
         self.image = Some(image);
         self.sight = None;
-        self.answers.clear();
     }
 
     pub fn loaded(&self, model: Model) -> bool {
@@ -109,46 +104,89 @@ impl Models {
         Ok(Map::of_mask(&photogen_io::mask_as_saved(&mask)))
     }
 
+    /// Whether the image held was seen within `crop` already; if so it is
+    /// now seen for the picking `ticket`, with nothing run.
+    pub fn seen_already(&mut self, ticket: u64, crop: Option<[f64; 4]>) -> bool {
+        match self.sight.as_mut().filter(|s| s.crop == crop) {
+            Some(sight) => {
+                sight.ticket = ticket;
+                true
+            }
+            None => false,
+        }
+    }
+
     /// Sees the image within `crop` for the picking `ticket`.
     pub fn see(&mut self, ticket: u64, crop: Option<[f64; 4]>, watch: Watch) -> Result<(), String> {
+        // A photo no longer to be clicked on is let go before the next is seen.
+        self.sight = None;
         let model = self.objects.as_ref().ok_or("the click model is not loaded")?;
         let image = self.image.as_ref().ok_or("the model worker holds no image")?;
         let rect = place::subject_rect(image, crop)?;
         let seen = model.see_within(image, rect.unwrap_or([0, 0, image.width, image.height]), watch).map_err(said)?;
-        self.sight = Some(Sight { ticket, rect, seen });
-        self.answers.clear();
+        self.sight = Some(Sight { ticket, crop, seen });
         Ok(())
     }
 
     /// The answer to `clicks`, shares of the part seen, on the photo seen
-    /// for the picking `ticket`; kept as `request` for "Use".
-    pub fn answer(&mut self, ticket: u64, request: u64, clicks: &[Click]) -> Result<AnswerData, String> {
+    /// for the picking `ticket`.
+    pub fn answer(&self, ticket: u64, clicks: &[Click]) -> Result<AnswerData, String> {
         let model = self.objects.as_ref().ok_or("the click model is not loaded")?;
         let sight = self.sight.as_ref().filter(|s| s.ticket == ticket).ok_or("the photo is no longer seen; pick again")?;
         let answer = model.answer(&sight.seen, clicks, &photogen_models::unwatched).map_err(said)?;
-        let data = AnswerData::of(&answer);
-        self.answers.push((ticket, request, answer));
-        let excess = self.answers.len().saturating_sub(ANSWERS_KEPT);
-        self.answers.drain(..excess);
-        Ok(data)
+        Ok(AnswerData::of(&answer))
+    }
+}
+
+/// The guess the page asks for at the whole image's size, placed back from
+/// the crop it was picked within, as its PNG would read: what the desktop's
+/// "Use" makes.
+pub fn picked(asked: UseData) -> Result<Map, String> {
+    let answer = asked.answer.into_answer();
+    if asked.guess >= answer.guesses.len() {
+        return Err(format!("there is no guess {}", asked.guess));
+    }
+    let mask = place::picked(&answer, asked.guess, asked.rect, asked.width, asked.height);
+    Ok(Map::of_mask(&photogen_io::mask_as_saved(&mask)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use photogen_models::{Answer, Guess};
+
+    fn image() -> LinearImage {
+        LinearImage { width: 8, height: 6, pixels: vec![[0.5; 3]; 48] }
     }
 
-    /// Guess `guess` of the answer to `request` at the whole image's size,
-    /// placed back from the crop it was picked within, as its PNG would
-    /// read.
-    pub fn picked(&self, ticket: u64, request: u64, guess: usize) -> Result<Map, String> {
-        let image = self.image()?;
-        let sight = self.sight.as_ref().filter(|s| s.ticket == ticket).ok_or("the photo is no longer seen; pick again")?;
-        let (_, _, answer) =
-            self.answers.iter().find(|(t, r, _)| *t == ticket && *r == request).ok_or("that answer is no longer held; click again")?;
-        if guess >= answer.guesses.len() {
-            return Err(format!("there is no guess {guess}"));
-        }
-        let part = answer.mask(guess);
-        let mask = match sight.rect {
-            Some(rect) => place::placed(&part, rect, image.width, image.height),
-            None => part,
-        };
-        Ok(Map::of_mask(&photogen_io::mask_as_saved(&mask)))
+    #[test]
+    fn runs_without_their_model_say_so() {
+        let mut models = Models::default();
+        assert_eq!(models.depth(&photogen_models::unwatched), Err("the depth model is not loaded".into()));
+        models.hold(image());
+        assert!(models.see(1, None, &photogen_models::unwatched).unwrap_err().contains("not loaded"));
+        assert!(!models.seen_already(1, None));
+        assert!(models.answer(1, &[]).is_err());
+        assert!(!models.loaded(Model::Objects));
+        assert!(models.load(Model::Objects, &[b"one"], &photogen_models::unwatched).unwrap_err().contains("1 files"));
+        assert_eq!(Model::named("objects"), Some(Model::Objects));
+        assert_eq!(Model::named("eyes"), None);
+    }
+
+    #[test]
+    fn a_guess_used_in_the_browser_is_the_mask_the_desktop_makes() {
+        let (width, height) = (40, 30);
+        let side = photogen_models::objects::LOW_SIDE;
+        // A guess sure of the left half of the part seen.
+        let low: Vec<f32> = (0..side * side).map(|i| if i % side < side / 2 { 8.0 } else { -8.0 }).collect();
+        let answer = Answer::new(vec![Guess { confidence: 0.9, low }], 1, 20, 10);
+        let rect = Some([10, 5, 30, 15]);
+        let asked = UseData { answer: AnswerData::of(&answer), guess: 0, rect, width, height };
+        let map = picked(asked.clone()).unwrap();
+        let desktop = photogen_io::mask_as_saved(&place::picked(&answer, 0, rect, width, height));
+        assert_eq!(map.into_mask().unwrap(), desktop);
+        assert!(desktop.coverage[10 * width + 12] > 0.9 && desktop.coverage[10 * width + 28] < 0.1);
+        assert_eq!(desktop.coverage[2 * width + 12], 0.0, "nothing is kept outside the crop");
+        assert!(picked(UseData { guess: 3, ..asked }).is_err());
     }
 }

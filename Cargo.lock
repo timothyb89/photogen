@@ -2869,6 +2869,7 @@ dependencies = [
  "js-sys",
  "photogen-core",
  "photogen-io",
+ "photogen-model-worker",
  "photogen-models",
  "photogen-td1s",
  "postcard",
