@@ -147,8 +147,9 @@ and `suggest`; in the app, `library.rs`, `suggestions.rs`,
 - Readings are kept per product (brand and name), not per spool, and all
   of a filament's readings are judged together: a new spool of another
   batch must outnumber the old one's agreeing readings to settle.
-- In a browser the meter is not read; the library window says so. Reading
-  it over Web Serial is a task under [UI](ui.md).
+- In a browser the meter is read over Web Serial only where the browser
+  has it (Chrome, Edge and Opera on the desktop), and that has not been
+  tried with the meter ([UI](ui.md)).
 
 ## TD1S
 

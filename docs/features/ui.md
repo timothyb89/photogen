@@ -110,6 +110,20 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
 - **The image models** are not run: "Make", "Find" and "Pick…" are
   disabled with a sentence saying so ("Pick…" says picking by clicking is
   not available there yet), and opening a map file works.
+- **The TD1S** is read over Web Serial (`web/meter.rs`) in browsers that
+  have it (Chrome, Edge and Opera on the desktop) and on a page served
+  over https or from this machine. The browser lists the ports and the
+  user chooses, so the TD1S row has "Choose the meter…", which opens the
+  browser's list with the TD1S's USB ids as its filter; the browser
+  remembers the choice, and on later visits the page opens a port it was
+  allowed before without asking. The port is opened at 115200 baud with
+  DTR and RTS raised, its bytes are made lines and readings by
+  `photogen_td1s`, as on the desktop, and a reading then goes where it
+  goes there. Other browsers' rows say plainly that they cannot read a
+  serial port and that Chrome, Edge or Opera, the desktop app and
+  `photogen library read` can; a page that is not a secure context says
+  it needs https. `navigator.serial` is reached by name, so no unstable
+  web-sys bindings are needed.
 
 - **A toolbar along the top.** Open an image, export a 3MF (with the
   frame option, disabled with its reason for a cutout), draw the crop, and
@@ -257,8 +271,8 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
   with it…".
   Readings are written one at a time, each after the last has been read
   back. A library changed only in its readings is not planned or ranked
-  again. In a browser the row says reading the meter is not available
-  there yet.
+  again. In a browser the meter is read over Web Serial (see "In a
+  browser" above).
 - **The first run.** With no library at all (no library of one's own and,
   on the desktop, no HueForge library to read), the Filaments section
   says what a filament library is for (each filament's color and its TD,
@@ -670,6 +684,15 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
   the meter itself, losing it and finding it again, and the row driven by
   hand are untried. A reading arriving while the filament's form is open
   goes to the form's filament, not the one chosen in the list.
+- **The TD1S over Web Serial** has been built and checked only so far:
+  the page builds and starts, and headless Chrome on a page served from
+  this machine has `navigator.serial` and refuses a port chooser not
+  opened by a click, as the page expects. No port was chosen, so opening
+  the meter, raising DTR and RTS, and reading it in a browser are untried,
+  and so is whether egui's handling of a click still counts as the user's
+  gesture for the browser. In headless Chrome `getPorts` gave no answer
+  within 2 s; if a real browser did the same, the row would stay at
+  "looking for it…", with "Choose the meter…" still there.
 - Only an image can be dropped on the window, not a depth map or a mask.
   Dropping onto a map's row would tell them apart, but where the pointer
   is during a file drag is not reliably known on Windows and could not be
@@ -762,7 +785,8 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - [x] A TD1S row in the library window: the meter found and listened for, readings kept with the chosen filament and used with one click
 - [x] The TD1S row shows how many readings agree, marks the odd ones, and uses only a settled value
 - [ ] The TD1S row tried by hand with the meter plugged in
-- [ ] The TD1S read in the browser page, over Web Serial
+- [x] The TD1S read in the browser page over Web Serial, where the browser has it, and said plainly where it has not
+- [ ] The TD1S read over Web Serial with the meter, by hand in a real browser
 - [x] Depth maps made in the app
 - [x] Subject masks made in the app
 - [x] The subject picked in the app by clicking it: the model's guess shown at once as a tint, stepped smaller or larger, and used as a found mask is

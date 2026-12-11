@@ -338,6 +338,18 @@ pub trait Host {
     fn watch_meter(&mut self, port: Option<String>);
     /// Stops listening for the meter, letting its port go.
     fn stop_meter(&mut self);
+    /// Whether the user must choose the meter here before it is read: in a
+    /// browser, from the browser's own list of ports, the first time.
+    fn meter_chosen_by_hand(&self) -> bool {
+        false
+    }
+    /// Asks the user to choose the meter, where [`Host::meter_chosen_by_hand`];
+    /// answered as [`Host::watch_meter`] is.
+    fn choose_meter(&mut self) {}
+    /// Why the meter cannot be read here, where [`Host::can_read_meter`] is false.
+    fn why_no_meter(&self) -> String {
+        "Reading the TD1S is not available here; the desktop app and `photogen library read` can read it.".into()
+    }
     /// Answers that have arrived since the last call.
     fn poll(&mut self) -> Vec<Event>;
     /// A standing remark on how planning runs here, for the status line,

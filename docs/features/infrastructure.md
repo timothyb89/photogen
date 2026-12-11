@@ -9,10 +9,10 @@ no license file, remote or CI.
 
 - A Cargo workspace (edition 2024) with `photogen-core`, `photogen-io`,
   `photogen-models`, `photogen-td1s`, `photogen-cli` and `photogen-app`.
-- Tests: 179 unit tests in the core, 86 in the app, 26 in the models crate,
+- Tests: 179 unit tests in the core, 87 in the app, 26 in the models crate,
   10 in the file crate, 9 in the meter crate, 1 in the command line and
   nine end-to-end tests that run the real binary on simulated photos of
-  charts and prints, on pictures with masks and on a replayed meter: 320
+  charts and prints, on pictures with masks and on a replayed meter: 321
   in all (2026-12-10). All pass; clippy is clean; the
   core builds for `wasm32-unknown-unknown` without default features, and
   so do `photogen-models` (with or without its `run` feature, which

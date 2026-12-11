@@ -2817,3 +2817,24 @@ unless said otherwise):
   start, without the TD1S line (`out/web-shots/first-visit.png`). The
   starter button was not clicked there: storing the library and its
   calibration in the browser's storage is untried.
+
+## 2026-12-10: the TD1S over Web Serial in the browser page
+
+- **Built, not tried with the meter.** The page reads the TD1S through
+  `navigator.serial` with the same line parsing as the desktop; the user
+  chooses the port from the browser's list ("Choose the meter…", filtered
+  to E4B2:0045).
+- **Checked in headless Chrome** on a scratch page served from this
+  machine (`out/web/serial-check.html`, not kept in the repository): the
+  page is a secure context; `navigator.serial` is there with `getPorts`
+  and `requestPort`; `requestPort` without a click is refused
+  ("SecurityError: … Must be handling a user gesture to show a permission
+  request"), which is why the page asks only from a button; `getPorts`
+  gave no answer within 2 s. The page built from this tree starts as
+  before (`out/web-shots/first-visit-2.png`).
+- **Not checked:** choosing the port (a person must click in the browser's
+  own list, which headless Chrome does not show), opening it, DTR and RTS,
+  reading, and whether a click handled by egui on its next frame still
+  counts as a user gesture. The meter is plugged into this machine on
+  COM14.
+- Tests: 321 pass, 11 ignored.

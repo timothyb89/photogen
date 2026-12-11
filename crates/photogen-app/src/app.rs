@@ -1975,6 +1975,9 @@ mod tests {
         /// Each time the meter was listened for, and on which port.
         meter_watches: Vec<Option<String>>,
         meter_stops: usize,
+        /// The meter is chosen by hand from the browser's list, as over Web Serial.
+        meter_by_hand: bool,
+        meter_choices: usize,
         /// Libraries asked to be made from a starter set: the set, and where.
         starts: Vec<(usize, PathBuf)>,
         answers: Vec<Event>,
@@ -2071,6 +2074,12 @@ mod tests {
         }
         fn stop_meter(&mut self) {
             self.0.borrow_mut().meter_stops += 1;
+        }
+        fn meter_chosen_by_hand(&self) -> bool {
+            self.0.borrow().meter_by_hand
+        }
+        fn choose_meter(&mut self) {
+            self.0.borrow_mut().meter_choices += 1;
         }
         fn poll(&mut self) -> Vec<Event> {
             std::mem::take(&mut self.0.borrow_mut().answers)
@@ -2696,6 +2705,40 @@ mod tests {
         frame(&ctx, &mut app, 0.0);
         frame(&ctx, &mut app, 0.1);
         assert!(calls.borrow().meter_watches.is_empty());
+    }
+
+    #[test]
+    fn over_web_serial_the_meter_is_chosen_by_hand_then_read_as_on_the_desktop() {
+        let calls = Rc::new(RefCell::new(Calls { no_models: true, ..Calls::default() }));
+        let mut app = App::new(Box::new(Fake(calls.clone())), SNAPMAKER_U1, None, Startup::default());
+        let ctx = egui::Context::default();
+        answer(&calls, own_library(filaments()));
+        app.open_library_window(false);
+        frame(&ctx, &mut app, 0.0);
+        // A host that cannot read it is not asked to choose it.
+        app.choose_meter();
+        assert_eq!(calls.borrow().meter_choices, 0);
+
+        // One that can, through the browser's list.
+        let calls = Rc::new(RefCell::new(Calls { meter_by_hand: true, ..Calls::default() }));
+        let mut app = App::new(Box::new(Fake(calls.clone())), SNAPMAKER_U1, None, Startup::default());
+        answer(&calls, own_library(filaments()));
+        app.open_library_window(false);
+        frame(&ctx, &mut app, 0.0);
+        assert_eq!(calls.borrow().meter_watches, [None], "ports granted before are tried at once");
+        let note = "choose it once with \u{201c}Choose the meter\u{2026}\u{201d}".to_string();
+        answer(&calls, Event::Meter(crate::host::MeterNews::Looked(photogen_td1s::Found { port: None, ports: Vec::new(), note: Some(note) })));
+        frame(&ctx, &mut app, 0.1);
+        app.choose_meter();
+        assert_eq!(calls.borrow().meter_choices, 1);
+        // Chosen, it is listened to and its readings go where they go on the desktop.
+        answer(&calls, Event::Meter(crate::host::MeterNews::Listening("the TD1S (USB E4B2:0045)".into())));
+        app.read_meter_into("Test", "White");
+        let reading = meter_reading(4.1, [0xf0, 0xf0, 0xe8], 1);
+        reading_arrives(&calls, &reading);
+        frame(&ctx, &mut app, 0.2);
+        let (saved, _) = written(&calls);
+        assert_eq!(saved.filaments[saved.position("Test", "White").unwrap()].readings, [reading]);
     }
 
     /// A screen opened for the first time on a machine with nothing: no
