@@ -2,8 +2,8 @@
 
 Measures a filament's real optics from a photo of a printed chart.
 
-**Status:** working end to end; four filaments measured from two charts and
-a printed sheet, all photographed under one light and fitted together.
+**Status:** working end to end; eight filaments measured from four charts
+and a printed sheet, all photographed under one light and fitted together.
 **Code:** `calibration.rs` (chart and fit), `capture.rs` (photo reading),
 `validation.rs` (reading files), `tools/develop_raw.py`, CLI `calibration`,
 `calibrate` and `fit`.
@@ -57,12 +57,23 @@ on a tripod under a ring light:
   have not seen, to 1.9 on average and 95% under 3.8.
 - Photographed hand-held with side light (2026-12-07) the same charts gave
   1.9%, then 3.0 and 9.7. The tail was the photos'.
-- `calibration.json` holds one fit of the step chart, the validation chart
-  and the four-panel sheet, which it matches to 1.4, 1.3 and 1.0 on
-  average. It predicts the first print's photo, which it has not seen and
-  which was lit the old way, to 4.0 (the old calibration: 4.7).
+- `calibration.json` holds one fit of five readings (2026-12-10): the
+  step chart, the validation chart and the four-panel sheet, which it
+  matches to 1.4, 1.3 and 1.0 on average as before, and two more step
+  charts, matched to 0.7 and 0.8. The fit of the first three predicted the
+  first print's photo, which it had not seen and which was lit the old
+  way, to 4.0 (the calibration before it: 4.7).
 - Measured filaments: Charcoal Black, Cotton White, Translucent Yellow,
-  Translucent Cyan.
+  Translucent Cyan, Army Dark Green, Translucent Magenta, Panchroma Orange,
+  Panchroma Purple. The first four moved by a level or two when the last
+  four were added.
+- The three opaque newcomers hide far more per layer than their library
+  TDs say (Army Dark Green 87% against 51%, Panchroma Orange 74% against
+  31%), which overturned the filament sets suggested from library values
+  ([filament library](filament-library.md)).
+- A wider, softer lens at about a stop less exposure read two charts as
+  well as the 16 mm prime had (evenness 94%, identical patches within
+  1.0%, fits of 0.8% and 1.2%).
 
 ## Taking a usable photo
 
@@ -92,7 +103,14 @@ on a tripod under a ring light:
   differently the chart must be read with the roles swapped by hand
   (`--black`, `--white`, `--filaments` in loaded order).
 - Corner finding and raw development are in the Python helper, not the main
-  tool, and the helper needs a dark border on light paper.
+  tool. The helper finds whatever is printed darker than half the paper's
+  level. A chart printed as laid out has a white base, whose margin it
+  cannot see: it must be told the margin and the chart's size
+  (`--light-margin 2 --chart-mm 76x68`) and works outwards from the
+  patches, refusing when the patches' shape does not fit that size. A chart
+  whose last row is too light all along would be misread or refused.
+- The chart has no dark edge of its own when printed as laid out, which is
+  why the helper needs telling.
 - The absolute scale rests on an assumed paper reflectance (0.85), lowered
   automatically if a patch would otherwise exceed 0.98. Two photos on the
   same paper differed by 5%, so the scale of a calibration is only that
@@ -115,7 +133,9 @@ on a tripod under a ring light:
 - [ ] Give the calibration chart the validation chart's frame, spread references and tool strip
 - [ ] Find chart corners in the main tool
 - [ ] Read raw files in the main tool (an LGPL decoder is accepted, behind an optional feature; see [roadmap](../roadmap.md))
-- [ ] Calibrate the remaining owned filaments (17 of 21 unmeasured)
+- [ ] Calibrate the remaining owned filaments (13 of 21 unmeasured)
+- [x] Read charts printed on a white base, whose margin cannot be told from the paper
+- [ ] Give the chart an edge the corner finder can see without being told its size
 - [x] Fit one set of optics from several charts and photos together (`photogen fit`)
 - [x] Keep highlights within range when developing, and report clipped patches when reading
 - [x] Straighten lens distortion and find corners reliably when the print fills the frame

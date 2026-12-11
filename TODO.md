@@ -4,14 +4,14 @@ The state of each area in one line. Details, task lists and open questions
 are in the linked plan. The order of work is in
 [docs/roadmap.md](docs/roadmap.md).
 
-Last updated: 2026-12-10. Overall: 138 of 208 tasks done.
+Last updated: 2026-12-10. Overall: 139 of 210 tasks done.
 
 ## Areas
 
 | Area | Goal | Tasks | Headline measure | Plan |
 |---|---|---|---|---|
 | Optical model | Predict the color of any stack of filament layers. | 5 / 7 | Predicted vs printed mixes: 1.9 mean, 95% under 3.8, from optics that had not seen them | [plan](docs/features/optical-model.md) |
-| Calibration | Measure a filament's real optics from a photo of a printed chart. | 10 / 15 | 4 of 21 owned filaments measured, from 2 charts and a printed sheet under one light | [plan](docs/features/calibration.md) |
+| Calibration | Measure a filament's real optics from a photo of a printed chart. | 11 / 17 | 8 of 21 owned filaments measured, from 4 charts and a printed sheet under one light; one set of optics fits all five photos to 0.7 to 1.4 | [plan](docs/features/calibration.md) |
 | Validation | Check that measured optics predict mixed stacks on a real print. | 9 / 11 | 68 mixes: mean 1.9 held out; printed photos: 4.0 (first print), 1.6 to 3.1 (four panels), 2.0 (a level panel the calibration had not seen) | [plan](docs/features/validation.md) |
 | Flat mode | Plan a level-topped print with color mixed through thin layers. | 8 / 12 | 1 photo and 3 test panels printed and judged; the defaults stand | [plan](docs/features/flat-mode.md) |
 | Relief mode | Plan a print whose height carries the tones, with color by region. | 6 / 10 | 1 panel printed: matches its prediction to 2.0, but judged odd and worse at blending color; not the default | [plan](docs/features/relief-mode.md) |
@@ -34,7 +34,7 @@ Last updated: 2026-12-10. Overall: 138 of 208 tasks done.
 - Print taller texture on an image that suits it better than the frog; the user's dog photo, cut out, is their candidate. ([depth and texture](docs/features/depth-and-texture.md))
 - Reshape depth so a subject stands out and has form of its own. ([depth and texture](docs/features/depth-and-texture.md))
 - A 0.2 mm nozzle trial of the frog crop, later: the user expects it to lengthen prints substantially. ([tone and detail](docs/features/tone-and-detail.md), [export](docs/features/export.md))
-- A second image at 0.4 mm, to check that the frog's lessons hold; by prediction the other test images need filaments not yet charted. ([calibration](docs/features/calibration.md))
+- A second image at 0.4 mm, to check that the frog's lessons hold: one of the user's photos with Charcoal Black, Cotton White, Translucent Magenta and Translucent Yellow, all measured now. ([calibration](docs/features/calibration.md), [filament library](docs/features/filament-library.md))
 - Remove glare by place in the frame from readings of dark tones. ([validation](docs/features/validation.md))
 - Account for light spreading between small regions, which the detailed panel shows the model lacks. ([flat](docs/features/flat-mode.md))
 - Design one chart that carries both steps and mixes. ([calibration](docs/features/calibration.md))
@@ -43,8 +43,7 @@ Last updated: 2026-12-10. Overall: 138 of 208 tasks done.
 
 - After printing a keychain: whether the loop's least height (1.6 mm with the base, so taller than a level piece), the loop's being left out of the width asked for when sized by the subject, and the hole's 1.2 mm wall are right. ([depth and texture](docs/features/depth-and-texture.md))
 - A look at the reworked desktop screen: the toolbar, the statistics panel that starts closed, the crop tool, the checkerboard behind cutouts, the 3D view, the filament screen ("Suggest…" and "Manage…"; your first change there makes your own library from HueForge's), and "Make" and "Find" on the depth map and subject mask rows (try "Find" after cropping to the subject). Optionally the browser page, built and served as ui.md says under "In a browser": it now plans in a worker, so it stays live and has a Stop button (the desktop has one too). ([UI](docs/features/ui.md))
-- Two step charts laid out in `out/next/` for an idle printer: Army Dark Green with Translucent Magenta, and Panchroma Orange with Panchroma Purple. Each wants a tripod and ring-light photo with its raw file afterwards. ([depth and texture](docs/features/depth-and-texture.md), [calibration](docs/features/calibration.md))
-- Which owned filaments to chart next; suggested, from what your own photos call for: Army Dark Green, Panchroma Orange, Panchroma Purple and Translucent Magenta, then Panchroma Yellow. No new filament is recommended. ([filament library](docs/features/filament-library.md))
+- Optional: which owned filaments to chart next. None is needed for the next print: the best set for your photos (Charcoal Black, Cotton White, Translucent Magenta, Translucent Yellow) is measured. Sets just below it lean on Panchroma Yellow, Panchroma Black, Army Blue and Translucent Natural. ([filament library](docs/features/filament-library.md))
 - Optional: a photo of the first print with the new setup, to tell how much of its larger error was the old photo. ([validation](docs/features/validation.md))
 - Whether MobileSAM may ship and be fetched on first use, for clicking on objects (code Apache-2.0, weights tagged MIT, trained on a 1% sample of SA-1B, "research purposes only"); runner-up SAM 2 tiny. `photogen object` already fetches it on first use, as the other models are fetched. ([depth and texture](docs/features/depth-and-texture.md), [roadmap](docs/roadmap.md))
 - Whether a library to start from may ship makers' published colors and TDs (Polymaker's sheet, for one), for people with no HueForge library. ([filament library](docs/features/filament-library.md))

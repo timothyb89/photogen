@@ -2155,3 +2155,115 @@ helper's differ by 0.01 at most, in three of 32):
 - The models crate's existing tests that run the real models still pass
   with the runtime shared, at their former times (subject 23.3 s first,
   13.9 s next).
+
+## 2026-12-10: two more step charts read: green, magenta, orange and purple
+
+Measurements from photos. `out/IMG_0832.CR3` (Charcoal Black, Cotton
+White, Army Dark Green, Translucent Magenta) and `out/IMG_0831.CR3`
+(Charcoal Black, Cotton White, Panchroma Orange, Panchroma Purple), both
+on the tripod with the ring light, taken with a different, wider lens than
+the earlier photos (the user's 16 mm prime), so the chart fills about 40%
+of the frame's width.
+
+**These are the first charts with a white base.** The earlier step chart
+was printed with black and white loaded the other way round, which gave it
+a black base and edge; these were printed as laid out, so their 2 mm
+margin is white on white paper and `tools/develop_raw.py` could not find
+them (it stopped with five corners where it wanted four). The helper now
+finds everything printed darker than half the paper's level, takes the
+dark parts together, fits the block's four sides and, told
+`--light-margin 2 --chart-mm 76x68`, works the chart's corners outwards
+from the patches. Checked by drawing the patch grid on both photos: grid
+lines fall on the patch boundaries to about a pixel. On three earlier
+photos (0824, 0826, 0827) its corners are within 1.2 px of the old
+helper's. A wrong chart size is refused (76x60: "the patches found are
+1.13 times as wide as tall ...").
+
+**The photos read as well as the earlier ones.**
+
+| | 0832 (green, magenta) | 0831 (orange, purple) | 0824 (the earlier step chart) |
+|---|---|---|---|
+| Paper, share of the sensor's range | 14.9% | 14.4% | 34.5% |
+| Lighting evenness | 94% | 94% | 93% |
+| Identical patches vary by | 1.0% of paper white | 0.7% | 1.2% |
+| Fit alone, rms reflectance | 0.8% (9.3% from library values) | 1.2% (8.3%) | 1.1% |
+
+- The lens is no downgrade for charts: evenness, patch variation and fit
+  are as good or better, and black and white read as before (below). The
+  paper is darker at the frame's corners by 8% (0.92 of its level near the
+  chart), against 16% in 0827 with the prime, measured on the developed
+  photos. The lens did not bow the chart's sides enough to be corrected.
+- Both photos are underexposed by about a stop (paper at 15% of the
+  sensor's range against the third asked for), which the helper reports.
+  It cost nothing visible here.
+- Not tested: fine detail. The photos look softer than the prime's, which
+  matters for `compare` on a print with small regions, not for 8 mm
+  patches.
+
+**All five readings fit together** (`photogen fit`: step chart 0824,
+validation chart 0826, the four-panel sheet 0821, then 0832 and 0831):
+
+| Reading | Patches | Mean | 95% under | Exposure (R / G / B) |
+|---|---|---|---|---|
+| 0824 step chart | 72 | 1.4 | 3.6 | 1.000 / 1.000 / 1.000 |
+| 0826 validation chart | 95 | 1.3 | 3.3 | 1.010 / 1.002 / 1.006 |
+| 0821 sheet | 75 | 1.0 | 4.5 | 1.017 / 1.009 / 1.000 |
+| 0832 green, magenta | 72 | 0.7 | 2.4 | 1.039 / 1.024 / 1.033 |
+| 0831 orange, purple | 72 | 0.8 | 2.7 | 1.027 / 1.024 / 1.024 |
+
+Adopted as `calibration.json` (the earlier one is kept as
+`out/calibrate/calibration-before-0831.json`). Thick-sample color and how
+much one 0.08 mm layer hides, library to measured:
+
+| Filament | Library | Measured | Before this fit |
+|---|---|---|---|
+| Charcoal Black | #1c1c1c, 99% | #3f3f41, 100% | #3f3d40, 100% |
+| Cotton White | #e6dddb, 46% | #eeebe4, 31% | #eeebe5, 31% |
+| Translucent Yellow | #f6fa4f, 25% | #e3b644, 7% | #e3b744, 7% |
+| Translucent Cyan | #19abfa, 21% | #3d84c0, 18% | #3d84c0, 19% |
+| Army Dark Green | #515234, 51% | #656b52, 87% | new |
+| Translucent Magenta | #d93b90, 15% | #a55672, 42% | new |
+| Panchroma Orange | #f67419, 31% | #f78636, 74% | new |
+| Panchroma Purple | #6c47b2, 100% | #7864a4, 95% | new |
+
+- The earlier four barely move, and the earlier three readings fit as
+  before (1.4, 1.3, 1.0). The frog with the charted four is predicted the
+  same under both (mean 3.5, 95% under 7.9; 3,102 regions against 3,019).
+- **The three new opaque filaments hide far more than their library TDs
+  say:** Army Dark Green 87% a layer where the library implied 51%,
+  Panchroma Orange 74% against 31%. Translucent Magenta hides 42% against
+  15%. A translucent filament's thick-sample color is the least certain
+  number here: 16 layers do not make a thick sample of it.
+
+**What this does to the suggestions for the user's photos** (predictions;
+the two-faces photo at 180 mm, flat, five layers on a 1 mm base; base
+first):
+
+| Set | Before, from library values | Now |
+|---|---|---|
+| Cotton White, Army Dark Green, Panchroma Purple, Panchroma Orange (`suggest`'s first on 2026-12-09) | 4.6 | 9.9 |
+| Cotton White, Charcoal Black, Army Dark Green, Panchroma Orange | 5.1 | 5.9 |
+| Charcoal Black, Cotton White, Translucent Magenta, Translucent Yellow | 5.0 | 4.6 |
+| Cotton White, Charcoal Black, Translucent Magenta, Translucent Yellow | not run | 4.5 |
+| Charcoal Black, Cotton White, Translucent Yellow, Translucent Cyan (the first four charted) | 7.5 | 7.4 |
+
+- The set suggested first on 2026-12-09 was an artefact of library
+  values: filaments that hide in one or two layers cannot blend in five
+  thin ones. This is the second time library values have misled (the first
+  was the charted four at 15.4 against 2.3 on a print).
+- `suggest` now ranks Cotton White (base), Charcoal Black, Translucent
+  Magenta, Translucent Yellow first for the two-faces photo (3.6 on its
+  small sample) and Charcoal Black (base), Cotton White, Translucent
+  Magenta, Translucent Yellow first for the dog cutout judged by its
+  subject (2.6). **Every filament in that set is now measured.**
+- As seen in the two-faces prediction with that set on black: skin is warm
+  tan and pink, not green; the blue clothing turns grey-purple (the set
+  has no cyan) and the yellow cushion yellow-green.
+- Sets ranked just below still lean on unmeasured filaments (Translucent
+  Natural as a base, Panchroma Black, Panchroma Yellow, Army Blue).
+
+**The TD1S against one chart, so far:** the meter's six agreeing readings
+of Translucent Cyan give TD 5.3 to 5.4 and about #2b73f6; the library has
+TD 5.3 and #19abfa; the chart gives a thick-sample color of #3d84c0. So
+the meter reproduces the library's TD and neither color is the chart's.
+One filament only.

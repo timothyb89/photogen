@@ -64,8 +64,15 @@ and `suggest`; in the app, `library.rs`, `suggestions.rs`,
   turn faces and a white dog green (faces off by 9.9, shifted 8.2 toward
   green), where sets with Army Dark Green and an orange, purple, yellow
   or magenta are predicted at 2.9 on the faces with no shift
-  ([findings](../findings.md), 2026-12-09). Those filaments are not
-  charted, so this is a prediction from library values.
+  ([findings](../findings.md), 2026-12-09). That was a prediction from
+  library values, and charting four of those filaments overturned it
+  (2026-12-10): the set suggested first then (Cotton White, Army Dark
+  Green, Panchroma Purple, Panchroma Orange) goes from 4.6 to 9.9 on the
+  whole photo, because the opaque three hide in a layer or two and cannot
+  blend. With measured optics the best set for the faces and for the dog
+  is Charcoal Black, Cotton White, Translucent Magenta and Translucent
+  Yellow (4.5 to 4.6 on the faces photo, against 7.4 for the first four
+  charted), every one of them measured.
 - In the desktop screen, sets of four from the 22 owned filaments are
   ranked for the frog in 0.4 to 0.5 s, the same sets and scores as
   `photogen suggest` ([findings](../findings.md), 2026-12-09).

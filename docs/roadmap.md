@@ -223,10 +223,11 @@ Open, waiting on the user:
 - Whether a library to start from may ship makers' published colors and
   TDs, such as Polymaker's sheet, for people with no HueForge library
   ([filament library](features/filament-library.md)).
-- Which owned filaments to chart next. Suggested, from what the user's own
-  photos call for (skin, a white dog): Army Dark Green, Panchroma Orange,
-  Panchroma Purple and Translucent Magenta, then Panchroma Yellow. No new
-  filament is recommended
+- Optional: which owned filaments to chart next. None is needed for the
+  next print: the set that suits the user's photos best (Charcoal Black,
+  Cotton White, Translucent Magenta, Translucent Yellow) is measured. Sets
+  just below it lean on Panchroma Yellow, Panchroma Black, Army Blue and
+  Translucent Natural
   ([filament library](features/filament-library.md)).
 - Optional: whether the subject model's speed is worth switching the
   runtime to ONNX Runtime (about 8 s a mask against tract's 24 s), which
