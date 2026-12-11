@@ -437,6 +437,23 @@ fn screenshots() {
             harness.run_steps(4);
             save(&mut harness, "cutout-place");
             harness.state_mut().set_placing(false);
+            harness.state_mut().settings_mut().hang_at = None;
+            // A tab on a level border, flush with it, from behind.
+            (harness.state_mut().settings_mut().hang, harness.state_mut().settings_mut().border_height) = (Hang::Tab, BorderHeight::Level);
+            wait_for_plan(&mut harness);
+            harness.state_mut().show_pictures(Picture::Shaded, Picture::Solid);
+            let behind = Camera { turn: std::f32::consts::PI, tilt: 0.45, zoom: 3.0, shift: vec2(0.0, -155.0) };
+            harness.state_mut().set_orbit(Orbit { camera: behind, exaggeration: 1.0 });
+            harness.run_steps(2);
+            save(&mut harness, "cutout-tab-level-3d");
+            harness.state_mut().settings_mut().border_height = BorderHeight::Follow;
+            // Widths the nozzle prints as one line, noted beside their controls.
+            (harness.state_mut().settings_mut().border_mm, harness.state_mut().settings_mut().tab_wall_mm) = (0.5, 0.6);
+            harness.state_mut().settings_mut().hole_mm = 1.5;
+            harness.run_steps(4);
+            save(&mut harness, "cutout-thin-warnings");
+            let s = harness.state_mut().settings_mut();
+            (s.border_mm, s.tab_wall_mm, s.hole_mm) = (1.5, 2.0, 3.0);
             (harness.state_mut().settings_mut().hang, harness.state_mut().settings_mut().hang_at) = (Hang::None, None);
             let s = harness.state_mut().settings_mut();
             (s.texture_mm, s.fit_to_subject, s.width_mm, s.border_height, s.border_rise) = (0.0, false, 180.0, BorderHeight::Follow, 1.0);

@@ -2589,3 +2589,86 @@ The user's judgments and reports, none from a print:
   - The 3D view is not antialiased and draws holes and borders far more
     jagged than the slicer shows the export. Worth polishing if it does
     not mean forking egui.
+
+## 2026-12-10: the tab's height made plain, and warnings for thin widths
+
+From the user's look at the tab (it "looks great", placement works):
+with a level border the tab did not stand at the border's height; "tabs
+do seem to follow the depth map past a crop as well, so the tab surface
+will vary"; and unprintable border sizes are accepted without a word.
+Predictions, not prints; the frog cutout as before (100 mm, 0.6 mm base,
+1.5 mm Cotton White border, sized by the subject), with `calibration.json`
+of eight filaments.
+
+**The causes.** A tab was built as a ring is: it stood at least 1.6 mm
+with the base and climbed from each border column it touched, 1.5 layers
+a pixel. Under a level border lower than 1.6 mm (a level piece: 5 layers)
+it climbed from 5 to 13 instead of standing flush. Beside a following
+border it climbed from columns of different heights, and the following
+border carries the subject's heights, which come from the depth map
+inside the subject; so the tab's top took on the subject's variation
+there. Nothing read the depth map outside the subject: a tab's columns
+are emptied at the cut and built afresh, and a test now changes the
+depth map everywhere outside the subject and gets the same plan byte for
+byte.
+
+**Now** a tab is part of its border with one plain height: under a level
+border the border's own; beside a following border half way between the
+lowest and highest border columns it touches, or 1.6 mm with the base if
+that is taller, the border climbing or falling to it no faster than 1.5
+layers a pixel. A first try took the tallest column it touched; at a step
+in the subject that raised the low side's border by up to 13 layers,
+9 above the subject beside it. A second took the middle column by count,
+which at the head's step was the low side's 11, leaving the tab at 13 and
+lowering the head's border by up to 10.
+
+Tab heights, counted on the description files by a script outside the
+tool (layers above the base; "border" the border columns changed):
+
+| Case | Before | After |
+|---|---|---|
+| 2.1 mm, following, above the centre | 10 to 13 (5, 12, 33 and 102 columns) | all 152 at 13; 25 border columns raised 1 to 2 |
+| 2.1 mm, following, at the head's step (`--hang-at 0.272,0.38`) | 11 to 24, spread across | all 149 at 18; border raised up to 6 on the low side, lowered up to 4 on the high |
+| level piece, level border | 5 to 13 | all 152 at 5, flush |
+| 2.1 mm, level border | all at 31 | all at 31, flush |
+| level piece, following border | 5 to 13 | all at 13; 147 border columns raised 1 to 7 |
+
+The steepest step between a tab column and any printed neighbour is 1
+layer above the centre and 2 at the head's step. The ring is unchanged:
+it is not part of the border, so under a level border on a level piece it
+still climbs from 5 to 13. A hole in a level border leaves it level (a
+test). Color error and tool changes are as without the tab (3.8 mean,
+123 at 2.1 mm); the tab frog has 1,182 regions (28 small) against 1,181
+(28) with nothing.
+
+**Exports**, Snapmaker Orca `--info`, all manifold: `out/hang/frog-tab.3mf`
+(2.1 mm, following) 100.0 x 49.2 x 3.08 mm, 6,844.6 mm³ in 214,116
+facets; `out/hang/frog-tab-level.3mf` (2.1 mm, level border) 7,452.9 mm³
+in 213,060; `out/hang/level-tab-levelborder.3mf` 100.0 x 49.2 x 1.00 mm,
+3,346.7 mm³; `out/hang/level-tab.3mf` 1.64 mm, 3,370.0 mm³. In the
+desktop screen's 3D view (`out/app/cutout-tab-level-3d.png`) the tab
+under a level border is one flat white band with the border, the hole in
+it.
+
+**Widths the nozzle prints badly** (`job::width_warnings`). The border,
+a ring, a tab's wall and a hole's wall are drawn in whole pixels, so each
+is judged at its width rounded to whole pixels of the print. Under one
+line of the nozzle it cannot print; one line wide it is a single wall
+that can tear or lift; two lines hold. A hole under 2 mm may not pass a
+key ring's wire (about 1.5 mm), a printed hole coming out a little small;
+under one line it closes up. Warnings, not refusals. At 0.4 mm pixels
+and nozzle, a 0.6 mm border warns: `Warning: The border (0.6 mm) is
+printed 0.4 mm wide in whole 0.4 mm pixels, and is one line of the 0.4 mm
+nozzle: a single wall, fragile, that can tear or lift`; a 0.1 mm border
+"rounds to no whole 0.4 mm pixel, so none is printed"; with 0.2 mm pixels
+a 0.2 mm border "is narrower than one line of the 0.4 mm nozzle and cannot
+print"; a 1.5 mm hole "is under 2 mm: a printed hole comes out a little
+small, and a key ring's wire is about 1.5 mm". The hole's wall (1.2 mm)
+warns only on a nozzle over 0.6 mm. None appears at the defaults. The
+screen shows the few words ("0.4 mm: one line", "too small for a key
+ring") on a row under the control, the sentence on hovering
+(`out/app/cutout-thin-warnings.png`).
+
+**Unchanged** byte for byte against the tool at 1f73197: the six plans of
+the earlier entries (cutouts at 2.1 mm, level, 3 mm without a border, in
+relief, and two crops), folders, 3MF and descriptions.
