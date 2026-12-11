@@ -1951,3 +1951,92 @@ checkpoints is Apache-2.0 throughout, but it is 155 MB and its confidence
 did not pick the right guess. Not checked: that tract's outputs equal ONNX
 Runtime's; edges at full resolution; a browser; SAM ViT-B in tract; other
 MobileSAM exports; SAM-HQ; the Data License text.
+
+## 2026-12-10: MobileSAM run by the tool itself, against the helper
+
+`photogen object PHOTO OUT.png --point X,Y [--not X,Y] [--guess N]
+[--candidates PREFIX]` runs MobileSAM (`Acly/MobileSAM` at commit
+`0d3b4033`, the files the trial used, whose SHA-256 match Hugging Face's
+listing) through tract 0.23.11 in `photogen-models`. The decoder is cut
+before its enlarging steps (outputs `iou_predictions` and `low_res_masks`)
+and the 256 x 256 masks are enlarged in Rust as the file's own two
+`Resize` steps do (linear, half-pixel, 256 to 1024, padding cut off, then
+to the photo). This desktop: 8 cores, 16 logical processors.
+
+**Same input, tract against ONNX Runtime.** Each test image shrunk to the
+encoder's size by Pillow and saved as PNG, so both runtimes read the same
+pixels; the same eight clicks as below; both halves run by each runtime (a
+scratch program and script, not kept). Confidences agree to 3e-6 at most;
+the 256 x 256 logits, which run from about -100 to 40, to 0.0008 at most,
+with one logit of 262,144 on the other side of 0 in one case (frog leaf)
+and none in the others. The enlarging here against the file's own on ONNX
+Runtime's low masks, to the encoder's size and to a second size per photo
+(1305 x 870, 1920 x 1280, 798 x 1296, 1296 x 864): 1.5e-5 at most, no
+pixel on the other side of 0.
+
+**From the JPEG, the tool against `tools/object_mask.py`**, at the photos'
+full size; the clicks are the trial's, read off its overlays to about a
+pixel at 640 wide, so they may differ slightly from the trial's own. Share
+of the photo's pixels on the other side of one half in the kept mask, the
+largest of any guess, and the guesses' confidences (the tool's; the
+helper's differ by 0.01 at most, in three of 32):
+
+| Click | Kept (both) | Kept differs | Worst guess differs | Confidences |
+|---|---|---|---|---|
+| Frog, on its back (0.594, 0.508) | 2: the frog | 0.009% | 0.13% (guess 3) | 0.94, 0.94, 1.01, 0.75 |
+| Leaf (0.105, 0.604) | 2: the leaf | 0.007% | 0.05% | 0.83, 0.95, 0.98, 0.95 |
+| Leaf, not the frog | 0: the leaf | 0.22% | 0.22% | 0.80, 0.98, 0.97, 0.94 |
+| Frog's eye (0.352, 0.536) | 2: the eye | 0.0003% | 0.02% | 0.80, 0.90, 0.97, 0.63 |
+| Bird (0.469, 0.623) | 2: the bird | 0.003% | 0.26% (guess 3) | 0.82, 0.33, 1.01, 0.96 |
+| Ground, not the bird (0.675, 0.899; not 0.469, 0.623) | 0: a leaf | 0.0007% | 0.14% | 0.86, 0.60, 0.88, 0.80 |
+| Petal (0.647, 0.326) | 1: the outer petal | 0.0002% | 0.016% | 0.66, 0.99, 0.95, 0.89 |
+| Rock in the stream (0.425, 0.637) | 3: the rock | 0.0006% | 0.010% | 0.86, 0.97, 0.96, 0.98 |
+
+- Every case keeps the same guess as the helper. In the kept masks no 8-bit
+  value differs by more than 11 levels of 255, except in the ground's one
+  leaf (0.1% of the photo), by 27; and by 78 in another guess of that
+  click, as small.
+- The largest difference, the leaf with "not" on the frog, lies on the
+  leaf's pale blotches beyond the frog (an overlay shows it), where the
+  mask is soft and hovers about one half: the helper's mask takes in more
+  of the blotches. Its 8-bit values differ by 6 levels at most there.
+- Since the runtimes agree on the same input, the differences come before
+  the model: the photo's decoding. Shrinking the bird with the tool from
+  Pillow's own decoded pixels gives Pillow's shrunk photo to one level in
+  0.34% of values; from the JPEG, the tool's decoder differs from Pillow's
+  in 12% of values, by up to 5 levels, and the shrunk photos in 16%, by up
+  to 3. The tool also places a click by the photo's rounded size (683 rows
+  for the frog), the helper by the exact scale (682.5): under half a pixel
+  of the encoder's.
+- Overlays (the tool's kept mask in red beside where it and the helper's
+  differ): `out/object/compare/<case>_overlay.jpg`. By eye (seven of the
+  eight looked at) the masks are those the trial described: the whole frog
+  with its legs, the eye, the leaf's upper part without the frog, the bird
+  with its legs, one leaf for the ground, the outer petal alone, the rock
+  alone.
+
+**Times** (release build; the frog, 5221 x 3480, one click; several runs):
+
+| | 8 threads (the default, half the logical processors) | 1 thread |
+|---|---|---|
+| Encoder, running | 0.65 to 0.72 s | 1.17 to 1.23 s |
+| One click, running | 42 to 48 ms | 69 to 71 ms |
+
+- Before the encoder runs, shrinking the 18-megapixel photo to 1024 x 683
+  takes 0.43 to 0.45 s (0.08 s for the 2.5-megapixel bird), and preparing
+  the encoder for that shape 0.13 s, which a second photo of the same shape
+  is spared. The decoder is prepared once for each number of clicks, about
+  0.12 s. Enlarging the kept mask to the frog's size takes 0.04 s. Reading
+  both files takes 0.04 s.
+- 4 threads gave 0.71 s, 2 threads 0.86 s and 16 threads 0.65 to 0.72 s,
+  as 8 do: the trial's 2.2 s at 16 was not seen again.
+- A run noted with the machine busy took 6.0 s for the encoder; times vary
+  with what else runs.
+- **Memory** (a scratch program's working set, sampled from outside, on a
+  1024 x 683 photo): reading both files adds about 50 MB; seeing a photo
+  brings it to about 95 MB over the idle program, with a peak working set
+  of 266 MB while the encoder runs; after one click about 120 MB. A mask at
+  the photo's size is 4 bytes a pixel on top (73 MB for the frog).
+- The models crate's existing tests that run the real models still pass
+  with the runtime shared, at their former times (subject 23.3 s first,
+  13.9 s next).

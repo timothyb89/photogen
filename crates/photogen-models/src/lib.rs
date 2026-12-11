@@ -1,17 +1,18 @@
 //! The image models photogen runs on the user's machine: a depth map from
-//! Depth Anything V2 Small and a subject mask from BiRefNet lite, made from
-//! a photo already decoded, with the model files fetched from Hugging Face
-//! on first use and kept in a per-user cache.
+//! Depth Anything V2 Small, a subject mask from BiRefNet lite and the mask
+//! of a clicked object from MobileSAM, made from a photo already decoded,
+//! with the model files fetched from Hugging Face on first use and kept in
+//! a per-user cache.
 //!
 //! Front ends call [`depth`] and [`subject`] (or [`Depth`] and [`Subject`],
-//! which keep a loaded model for several photos) from a background thread,
-//! with a [`Watch`] that is told each [`Step`] and answers whether to go on.
-//! The inference runtime is private to this crate, so it can be changed
-//! without touching any caller.
+//! which keep a loaded model for several photos), and [`Objects`] for
+//! clicks, from a background thread, with a [`Watch`] that is told each
+//! [`Step`] and answers whether to go on. The inference runtime is private
+//! to this crate, so it can be changed without touching any caller.
 //!
-//! The helpers `tools/depth_map.py` and `tools/subject_mask.py` were the
-//! first to run these models and remain the reference for what they are
-//! fed and what is made of their answers.
+//! The helpers `tools/depth_map.py`, `tools/subject_mask.py` and
+//! `tools/object_mask.py` were the first to run these models and remain the
+//! reference for what they are fed and what is made of their answers.
 
 use std::path::{Path, PathBuf};
 
@@ -24,9 +25,14 @@ use photogen_core::texture::DepthMap;
 
 #[cfg(feature = "fetch")]
 pub mod fetch;
+pub mod objects;
 pub mod prepare;
 #[cfg(feature = "run")]
 mod runtime;
+
+pub use objects::{Answer, Choice, Click, Guess};
+#[cfg(feature = "run")]
+pub use objects::{Objects, Seen};
 
 #[cfg(feature = "run")]
 use prepare::{IMAGENET_MEAN, IMAGENET_STD};
@@ -87,6 +93,33 @@ pub const SUBJECT: ModelFile = ModelFile {
     file_name: "birefnet-lite-fp16-d39b897c.onnx",
     size: 114_538_221,
     sha256: "d39b897ceb16ae654c1731f3dba0cf9b368d9cae74b5a57459b455cc8bfec402",
+    licence: "MIT",
+};
+
+/// MobileSAM's image encoder, the half that sees the photo once, as ONNX
+/// (code Apache-2.0; this export's weights tagged MIT, see
+/// docs/features/depth-and-texture.md).
+pub const OBJECT_ENCODER: ModelFile = ModelFile {
+    name: "MobileSAM encoder",
+    repository: "Acly/MobileSAM",
+    revision: "0d3b403339b4674a82493d5e97964dd78089ddc8",
+    path: "mobile_sam_image_encoder.onnx",
+    file_name: "mobilesam-encoder-580f5fb6.onnx",
+    size: 28_157_093,
+    sha256: "580f5fb648ea1062c0aabc26217aed56921985f03f0cbbd852bba81d760cc749",
+    licence: "MIT",
+};
+
+/// MobileSAM's mask decoder, the half that answers each set of clicks, with
+/// all four guesses (SAM's own decoder; same terms as the encoder).
+pub const OBJECT_DECODER: ModelFile = ModelFile {
+    name: "MobileSAM decoder",
+    repository: "Acly/MobileSAM",
+    revision: "0d3b403339b4674a82493d5e97964dd78089ddc8",
+    path: "sam_mask_decoder_multi.onnx",
+    file_name: "mobilesam-decoder-multi-8976b90a.onnx",
+    size: 16_496_559,
+    sha256: "8976b90a87ba50a6a72217a5ff994f7d25ce16f2229fcc1ed259e1294c622ffe",
     licence: "MIT",
 };
 
@@ -254,6 +287,8 @@ mod tests {
         fn shareable<T: Send + Sync>() {}
         shareable::<Depth>();
         shareable::<Subject>();
+        shareable::<Objects>();
+        shareable::<Seen>();
     }
 
     #[test]
@@ -263,15 +298,24 @@ mod tests {
             "https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/\
              4472b7362082ad9968fee890ca0f1e5aca36b93d/onnx/model.onnx"
         );
-        for model in [&DEPTH, &SUBJECT] {
+        assert_eq!(
+            OBJECT_DECODER.url(),
+            "https://huggingface.co/Acly/MobileSAM/resolve/\
+             0d3b403339b4674a82493d5e97964dd78089ddc8/sam_mask_decoder_multi.onnx"
+        );
+        let all = [&DEPTH, &SUBJECT, &OBJECT_ENCODER, &OBJECT_DECODER];
+        for model in all {
             assert_eq!(model.revision.len(), 40);
             assert_eq!(model.sha256.len(), 64);
             assert!(model.url().contains(model.revision));
+            // Each is kept under a name of its own, carrying its digest.
+            assert!(model.file_name.contains(&model.sha256[..8]));
+            assert_eq!(all.iter().filter(|m| m.file_name == model.file_name).count(), 1);
         }
     }
 }
 
-/// These run the real models, so they need the model files (about 215 MB,
+/// These run the real models, so they need the model files (about 260 MB,
 /// fetched into the per-user cache on first use) and take a minute in a
 /// release build:
 ///
@@ -330,6 +374,37 @@ mod with_models {
         let again = subject.find(&image, &unwatched).unwrap();
         println!("subject: first photo {first:?} with preparing, next {:?}", started.elapsed());
         assert_eq!(again, mask);
+    }
+
+    #[test]
+    #[ignore = "needs the click model; see the module's note"]
+    fn a_click_on_the_disc_gives_the_disc() {
+        let image = disc(300, 200);
+        let objects = Objects::load(&model(&OBJECT_ENCODER), &model(&OBJECT_DECODER), &unwatched).unwrap();
+        let started = Instant::now();
+        let seen = objects.see(&image, &unwatched).unwrap();
+        let encoder = started.elapsed();
+        assert_eq!(seen.size(), (300, 200));
+        let started = Instant::now();
+        let answer = objects.answer(&seen, &[Click::on(0.5, 0.5)], &unwatched).unwrap();
+        println!("objects: encoder {encoder:?} with preparing, one click {:?}", started.elapsed());
+        assert_eq!(answer.guesses.len(), 4);
+        let mask = answer.mask(answer.choose(Choice::Auto).unwrap());
+        assert_eq!((mask.width, mask.height), (300, 200));
+        assert!(mask.coverage[100 * 300 + 150] > 0.9);
+        assert!(mask.coverage[5 * 300 + 5] < 0.1);
+        // The disc, 100 pixels across, is 13% of the photo.
+        let share = mask.coverage.iter().filter(|&&v| v > 0.5).count() as f32 / (300.0 * 200.0);
+        assert!((0.12..0.14).contains(&share), "{share}");
+        // A click beside it, with one on it saying "not this", does not give
+        // the disc.
+        let field = objects.answer(&seen, &[Click::on(0.1, 0.1), Click::not(0.5, 0.5)], &unwatched).unwrap();
+        let mask = field.mask(field.choose(Choice::Auto).unwrap());
+        assert!(mask.coverage[100 * 300 + 150] < 0.5);
+        // A second photo of the same shape reuses the prepared encoder.
+        let started = Instant::now();
+        objects.see(&image, &unwatched).unwrap();
+        println!("objects: encoder again {:?}", started.elapsed());
     }
 
     #[test]

@@ -2,11 +2,11 @@
 //! a map the size of the photo. Nothing here touches a file or a model, so
 //! it can be checked by hand.
 //!
-//! Both models were trained on photos shrunk the way the Python imaging
+//! The models were trained on photos shrunk the way the Python imaging
 //! library (Pillow) shrinks them, and the helpers in `tools/` that were the
-//! first to run them do the same, so resizing follows Pillow's bicubic
-//! filter: the same weights, widened when shrinking so that every source
-//! pixel counts.
+//! first to run them do the same, so resizing follows Pillow's filters
+//! (bicubic for depth and subject, bilinear for clicked objects): the same
+//! weights, widened when shrinking so that every source pixel counts.
 
 use photogen_core::color::linear_to_srgb;
 use photogen_core::raster::LinearImage;
@@ -35,14 +35,43 @@ fn bicubic(x: f64) -> f64 {
     }
 }
 
+/// Pillow's bilinear weight, a triangle one pixel each way.
+fn bilinear(x: f64) -> f64 {
+    (1.0 - x.abs()).max(0.0)
+}
+
+/// Which of Pillow's filters a photo is resized with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Filter {
+    Bicubic,
+    Bilinear,
+}
+
+impl Filter {
+    fn weight(self, x: f64) -> f64 {
+        match self {
+            Filter::Bicubic => bicubic(x),
+            Filter::Bilinear => bilinear(x),
+        }
+    }
+
+    /// How far, in source pixels at the same scale, the filter reaches.
+    fn support(self) -> f64 {
+        match self {
+            Filter::Bicubic => 2.0,
+            Filter::Bilinear => 1.0,
+        }
+    }
+}
+
 /// For each of `to` output positions along one side, the first source
 /// position it reads and the weights of the sources from there, as Pillow
 /// works them out.
-fn weights(from: usize, to: usize) -> Vec<(usize, Vec<f32>)> {
+fn weights(from: usize, to: usize, filter: Filter) -> Vec<(usize, Vec<f32>)> {
     let scale = from as f64 / to as f64;
     // Shrinking widens the filter so that it averages every source pixel.
     let stretch = scale.max(1.0);
-    let support = 2.0 * stretch;
+    let support = filter.support() * stretch;
     (0..to)
         .map(|i| {
             let center = (i as f64 + 0.5) * scale;
@@ -50,7 +79,7 @@ fn weights(from: usize, to: usize) -> Vec<(usize, Vec<f32>)> {
             let first = ((center - support + 0.5) as i64).max(0) as usize;
             let last = ((center + support + 0.5) as i64).min(from as i64) as usize;
             let raw: Vec<f64> =
-                (first..last).map(|x| bicubic((x as f64 - center + 0.5) / stretch)).collect();
+                (first..last).map(|x| filter.weight((x as f64 - center + 0.5) / stretch)).collect();
             let total: f64 = raw.iter().sum();
             let normal = if total == 0.0 { 1.0 } else { total };
             (first, raw.iter().map(|w| (w / normal) as f32).collect())
@@ -69,18 +98,31 @@ pub fn resize(
     to_width: usize,
     to_height: usize,
 ) -> Vec<f32> {
-    resize_with(values, width, height, channels, to_width, to_height, &|v| v)
+    resize_with(values, width, height, channels, to_width, to_height, Filter::Bicubic, &|v| v)
 }
 
 /// [`resize`] for a photo of 0..1 values held as whole 8-bit levels, as
 /// Pillow resizes one: each pass ends rounded to the nearest level and held
 /// to 0..1, so the model is fed what the reference helpers feed it.
 pub fn resize_8bit(values: &[f32], width: usize, height: usize, to_width: usize, to_height: usize) -> Vec<f32> {
-    let level = |v: f32| (v * 255.0 + 0.5).floor().clamp(0.0, 255.0) / 255.0;
-    let whole: Vec<f32> = values.iter().map(|&v| level(v)).collect();
-    resize_with(&whole, width, height, 3, to_width, to_height, &level)
+    resize_8bit_with(values, width, height, to_width, to_height, Filter::Bicubic)
 }
 
+/// [`resize_8bit`] with another of Pillow's filters.
+pub fn resize_8bit_with(
+    values: &[f32],
+    width: usize,
+    height: usize,
+    to_width: usize,
+    to_height: usize,
+    filter: Filter,
+) -> Vec<f32> {
+    let level = |v: f32| (v * 255.0 + 0.5).floor().clamp(0.0, 255.0) / 255.0;
+    let whole: Vec<f32> = values.iter().map(|&v| level(v)).collect();
+    resize_with(&whole, width, height, 3, to_width, to_height, filter, &level)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn resize_with(
     values: &[f32],
     width: usize,
@@ -88,11 +130,12 @@ fn resize_with(
     channels: usize,
     to_width: usize,
     to_height: usize,
+    filter: Filter,
     settle: &dyn Fn(f32) -> f32,
 ) -> Vec<f32> {
     assert_eq!(values.len(), width * height * channels, "buffer does not match dimensions");
     assert!(to_width > 0 && to_height > 0, "target size must be non-zero");
-    let across = if to_width == width { None } else { Some(weights(width, to_width)) };
+    let across = if to_width == width { None } else { Some(weights(width, to_width, filter)) };
     let wide: Vec<f32> = match &across {
         None => values.to_vec(),
         Some(across) => {
@@ -112,7 +155,7 @@ fn resize_with(
     if to_height == height {
         return wide;
     }
-    let down = weights(height, to_height);
+    let down = weights(height, to_height, filter);
     let stride = to_width * channels;
     let mut out = vec![0.0; to_height * stride];
     for (y, (first, w)) in down.iter().enumerate() {
@@ -214,7 +257,7 @@ mod tests {
         // three quarters from source 1's (1.5); the sources beyond fall
         // outside. bicubic(0.25) = 0.8671875, bicubic(0.75) = 0.2265625,
         // total 1.09375.
-        let w = weights(2, 4);
+        let w = weights(2, 4, Filter::Bicubic);
         assert_eq!(w[1].0, 0);
         assert_eq!(w[1].1.len(), 2);
         assert!(close(w[1].1[0], 0.8671875 / 1.09375));
@@ -231,7 +274,7 @@ mod tests {
         // at 1.0, so sources 0 and 1 lie a quarter of a widened step away
         // (0.8671875 each), source 2 three quarters (0.2265625) and source 3
         // one and a quarter (-0.0703125).
-        let w = weights(4, 2);
+        let w = weights(4, 2, Filter::Bicubic);
         assert_eq!(w[0].0, 0);
         let total = 2.0 * 0.8671875 + 0.2265625 - 0.0703125;
         assert!(close(w[0].1[0], (0.8671875 / total) as f32));

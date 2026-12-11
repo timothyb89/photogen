@@ -70,6 +70,56 @@ enum Command {
     /// Find a photo's subject with a model run on this machine, as a mask
     /// for `simulate --keep`
     Mask(ModelArgs),
+    /// Cut out the object under a click with a model run on this machine,
+    /// as a mask
+    Object(ObjectArgs),
+}
+
+#[derive(Args)]
+struct ObjectArgs {
+    /// The photo
+    image: PathBuf,
+    /// Where to write the mask, as a grayscale PNG the size of the photo:
+    /// white on the object, grey where the model is unsure
+    out: PathBuf,
+    /// A point on the object, as shares of the photo's width and height
+    /// from its top left (0.5,0.5 is the middle); give several to say more
+    #[arg(long = "point", value_name = "X,Y", value_parser = parse_share_point, required = true)]
+    points: Vec<(f32, f32)>,
+    /// A point on something that is not the object, as for --point
+    #[arg(long = "not", value_name = "X,Y", value_parser = parse_share_point)]
+    away: Vec<(f32, f32)>,
+    /// Keep guess N (counted from 0, as listed) instead of the default: the
+    /// most confident of the sizes one click may mean, or with several
+    /// clicks the model's single answer
+    #[arg(long, value_name = "N")]
+    guess: Option<usize>,
+    /// Also write each guess as PREFIX_N.png
+    #[arg(long, value_name = "PREFIX")]
+    candidates: Option<String>,
+    /// Threads to run the model on [default: half the logical processors]
+    #[arg(long)]
+    threads: Option<usize>,
+    /// An encoder file to use as it is, in place of the one kept for this
+    /// user (fetched from Hugging Face the first time)
+    #[arg(long, value_name = "FILE")]
+    encoder: Option<PathBuf>,
+    /// A decoder file to use as it is, as for --encoder
+    #[arg(long, value_name = "FILE")]
+    decoder: Option<PathBuf>,
+}
+
+/// A point given as two shares of the photo, "X,Y", each from 0 to 1.
+fn parse_share_point(text: &str) -> Result<(f32, f32), String> {
+    let parts: Vec<&str> = text.split(',').map(str::trim).collect();
+    let [x, y] = parts[..] else {
+        return Err(format!("{text}: give X,Y"));
+    };
+    let share = |v: &str| v.parse::<f32>().ok().filter(|v| (0.0..=1.0).contains(v));
+    match (share(x), share(y)) {
+        (Some(x), Some(y)) => Ok((x, y)),
+        _ => Err(format!("{text}: both numbers are shares of the photo, 0 to 1")),
+    }
 }
 
 #[derive(Args)]
@@ -1899,22 +1949,20 @@ fn main() -> Result<()> {
         Command::Compare(args) => compare(args),
         Command::Depth(args) => run_model(args, &photogen_models::DEPTH),
         Command::Mask(args) => run_model(args, &photogen_models::SUBJECT),
+        Command::Object(args) => object(args),
     }
 }
 
-/// Makes a depth map or a subject mask for a photo, fetching the model the
-/// first time, and says on the error stream how far it has got.
-fn run_model(args: &ModelArgs, model: &ModelFile) -> Result<()> {
-    let started = Instant::now();
+/// A watch for the model commands: says on the error stream how far a run
+/// has got, one line overwritten in place.
+fn progress(name: &'static str) -> impl Fn(Step) -> bool + Sync {
     let last = Mutex::new(None::<String>);
-    let watch = |step: Step| {
+    move |step: Step| {
         let line = match step {
-            Step::Checking => format!("checking {}", model.name),
-            Step::Fetching { done, total } => {
-                format!("fetching {} ({} of {} MB)", model.name, done >> 20, total >> 20)
-            }
-            Step::Loading => format!("loading {}", model.name),
-            Step::Running { done, total } => format!("running {} ({}%)", model.name, done * 100 / total.max(1)),
+            Step::Checking => format!("checking {name}"),
+            Step::Fetching { done, total } => format!("fetching {name} ({} of {} MB)", done >> 20, total >> 20),
+            Step::Loading => format!("loading {name}"),
+            Step::Running { done, total } => format!("running {name} ({}%)", done * 100 / total.max(1)),
             Step::Finishing => "finishing".into(),
         };
         let mut last = last.lock().unwrap();
@@ -1923,7 +1971,109 @@ fn run_model(args: &ModelArgs, model: &ModelFile) -> Result<()> {
             *last = Some(line);
         }
         true
+    }
+}
+
+/// Cuts out the object under the clicks, fetching the model the first time,
+/// and lists every guess the model made with its share of the photo and its
+/// confidence.
+fn object(args: &ObjectArgs) -> Result<()> {
+    use photogen_models::{Choice, Click, OBJECT_DECODER, OBJECT_ENCODER, Objects};
+    let image = load_image(&args.image)?;
+    let file = |given: &Option<PathBuf>, model: &ModelFile| -> Result<PathBuf> {
+        Ok(match given {
+            Some(path) => path.clone(),
+            None => photogen_models::fetch::ensure(
+                model,
+                &photogen_models::fetch::models_dir()?,
+                &progress(model.name),
+            )?,
+        })
     };
+    let (encoder, decoder) = (file(&args.encoder, &OBJECT_ENCODER)?, file(&args.decoder, &OBJECT_DECODER)?);
+    let threads = args.threads.unwrap_or_else(photogen_models::objects::threads);
+    let watch = progress("MobileSAM");
+    let started = Instant::now();
+    let objects = Objects::load_with_threads(&encoder, &decoder, threads, &watch)?;
+    let load_seconds = started.elapsed().as_secs_f64();
+
+    // Each half's time in three parts: making its input, up to its last step
+    // of loading; preparing the model for the input's shape, which a second
+    // input of that shape is spared, up to its first step of running; and
+    // running.
+    let marks = Mutex::new((None::<Instant>, None::<Instant>));
+    let timed = |step: Step| {
+        let mut marks = marks.lock().unwrap();
+        match step {
+            Step::Loading => marks.0 = Some(Instant::now()),
+            Step::Running { .. } if marks.1.is_none() => marks.1 = Some(Instant::now()),
+            _ => {}
+        }
+        watch(step)
+    };
+    let phases = |started: Instant| {
+        let ended = Instant::now();
+        let (loaded, running) = std::mem::take(&mut *marks.lock().unwrap());
+        let (loaded, running) = (loaded.unwrap_or(started), running.unwrap_or(ended));
+        [loaded - started, running - loaded, ended - running].map(|d| d.as_secs_f64())
+    };
+    let started = Instant::now();
+    let seen = objects.see(&image, &timed)?;
+    let [shrinking, encoder_preparing, encoder_running] = phases(started);
+
+    let clicks: Vec<Click> = args
+        .points
+        .iter()
+        .map(|&(x, y)| Click::on(x, y))
+        .chain(args.away.iter().map(|&(x, y)| Click::not(x, y)))
+        .collect();
+    let started = Instant::now();
+    let answer = objects.answer(&seen, &clicks, &timed)?;
+    let [_, decoder_preparing, decoder_running] = phases(started);
+    let choice = args.guess.map_or(Choice::Auto, Choice::Guess);
+    let Some(kept) = answer.choose(choice) else {
+        bail!("there is no guess {}: the model gave {}", args.guess.unwrap_or(0), answer.guesses.len());
+    };
+    let started = Instant::now();
+    let mask = answer.mask(kept);
+    let enlarge_seconds = started.elapsed().as_secs_f64();
+    eprintln!();
+
+    let share = |mask: &photogen_core::cutout::SubjectMask| {
+        mask.coverage.iter().filter(|&&v| v > 0.5).count() as f64 / mask.coverage.len() as f64
+    };
+    let mut listed = Vec::new();
+    for (n, guess) in answer.guesses.iter().enumerate() {
+        let this = if n == kept { mask.clone() } else { answer.mask(n) };
+        listed.push(format!("{:.3} {:.2}", share(&this), guess.confidence));
+        if let Some(prefix) = &args.candidates {
+            save_mask(&this, Path::new(&format!("{prefix}_{n}.png")))?;
+        }
+    }
+    println!("guesses (share of photo, confidence): {}", listed.join(", "));
+    save_mask(&mask, &args.out)?;
+    println!(
+        "Wrote {}: {} x {}, white is the object (guess {kept} of {}, confidence {:.2})",
+        args.out.display(),
+        image.width,
+        image.height,
+        answer.guesses.len(),
+        answer.guesses[kept].confidence,
+    );
+    println!(
+        "MobileSAM on {threads} threads, in seconds: reading the files {load_seconds:.2}; seeing the photo \
+         {encoder_running:.2} (and {shrinking:.2} shrinking it, {encoder_preparing:.2} preparing for its shape); \
+         answering the clicks {decoder_running:.3} (and {decoder_preparing:.3} preparing for their number); \
+         enlarging the kept mask to the photo {enlarge_seconds:.3}"
+    );
+    Ok(())
+}
+
+/// Makes a depth map or a subject mask for a photo, fetching the model the
+/// first time, and says on the error stream how far it has got.
+fn run_model(args: &ModelArgs, model: &ModelFile) -> Result<()> {
+    let started = Instant::now();
+    let watch = progress(model.name);
     let image = load_image(&args.image)?;
     let path = match &args.model {
         Some(path) => path.clone(),

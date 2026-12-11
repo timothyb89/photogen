@@ -84,12 +84,13 @@ See [features/validation.md](features/validation.md).
 |---|---|
 | `crates/photogen-core` | The library: model, planners, charts, photo reading, export. No I/O. |
 | `crates/photogen-io` | The files the front ends share: reading libraries, images and depth maps, writing exported prints. |
-| `crates/photogen-models` | Depth maps and subject masks from image models run on this machine (tract), and fetching and checking their files. |
+| `crates/photogen-models` | Depth maps, subject masks and the masks of clicked objects from image models run on this machine (tract), and fetching and checking their files. |
 | `crates/photogen-cli` | The `photogen` command-line tool. |
 | `crates/photogen-app` | The planning screen, in egui, with filament suggestions, library management and (on the desktop) depth maps and subject masks made by the models. Desktop: `cargo run --release -p photogen-app`. Browser: built into `out/web/` and served from there, as [features/ui.md](features/ui.md) says under "In a browser"; the page is `crates/photogen-app/web/index.html`. |
 | `tools/develop_raw.py` | Develops a camera raw file to linear data and finds a chart's corners. Run with `uv run`. |
 | `tools/depth_map.py` | The reference for `photogen depth`: the same depth map through onnxruntime. Run with `uv run`. |
 | `tools/subject_mask.py` | The reference for `photogen mask`, and a way to try other subject models. Run with `uv run`. |
+| `tools/object_mask.py` | The reference for `photogen object`, and a way to try other click-to-select models. Run with `uv run`. |
 | `test-images/` | Four CC BY-SA photos used for experiments (sources in `IMAGES.md`). |
 | `docs/` | This documentation. |
 | `calibration.json` | Measured optics for the filaments calibrated so far. |

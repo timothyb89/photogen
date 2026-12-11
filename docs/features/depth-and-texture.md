@@ -14,14 +14,17 @@ Cutouts work from a subject mask and three are
 printed, level and with 3 mm of texture, which the user finds quite good;
 a textured cutout's height now spans the subject's own relief, with
 nothing under everything and no notch in its border. The tool makes both maps itself on the desktop, from the command line
-or with a button in the desktop screen; the browser is to come. Objects
+or with a button in the desktop screen; the browser is to come. The mask
+of a clicked object is made by the tool from the command line, agreeing
+with the reference helper; the screen is to come. Objects
 on planes are planned. After the first
 relief print, this is where the user sees relief becoming worthwhile.
 **Code:** `texture.rs`, `cutout.rs`, `job.rs` (`Maps`, `Settings`),
-`export.rs` (`CornerShift`), the `photogen-models` crate, CLI `depth`,
-`mask`, `simulate --depth --texture --texture-smoothing --texture-steps
---texture-steep` and `--keep --border --fit-subject --stepped-outline`;
-`tools/depth_map.py` and `tools/subject_mask.py` as the reference.
+`export.rs` (`CornerShift`), the `photogen-models` crate (`objects.rs`
+for clicks), CLI `depth`, `mask`, `object`, `simulate --depth --texture
+--texture-smoothing --texture-steps --texture-steep` and `--keep --border
+--fit-subject --stepped-outline`; `tools/depth_map.py`,
+`tools/subject_mask.py` and `tools/object_mask.py` as the reference.
 
 ## Why
 
@@ -46,31 +49,51 @@ flat color, and a subject mask beside the image with cutouts from it.
   this machine and writes an 8-bit grayscale PNG that is white where the
   photo's subject is and black elsewhere, soft at the edges. The model
   sees the photo squeezed to 1024 x 1024.
-- **Object mask by clicking (helper only).** `uv run tools/object_mask.py
-  PHOTO OUT.png --point X,Y [--point X,Y ...] [--not X,Y ...]` runs
-  MobileSAM through ONNX Runtime and writes an 8-bit mask, white on the
-  clicked object, with points as shares of the width and height. The
-  encoder sees the photo once (long side 1024); each click runs only the
-  decoder. The model gives four guesses at different sizes; the helper
-  keeps the most confident (`--guess N` another, `--candidates PREFIX`
-  writes all). It is the reference for the app's version, which is not
-  built. Under tract, MobileSAM's decoder must be cut before its last
-  resize (`with_outputs_by_name` on `iou_predictions` and `low_res_masks`)
-  and the 256 x 256 masks enlarged by the app.
+- **Object mask by clicking.** `photogen object PHOTO OUT.png --point X,Y
+  [--point X,Y ...] [--not X,Y ...]` runs MobileSAM on this machine and
+  writes an 8-bit grayscale PNG the size of the photo, white on the
+  clicked object and grey where the model is unsure; points are shares of
+  the width and height from the top left. It lists every guess with its
+  share of the photo and the model's confidence, keeps one (`--guess N`
+  another), writes each with `--candidates PREFIX` as `PREFIX_N.png`, and
+  times each half. `uv run tools/object_mask.py` with the same options
+  does it through ONNX Runtime and is the reference.
+  - The model is two files kept apart (`Objects` in `photogen-models`):
+    the encoder sees the photo once (`see`, giving a `Seen` of about 4 MB
+    to keep), shrunk with Pillow's bilinear filter so its long side is
+    1024, each side rounded half up; the decoder answers each set of
+    clicks (`answer`), placed by the shrunk photo's own size, with four
+    guesses (`Answer`), each a confidence and a 256 x 256 mask.
+  - tract cannot run the decoder file's last steps, whose size comes from
+    an input at run time, so the decoder gives only `iou_predictions` and
+    `low_res_masks` and `Answer::mask` enlarges a guess as those steps
+    would: linear interpolation with pixel centres aligned to the
+    encoder's 1024 square, the padding cut off, then to the photo, and a
+    sigmoid for the soft edge.
+  - **Which guess** (`Choice`, `objects::auto_guess`): the first guess is
+    the model's single answer, meant for several clicks; the other three
+    are sizes of what one click may mean. One click keeps the most
+    confident of those three, several clicks the single answer, as the
+    helper does.
+  - Threads: half the processors the system offers (8 here), more being
+    no faster. The encoder is prepared for one photo shape at a time, the
+    decoder for each number of clicks (up to eight kept). The files are
+    pinned and fetched as the other models' are (44 MB together).
 - **In the desktop screen.** "Make" on the depth map row and "Find" on
   the subject mask row run the same models off the screen's thread, one
   at a time, with progress and a stop, after asking before a model is
   first fetched. The subject is looked for within the crop in force and
   placed back in the whole image ([UI](ui.md)).
-- **The models.** Both run in the `photogen-models` crate, which the
+- **The models.** All three run in the `photogen-models` crate, which the
   command line and the desktop app use, through
   [tract](https://github.com/sonos/tract), an ONNX runtime written in
   Rust. Its calls take a decoded photo and a model file, report each step
   (checking, fetching, loading, running, finishing) and stop between
   operations when asked; a loaded model is kept for the next photo.
   Photos are resized and normalised as Pillow does in the Python helpers,
-  which remain the reference: the same bicubic weights, rounded to 8-bit
-  levels after each pass. BiRefNet's 16-bit weights are worked in 32 bits.
+  which remain the reference: the same bicubic weights (bilinear for
+  MobileSAM), rounded to 8-bit levels after each pass. BiRefNet's 16-bit
+  weights are worked in 32 bits.
 - **Model files.** Each is pinned in the source by repository, commit,
   size and SHA-256. On first use it is fetched from Hugging Face into
   `photogen/models` in the user's cache folder (`%LOCALAPPDATA%` on
@@ -361,6 +384,20 @@ frog crop.
   the PNGs saved from them. Keeping the subject model loaded holds about
   0.3 GB and makes a second mask 14.6 s instead of 23.3 s, so the screen
   keeps it ([findings](../findings.md), 2026-12-09).
+- **Clicked objects, run by the tool** ([findings](../findings.md),
+  2026-12-10; measured on this desktop): on the same input, tract and ONNX
+  Runtime agree to 3e-6 in confidence and 0.0008 in the masks' logits, and
+  the tool's enlarging matches the model file's to 1.5e-5. From the JPEGs,
+  for eight clicks on the four test images (frog, leaf, leaf not frog, eye,
+  bird, ground not bird, petal, rock), the tool keeps the helper's guess
+  every time, and its kept mask differs from the helper's in 0.0002% to
+  0.009% of the photo's pixels, 0.22% for the leaf with a "not" on the
+  frog, where the leaf's pale blotches hover about one half; the
+  differences come from decoding the JPEG. The encoder runs in 0.65 to
+  0.72 s on 8 threads and 1.2 s on one, a click in 42 to 48 ms and 70 ms,
+  after 0.45 s shrinking the frog's 18-megapixel photo and, once a shape,
+  0.13 s and 0.12 s preparing. Loaded and after a photo and a click the
+  model holds about 120 MB, with a peak of 266 MB while the encoder runs.
 
 ## Idea
 
@@ -474,8 +511,10 @@ Models in use:
   not expect weights to inherit them: it may be shipped (2026-12-09).
   IS-Net was trained on the same data. U²-Net's and IS-Net's authors state no licence for
   their weights, only for their code (Apache-2.0).
-- Objects, chosen 2026-12-10 and not yet built into the app: MobileSAM,
-  which lets the user click the thing they mean. Its code is Apache-2.0
+- Objects, chosen 2026-12-10 and run by the tool from the command line,
+  not yet in the screen: MobileSAM, which lets the user click the thing
+  they mean. Whether it may ship is still the user's to say; the command
+  fetches it on first use as it does the other models. Its code is Apache-2.0
   (LICENSE read in the repository); the ONNX copy fetched
   (`Acly/MobileSAM`, 28 MB encoder and 16 MB decoder) and the original
   weights it was exported from (`dhkim2810/MobileSAM`) are tagged MIT on
@@ -590,7 +629,20 @@ Models in use:
   these tests, and with the other models' largest guess it did not remove
   the bird from the ground. Edges at photo size were not examined
   closely, and no model keeps fine parts such as toes or feathers.
-- The first use of each model needs the network: about 100 and 115 MB.
+- **The click model's mask is a 256 x 256 answer enlarged**, so its edge
+  is soft over several pixels of a large photo: each of its pixels spans
+  four of the encoder's, about 20 of the frog's across.
+- **Shrinking a large photo for the click model takes longer than running
+  it**: 0.45 s for the frog's 18 megapixels, against 0.7 s for the
+  encoder. A screen that keeps the photo shrunk could skip it.
+- **The tool's JPEG decoding differs from Pillow's** by a few levels in
+  about one value in eight, so its masks differ from the helper's in a
+  few pixels where the model is unsure (0.22% of the photo at most in the
+  tests). Both are equally valid readings of the file.
+- A photo-sized mask is 4 bytes a pixel in memory (73 MB for the frog),
+  and the command makes all four guesses at that size to list their
+  shares.
+- The first use of each model needs the network: about 100, 115 and 44 MB.
 - Adding the models made the command-line program 28 MB larger (3.9 to
   32.1 MB), nearly all of it tract.
 
@@ -613,8 +665,10 @@ Maps:
 - [ ] Object map from a local model
 - [x] A promptable model chosen for clicking on objects, with its licence read and its speed measured (MobileSAM; SAM 2 tiny the runner-up)
 - [x] Object mask from a click through a helper script (`tools/object_mask.py`)
-- [ ] MobileSAM's encoder and decoder run in `photogen-models` through tract, the decoder cut before its last resize, with masks compared against the helper's
-- [ ] MobileSAM's files pinned (repository, commit, size, SHA-256) and fetched like the other models
+- [x] MobileSAM's encoder and decoder run in `photogen-models` through tract, the decoder cut before its last resize, with masks compared against the helper's
+- [x] MobileSAM's files pinned (repository, commit, size, SHA-256) and fetched like the other models
+- [x] Object mask from clicks made by the tool itself from the command line (`photogen object`), every guess listed with its share and confidence
+- [ ] Object masks made in the desktop screen by clicking the photo, the encoder run once a photo and the decoder on each click
 - [ ] A way to show the model's guesses (whole, part, sub-part) and let the user pick, since confidence alone chooses a feather spot over a bird on some models
 - [ ] Depth, subject and object models running in the browser
 
