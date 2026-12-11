@@ -218,6 +218,7 @@ Made by the user:
 | 2026-12-10 | Texture height means the height added by texture; the print's total height is shown beside it. |
 | 2026-12-10 | A cutout's border changes height gently along its length and need not match the subject beside it (the printed notch was harsh enough to catch on fabric), with a level mode and a multiplier for its rise. |
 | 2026-12-10 | Dependencies under MPL-2.0 and the LGPL are acceptable, an LGPL raw decoder included. Kept as practice, not asked for by the user: LGPL code stays behind an optional feature of a front end and out of the core. |
+| 2026-12-10 | A cutout should also be able to hang by a bump merged into its border (the tab), at least as a further mode: in the slicer the ring looked easy to snap off, and the hole reasonable. |
 
 Open, waiting on the user:
 

@@ -2544,3 +2544,29 @@ of the exported files, not prints; the 2.1 mm frog as before (100 mm,
   enlarged views `out/hang/zoom-tab.png` and the traced outlines
   `out/hang/mesh-compare.png` (nothing, ring, tab), in the worktree that
   made them.
+
+## 2026-12-10: three prints laid out with the new calibration
+
+Predictions, from the merged build with the eight-filament
+`calibration.json`. Nothing here is printed.
+
+| File | What | Size, mm | Layers above the base | Tool changes | Mean error | Regions (small) |
+|---|---|---|---|---|---|---|
+| `out/next/frog-keychain-tab.3mf` | The 2.1 mm frog cutout, gentle border, hung by a tab; the charted first four on a 0.6 mm base | 100.0 x 49.2 x 3.08 | 31 | 123 | 3.8 | 1,182 (28) |
+| `out/next/frog-levels-cutout.3mf` | Frog and leaf cut out together at 150 mm, 1.5 mm border, the frog on a level 1 mm (13 layers) above the leaf, level tops; 1 mm base | 150.0 x 60.0 x 2.44 | 18 | 56 | 2.7 | 1,537 (25) |
+| `out/personal/dog-cutout-3mm-tab.3mf` | The user's dog photo cut out at 100 mm with 3 mm of texture, 1.5 mm border and a tab; Charcoal Black (base), Cotton White, Translucent Magenta, Translucent Yellow; 0.6 mm base | 100.0 x 157.6 x 4.04 | 43 | 172 | 3.2 | 2,093 (107) |
+
+- Under the calibration before today's the tab frog was 3.9 with 1,211
+  regions (22 small); with that calibration the merged build's file is
+  byte-identical to the one the tab's builder checked in the slicer. The
+  three files above were not opened in the slicer.
+- The dog, level and judged by its subject, with three sets that are
+  wholly measured: Charcoal Black, Cotton White, Translucent Magenta,
+  Translucent Yellow 3.0; the first four charted (yellow and cyan) 4.7;
+  Cotton White, Translucent Cyan, Translucent Magenta, Translucent Yellow
+  7.1 (95% under 22.2: with no black its darks fail).
+- As seen in the dog's prediction: a cream dog with tan shading and dark
+  eyes and nose; the ball olive, darker and duller than its bright green,
+  since the set has no cyan. The depth map raises the head and ball
+  toward the viewer; 107 small regions is more than the frog's cutouts
+  had, mostly in the fur.

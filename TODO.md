@@ -25,7 +25,7 @@ Last updated: 2026-12-10. Overall: 153 of 224 tasks done.
 
 ## Now
 
-- Print the frog cutout again, at 2.1 mm with the gentle border, as a keychain with a tab or a hole (`frog-tab.3mf`, `frog-hole.3mf`, made by `simulate --hang tab|hole`), and judge whether the border catches, how strong the tab is and how the join feels; the ring looked easy to snap off in the slicer. ([depth and texture](docs/features/depth-and-texture.md))
+- Print one or more of three pieces laid out with the eight-filament calibration: `out/next/frog-keychain-tab.3mf` (the 2.1 mm frog with the gentle border and a tab; judge whether the border catches and how strong the tab is), `out/next/frog-levels-cutout.3mf` (frog a level above its leaf; judge the cut-paper look), and `out/personal/dog-cutout-3mm-tab.3mf` (the dog at 3 mm of texture with Charcoal Black, Cotton White, Translucent Magenta and Translucent Yellow; the first print of magenta and of a photo with fur). ([depth and texture](docs/features/depth-and-texture.md))
 
 ## Next
 
