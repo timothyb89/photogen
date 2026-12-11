@@ -142,7 +142,8 @@ In order, cheapest and least dependent first
 - Cutouts: prints with the subject's outline, from a mask a model makes
   (done; none printed yet).
 - Models run by the tool itself (done on the desktop, from the command
-  line and the app's buttons; the browser to come), then object maps.
+  line and the app's buttons, the subject also picked in the app by
+  clicking it; the browser to come), then object maps.
 - Objects on levels from clicked objects' masks, with texture over each
   (done from the command line; the screen and a print to come), then a
   hiding slab and a filament set per plane once

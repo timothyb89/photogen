@@ -9,10 +9,10 @@ no license file, remote or CI.
 
 - A Cargo workspace (edition 2024) with `photogen-core`, `photogen-io`,
   `photogen-models`, `photogen-td1s`, `photogen-cli` and `photogen-app`.
-- Tests: 173 unit tests in the core, 72 in the app, 24 in the models crate,
+- Tests: 173 unit tests in the core, 82 in the app, 26 in the models crate,
   7 in the file crate, 8 in the meter crate and nine end-to-end tests that
   run the real binary on simulated photos of charts and prints, on
-  pictures with masks and on a replayed meter: 293 in all (2026-12-10). All pass; clippy is clean; the
+  pictures with masks and on a replayed meter: 305 in all (2026-12-10). All pass; clippy is clean; the
   core builds for `wasm32-unknown-unknown` without default features, and
   so do `photogen-models` (with or without its `run` feature, which
   brings tract) and `photogen-td1s` (its parsing, without its `serial`
@@ -28,8 +28,9 @@ no license file, remote or CI.
   through its debugging port by a throwaway PowerShell script, not kept. Four more tests run the real models and are
   ignored unless asked for (`cargo test --release -p photogen-models --
   --ignored`), since they need the model files; so are the app's
-  screenshot tests, one of which also makes both maps for the frog, and
-  its test of keeping the subject model loaded (`--test models`).
+  screenshot tests, one of which also makes both maps for the frog and one
+  picks the frog by clicking it, and its tests of keeping the subject and
+  click models loaded (`--test models`).
 - Four Python helpers run with `uv` (`tools/develop_raw.py`,
   `tools/depth_map.py`, `tools/subject_mask.py`, `tools/object_mask.py`),
   which declare their own dependencies. The last three are the reference

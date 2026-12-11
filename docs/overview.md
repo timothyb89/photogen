@@ -90,7 +90,7 @@ See [features/validation.md](features/validation.md).
 | `crates/photogen-models` | Depth maps, subject masks and the masks of clicked objects from image models run on this machine (tract), and fetching and checking their files. |
 | `crates/photogen-td1s` | Reading a BIQU AJAX TD1S filament meter: what it sends, parsed with no I/O (builds for the browser), and its serial port, found by its USB ids, behind the default `serial` feature. |
 | `crates/photogen-cli` | The `photogen` command-line tool. |
-| `crates/photogen-app` | The planning screen, in egui, with filament suggestions, library management and (on the desktop) depth maps and subject masks made by the models. Desktop: `cargo run --release -p photogen-app`. Browser: built into `out/web/` and served from there, as [features/ui.md](features/ui.md) says under "In a browser"; the page is `crates/photogen-app/web/index.html`. |
+| `crates/photogen-app` | The planning screen, in egui, with filament suggestions, library management and (on the desktop) depth maps and subject masks made by the models, or the subject picked by clicking it. Desktop: `cargo run --release -p photogen-app`. Browser: built into `out/web/` and served from there, as [features/ui.md](features/ui.md) says under "In a browser"; the page is `crates/photogen-app/web/index.html`. |
 | `tools/develop_raw.py` | Develops a camera raw file to linear data and finds a chart's corners. Run with `uv run`. |
 | `tools/depth_map.py` | The reference for `photogen depth`: the same depth map through onnxruntime. Run with `uv run`. |
 | `tools/subject_mask.py` | The reference for `photogen mask`, and a way to try other subject models. Run with `uv run`. |

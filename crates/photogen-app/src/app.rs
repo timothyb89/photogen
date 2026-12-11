@@ -32,8 +32,10 @@ use crate::suggestions::Suggesting;
 mod filaments;
 mod meter;
 mod models;
+mod picking;
 
-use crate::maps::MapKind;
+use crate::maps::{MapKind, ModelUse};
+use crate::pick::{Picking, Target};
 use filaments::{Manage, Saving, SuggestKey};
 use meter::MeterState;
 use models::{MapSource, Making};
@@ -152,8 +154,16 @@ pub struct App {
     making: Option<Making>,
     /// Counts model runs, to tell their answers apart.
     map_tickets: u64,
-    /// The map whose model the screen is asking leave to fetch.
-    asking_fetch: Option<MapKind>,
+    /// What the screen is asking leave to fetch a model for.
+    asking_fetch: Option<ModelUse>,
+    /// Picking an object by clicking it, while the view for it is open.
+    picking: Option<Picking>,
+    /// What the next picking is for.
+    pick_target: Target,
+    /// The tint drawn for the guess in use, by picking, request and guess.
+    pick_tint: Option<((u64, u64, usize), TextureHandle)>,
+    /// How long the model took to answer the last clicks, in seconds.
+    pick_seconds: Option<f64>,
     /// What each map's row last said of a run, and whether it failed.
     map_said: HashMap<MapKind, (bool, String)>,
     /// The depth map and mask as the core takes them.
@@ -276,6 +286,10 @@ impl App {
             making: None,
             map_tickets: 0,
             asking_fetch: None,
+            picking: None,
+            pick_target: Target::Subject,
+            pick_tint: None,
+            pick_seconds: None,
             map_said: HashMap::new(),
             maps: Arc::new(Maps::default()),
             library_path,
@@ -357,6 +371,9 @@ impl App {
         self.cropping = cropping;
         self.crop_drag = None;
         self.placing &= !cropping;
+        if cropping {
+            self.cancel_picking();
+        }
     }
 
     /// Shows the whole image in the middle for placing a cutout's hole or
@@ -365,6 +382,7 @@ impl App {
         self.placing = placing;
         if placing {
             self.set_cropping(false);
+            self.cancel_picking();
         }
     }
 
@@ -483,6 +501,11 @@ impl App {
             event @ (Event::MapStep { .. } | Event::MapMade { .. } | Event::MapStopped { .. } | Event::MapSaved { .. }) => {
                 self.handle_maps(event);
             }
+            event @ (Event::PickStep { .. }
+            | Event::PickSeen { .. }
+            | Event::PickStopped { .. }
+            | Event::PickAnswered { .. }
+            | Event::PickMade { .. }) => self.handle_picking(event),
             event @ (Event::Library { .. }
             | Event::NoLibrary
             | Event::LibrarySaved(_)
@@ -652,6 +675,7 @@ impl App {
         }
         self.step_suggestions(ctx, now);
         self.step_meter();
+        self.step_picking();
         if self.planned_and_current()
             && let Some(path) = self.export_pending.take()
         {
@@ -1584,10 +1608,11 @@ impl App {
             .size_range(280.0..=700.0)
             .show_collapsible(ui, &mut open, |ui| self.statistics_panel(ui));
         self.statistics_open = open;
-        egui::CentralPanel::default().show(ui, |ui| match (self.cropping, self.placing && self.is_cutout()) {
-            (true, _) => self.crop_panel(ui),
-            (false, true) => self.place_panel(ui),
-            (false, false) => self.pictures_panel(ui),
+        egui::CentralPanel::default().show(ui, |ui| match (self.picking.is_some(), self.cropping, self.placing && self.is_cutout()) {
+            (true, ..) => self.pick_panel(ui),
+            (false, true, _) => self.crop_panel(ui),
+            (false, false, true) => self.place_panel(ui),
+            (false, false, false) => self.pictures_panel(ui),
         });
         self.export_report(&ctx);
         self.suggestions_window(&ctx);
@@ -1894,8 +1919,14 @@ mod tests {
         suggestions: Vec<SuggestJob>,
         /// HueForge's own library, when it is installed.
         hueforge: Option<PathBuf>,
-        /// The models on this machine.
-        cached: Vec<MapKind>,
+        /// The model files on this machine.
+        cached: Vec<&'static photogen_models::ModelFile>,
+        /// Photos to be seen for picking, clicks to answer (ticket,
+        /// request, clicks), stops asked for, and guesses to make masks of.
+        pick_jobs: Vec<crate::pick::PickJob>,
+        pick_asks: Vec<(u64, u64, Vec<photogen_models::Click>)>,
+        pick_stops: Vec<u64>,
+        pick_uses: Vec<crate::pick::UsePick>,
         /// The models cannot run here, as in a browser.
         no_models: bool,
         map_jobs: Vec<MapJob>,
@@ -1938,9 +1969,21 @@ mod tests {
         fn suggest(&mut self, job: SuggestJob) {
             self.0.borrow_mut().suggestions.push(job);
         }
-        fn model_state(&self, kind: MapKind) -> ModelState {
-            let cached = self.0.borrow().cached.contains(&kind);
-            ModelState { model: kind.model(), path: Some(format!("models/{}", kind.model().file_name).into()), cached }
+        fn model_state(&self, model: &'static photogen_models::ModelFile) -> ModelState {
+            let cached = self.0.borrow().cached.contains(&model);
+            ModelState { model, path: Some(format!("models/{}", model.file_name).into()), cached }
+        }
+        fn see_for_picking(&mut self, job: crate::pick::PickJob) {
+            self.0.borrow_mut().pick_jobs.push(job);
+        }
+        fn stop_seeing(&mut self, ticket: u64) {
+            self.0.borrow_mut().pick_stops.push(ticket);
+        }
+        fn answer_clicks(&mut self, ticket: u64, request: u64, clicks: Vec<photogen_models::Click>) {
+            self.0.borrow_mut().pick_asks.push((ticket, request, clicks));
+        }
+        fn make_picked(&mut self, pick: crate::pick::UsePick) {
+            self.0.borrow_mut().pick_uses.push(pick);
         }
         fn make_map(&mut self, job: MapJob) {
             self.0.borrow_mut().map_jobs.push(job);
@@ -2590,7 +2633,8 @@ mod tests {
 
     /// The models on this machine already, so nothing is asked.
     fn with_models(calls: &Rc<RefCell<Calls>>) {
-        calls.borrow_mut().cached = vec![MapKind::Depth, MapKind::Subject];
+        use photogen_models::{DEPTH, OBJECT_DECODER, OBJECT_ENCODER, SUBJECT};
+        calls.borrow_mut().cached = vec![&DEPTH, &SUBJECT, &OBJECT_ENCODER, &OBJECT_DECODER];
     }
 
     #[test]
@@ -2709,7 +2753,7 @@ mod tests {
         frame(&ctx, &mut app, 0.0);
         // Not on this machine: asked first, and nothing runs on a no.
         app.make_map(MapKind::Subject);
-        assert_eq!(app.asking_fetch(), Some(MapKind::Subject));
+        assert_eq!(app.asking_fetch(), Some(ModelUse::Map(MapKind::Subject)));
         assert!(calls.borrow().map_jobs.is_empty());
         frame(&ctx, &mut app, 0.1);
         app.answer_fetch(false);
@@ -2753,5 +2797,164 @@ mod tests {
         answer(&calls, Event::MapMade { ticket: third.ticket, result: Ok((Made::Depth(DepthMap::new(60, 45, vec![0.1; 2700]).unwrap()), 1.0)) });
         frame(&ctx, &mut app, 1.1);
         assert!(app.depth.is_none());
+    }
+
+    /// A guess of the click model, a quarter, a tenth, a third and most of
+    /// the photo, the third the most confident.
+    fn clicked(clicks: usize) -> photogen_models::Answer {
+        crate::pick::tests::answer(&[0.25, 0.1, 0.3, 0.6], &[0.9, 0.8, 0.95, 0.7], clicks)
+    }
+
+    #[test]
+    fn the_subject_is_picked_by_clicking_and_used_as_a_found_mask_would_be() {
+        let (ctx, mut app, calls) = started();
+        with_models(&calls);
+        app.settings_mut().crop = Some([0.5, 0.0, 1.0, 1.0]);
+        frame(&ctx, &mut app, 0.0);
+        app.pick(crate::pick::Target::Subject);
+        let job = calls.borrow().pick_jobs[0].clone();
+        assert_eq!((job.crop, job.image.width), (Some([0.5, 0.0, 1.0, 1.0]), 60));
+        // One model at a time: the subject model waits while picking.
+        app.make_map(MapKind::Subject);
+        assert!(calls.borrow().map_jobs.is_empty());
+
+        // The photo seen, with its steps shown on the way.
+        answer(&calls, Event::PickStep { ticket: job.ticket, step: Step::Running { done: 1, total: 4 } });
+        frame(&ctx, &mut app, 0.1);
+        assert!(matches!(app.picking().unwrap().sight, crate::pick::Sight::Seeing { step: Some(Step::Running { .. }), .. }));
+        answer(&calls, Event::PickSeen { ticket: job.ticket, result: Ok(0.7) });
+        frame(&ctx, &mut app, 0.2);
+        assert_eq!(app.picking().unwrap().sight, crate::pick::Sight::Ready(0.7));
+
+        // A click is asked about at once, in shares of the crop.
+        app.pick_click(0.5, 0.5, true);
+        frame(&ctx, &mut app, 0.3);
+        let (ticket, request, clicks) = calls.borrow().pick_asks[0].clone();
+        assert_eq!((ticket, clicks), (job.ticket, vec![photogen_models::Click::on(0.5, 0.5)]));
+        answer(&calls, Event::PickAnswered { ticket, request, result: Ok((clicked(1), 0.045)) });
+        frame(&ctx, &mut app, 0.4);
+        // The tint is drawn from the guess in use; the most confident size.
+        assert_eq!(app.picking().unwrap().shown().unwrap().2, 2);
+        assert!(app.pick_tint.as_ref().is_some_and(|((t, r, g), _)| (*t, *r, *g) == (ticket, request, 2)));
+        assert_eq!(app.pick_seconds(), Some(0.045));
+        app.pick_step(-1);
+        frame(&ctx, &mut app, 0.5);
+        assert_eq!(app.picking().unwrap().shown().unwrap().2, 0);
+
+        // Used: the guess is made at the photo's size off the screen's
+        // thread, within the crop's pixels.
+        app.use_pick();
+        let used = calls.borrow().pick_uses[0].clone();
+        assert_eq!((used.guess, used.rect, used.width, used.height), (0, Some([30, 0, 60, 45]), 60, 45));
+        let mask = crate::maps::placed(&SubjectMask::new(30, 45, vec![1.0; 30 * 45]).unwrap(), [30, 0, 60, 45], 60, 45);
+        answer(&calls, Event::PickMade { ticket, result: Ok(mask.clone()) });
+        frame(&ctx, &mut app, 0.6);
+        assert!(app.picking().is_none());
+        assert!(matches!(&app.mask, Some((MapSource::Made { picked: true, crop: Some(_), saved: None }, _))));
+        assert!(app.settings.cutout && !app.mask_stale());
+        // The plan of the whole print, started meanwhile, is stopped.
+        let running = calls.borrow().jobs.last().unwrap().ticket;
+        answer(&calls, Event::Stopped { ticket: running });
+        frame(&ctx, &mut app, 1.0);
+        frame(&ctx, &mut app, 2.0);
+        let planned = calls.borrow().jobs.last().unwrap().clone();
+        assert_eq!(planned.maps.keep.as_ref(), Some(&mask));
+        // A new crop marks it as a found mask would be marked.
+        app.settings_mut().crop = Some([0.4, 0.0, 1.0, 1.0]);
+        frame(&ctx, &mut app, 2.1);
+        assert!(app.mask_stale());
+        assert_eq!(calls.borrow().pick_jobs.len(), 1, "nothing is picked again on its own");
+    }
+
+    #[test]
+    fn cancelling_a_picking_leaves_the_mask_and_the_image_or_crop_changing_follows_it() {
+        let (ctx, mut app, calls) = started();
+        with_models(&calls);
+        let opened = SubjectMask::new(60, 45, vec![0.5; 60 * 45]).unwrap();
+        answer(&calls, Event::Mask { path: "mask.png".into(), mask: opened.clone() });
+        frame(&ctx, &mut app, 0.0);
+
+        // Cancelled while the photo is seen: stopped, the opened mask kept.
+        app.pick(crate::pick::Target::Subject);
+        let first = calls.borrow().pick_jobs[0].ticket;
+        app.cancel_picking();
+        assert_eq!(calls.borrow().pick_stops, [first]);
+        assert!(matches!(&app.mask, Some((MapSource::File(_), m)) if *m == opened));
+        // Its answers, arriving late, are let go.
+        answer(&calls, Event::PickSeen { ticket: first, result: Ok(0.7) });
+        frame(&ctx, &mut app, 0.1);
+        assert!(app.picking().is_none());
+
+        // Cancelled after a guess: nothing is used.
+        app.pick(crate::pick::Target::Subject);
+        let second = calls.borrow().pick_jobs[1].ticket;
+        answer(&calls, Event::PickSeen { ticket: second, result: Ok(0.0) });
+        frame(&ctx, &mut app, 0.2);
+        app.pick_click(0.3, 0.3, true);
+        frame(&ctx, &mut app, 0.3);
+        let (_, request, _) = calls.borrow().pick_asks[0].clone();
+        answer(&calls, Event::PickAnswered { ticket: second, request, result: Ok((clicked(1), 0.05)) });
+        frame(&ctx, &mut app, 0.4);
+        app.cancel_picking();
+        assert!(app.picking().is_none() && calls.borrow().pick_uses.is_empty());
+        assert!(matches!(&app.mask, Some((MapSource::File(_), _))));
+
+        // The crop changed underneath: seen again within it under a new
+        // ticket, the clicks inside it kept, the old answer let go.
+        app.pick(crate::pick::Target::Subject);
+        let third = calls.borrow().pick_jobs[2].ticket;
+        answer(&calls, Event::PickSeen { ticket: third, result: Ok(0.0) });
+        frame(&ctx, &mut app, 0.5);
+        app.pick_click(0.8, 0.5, true);
+        app.pick_click(0.2, 0.5, false);
+        frame(&ctx, &mut app, 0.6);
+        app.settings_mut().crop = Some([0.5, 0.0, 1.0, 1.0]);
+        frame(&ctx, &mut app, 0.7);
+        let fourth = calls.borrow().pick_jobs[3].clone();
+        assert_eq!(fourth.crop, Some([0.5, 0.0, 1.0, 1.0]));
+        assert_ne!(fourth.ticket, third);
+        assert_eq!(app.picking().unwrap().clicks(), [photogen_models::Click::on(0.8, 0.5)]);
+        let (_, old_request, _) = calls.borrow().pick_asks[1].clone();
+        answer(&calls, Event::PickAnswered { ticket: third, request: old_request, result: Ok((clicked(2), 0.05)) });
+        answer(&calls, Event::PickSeen { ticket: fourth.ticket, result: Ok(0.6) });
+        frame(&ctx, &mut app, 0.8);
+        assert!(app.picking().unwrap().shown().is_none());
+        // The click is asked about in shares of the new crop.
+        let (ticket, _, clicks) = calls.borrow().pick_asks.last().unwrap().clone();
+        assert_eq!(ticket, fourth.ticket);
+        assert!((clicks[0].x - 0.6).abs() < 1e-6 && (clicks[0].y - 0.5).abs() < 1e-6);
+
+        // Another image opened: picking ends, and the row says why.
+        let other = image(30, 20);
+        answer(&calls, Event::Image { path: "other.jpg".into(), preview: pictures::color_image(&other), image: Arc::new(other) });
+        frame(&ctx, &mut app, 0.9);
+        assert!(app.picking().is_none());
+        assert!(app.map_said(MapKind::Subject).is_some_and(|(error, said)| !error && said.contains("Another image")));
+    }
+
+    #[test]
+    fn the_click_model_is_fetched_only_with_leave_and_not_where_it_cannot_run() {
+        let (ctx, mut app, calls) = started();
+        frame(&ctx, &mut app, 0.0);
+        // Only the subject model is here: picking asks first.
+        calls.borrow_mut().cached = vec![&photogen_models::SUBJECT];
+        app.pick(crate::pick::Target::Subject);
+        assert_eq!(app.asking_fetch(), Some(ModelUse::Pick));
+        frame(&ctx, &mut app, 0.1);
+        app.answer_fetch(false);
+        assert!(app.picking().is_none() && calls.borrow().pick_jobs.is_empty());
+        app.pick(crate::pick::Target::Subject);
+        app.answer_fetch(true);
+        assert!(app.picking().is_some() && calls.borrow().pick_jobs.len() == 1);
+        // Picking takes the middle from the crop, and the crop takes it back.
+        app.set_cropping(true);
+        assert!(app.picking().is_none() && app.cropping);
+        app.set_cropping(false);
+
+        // In a browser nothing is asked of the model.
+        calls.borrow_mut().no_models = true;
+        app.pick(crate::pick::Target::Subject);
+        assert!(app.picking().is_none() && app.asking_fetch().is_none());
+        assert_eq!(calls.borrow().pick_jobs.len(), 1);
     }
 }

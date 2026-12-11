@@ -6,19 +6,22 @@ use std::cell::Cell;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use eframe::egui;
 use photogen_td1s::{Heard, Meter};
+use photogen_core::cutout::SubjectMask;
 use photogen_core::filament::Library;
 use photogen_core::job::Settings;
 use photogen_core::printer::Printer;
+use photogen_core::raster::LinearImage;
 use photogen_core::watch::Stage;
-use photogen_models::Step;
+use photogen_models::{Answer, Click, ModelFile, OBJECT_DECODER, OBJECT_ENCODER, Step};
 
 use crate::host::{Event, ExportReport, ExportRequest, FileKind, Host, Job, LibraryFile, MeterNews, Outcome, ended};
 use crate::maps::{self, Made, MapJob, MapKind, ModelState};
+use crate::pick::{PickJob, UsePick};
 use crate::pictures::printed_extent;
 use crate::suggestions::SuggestJob;
 
@@ -35,6 +38,9 @@ pub struct Native {
     /// The model run last started, and the flag that stops it.
     making: Option<(u64, Arc<AtomicBool>)>,
     subject: Arc<KeptSubject>,
+    /// The photo being seen for picking, and the flag that stops it.
+    seeing: Option<(u64, Arc<AtomicBool>)>,
+    objects: Arc<KeptObjects>,
     /// The flag that stops listening for the TD1S, while it is listened for.
     meter: Option<Arc<AtomicBool>>,
 }
@@ -42,7 +48,18 @@ pub struct Native {
 impl Native {
     pub fn new(ctx: egui::Context, printer: Printer) -> Self {
         let (send, receive) = channel();
-        Self { printer, ctx, send, receive, planning: None, making: None, subject: Arc::default(), meter: None }
+        Self {
+            printer,
+            ctx,
+            send,
+            receive,
+            planning: None,
+            making: None,
+            subject: Arc::default(),
+            seeing: None,
+            objects: Arc::default(),
+            meter: None,
+        }
     }
 
     /// Runs `work` on its own thread and delivers its answer.
@@ -110,6 +127,97 @@ pub fn make(job: &MapJob, kept: &KeptSubject, watch: photogen_models::Watch) -> 
             Made::Mask(photogen_io::mask_as_saved(&mask))
         }
     })
+}
+
+/// The click model once read, and the photo it saw last. The model stays
+/// loaded until the app closes, as the subject model does, so that picking
+/// again starts at once; the photo seen (about 4 MB) is kept until another
+/// photo or crop is seen, so that reopening the picking view on the same
+/// one answers clicks with no wait. The model's two halves follow
+/// `objects::threads()`.
+pub type KeptObjects = Mutex<ClickModel>;
+
+/// What [`KeptObjects`] holds.
+#[derive(Default)]
+pub struct ClickModel {
+    model: Option<Arc<photogen_models::Objects>>,
+    seen: Option<SeenPart>,
+}
+
+/// A photo as the click model saw it, within a crop.
+struct SeenPart {
+    /// The picking it is seen for, by its ticket.
+    ticket: u64,
+    /// Which photo: held weakly, so that a photo closed is not kept for it.
+    image: Weak<LinearImage>,
+    crop: Option<[f64; 4]>,
+    seen: Arc<photogen_models::Seen>,
+}
+
+/// Has the click model see the photo within the crop `job` asks for,
+/// fetching and loading it first if it is not loaded yet. Returns whether
+/// it was seen now, rather than kept from the last time.
+pub fn see(job: &PickJob, kept: &KeptObjects, watch: photogen_models::Watch) -> Result<bool, photogen_models::Error> {
+    let loaded = {
+        let mut kept = kept.lock().expect("a run panicked");
+        if let Some(part) = &mut kept.seen
+            && part.crop == job.crop
+            && part.image.upgrade().is_some_and(|image| Arc::ptr_eq(&image, &job.image))
+        {
+            part.ticket = job.ticket;
+            return Ok(false);
+        }
+        // A photo no longer to be clicked on is let go before the next is seen.
+        kept.seen = None;
+        kept.model.clone()
+    };
+    let model = match loaded {
+        Some(model) => model,
+        None => {
+            let dir = photogen_models::fetch::models_dir()?;
+            let encoder = photogen_models::fetch::ensure(&OBJECT_ENCODER, &dir, watch)?;
+            let decoder = photogen_models::fetch::ensure(&OBJECT_DECODER, &dir, watch)?;
+            let model = Arc::new(photogen_models::Objects::load(&encoder, &decoder, watch)?);
+            kept.lock().expect("a run panicked").model = Some(model.clone());
+            model
+        }
+    };
+    let image = &*job.image;
+    let rect = maps::subject_rect(image, job.crop).map_err(photogen_models::Error::Model)?;
+    let seen = model.see_within(image, rect.unwrap_or([0, 0, image.width, image.height]), watch)?;
+    let part = SeenPart { ticket: job.ticket, image: Arc::downgrade(&job.image), crop: job.crop, seen: Arc::new(seen) };
+    let mut kept = kept.lock().expect("a run panicked");
+    // A later picking may have seen its photo while this one ran; tickets
+    // only grow, so the later one's is kept.
+    if kept.seen.as_ref().is_none_or(|seen| seen.ticket < job.ticket) {
+        kept.seen = Some(part);
+    }
+    Ok(true)
+}
+
+/// The click model's answer to `clicks`, shares of the part seen, on the
+/// photo seen for the picking `ticket`.
+pub fn answer(ticket: u64, clicks: &[Click], kept: &KeptObjects) -> Result<Answer, photogen_models::Error> {
+    let (model, seen) = {
+        let kept = kept.lock().expect("a run panicked");
+        match (&kept.model, &kept.seen) {
+            (Some(model), Some(part)) if part.ticket == ticket => (model.clone(), part.seen.clone()),
+            _ => return Err(photogen_models::Error::Model("the photo is no longer seen; pick again".into())),
+        }
+    };
+    model.answer(&seen, clicks, &photogen_models::unwatched)
+}
+
+/// A picked guess at the whole image's size, placed back from the crop it
+/// was picked within, as its PNG would read, so that planning with it gives
+/// the plan its saved file gives.
+pub fn picked(pick: &UsePick) -> SubjectMask {
+    let part = pick.answer.mask(pick.guess);
+    let mask = match pick.rect {
+        Some(rect) => maps::placed(&part, rect, pick.width, pick.height),
+        None => part,
+    };
+    photogen_io::mask_as_saved(&mask)
 }
 
 pub use photogen_io::read_settings;
@@ -214,8 +322,7 @@ impl Host for Native {
         true
     }
 
-    fn model_state(&self, kind: MapKind) -> ModelState {
-        let model = kind.model();
+    fn model_state(&self, model: &'static ModelFile) -> ModelState {
         let path = photogen_models::fetch::models_dir().ok().map(|dir| photogen_models::fetch::model_path(model, &dir));
         // Its size is checked here, its digest when it is used.
         let cached = path.as_ref().is_some_and(|p| std::fs::metadata(p).is_ok_and(|m| m.len() == model.size));
@@ -254,6 +361,51 @@ impl Host for Native {
         {
             stop.store(true, Ordering::Relaxed);
         }
+    }
+
+    fn see_for_picking(&mut self, job: PickJob) {
+        let stop = Arc::new(AtomicBool::new(false));
+        self.seeing = Some((job.ticket, stop.clone()));
+        let (send, ctx, kept) = (self.send.clone(), self.ctx.clone(), self.objects.clone());
+        self.spawn(move || {
+            let started = Instant::now();
+            let last = Mutex::new(None::<Step>);
+            let watch = |step: Step| {
+                let mut last = last.lock().expect("a step was reported mid-panic");
+                if !last.is_some_and(|seen| maps::same_on_screen(seen, step)) {
+                    *last = Some(step);
+                    let _ = send.send(Event::PickStep { ticket: job.ticket, step });
+                    ctx.request_repaint();
+                }
+                !stop.load(Ordering::Relaxed)
+            };
+            match see(&job, &kept, &watch) {
+                Ok(now) => Event::PickSeen { ticket: job.ticket, result: Ok(if now { started.elapsed().as_secs_f64() } else { 0.0 }) },
+                Err(photogen_models::Error::Stopped) => Event::PickStopped { ticket: job.ticket },
+                Err(e) => Event::PickSeen { ticket: job.ticket, result: Err(e.to_string()) },
+            }
+        });
+    }
+
+    fn stop_seeing(&mut self, ticket: u64) {
+        if let Some((running, stop)) = &self.seeing
+            && *running == ticket
+        {
+            stop.store(true, Ordering::Relaxed);
+        }
+    }
+
+    fn answer_clicks(&mut self, ticket: u64, request: u64, clicks: Vec<Click>) {
+        let kept = self.objects.clone();
+        self.spawn(move || {
+            let started = Instant::now();
+            let result = answer(ticket, &clicks, &kept).map(|a| (a, started.elapsed().as_secs_f64())).map_err(|e| e.to_string());
+            Event::PickAnswered { ticket, request, result }
+        });
+    }
+
+    fn make_picked(&mut self, pick: UsePick) {
+        self.spawn(move || Event::PickMade { ticket: pick.ticket, result: Ok(picked(&pick)) });
     }
 
     fn save_map(&mut self, map: Made, name: String) {

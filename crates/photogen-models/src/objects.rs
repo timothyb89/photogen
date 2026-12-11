@@ -18,8 +18,9 @@ use photogen_core::cutout::SubjectMask;
 #[cfg(feature = "run")]
 use photogen_core::raster::LinearImage;
 
+use crate::prepare;
 #[cfg(feature = "run")]
-use crate::{Error, Step, Watch, prepare, reached, runtime};
+use crate::{Error, Step, Watch, reached, runtime};
 
 /// The long side, in pixels, of the photo the encoder sees; the rest of its
 /// 1024-pixel square is padding.
@@ -193,7 +194,7 @@ pub struct Seen {
 
 #[cfg(feature = "run")]
 impl Seen {
-    /// The photo's size, width by height.
+    /// The size, width by height, of the photo, or the part of it, seen.
     pub fn size(&self) -> (usize, usize) {
         (self.width, self.height)
     }
@@ -224,11 +225,57 @@ pub struct Answer {
     height: usize,
 }
 
+/// A guess's mask at the decoder's own resolution, over the photo only:
+/// small enough to draw over the photo as a tint after every click, where
+/// enlarging it to the photo would take longer than the click itself.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Preview {
+    pub width: usize,
+    pub height: usize,
+    /// How much of each cell is the object, 0 to 1, row by row; each cell
+    /// covers `SIDE / LOW_SIDE` of the encoder's pixels each way.
+    pub shares: Vec<f32>,
+}
+
 impl Answer {
+    /// An answer as the decoder would give it, for a photo `width` by
+    /// `height`: for a front end's tests, which have no model to ask.
+    pub fn new(guesses: Vec<Guess>, clicks: usize, width: usize, height: usize) -> Self {
+        Self { guesses, clicks, width, height }
+    }
+
+    /// The size, width by height, of the photo the clicks were on.
+    pub fn size(&self) -> (usize, usize) {
+        (self.width, self.height)
+    }
+
     /// The guess `choice` names, or None if the model gave no such guess.
     pub fn choose(&self, choice: Choice) -> Option<usize> {
         let confidences: Vec<f32> = self.guesses.iter().map(|g| g.confidence).collect();
         chosen(choice, &confidences, self.clicks)
+    }
+
+    /// Guess `n`'s mask as the decoder gave it, cut to the cells that lie
+    /// over the photo (the encoder's padding left off) and made shares.
+    /// The photo's right and bottom edges may fall within the last cells.
+    pub fn preview(&self, n: usize) -> Preview {
+        let (fit_width, fit_height) = fitted_size(self.width, self.height);
+        let cell = SIDE / LOW_SIDE;
+        let (width, height) = (fit_width.div_ceil(cell), fit_height.div_ceil(cell));
+        let low = &self.guesses[n].low;
+        let mut shares = Vec::with_capacity(width * height);
+        for row in low.as_chunks::<LOW_SIDE>().0.iter().take(height) {
+            shares.extend_from_slice(&row[..width]);
+        }
+        prepare::sigmoid(&mut shares);
+        Preview { width, height, shares }
+    }
+
+    /// About how much of the photo guess `n` covers, 0 to 1: the share of
+    /// its preview's cells that are more the object than not.
+    pub fn share(&self, n: usize) -> f32 {
+        let preview = self.preview(n);
+        preview.shares.iter().filter(|&&s| s > 0.5).count() as f32 / preview.shares.len().max(1) as f32
     }
 
     /// Guess `n`'s mask at the photo's size: how much of each pixel is the
@@ -262,10 +309,20 @@ impl Objects {
 
     /// Runs the encoder on `image`: the slow half, once a photo.
     pub fn see(&self, image: &LinearImage, watch: Watch) -> Result<Seen, Error> {
-        let (width, height) = fitted_size(image.width, image.height);
-        let srgb = prepare::srgb_values(image);
-        let small =
-            prepare::resize_8bit_with(&srgb, image.width, image.height, width, height, prepare::Filter::Bilinear);
+        self.see_within(image, [0, 0, image.width, image.height], watch)
+    }
+
+    /// Runs the encoder on the pixels `rect` (left, top, right, bottom) of
+    /// `image`, as [`Objects::see`] would on that part cut out; clicks are
+    /// then placed on that part.
+    pub fn see_within(&self, image: &LinearImage, rect: [usize; 4], watch: Watch) -> Result<Seen, Error> {
+        let [left, top, right, bottom] = rect;
+        if !(left < right && top < bottom && right <= image.width && bottom <= image.height) {
+            return Err(Error::Model(format!("{rect:?} is not a part of a {} x {} photo", image.width, image.height)));
+        }
+        let (part_width, part_height) = (right - left, bottom - top);
+        let (width, height) = fitted_size(part_width, part_height);
+        let small = prepare::srgb_8bit_shrunk(image, rect, width, height, prepare::Filter::Bilinear);
         // The encoder normalises and pads inside; it takes 0..255 values,
         // row by row, three to a pixel.
         let input = small.iter().map(|v| (v * 255.0).round()).collect();
@@ -276,7 +333,7 @@ impl Objects {
         if embedding.values.len() != 256 * 64 * 64 {
             return Err(Error::Model(format!("expected a 256 x 64 x 64 embedding, got {:?}", embedding.shape)));
         }
-        Ok(Seen { embedding: embedding.values, width: image.width, height: image.height })
+        Ok(Seen { embedding: embedding.values, width: part_width, height: part_height })
     }
 
     /// Runs the decoder on `clicks` on a photo already seen: the quick half,
@@ -418,5 +475,34 @@ mod tests {
             height: 1,
         };
         assert_eq!(answer.choose(Choice::Auto), Some(2));
+    }
+
+    #[test]
+    fn a_preview_is_the_low_mask_over_the_photo_and_gives_its_share() {
+        // A photo twice as wide as high: fitted 1024 x 512, so the low mask's
+        // top 128 rows lie over it. The left quarter of it is the object.
+        let mut low = vec![-20.0; LOW_SIDE * LOW_SIDE];
+        for (y, row) in low.as_chunks_mut::<LOW_SIDE>().0.iter_mut().enumerate() {
+            for (x, v) in row.iter_mut().enumerate() {
+                // The padding's rows are marked as the object too; they
+                // must not count.
+                if x < 64 || y >= 128 {
+                    *v = 20.0;
+                }
+            }
+        }
+        let answer = Answer::new(vec![Guess { confidence: 0.9, low }], 1, 600, 300);
+        assert_eq!(answer.size(), (600, 300));
+        let preview = answer.preview(0);
+        assert_eq!((preview.width, preview.height, preview.shares.len()), (256, 128, 256 * 128));
+        assert!(preview.shares[0] > 0.99 && preview.shares[100] < 0.01);
+        assert!((answer.share(0) - 0.25).abs() < 1e-6, "{}", answer.share(0));
+
+        // An odd fitted size takes the cell its last pixels fall in: the
+        // frog's 683 rows reach into row 171 of the low mask.
+        let answer = Answer::new(vec![Guess { confidence: 0.5, low: vec![0.0; LOW_SIDE * LOW_SIDE] }], 1, 5221, 3480);
+        let preview = answer.preview(0);
+        assert_eq!((preview.width, preview.height), (256, 171));
+        assert!(preview.shares.iter().all(|&s| (s - 0.5).abs() < 1e-6));
     }
 }

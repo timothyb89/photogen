@@ -7,7 +7,9 @@ what `simulate` does, with the same numbers, and shows the print in 3D.
 It suggests filament sets for what is on screen and manages the user's
 own filament library, with HueForge's as an import, reading a TD1S meter
 into it on the desktop (untried with the meter itself). It makes depth maps
-and subject masks with the image models on this machine. The user has tried it
+and subject masks with the image models on this machine, and lets the user
+pick the subject by clicking it, the model's guess shown over the photo
+within a click's 0.05 to 0.3 s (untried with a mouse). The user has tried it
 and found it useful for experimenting; all six of their layout points are
 built, the crop being the one setting with a tool of its own. The same
 screen runs in a browser from a folder of static files, with the same
@@ -21,7 +23,9 @@ and the worker's side), `web_worker.rs` and `worker_main.rs` (the
 worker's program, `photogen-worker`); the page and the worker's loader in
 `crates/photogen-app/web/`; `job.rs` (`Settings`, `run`, `Planned`,
 `Exported`) and `watch.rs` (`Stage`) in the core; the `photogen-io` crate
-for files, read from paths or from bytes; `photogen-models` for the maps.
+for files, read from paths or from bytes; `photogen-models` for the maps;
+`pick.rs` (one picking's state: clicks, undo, the model's answers and the
+guess in use) and `app/picking.rs` (its view) for picking by clicking.
 
 ## How it works
 
@@ -101,8 +105,9 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
   page's thread as before, and the status line says so. Times go to the
   browser's console, with the statistics and, for an export, the 3MF's
   length and FNV-1a fingerprint.
-- **The image models** are not run: "Make" and "Find" are disabled with a
-  sentence saying so, and opening a map file works.
+- **The image models** are not run: "Make", "Find" and "Pick…" are
+  disabled with a sentence saying so ("Pick…" says picking by clicking is
+  not available there yet), and opening a map file works.
 
 - **A toolbar along the top.** Open an image, export a 3MF (with the
   frame option, disabled with its reason for a cutout), draw the crop, and
@@ -143,7 +148,58 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
   crop changes after the subject was found, the row says the mask was
   found within a different crop and offers "Find again"; it does not run
   on its own. The subject model stays loaded after its first run, so a
-  second mask is quicker.
+  second mask is quicker. "Make" and "Find" wait while picking.
+- **Picking the subject by clicking it.** "Pick…" beside "Find" opens a
+  picking view in the middle, in place of the pictures (the crop tool and
+  the hole's placing give it up, and take it back): the photo within the
+  crop in force, as "Find" looks within it. A click says "this is it"; a
+  right-click or a Shift-click says "not this"; the view says so above the
+  photo. Clicks are marked, green with a plus and red with a minus. Undo
+  (or Ctrl+Z) takes back the last click or the clearing of them, Clear
+  takes them all away. The model's guess shows over the photo as a blue
+  tint as soon as it answers, drawn from its own 256 x 256 mask, not
+  enlarged to the photo, with no outline. Smaller and Larger step through
+  the model's guesses by the share of the photo they cover; guesses with
+  nine tenths of their cells in common are one size (on the frog two of
+  the four are the whole frog), so a step always changes what is shown. The
+  line beside them says which size is in use, of how many, its share, the
+  model's confidence and whether it is the model's choice (`Choice::Auto`,
+  which a new click returns to) or the user's. "Use" makes the guess the
+  subject mask: it is brought to the photo's size and placed back in the
+  whole image off the screen's thread, rounded as its PNG would store it,
+  and then is exactly a mask from "Find": the cutout comes on, the row says
+  "picked here", "Save…" writes it, and a later crop marks it "Picked
+  within a different crop" with "Pick again". "Cancel" leaves the masks as
+  they were.
+  - **Off the screen's thread.** Opening the view has the host see the
+    photo within the crop (`Host::see_for_picking`): it fetches the two
+    files if asked to, reads the model, shrinks the photo and runs the
+    encoder on a thread of its own, showing the step and a Stop button as
+    "Make" and "Find" do. Each change to the clicks is asked about on a
+    thread of its own (`Host::answer_clicks`), one request at a time:
+    clicks made while one is answered are asked about together when it
+    returns, and the last answer stays drawn until the next replaces it.
+    Answers carry the picking's ticket and a request number; others are
+    let go.
+  - **The photo, the crop and the image.** The host keeps the photo it saw
+    last (about 4 MB) beside the model, so opening the view again on the
+    same photo and crop answers at once. Clicks are kept as shares of the
+    whole image: when the crop changes underneath (its numbers in the
+    settings), the photo is seen again within the new crop, clicks inside
+    it are kept and the rest dropped. Opening another image ends the
+    picking and the row says so.
+  - **First use.** Before the model is first fetched the same window as
+    for the other models asks, naming both files (MobileSAM's encoder, 28
+    MB, and decoder, 16 MB, both MIT), their addresses and where they will
+    be kept, and offers to fetch 45 MB.
+  - **Memory.** The click model, once read, stays loaded until the app
+    closes, as the subject model does, with the last photo seen: about 160
+    MB once clicks of one, two and three points have been answered. It
+    runs on `objects::threads()`, half the processors.
+  - **For several objects later.** A picking is made for a `Target`, today
+    only the subject mask, and hands back a mask at the whole image's size;
+    asking it for one object among several, each for a level of its own,
+    is a new target and what to do with the mask, not a new view.
 - **Suggested filaments** ("Suggest…" in the Filaments section) rank sets
   through the core's own ranking, as `photogen suggest` does: the image,
   the crop in force and, for a cutout, its subject, judged as a flat print
@@ -260,7 +316,8 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
 - **Between runs** it remembers the library, calibration, filaments,
   settings, whether the statistics are open and the left column's sizes.
 - **Room for what comes next.** Corrections to a map (touching up the
-  subject, choosing among objects) belong on its row.
+  subject) belong on its row; choosing among several objects is the
+  picking view asked for another target.
 
 Inside, everything that touches the machine (files, dialogs, the planning
 thread) is behind one interface, `Host`, with two implementations:
@@ -277,7 +334,12 @@ of the screen are made by ignored tests in `tests/screenshots.rs`, which
 write to `out/app/`. `library_with_td1s` needs only HueForge's library:
 it copies its owned filaments to `out/app/td1s-library.json` as a library
 of photogen's own, opens the library window, and hands the screen made-up
-readings as the meter's host would (`library-td1s*.png`).
+readings as the meter's host would (`library-td1s*.png`). `picking` needs
+the photo, the click model and HueForge's library: it opens the picking
+view through the desktop's own host, clicks through the screen's own calls
+(not the pointer) on the frog, on the leaf and on the leaf with a "not" on
+the frog, times each from click to tint, uses the frog and checks its plan
+against its saved PNG's (`pick-*.png`).
 
 ## Results
 
@@ -305,6 +367,19 @@ From [findings](../findings.md), 2026-12-09:
   line for line and layer for layer the plan from the PNGs saved from
   them. A second mask with the subject model kept takes 14.6 s instead of
   23.3 s, for about 0.3 GB held.
+- Picking the frog's subject by clicking it (2026-12-10, measured with
+  other work running on this desktop): the photo is seen 1.0 s after the
+  view opens, the model read first; the first click's tint follows 0.16 to
+  0.19 s later (1.2 s from opening), as the decoder is prepared for one
+  click. Once a number of clicks has been answered, a click's tint is
+  drawn 0.05 to 0.07 s after it; the first click of a new number takes
+  0.15 to 0.3 s. Reopened on the same photo the view is ready in 0.005 s;
+  a new crop is seen in 1.0 to 1.4 s. "Use" brings the guess to the
+  photo's size in 0.1 to 0.2 s, and the plan from it matches the plan from
+  its saved PNG line for line. On the frog the model's choice for a click
+  on its back is the whole frog (22% of the photo), "Larger" the frog and
+  much of the leaf (56%); a click on the leaf gives its upper part without
+  the frog. Held: about 160 MB.
 - In a browser (headless Chrome on this desktop, drawing through
   SwiftShader), the frog plans with the desktop's statistics line for line:
   3.5 mean, 95% under 7.9, 20 tool changes flat; 3.6 and 8.2 with texture;
@@ -405,8 +480,9 @@ hybrid. The UI is built so that none of that reaches it:
    loaded, measured filaments marked, sets suggested for what is on
    screen, and the library managed in the app. Suggestions do not yet say
    why.
-6. **Objects and depth.** Maps made in the app are done; views and
-   corrections for them are to come
+6. **Objects and depth.** Maps made in the app are done, and the subject
+   can be picked by clicking it; several objects, views and corrections
+   are to come
    ([depth and texture](depth-and-texture.md)).
 7. **Calibration and validation.** Chart, photo, corners, check images.
    This waits on corner finding and raw reading moving out of the Python
@@ -502,8 +578,8 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
   and the basic workflow. Remembering between runs and stopping a long
   plan were exercised only through tests that stand in for them, and the
   crop tool, checkerboard, new layout, suggestions, library window, first
-  run and maps made by the models only in rendered pictures and those
-  tests. The screenshot test
+  run, maps made by the models and picking by clicking only in rendered
+  pictures and those tests. The screenshot test
   never writes a library, so saving from the window has been checked
   against a stand-in and, for the files themselves, a test of the import
   in a temporary folder.
@@ -543,6 +619,23 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
   rendered pictures and the stand-in tests, not by hand; nothing was
   fetched in those runs (the models were already in the cache), so the
   download's progress has been seen only in tests of the step words.
+- **Picking by clicking** has been driven only through the screen's own
+  calls in tests and screenshots: no one has clicked with a mouse, so the
+  right-click, Shift-click, Ctrl+Z, the crosshair and where a click lands
+  on a real screen are untried. The view fits the photo within the crop
+  and cannot zoom, so a small object is picked at the size it is shown;
+  cropping close first is the way to a larger view. The tint is the
+  model's 256 x 256 mask drawn smooth, coarser than the mask "Use" makes
+  (each of its cells is about 20 of the frog's pixels across). The
+  previous mask is not passed back to the model with a new click, which
+  the model allows; the reference helper does not either. The first click
+  of each number of clicks (up to eight are kept prepared) waits about
+  0.15 s more for the decoder to be prepared. Seeing the photo cannot be
+  stopped while tract prepares the encoder for its shape (about 0.13 s).
+  The click model and the last photo seen stay held (about 160 MB) until
+  the app closes. Only the subject mask can be picked so far. With a mask
+  made here the subject row holds five buttons, and at the column's
+  usual width its "picked here" is cut short to "pick…".
 - The app's program grew from 18.7 MB to 46.5 MB with the models'
   runtime.
 - **The 3D view** is a parallel projection, not a perspective one. Sides
@@ -588,6 +681,8 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - [ ] The TD1S read in the browser page, over Web Serial
 - [x] Depth maps made in the app
 - [x] Subject masks made in the app
+- [x] The subject picked in the app by clicking it: the model's guess shown at once as a tint, stepped smaller or larger, and used as a found mask is
+- [ ] Picking by clicking tried by hand with a mouse
 - [ ] Fast preview while a control moves, with reuse of palette, ramps and pieces between runs
 - [x] The planning screen running in a browser from static files, planning on the page's thread, with the desktop's numbers and 3MF
 - [x] Planning in a web worker, so the page stays live and shows stages while it plans
