@@ -27,6 +27,12 @@ use crate::suggestions::SuggestJob;
 
 const PICTURES: &[&str] = &["jpg", "jpeg", "png", "webp"];
 
+/// Samples a pixel the window is drawn with: four, which every graphics
+/// card wgpu drives offers, so that the 3D view's edges are smoothed. egui
+/// blends the edges of everything else it draws itself; the 3D view's
+/// triangles it leaves sharp.
+pub const MULTISAMPLING: u16 = 4;
+
 pub struct Native {
     printer: Printer,
     /// Wakes the screen when an answer arrives.

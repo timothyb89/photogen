@@ -2672,3 +2672,62 @@ ring") on a row under the control, the sentence on hovering
 **Unchanged** byte for byte against the tool at 1f73197: the six plans of
 the earlier entries (cutouts at 2.1 mm, level, 3 mm without a border, in
 relief, and two crops), folders, 3MF and descriptions.
+
+## 2026-12-10: the 3D view's outline as the export has it, and its edges smoothed
+
+The 3D view now moves the corners of a smoothed cutout's pixels by the
+export's own `CornerShift` (the plan's `outline`, holes and tabs rounded
+into it), each such pixel built on its own as the export builds it; and
+the desktop window is drawn with four samples a pixel (eframe's
+`multisampling` with its wgpu renderer). The frog, its depth map
+(`out/next/frog-depth.png`) and mask (`out/cutouts/frog-mask.png`), cut
+out with a 1.5 mm border and a tab, textured, sized by the subject; the
+screenshot test `solid_view`, three runs before and three after with the
+machine quiet, alternating builds of the same tree.
+
+| | Faces | Built | Projected a frame | Screen frame, turning |
+|---|---|---|---|---|
+| 100 mm (250 x 123 px), before | 5,106 | 0.9 to 1.0 ms | 0.06 to 0.09 ms | 0.56 to 0.67 ms |
+| 100 mm, after | 8,038 | 1.1 to 1.2 ms | 0.13 to 0.18 ms | 0.60 to 0.68 ms |
+| 180 mm (449 x 218 px), before | 9,315 | 2.8 ms | 0.13 to 0.14 ms | 0.64 to 0.67 ms |
+| 180 mm, after | 14,735 | 3.4 to 3.5 ms | 0.32 to 0.33 ms | 0.87 to 1.01 ms |
+| Worst case, 450 x 350, nothing merges, before | 1,801,987 | 55 to 59 ms | 52.3 to 52.4 ms | |
+| Worst case, after | 1,801,987 | 59 ms | 51.3 to 51.9 ms | |
+
+- "Projected" leaves out egui's own handling (0.01 to 0.14 ms here) and
+  the graphics card; "screen frame" is a whole step of the screen in the
+  test harness with the solid turning, drawing to the card left out.
+- A first version that tested every face for a turned wall at each frame
+  projected the worst case, which has no outline, in 67 to 82 ms in three
+  runs just before the "before" runs above gave 52 ms; keeping the turned
+  walls' directions apart, looked up only for those walls, gives 51 to
+  52 ms. Earlier runs, with other agents' builds on the machine, varied
+  by up to three times.
+- The cost grows with the outline's length, not the print's area, so it
+  is applied at every size.
+- A unit test checks that every moved corner of a rounded test disc is
+  drawn where the export's meshes put it, and that the solid has no
+  corner the export lacks.
+- **Seen by the agent**, the 3D pane alone (`out/app/solid-<view>-<tag>.png`
+  in the worktree that made them; tags `before`, `after` drawn at one
+  sample a pixel, `after-aa` drawn at twice the pixels and averaged four
+  to one, standing in for multisampling, which the test renderer cannot
+  do): before, the tab's hole is a stepped square-ish pit and the tab's
+  and border's edges are staircases of whole pixels (`solid-tab-before`,
+  `solid-tab-closer-before`, `solid-nose-before`). After, the hole is a
+  round pit, the tab swells from the border in smooth curves, and the
+  border along the nose is a smooth band whose wall turns with it;
+  the line between the border and the frog's colors is smooth too, as the
+  export smooths it. Still stepped: the colors inside the frog and the
+  contour lines where texture steps a layer (the yellow lines in
+  `solid-nose-*`), which the export keeps on pixels too; the hole's wall
+  shows each pixel's facet as a band of its own shade. The one-sample
+  pictures show stair-stepped silhouettes a pixel high along the curves;
+  the four-sample ones show them blended. A thin line across the tab
+  where the border and the tab differ by a layer is there before and
+  after.
+- **Not seen**: the desktop window with multisampling was started on
+  this machine and ran (responding, no error) for 8 s, but no one looked
+  at it; its cost on the graphics card is not measured. In a browser
+  eframe asks for WebGL with the browser's defaults, whose antialiasing is
+  on by default; the page was compiled and checked only, not run.

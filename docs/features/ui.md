@@ -316,6 +316,23 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
   needed, and it draws the same way in a browser. Each face is drawn half
   a point larger than it is, to close the cracks where one long top meets
   several short ones.
+  - **A cutout's outline as the export has it.** A smoothed cutout's plan
+    carries the export's own corner positions (`Planned::outline`, a
+    `CornerShift`, holes and tabs rounded into it by the hanging code).
+    The solid moves every corner of the lattice by it, and builds each
+    pixel with a moved corner on its own, as the export does, so the
+    outline, the border's edges, the hole and the tab are the curves and
+    circles the slicer shows. The export moves corners only near the
+    outline, so colors and height steps inside stay on the pixel lattice
+    in both. A wall moved off the lattice's directions is lit, and turned
+    away from the eye, by its own direction, kept beside the solid for
+    those walls alone.
+  - **Smoothed edges.** egui blends the edges of what it draws itself but
+    hands a mesh's triangles to the graphics card as they are, so on the
+    desktop the window is drawn with four samples a pixel (eframe's
+    `multisampling`, which its wgpu renderer honours). In a browser eframe
+    asks for a WebGL context with the browser's defaults, which include
+    antialiasing; nothing is set for it there.
 - **Statistics, on the right.** What `simulate` prints, in its words, in a
   panel that starts closed. The status line always carries the headline:
   the print's size, its color error and its tool changes.
@@ -349,7 +366,12 @@ the photo, the click model and HueForge's library: it opens the picking
 view through the desktop's own host, clicks through the screen's own calls
 (not the pointer) on the frog, on the leaf and on the leaf with a "not" on
 the frog, times each from click to tint, uses the frog and checks its plan
-against its saved PNG's (`pick-*.png`).
+against its saved PNG's (`pick-*.png`). `solid_view` needs the photo, its
+depth map and mask: it plans the frog cut out with a tab at 100 and 180
+mm, times the solid's building and a frame, and writes the 3D pane alone,
+whole and close on the tab and the nose (`solid-<view>-<tag>.png`, the tag
+from `PHOTOGEN_APP_TAG`); with `PHOTOGEN_APP_SUPERSAMPLE=2` it draws at
+twice the pixels and averages them back, standing in for multisampling.
 
 ## Results
 
@@ -369,6 +391,14 @@ From [findings](../findings.md), 2026-12-09:
   egui in under 0.2 ms with texture and 2.6 to 8.3 ms in relief. A
   made-up 450 x 350 print with nothing to merge takes 0.08 to 0.28 s a
   frame. Drawing on the graphics card is not included.
+- Drawing a cutout's smoothed outline in 3D (2026-12-10, the frog cut out
+  with a 1.5 mm border and a tab, textured): at 100 mm the solid has 8,038
+  faces instead of 5,106, built in 1.1 to 1.2 ms instead of 0.9 to 1.0 ms
+  and projected in 0.13 to 0.18 ms a frame instead of 0.06 to 0.09 ms; at
+  180 mm, 14,735 faces instead of 9,315, 3.4 to 3.5 ms instead of 2.8 ms
+  and 0.32 to 0.33 ms instead of 0.13 to 0.14 ms. The worst case, with no
+  outline, is unchanged (about 52 ms a frame projected). The tab's hole is
+  drawn round and the outline as a curve, as the export has them.
 - Suggestions for the whole frog from 22 owned filaments, sets of four,
   are ranked in 0.4 to 0.5 s, and list the same eight sets and scores as
   `photogen suggest`.
@@ -651,11 +681,19 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
   runtime.
 - **The 3D view** is a parallel projection, not a perspective one. Sides
   show each filament's library color, not the light that a translucent
-  layer lets through. Columns stand on the pixel lattice, so a cutout's
-  outline is stepped even when the export smooths it; that would move the
-  corners of the outermost tops and sides in `Solid::of`, and the
-  far-side-first order would then need checking. It cannot look from
-  below the bed. A print with no level runs to merge, every column a
+  layer lets through. A smoothed cutout's outline follows the export's
+  corners, but colors and height steps inside it stay on the pixel lattice
+  (as the export's do), so contour lines of texture still look stepped. The
+  far-side-first order is exact for the lattice; with the outline's
+  corners moved (under half a pixel) it has been checked only by eye, in
+  pictures from four views. The hole's wall shows each pixel's facet as a
+  band of its own shade. It cannot look from below the bed.
+  **The smoothing of its edges has not been seen**: the test renderer
+  draws one sample a pixel, so the pictures stand in for multisampling by
+  drawing at twice the pixels and averaging four to one, which is
+  close to, not the same as, four-sample multisampling. The window was
+  started with multisampling on this desktop and ran, but nobody looked
+  at it; the browser's antialiasing is the browser's default, unchecked. A print with no level runs to merge, every column a
   different height and filament from its neighbours, takes 0.08 to 0.28 s
   a frame; real plans of the frog take a few milliseconds.
   Its time on a graphics card and in a browser has not been measured, and
@@ -685,6 +723,9 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - [x] The split between filaments and settings, and the left column's width, dragged and remembered
 - [x] Export in a toolbar, statistics in a right-hand panel that starts closed, their headline in the status line
 - [x] A 3D view of the planned print that can be turned and zoomed
+- [x] The 3D view draws a smoothed cutout's outline, hole and tab where the export puts them, at no cost to prints without one
+- [x] The 3D view's edges smoothed by multisampling on the desktop
+- [ ] The 3D view's smoothed edges seen in a live window and in a real browser
 - [ ] A depth map or subject mask dropped on its own row of the window
 - [ ] Dedicated controls for settings that want more than a slider
 - [x] Library management in the app, with a HueForge library as one thing to import

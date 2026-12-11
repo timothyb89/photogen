@@ -161,7 +161,7 @@ impl Pictures {
                 let ring = parts.iter().position(|&p| p == Part::Loop).map(|p| usize::from(planned.plan.stacks[p * planned.plan.depth]));
                 cutout_map(&planned.source, parts, color(border), color(ring.unwrap_or(border)))
             }),
-            solid: Solid::of(&planned.volume(), &predicted, &colors),
+            solid: Solid::of(&planned.volume(), &predicted, &colors, planned.outline.as_ref()),
         }
     }
 
