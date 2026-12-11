@@ -2769,3 +2769,129 @@ unless said otherwise):
 - From memory, not looked up: a GitHub Pages site published by a workflow
   is uploaded as an artifact, not committed, so builds need not grow the
   repository.
+
+## 2026-12-10: a tab no higher than its border, a least height, and a thin-tab warning
+
+The user found a tab standing above a following border on a piece with
+no depth map and no texture, and decided that a tab stands no higher
+than the border it is part of, in every border mode. The tab's 1.6 mm
+floor is gone: beside a border its plain top is half way between the
+lowest and highest border columns it touches, and nothing more. A least
+height (`--tab-least MM`, "Tab height: at least" in the screen) raises it
+when asked, the border climbing to it at 1.5 layers a pixel; it is off
+unless asked, and older settings files read as off. The ring keeps its
+1.6 mm least.
+
+**Heights**, in layers on the 0.6 mm base, predictions with the
+eight-filament calibration, frog cutout at 100 mm sized by the subject,
+1.5 mm border, tab above the centre unless said:
+
+| Case | Tab before | Border beside it before | Tab now | Border beside it now |
+|---|---|---|---|---|
+| level piece, following border (the user's case) | 13 (1.64 mm) | 12 in all 26 columns (5 without a tab) | 5 (1.00 mm) | 5, as without a tab |
+| level piece, `--tab-least 1.6` | | | 13 (1.64 mm) | 12, climbing from 5 |
+| 2.1 mm, following | 13 (1.64 mm) | 12 in all 26 (10 to 12 without) | 11 (1.48 mm) | 10 to 12, as without |
+| 2.1 mm, at the head's step (`--hang-at 0.272,0.38`) | 18 (2.04 mm) | 17 to 20 | 18 | 17 to 20, unchanged |
+
+No tab column is more than 1 layer from a printed neighbour, 2 at the
+head's step. With the tab as tall as the border, the level piece's plan
+has the regions and tool changes of the plan without a tab (648 regions,
+20 tool changes, against 656 and 28 before); so has the 2.1 mm frog
+(1,181 regions, 123 tool changes, against 1,182 and 123 before). Error is
+unchanged (3.2 mean level, 3.8 at 2.1 mm). Of earlier numbers, these
+change: the tab's 13 layers on the 2.1 mm and level frogs, the 25 and 147
+border columns raised beside it, and the 1,182 regions; the step case's
+18 does not.
+
+**A thin tab** is warned of when its wall beyond the hole, as wide as
+asked and as tall as the tab with the base, is less across than the
+default ring's, 1.6 x 1.6 mm = 2.56 mm²: the ring's least is the
+project's one judgment of what holds a key ring, and a tab backed by the
+piece is no weaker than a ring of the same section. A judgment, not a
+measured strength. With the default 2 mm wall, tabs of 1.28 mm or more
+pass: the 2.1 mm frog's 1.48 mm tab is not warned of, the level frog's
+1.00 mm is: `Warning: The tab stands 1.00 mm with the base, as the border
+beside it does: its 2.0 mm wall beyond the hole is 2.0 mm² across, less
+than the 2.6 mm² of a ring 1.6 mm wide and tall. A least height for the
+tab raises it`. On the app's default 1.0 mm base a level tab is 1.40 mm
+and passes. The screen shows "1.00 mm tall: thin" under "Tab height"
+(`out/app/cutout-tab-flat-thin.png`); raised with "at least" 1.6 mm the
+note goes and the border ramps up to the tab
+(`out/app/cutout-tab-flat-raised-3d.png`).
+
+**Exports**, Snapmaker Orca `--info`, all manifold: `out/hang/frog-tab.3mf`
+(2.1 mm) 100.0 x 49.2 x 3.08 mm, 6,840.2 mm³ in 214,116 facets;
+`out/hang/level-tab.3mf` 100.0 x 49.2 x 1.00 mm, 3,346.7 mm³ in 157,644;
+`out/hang/level-tab-least.3mf` 1.64 mm, 3,370.0 mm³ in 157,848.
+
+**Unchanged** byte for byte against the tool at 1f73197: the six plans
+without a hanging of the earlier entries.
+
+## 2026-12-10: a first run with no library, and a starter set from the measurements
+
+- **The starter set** is the eight filaments in `calibration.json`, each
+  given the color of its measured thick sample and the TD its measured
+  optics have by the estimate's own definition (ten times the thickness at
+  which contrast over white and black falls to 0.2 in every channel).
+  Worked out this way, against the user's library entries (which may come
+  from a maker's list):
+
+  | Filament | Starter color | Starter TD | Library color | Library TD |
+  |---|---|---|---|---|
+  | Panchroma Translucent Cyan | #3d84c0 | 19.4 | #08abfb | 5.3 |
+  | Panchroma Translucent Yellow | #e3b644 | 52.1 | #f6ff4f | 9.2 |
+  | PolyTerra Army Dark Green | #656b52 | 0.7 | #515234 | 1.8 |
+  | PolyTerra Charcoal Black | #3f3f41 | 0.2 | #1c1c1c | 0.3 |
+  | PolyTerra Cotton White | #eeebe4 | 7.1 | #e6dddb | 2.5 |
+  | Polymaker Translucent Magenta | #a55672 | 15.7 | #d93b90 | 7.8 |
+  | Panchroma Purple | #7864a4 | 1.0 | #6c47b2 | 0.1 |
+  | Panchroma Orange | #f78636 | 10.4 | #f67405 | 3.3 |
+
+  The translucent filaments' TDs come out two to six times their library
+  TDs: by the measurements, the estimate's definition of TD does not sit
+  on makers' scale. Planning uses the measured optics, so the plans do not
+  change; a library or calibration that is there is never written over
+  (tests in `photogen-io` and the app).
+- **A first run on the desktop**, driven by the screenshot test
+  `first_run` with a host that has no library, no HueForge and no
+  calibration (the newcomer's library kept in `out/app/first-run/`):
+  one click made the library and its calibration (0.06 s to write and read
+  back); opening the frog, ranking sets (0.1 s), using the best and
+  planning took 2.5 s of the screen's time, clicks not counted. The best
+  set was Translucent Yellow, Army Dark Green, Charcoal Black and Cotton
+  White (base), score 3.0; the plan: 180 x 120 mm, error 3.5 mean, 95%
+  under 7.7, 20 tool changes. A prediction, not a print. Exported to a
+  3MF. Pictures: `out/app/first-run-1-nothing.png` to
+  `first-run-7-add-by-hand.png`.
+- **Looking at them** as a newcomer showed three gaps, fixed: the note
+  that the set is useful only to someone who has those filaments vanished
+  once the library was made (now shown while the library is the starter
+  set); the TDs of 52 and 19 went unexplained (the same note says they
+  come from the measurements); and nothing said what to do once a plan
+  was on screen (the prediction's caption now names Export 3MF…).
+- **In a browser** (headless Chrome, a profile that had never opened the
+  page, the page built from this tree): the first visit shows the same
+  start, without the TD1S line (`out/web-shots/first-visit.png`). The
+  starter button was not clicked there: storing the library and its
+  calibration in the browser's storage is untried.
+
+## 2026-12-10: the TD1S over Web Serial in the browser page
+
+- **Built, not tried with the meter.** The page reads the TD1S through
+  `navigator.serial` with the same line parsing as the desktop; the user
+  chooses the port from the browser's list ("Choose the meter…", filtered
+  to E4B2:0045).
+- **Checked in headless Chrome** on a scratch page served from this
+  machine (`out/web/serial-check.html`, not kept in the repository): the
+  page is a secure context; `navigator.serial` is there with `getPorts`
+  and `requestPort`; `requestPort` without a click is refused
+  ("SecurityError: … Must be handling a user gesture to show a permission
+  request"), which is why the page asks only from a button; `getPorts`
+  gave no answer within 2 s. The page built from this tree starts as
+  before (`out/web-shots/first-visit-2.png`).
+- **Not checked:** choosing the port (a person must click in the browser's
+  own list, which headless Chrome does not show), opening it, DTR and RTS,
+  reading, and whether a click handled by egui on its next frame still
+  counts as a user gesture. The meter is plugged into this machine on
+  COM14.
+- Tests: 321 pass, 11 ignored.

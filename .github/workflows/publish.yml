@@ -1,0 +1,42 @@
+# Builds the browser page (`just web`) and publishes it to Cloudflare Pages
+# when master changes, or when run by hand.
+#
+# Needs, in the repository's settings:
+#   secret   CLOUDFLARE_API_TOKEN       a token allowed to edit Cloudflare Pages
+#   secret   CLOUDFLARE_ACCOUNT_ID      the Cloudflare account that owns the project
+#   variable CLOUDFLARE_PAGES_PROJECT   the Pages project's name
+name: publish
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+concurrency:
+  group: publish
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  deployments: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: extractions/setup-just@v2
+      # The pinned wasm-bindgen is built from source the first time and
+      # kept by the cache after that.
+      - run: just web-tools
+      - run: just web
+      - uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy out/web --project-name=${{ vars.CLOUDFLARE_PAGES_PROJECT }}
+          gitHubToken: ${{ secrets.GITHUB_TOKEN }}

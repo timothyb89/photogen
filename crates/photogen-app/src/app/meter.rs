@@ -78,6 +78,15 @@ impl App {
         }
     }
 
+    /// Asks the user to choose the meter from the browser's list of ports,
+    /// where the host lets them; it is then read as when found.
+    pub fn choose_meter(&mut self) {
+        if self.host.meter_chosen_by_hand() {
+            self.meter.status = None;
+            self.host.choose_meter();
+        }
+    }
+
     /// Readings from the meter go to the filament of this brand and name
     /// when no form is open.
     pub fn read_meter_into(&mut self, brand: &str, name: &str) {
@@ -139,7 +148,7 @@ impl App {
                 "A BIQU AJAX TD1S filament meter, on USB: push a strand through it and its TD and color come here",
             );
             if !self.host.can_read_meter() {
-                ui.weak("Reading the meter is not available in a browser yet; use the desktop app or `photogen library read`.");
+                ui.add(egui::Label::new(RichText::new(self.host.why_no_meter()).weak()).wrap());
                 return;
             }
             let (words, error) = match (&self.meter.status, &self.meter.found) {
@@ -154,6 +163,18 @@ impl App {
                 true => ui.colored_label(ui.visuals().error_fg_color, words),
                 false => ui.label(words),
             };
+            // Where the user picks the meter from the browser's own list, the
+            // list is the browser's, opened by this button.
+            if self.host.meter_chosen_by_hand() {
+                let listening = matches!(self.meter.status, Some(Status::Listening(_)));
+                let button = ui
+                    .add_enabled(!listening, egui::Button::new("Choose the meter…"))
+                    .on_hover_text("The browser lists the serial ports it may open; choose the TD1S. It remembers the choice");
+                if button.clicked() {
+                    self.choose_meter();
+                }
+                return;
+            }
             let ports: Vec<String> = self.meter.found.as_ref().map_or_else(Vec::new, |f| f.ports.iter().map(|p| p.name.clone()).collect());
             let listed = self.meter.found.as_ref().map_or_else(|| "none yet".into(), Found::ports_in_words);
             let mut chosen = self.meter.port.clone();

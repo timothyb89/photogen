@@ -38,26 +38,21 @@ ready-loaded.
 
 ### In a browser
 
-Once, install the target and the tool that writes the page's script, at
+The `justfile` at the repository's root holds the commands. Once per
+machine, install the target and the tool that writes the page's script, at
 the version of `wasm-bindgen` in `Cargo.lock`:
 
 ```sh
-rustup target add wasm32-unknown-unknown
-cargo install wasm-bindgen-cli --version 0.2.130 --locked
+just web-tools
 ```
 
-Build both programs, the page's and its worker's, into `out/web/` and
-serve them from there with any static server (here Python's, through
-`uv`); no special headers are needed:
+Build both programs, the page's and its worker's, into `out/web/`, and
+serve them from there to try the page (any static server will do; this one
+is Python's, through `uv`); no special headers are needed:
 
 ```sh
-cargo build --release -p photogen-app --target wasm32-unknown-unknown
-for program in photogen-app photogen-worker; do
-  wasm-bindgen --target web --no-typescript --remove-name-section --remove-producers-section \
-    --out-dir out/web target/wasm32-unknown-unknown/release/$program.wasm
-done
-cp crates/photogen-app/web/index.html crates/photogen-app/web/worker.js out/web/
-uv run --no-project python -m http.server 8765 --bind 127.0.0.1 --directory out/web
+just web
+just serve
 ```
 
 and open <http://127.0.0.1:8765/>. Files can also be named in the address,
@@ -110,6 +105,20 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
 - **The image models** are not run: "Make", "Find" and "Pick…" are
   disabled with a sentence saying so ("Pick…" says picking by clicking is
   not available there yet), and opening a map file works.
+- **The TD1S** is read over Web Serial (`web/meter.rs`) in browsers that
+  have it (Chrome, Edge and Opera on the desktop) and on a page served
+  over https or from this machine. The browser lists the ports and the
+  user chooses, so the TD1S row has "Choose the meter…", which opens the
+  browser's list with the TD1S's USB ids as its filter; the browser
+  remembers the choice, and on later visits the page opens a port it was
+  allowed before without asking. The port is opened at 115200 baud with
+  DTR and RTS raised, its bytes are made lines and readings by
+  `photogen_td1s`, as on the desktop, and a reading then goes where it
+  goes there. Other browsers' rows say plainly that they cannot read a
+  serial port and that Chrome, Edge or Opera, the desktop app and
+  `photogen library read` can; a page that is not a secure context says
+  it needs https. `navigator.serial` is reached by name, so no unstable
+  web-sys bindings are needed.
 
 - **A toolbar along the top.** Open an image, export a 3MF (with the
   frame option, disabled with its reason for a cutout), draw the crop, and
@@ -125,8 +134,8 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
   printed outline, its
   narrowest part, border and border filament, the border's height and
   rise, and what the piece hangs by: nothing, a hole, a loop or a tab, with the
-  hole's diameter, the loop's ring width, the tab's width and fillet radius and the place (all disabled with
-  no cutout, and the sizes and place with nothing to hang by). A width the nozzle cannot print, or prints as one fragile line, gets a few words in the warning colour on a row under its control, the reason on hovering (`job::width_warnings`, as `simulate` words it). The library (the user's own, or HueForge's if they have not made
+  hole's diameter, the loop's ring width, the tab's width and fillet radius, the tab's height ("at least" ticked with a height, or "as the border", the default) and the place (all disabled with
+  no cutout, and the sizes and place with nothing to hang by). A width the nozzle cannot print, or prints as one fragile line, gets a few words in the warning colour on a row under its control, the reason on hovering (`job::width_warnings`, as `simulate` words it); a tab the last plan made thinner than holds a key ring gets the same under "Tab height" (`Planned::tab_warning`), and the report's warning line. The library (the user's own, or HueForge's if they have not made
   one, unless another is opened) and a calibration file (`calibration.json` in the working folder
   if there is one). The owned filaments with swatch, TD and a mark for
   measured ones: up to one per tool is chosen, one of them as the base,
@@ -257,10 +266,40 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
   with it…".
   Readings are written one at a time, each after the last has been read
   back. A library changed only in its readings is not planned or ranked
-  again. In a browser the row says reading the meter is not available
-  there yet.
-- **The first run.** With no library at all, the Filaments section says
-  there are no filaments yet and offers "Add filament…" and "Import…".
+  again. In a browser the meter is read over Web Serial (see "In a
+  browser" above).
+- **The first run.** With no library at all (no library of one's own and,
+  on the desktop, no HueForge library to read), the Filaments section
+  says what a filament library is for (each filament's color and its TD,
+  in a sentence) and offers three ways in, each with a line saying who it
+  is for: "Start with the 8 measured filaments", "Import a library file…"
+  (HueForge's, for those who have it) and "Add a filament by hand…"
+  (color and TD from the maker's page, HueForge's lists, or, on the
+  desktop, a TD1S). The starter set is the project's own: the filaments
+  in `calibration.json`, built into the tool (`photogen_io::starter`), its
+  colors and TDs worked out from the measurements, never a maker's list.
+  One click makes the user's own library from it, with its calibration
+  beside it (`calibration.json` beside the library on the desktop, the
+  browser's storage in a browser), and uses that calibration unless one
+  was chosen; a library or calibration already there is never written
+  over. While the library is still exactly the starter set, the Filaments
+  section says it is only good to plan with for someone who has those
+  filaments, and that its TDs are not makers' figures. The library
+  window's empty state offers the same start.
+- **The next step, where the user looks.** Until a plan is on screen the
+  picture panes say what is missing, with a button that does it: "No
+  image yet…" with "Open an image…" in the source pane; in the other,
+  "No filaments yet…" with the starter button, "Open an image to plan a
+  print of it", "Choose the filaments to print with…" with "Suggest
+  filaments…", the core's refusal, or "Planning…". Above the filament
+  list an orange line says the same for the list: open an image first,
+  tick up to four or press Suggest…, how many tools are used of four, or
+  that no filament is marked as owned. Once planned, the prediction's
+  caption says "Next: Export 3MF… (top left) makes the file for the
+  slicer" until something is exported. The add-a-filament form says what
+  color and TD are and where they come from, and the first one opened in
+  a run says once how far typed-in values can be trusted (15.4 against
+  2.3 on a printed sheet) and what measures a filament today.
 - **Settings.** One control for each field of the core's `Settings`,
   starting from `Settings::default()`. Layers, smoothness, smallest region
   and pixel size have an "auto" box that leaves the choice to the core and
@@ -640,6 +679,15 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
   the meter itself, losing it and finding it again, and the row driven by
   hand are untried. A reading arriving while the filament's form is open
   goes to the form's filament, not the one chosen in the list.
+- **The TD1S over Web Serial** has been built and checked only so far:
+  the page builds and starts, and headless Chrome on a page served from
+  this machine has `navigator.serial` and refuses a port chooser not
+  opened by a click, as the page expects. No port was chosen, so opening
+  the meter, raising DTR and RTS, and reading it in a browser are untried,
+  and so is whether egui's handling of a click still counts as the user's
+  gesture for the browser. In headless Chrome `getPorts` gave no answer
+  within 2 s; if a real browser did the same, the row would stay at
+  "looking for it…", with "Choose the meter…" still there.
 - Only an image can be dropped on the window, not a depth map or a mask.
   Dropping onto a map's row would tell them apart, but where the pointer
   is during a file drag is not reliably known on Windows and could not be
@@ -719,6 +767,7 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - [x] The crop drawn as a rectangle on the picture
 - [x] A cutout's hole, loop or tab chosen beside the other cutout controls and placed by a click on the picture
 - [x] A width of border, ring, tab or hole that the nozzle prints badly noted under its control
+- [x] A tab's least height chosen beside its other controls, "as the border" unless ticked, with a note under it when the planned tab is thin
 - [x] Unprinted pixels shown over a checkerboard of fixed on-screen size
 - [x] The split between filaments and settings, and the left column's width, dragged and remembered
 - [x] Export in a toolbar, statistics in a right-hand panel that starts closed, their headline in the status line
@@ -732,7 +781,8 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - [x] A TD1S row in the library window: the meter found and listened for, readings kept with the chosen filament and used with one click
 - [x] The TD1S row shows how many readings agree, marks the odd ones, and uses only a settled value
 - [ ] The TD1S row tried by hand with the meter plugged in
-- [ ] The TD1S read in the browser page, over Web Serial
+- [x] The TD1S read in the browser page over Web Serial, where the browser has it, and said plainly where it has not
+- [ ] The TD1S read over Web Serial with the meter, by hand in a real browser
 - [x] Depth maps made in the app
 - [x] Subject masks made in the app
 - [x] The subject picked in the app by clicking it: the model's guess shown at once as a tint, stepped smaller or larger, and used as a found mask is
@@ -743,7 +793,8 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - [ ] The worker's planning time measured with the page drawn on a graphics card
 - [x] Measure planning time in the browser for the default print
 - [x] The browser page tried by hand in a real browser, opening, saving and the library window included
-- [ ] A first run that shows someone with no filament library how to proceed
+- [x] A first run that shows someone with no filament library how to proceed: a measured starter set, the ways in explained, the next step said where they look
+- [ ] The first run tried by a newcomer (someone other than the user), on the desktop and in a browser
 - [ ] The image models run in the browser page
 - [ ] Detail slider wired to the core's detail control
 - [x] Filament screen: library and calibration loading, measured marks, and suggestions for the image, crop and subject on screen

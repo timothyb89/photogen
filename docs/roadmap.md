@@ -222,19 +222,28 @@ Made by the user:
 | 2026-12-10 | A tab stands no higher than the border it is part of, in every border mode; a tab taller than a level piece's border was reported as a fault. |
 | 2026-12-10 | The first run needs attention: the screen does not show someone with no filament library how to proceed. The browser's largest gaps are the image models, then reading the TD1S there. |
 | 2026-12-10 | Backlog, once hosting is settled: build tooling beyond documented shell lines (a justfile, say) and a workflow that builds and publishes. |
+| 2026-12-10 | The browser page is hosted on Cloudflare Pages, built and published by GitHub Actions. The model files come from Hugging Face for now; Cloudflare R2 is the fallback if that fails. |
 
 Open, waiting on the user:
 
-- Where the browser page is hosted. Compared on 2026-12-10 (findings):
-  Cloudflare Pages suits it best if the models need threads, which need
-  response headers GitHub Pages cannot set; otherwise either works. To be
-  settled once the models are timed in a browser.
 
 - Whether to commit the test images (36 MB).
 - Copyright holder for the license files.
 - Whether a library to start from may ship makers' published colors and
   TDs, such as Polymaker's sheet, for people with no HueForge library
+  ([filament library](features/filament-library.md)). The project's own
+  measured filaments now ship as a starter set; makers' lists would be
+  further sets beside it.
+- Whether the starter set's colors and TDs should stay worked out from
+  the measurements (as built: Translucent Yellow shows TD 52.1, where the
+  library entry says 9.2), or be the library entries the measurements
+  overlay, which may come from a maker's or HueForge's list. Planning uses
+  the measurements either way; only what is shown, and the estimate if
+  the calibration were lost, differ
   ([filament library](features/filament-library.md)).
+- Whether the starter set's filaments should arrive marked as owned (as
+  built, so a first plan needs no ticking) or not owned, so that only
+  filaments the user really has are offered.
 - Optional: which owned filaments to chart next. None is needed for the
   next print: the set that suits the user's photos best (Charcoal Black,
   Cotton White, Translucent Magenta, Translucent Yellow) is measured. Sets

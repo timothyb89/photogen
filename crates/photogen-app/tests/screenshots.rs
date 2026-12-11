@@ -57,6 +57,15 @@ struct Holding {
     /// Says the models are not on this machine, to show the question asked
     /// before fetching one.
     fresh: Rc<Cell<bool>>,
+    /// A newcomer's machine: the user's own library is kept in this folder
+    /// under out/, with no HueForge and no calibration to find.
+    newcomer: Option<PathBuf>,
+}
+
+impl Holding {
+    fn newcomers_library(&self) -> Option<PathBuf> {
+        self.newcomer.as_ref().map(|dir| dir.join("library.json"))
+    }
 }
 
 impl Host for Holding {
@@ -82,7 +91,11 @@ impl Host for Holding {
         self.native.load_mask(path);
     }
     fn load_library(&mut self, library: Option<PathBuf>, calibration: Option<PathBuf>) {
-        self.native.load_library(library, calibration);
+        match (library, self.newcomers_library()) {
+            (None, Some(own)) if !own.exists() => self.told.borrow_mut().push(Event::NoLibrary),
+            (None, Some(own)) => self.native.load_library(Some(own), calibration),
+            (library, _) => self.native.load_library(library, calibration),
+        }
     }
     fn load_settings(&mut self, path: PathBuf) {
         self.native.load_settings(path);
@@ -91,7 +104,10 @@ impl Host for Holding {
         self.native.save_settings(settings);
     }
     fn default_calibration(&self) -> Option<PathBuf> {
-        self.native.default_calibration()
+        match self.newcomer {
+            Some(_) => None,
+            None => self.native.default_calibration(),
+        }
     }
     fn plan(&mut self, job: Job) {
         match self.hold.get() {
@@ -106,10 +122,20 @@ impl Host for Holding {
         self.native.export(request, path);
     }
     fn own_library_path(&self) -> Option<PathBuf> {
-        self.native.own_library_path()
+        self.newcomers_library().or_else(|| self.native.own_library_path())
     }
     fn hueforge_library_path(&self) -> Option<PathBuf> {
-        self.native.hueforge_library_path()
+        match self.newcomer {
+            Some(_) => None,
+            None => self.native.hueforge_library_path(),
+        }
+    }
+    // Only a newcomer's library, under out/, is made from a starter set.
+    fn start_library(&mut self, set: usize, into: PathBuf) {
+        match into.starts_with(repository().join("out")) {
+            true => self.native.start_library(set, into),
+            false => self.told.borrow_mut().push(Event::LibraryStarted(Err("not written while taking screenshots".into()))),
+        }
     }
     // The user's own library is never written by taking pictures; a copy
     // made for them under out/ is.
@@ -181,13 +207,22 @@ fn screen(startup: Startup) -> Screen {
 
 /// The screen drawn at `pixels_per_point` pixels to a point.
 fn screen_at(startup: Startup, pixels_per_point: f32) -> Screen {
+    screen_for(startup, pixels_per_point, None)
+}
+
+/// The screen as a newcomer sees it, their own library kept in `dir`.
+fn newcomers_screen(dir: PathBuf) -> Screen {
+    screen_for(Startup::default(), 1.0, Some(dir))
+}
+
+fn screen_for(startup: Startup, pixels_per_point: f32, newcomer: Option<PathBuf>) -> Screen {
     let (hold, held, told) = (Rc::new(Cell::new(false)), Rc::new(RefCell::new(None)), Rc::new(RefCell::new(Vec::new())));
     let fresh = Rc::new(Cell::new(false));
-    let host = (hold.clone(), held.clone(), told.clone(), fresh.clone());
+    let host = (hold.clone(), held.clone(), told.clone(), fresh.clone(), newcomer);
     let builder = Harness::builder().with_size(vec2(1600.0, 1000.0)).with_pixels_per_point(pixels_per_point);
     let harness = builder.wgpu().build_eframe(move |cc| {
         let native = Native::new(cc.egui_ctx.clone(), SNAPMAKER_U1);
-        let host = Holding { native, hold: host.0, held: host.1, told: host.2, fresh: host.3 };
+        let host = Holding { native, hold: host.0, held: host.1, told: host.2, fresh: host.3, newcomer: host.4 };
         App::new(Box::new(host), SNAPMAKER_U1, None, startup)
     });
     Screen { harness, hold, held, told, fresh }
@@ -453,6 +488,22 @@ fn screenshots() {
             harness.run_steps(2);
             save(&mut harness, "cutout-tab-level-3d");
             harness.state_mut().settings_mut().border_height = BorderHeight::Follow;
+            // On a 0.6 mm base with no texture the tab is as tall as the border,
+            // noted as thin under its height control; raised, the border
+            // climbs to it.
+            let base = harness.state_mut().settings_mut().base_thickness_mm;
+            (harness.state_mut().settings_mut().texture_mm, harness.state_mut().settings_mut().base_thickness_mm) = (0.0, 0.6);
+            wait_for_plan(&mut harness);
+            harness.run_steps(2);
+            save(&mut harness, "cutout-tab-flat-thin");
+            println!("flat tab: {:?}", harness.state().report().unwrap().hang);
+            harness.state_mut().settings_mut().tab_least_mm = Some(1.6);
+            wait_for_plan(&mut harness);
+            harness.run_steps(2);
+            save(&mut harness, "cutout-tab-flat-raised-3d");
+            println!("raised tab: {:?}", harness.state().report().unwrap().hang);
+            (harness.state_mut().settings_mut().texture_mm, harness.state_mut().settings_mut().tab_least_mm) = (2.1, None);
+            harness.state_mut().settings_mut().base_thickness_mm = base;
             // Widths the nozzle prints as one line, noted beside their controls.
             (harness.state_mut().settings_mut().border_mm, harness.state_mut().settings_mut().tab_wall_mm) = (0.5, 0.6);
             harness.state_mut().settings_mut().hole_mm = 1.5;
@@ -767,6 +818,66 @@ fn save_pane(harness: &mut Harness<'_, App>, name: &str, samples: u32) {
     let path = dir.join(format!("{name}.png"));
     picture.save(&path).unwrap();
     println!("wrote {}", path.display());
+}
+
+/// A first run on a newcomer's desktop, step by step, from nothing to a
+/// plan exported: no library, no HueForge, no calibration, no image. The
+/// newcomer's library is kept under out/app/first-run/, made afresh each
+/// time; the user's own is not read or written.
+#[test]
+#[ignore = "needs a photo (PHOTOGEN_APP_IMAGE); run with --ignored"]
+fn first_run() {
+    let Ok(image) = std::env::var("PHOTOGEN_APP_IMAGE") else {
+        panic!("set PHOTOGEN_APP_IMAGE to a photo");
+    };
+    let dir = repository().join("out/app/first-run");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let Screen { mut harness, told, .. } = newcomers_screen(dir.clone());
+    harness.run_steps(6);
+    save(&mut harness, "first-run-1-nothing");
+
+    // One click makes a library of the measured filaments, with their
+    // measurements beside it.
+    let started = Instant::now();
+    harness.state_mut().start_library(0);
+    step_until(&mut harness, Duration::from_secs(20), |app| app.library().is_some());
+    println!("library made and read in {:.2} s", started.elapsed().as_secs_f64());
+    let library = harness.state().library().unwrap();
+    assert!(library.filaments.iter().all(|f| f.measured.is_some()), "every starter filament comes with its measurements");
+    assert!(dir.join("library.json").is_file() && dir.join("calibration.json").is_file());
+    save(&mut harness, "first-run-2-library");
+
+    // An image, opened as the dialog would hand it over.
+    told.borrow_mut().push(Event::Picked(FileKind::Image, image.into()));
+    step_until(&mut harness, Duration::from_secs(60), |app| app.next_step_words(true).is_none());
+    save(&mut harness, "first-run-3-image");
+
+    // Suggested sets, and the best one used.
+    harness.state_mut().open_suggestions();
+    step_until(&mut harness, Duration::from_secs(120), |app| app.suggestion_seconds().is_some());
+    save(&mut harness, "first-run-4-suggested");
+    harness.state_mut().use_suggestion(0);
+    harness.state_mut().close_windows();
+    wait_for_plan(&mut harness);
+    println!("from nothing to a plan in {:.1} s of the screen's time, clicks not counted", started.elapsed().as_secs_f64());
+    for line in harness.state().report().unwrap().lines() {
+        println!("{line}");
+    }
+    save(&mut harness, "first-run-5-planned");
+
+    // Exported for the slicer.
+    harness.state_mut().export(Some(dir.join("first-print.3mf")));
+    step_until(&mut harness, Duration::from_secs(120), |app| app.export_result().is_some());
+    assert_eq!(harness.state().export_result(), Some(Ok(())));
+    save(&mut harness, "first-run-6-exported");
+    harness.state_mut().close_export_report();
+
+    // Adding a filament by hand: what color and TD are, and, once, how far
+    // to trust them.
+    harness.state_mut().open_library_window(true);
+    harness.run_steps(4);
+    save(&mut harness, "first-run-7-add-by-hand");
 }
 
 /// A TD1S reading as the meter's host would hand it over.

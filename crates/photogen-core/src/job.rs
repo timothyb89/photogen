@@ -193,6 +193,10 @@ pub struct Settings {
     /// Cutout, with a tab: the radius in mm of the fillets where the tab
     /// meets the outline on either side.
     pub tab_blend_mm: f64,
+    /// Cutout, with a tab: the least height in mm, base included, the tab
+    /// stands, the border climbing to it; when absent the tab stands as the
+    /// border beside it does.
+    pub tab_least_mm: Option<f64>,
 }
 
 impl Default for Settings {
@@ -236,6 +240,7 @@ impl Default for Settings {
             loop_width_mm: 1.6,
             tab_wall_mm: 2.0,
             tab_blend_mm: 2.5,
+            tab_least_mm: None,
         }
     }
 }
@@ -361,7 +366,16 @@ pub enum Width {
     HoleWall,
     /// The hole itself, or a loop's or tab's opening.
     Hole,
+    /// A tab's height, as planned.
+    TabHeight,
 }
+
+/// The least cross-section, in mm², of the wall beyond a tab's hole that
+/// is judged to hold a key ring: that of the ring at its defaults, 1.6 mm
+/// wide and 1.6 mm tall with the base, the least the ring is given so as
+/// to be as stiff across as along. A tab's 2 mm wall reaches it at 1.28 mm
+/// tall; a level piece's 1.0 mm does not.
+pub const SOUND_SECTION_MM2: f64 = 1.6 * cutout::LOOP_MIN_HEIGHT_MM;
 
 /// A width that the nozzle cannot print, or prints badly: which, a few
 /// words to show beside its control, and a sentence saying why.
@@ -626,6 +640,25 @@ impl Planned {
         })
     }
 
+    /// For a tab thinner than holds a key ring, a warning: its wall beyond
+    /// the hole, as wide as asked and as tall as the tab stands, is less
+    /// across than [`SOUND_SECTION_MM2`].
+    pub fn tab_warning(&self) -> Option<WidthWarning> {
+        let tab = self.hang.as_ref().filter(|h| h.kind == Hang::Tab)?;
+        let tall = self.config.base_thickness_mm + tab.layers as f64 * self.config.layer_height_mm;
+        let wall = tab.wall_px * self.size.pixel_mm;
+        let section = tall * wall;
+        (section < SOUND_SECTION_MM2 - 1e-9).then(|| WidthWarning {
+            what: Width::TabHeight,
+            short: format!("{tall:.2} mm tall: thin"),
+            words: format!(
+                "The tab stands {tall:.2} mm with the base, as the border beside it does: its {wall:.1} mm wall beyond the hole is \
+                 {section:.1} mm² across, less than the {SOUND_SECTION_MM2:.1} mm² of a ring 1.6 mm wide and tall. \
+                 A least height for the tab raises it"
+            ),
+        })
+    }
+
     /// For a textured print, how its steps of [`STEP_MEASURED_LAYERS`] or
     /// more lie against the picture's edges of [`EDGE_MEASURED`] or more,
     /// counting the subject alone in a cutout.
@@ -870,6 +903,9 @@ pub fn run_watched(
             }
             if settings.hang == Hang::Tab && !(positive(settings.tab_wall_mm) && positive(settings.tab_blend_mm)) {
                 return Err(Error::InvalidPrint("a tab's wall and the radius of its fillets need to be above 0".into()));
+            }
+            if settings.tab_least_mm.is_some_and(|mm| !positive(mm)) {
+                return Err(Error::InvalidPrint("a tab's least height needs to be above 0".into()));
             }
             if settings.hang_at.is_some_and(|at| !at.iter().all(|v| v.is_finite())) {
                 return Err(Error::InvalidPrint("a hole or loop's place is a point given as fractions of the image".into()));
@@ -1245,16 +1281,17 @@ pub fn run_watched(
         // Of the border's filament where there is a border, so that the
         // loop or tab and the border are one, and otherwise of the base's.
         let filament = if rules.border_px > 0.0 { border_filament } else { settings.base };
-        let least = ((cutout::LOOP_MIN_HEIGHT_MM - config.base_thickness_mm) / config.layer_height_mm - 1e-9).ceil().max(0.0) as usize;
-        // A tab on a border is part of it: one plain height, the border's
-        // own when it is level, and the following border climbs to it. A
-        // ring, or a tab with no border to belong to, climbs from the piece.
+        let layers_for = |mm: f64| ((mm - config.base_thickness_mm) / config.layer_height_mm - 1e-9).ceil().max(0.0) as usize;
+        // A ring stands at least its own least height. A tab stands no
+        // higher than the piece it is part of, unless asked to: on a border
+        // it takes one plain height from the border, which climbs to it if
+        // it is raised; with no border it climbs from the subject as a
+        // ring does, from the subject's own height.
+        let tab_least = settings.tab_least_mm.map_or(0, layers_for);
         let layers = match placed.kind {
-            Hang::Tab if rules.border_px > 0.0 => {
-                let level = settings.border_height == BorderHeight::Level;
-                cutout::build_tab(&mut plan, parts, filament as u8, least, level)
-            }
-            _ => cutout::build_loop(&mut plan, parts, filament as u8, least),
+            Hang::Tab if rules.border_px > 0.0 => cutout::build_tab(&mut plan, parts, filament as u8, tab_least),
+            Hang::Tab => cutout::build_loop(&mut plan, parts, filament as u8, tab_least),
+            _ => cutout::build_loop(&mut plan, parts, filament as u8, layers_for(cutout::LOOP_MIN_HEIGHT_MM)),
         };
         if let Detail::Relief { heights, .. } = &mut detail {
             for (p, _) in parts.iter().enumerate().filter(|&(_, &part)| matches!(part, Part::Loop | Part::Border)) {
@@ -1867,7 +1904,7 @@ mod tests {
         let planned = run(&image, &maps, &filaments, &SNAPMAKER_U1, &plain).unwrap();
         assert!(planned.hang.is_none() && planned.hang_words().is_none());
         // The hole's and loop's sizes and place change nothing until one is asked for.
-        let sized = Settings { hole_mm: 5.0, loop_width_mm: 3.0, tab_wall_mm: 3.0, tab_blend_mm: 1.0, hang_at: Some([0.1, 0.9]), ..plain.clone() };
+        let sized = Settings { hole_mm: 5.0, loop_width_mm: 3.0, tab_wall_mm: 3.0, tab_blend_mm: 1.0, tab_least_mm: Some(2.0), hang_at: Some([0.1, 0.9]), ..plain.clone() };
         let again = run(&image, &maps, &filaments, &SNAPMAKER_U1, &sized).unwrap();
         assert_eq!((&again.plan, &again.cutout, &again.stats, &again.outline), (&planned.plan, &planned.cutout, &planned.stats, &planned.outline));
         // Nor does one asked for on a print that is not cut out.
@@ -1877,8 +1914,8 @@ mod tests {
         // A settings file saved before holes and loops reads as none, and
         // one with them survives being saved.
         let older: Settings = serde_json::from_str(r#"{"cutout": true, "border_mm": 1.5}"#).unwrap();
-        assert_eq!((older.hang, older.hang_at, older.hole_mm, older.loop_width_mm, older.tab_wall_mm, older.tab_blend_mm), (Hang::None, None, 3.0, 1.6, 2.0, 2.5));
-        let chosen = Settings { hang: Hang::Tab, tab_wall_mm: 2.4, tab_blend_mm: 3.0, hang_at: Some([0.25, 0.1]), hole_mm: 4.0, loop_width_mm: 2.0, ..older };
+        assert_eq!((older.hang, older.hang_at, older.hole_mm, older.loop_width_mm, older.tab_wall_mm, older.tab_blend_mm, older.tab_least_mm), (Hang::None, None, 3.0, 1.6, 2.0, 2.5, None));
+        let chosen = Settings { hang: Hang::Tab, tab_wall_mm: 2.4, tab_blend_mm: 3.0, tab_least_mm: Some(1.8), hang_at: Some([0.25, 0.1]), hole_mm: 4.0, loop_width_mm: 2.0, ..older };
         assert_eq!(serde_json::from_str::<Settings>(&serde_json::to_string(&chosen).unwrap()).unwrap(), chosen);
         assert!(serde_json::to_string(&chosen).unwrap().contains(r#""hang":"tab""#));
     }
@@ -2088,10 +2125,23 @@ mod tests {
                 assert_ne!(*part, Part::Discarded, "pixel {p}, {d:.1} from the centre");
             }
         }
-        // Of the border's filament, standing 1.64 mm, climbing from the border without a step.
+        // Of the border's filament, as tall as the border: 5 layers, the
+        // border as it was, 1.4 mm on a 1 mm base and sound.
         let tab_pixels: Vec<usize> = (0..parts.len()).filter(|&p| parts[p] == Part::Loop).collect();
         assert!(tab_pixels.len() > 100 && tab_pixels.iter().all(|&p| planned.plan.stacks[p * planned.plan.depth] == 1));
-        assert_eq!(tab.layers, 8);
+        assert!(tab.layers == 5 && tab_pixels.iter().all(|&p| planned.column_height(p) == 5));
+        assert!((0..parts.len()).filter(|&p| parts[p] == Part::Border).all(|p| planned.column_height(p) == 5), "the border is as it was");
+        assert!(planned.tab_warning().is_none());
+        // On a 0.6 mm base the same tab is 1.0 mm and warned of as thin;
+        // asked to, it stands 1.64 mm with the border climbing to it, and
+        // is not.
+        let thin_base = Settings { base_thickness_mm: 0.6, ..bordered.clone() };
+        let thin = run(&image, &maps, &filaments, &SNAPMAKER_U1, &thin_base).unwrap().tab_warning().expect("a 1.0 mm tab is thin");
+        assert_eq!((thin.what, thin.short.as_str()), (Width::TabHeight, "1.00 mm tall: thin"));
+        assert!(thin.words.contains("2.0 mm² across, less than the 2.6 mm²"), "{}", thin.words);
+        let raised = run(&image, &maps, &filaments, &SNAPMAKER_U1, &Settings { tab_least_mm: Some(1.6), ..thin_base }).unwrap();
+        assert_eq!(raised.hang.as_ref().unwrap().layers, 13);
+        assert!(steepest_join(&raised) <= 2 && raised.tab_warning().is_none());
         assert!(steepest_join(&planned) <= 2, "{}", steepest_join(&planned));
         assert_eq!(planned.stats.vs_source, bare.stats.vs_source);
         assert!(planned.hang_words().unwrap().starts_with("Hangs by a tab"));
@@ -2152,8 +2202,26 @@ mod tests {
         let maps = with_subject(slope(120, 90));
         let planned = run(&image, &maps, &filaments, &SNAPMAKER_U1, &following).unwrap();
         let tab = tab_heights(&planned);
-        assert!(tab.iter().all(|&h| h == tab[0]) && tab[0] >= 8, "{tab:?}");
+        assert!(tab.iter().all(|&h| h == tab[0]), "{tab:?}");
         assert!(steepest_join(&planned) <= 2);
+        // Its height is the border's beside it: half way between the
+        // lowest and highest columns of it the tab touches.
+        let parts = planned.cutout.as_ref().unwrap();
+        let width = planned.plan.width;
+        let touching: Vec<usize> = (0..parts.len())
+            .filter(|&p| parts[p] == Part::Border)
+            .filter(|&p| {
+                let near = [1, width - 1, width, width + 1];
+                near.iter().any(|&d| parts.get(p + d) == Some(&Part::Loop) || p.checked_sub(d).is_some_and(|n| parts[n] == Part::Loop))
+            })
+            .map(|p| planned.column_height(p))
+            .collect();
+        let (low, high) = (*touching.iter().min().unwrap(), *touching.iter().max().unwrap());
+        assert!(low <= tab[0] && tab[0] <= high, "{low}..{high}: {}", tab[0]);
+        // A level border with a least height asked for climbs to it.
+        let raised = Settings { tab_least_mm: Some(2.0), ..level.clone() };
+        let lifted = run(&image, &with_subject(Maps::default()), &filaments, &SNAPMAKER_U1, &raised).unwrap();
+        assert!(tab_heights(&lifted).iter().all(|&h| h == 13) && steepest_join(&lifted) <= 2);
         // What the depth map says beyond the subject plays no part.
         let Some(depth) = &maps.depth else { unreachable!() };
         let mut rough = depth.clone();

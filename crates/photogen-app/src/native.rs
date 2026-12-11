@@ -19,7 +19,7 @@ use photogen_core::raster::LinearImage;
 use photogen_core::watch::Stage;
 use photogen_models::{Answer, Click, ModelFile, OBJECT_DECODER, OBJECT_ENCODER, Step};
 
-use crate::host::{Event, ExportReport, ExportRequest, FileKind, Host, Job, LibraryFile, MeterNews, Outcome, ended};
+use crate::host::{Event, ExportReport, ExportRequest, FileKind, Host, Job, LibraryFile, MeterNews, Outcome, Started, ended};
 use crate::maps::{self, Made, MapJob, MapKind, ModelState};
 use crate::pick::{PickJob, UsePick};
 use crate::pictures::printed_extent;
@@ -294,6 +294,17 @@ impl Host for Native {
         });
     }
 
+    fn start_library(&mut self, set: usize, into: PathBuf) {
+        self.spawn(move || {
+            let result = photogen_io::starter::starter_sets()
+                .get(set)
+                .ok_or_else(|| anyhow::anyhow!("there is no starter set {set}"))
+                .and_then(|starter| photogen_io::starter::start_library(starter, &into))
+                .map(|(calibration, calibration_written)| Started { library: into, calibration, calibration_written });
+            Event::LibraryStarted(result.map_err(|e| format!("{e:#}")))
+        });
+    }
+
     fn import_library(&mut self, from: PathBuf, into: PathBuf, owned_only: bool) {
         self.spawn(move || {
             Event::LibraryImported(
@@ -469,9 +480,15 @@ impl Host for Native {
         let _ = self.send.send(event);
     }
 
+    /// `calibration.json` in the working folder, else the one kept beside
+    /// the user's own library, as made with a starter set.
     fn default_calibration(&self) -> Option<PathBuf> {
         let path = PathBuf::from("calibration.json");
-        path.is_file().then(|| std::path::absolute(&path).unwrap_or(path))
+        if path.is_file() {
+            return Some(std::path::absolute(&path).unwrap_or(path));
+        }
+        let beside = photogen_io::starter::calibration_beside(&photogen_io::own_library_path().ok()?);
+        beside.is_file().then_some(beside)
     }
 
     fn plan(&mut self, job: Job) {

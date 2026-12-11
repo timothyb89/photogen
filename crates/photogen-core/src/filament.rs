@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Error;
 use crate::color::{parse_hex, srgb8_to_linear, to_hex};
-use crate::optics::{EstimateParams, Optics, estimate_optics};
+use crate::optics::{EstimateParams, Optics, equivalent_td, estimate_optics};
 
 /// As plain data (serde) a filament carries its measured optics with it,
 /// as a library file does not: for handing a set to another part of a
@@ -133,6 +133,26 @@ pub fn agreement(readings: &[Reading], needed: usize) -> Option<Agreement> {
 }
 
 impl Filament {
+    /// A filament known only from its measured optics: its color is the
+    /// measured color of a thick sample, and its TD the one the optics have
+    /// by the estimate's definition ([`equivalent_td`]), rounded to 0.1 mm
+    /// as TDs are given. Owned, since a measurement is made of a spool in
+    /// hand.
+    pub fn from_measured(brand: &str, name: &str, material: &str, optics: Optics) -> Self {
+        let r_inf = optics.r_inf().map(|v| v as f32);
+        let td = equivalent_td(&optics, &EstimateParams::default());
+        Self {
+            brand: brand.into(),
+            name: name.into(),
+            material: material.into(),
+            color: crate::color::linear_to_srgb8(r_inf),
+            td_mm: ((td * 10.0).round() / 10.0).max(0.1),
+            owned: true,
+            measured: Some(optics),
+            readings: Vec::new(),
+        }
+    }
+
     pub fn label(&self) -> String {
         format!("{} {}", self.brand, self.name).trim().to_string()
     }
@@ -339,6 +359,22 @@ impl Library {
             }
         }
         Ok(unmatched)
+    }
+
+    /// A library of the filaments a calibration file measured and nothing
+    /// else, each made from its measured optics alone
+    /// ([`Filament::from_measured`]), all of `material`.
+    pub fn from_calibration(json: &str, material: &str) -> Result<Self, Error> {
+        let file: CalibrationFile = serde_json::from_str(json.trim_start_matches('\u{feff}'))
+            .map_err(|e| Error::InvalidLibrary(format!("calibration file: {e}")))?;
+        let mut library = Self::default();
+        for entry in file.filaments {
+            let optics = Optics { k: entry.k, s: entry.s };
+            library.add(Filament::from_measured(&entry.brand, &entry.name, material, optics))?;
+        }
+        // Checked as an overlay would check it.
+        library.apply_calibration(json)?;
+        Ok(library)
     }
 
     /// Reads a HueForge filament library (`personal_library.json` or one of
