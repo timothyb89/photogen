@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 
 use photogen_core::color::{parse_hex, to_hex};
-use photogen_core::filament::{Filament, Library, Reading};
+use photogen_core::filament::{Agreement, Filament, Library, READINGS_TO_AGREE, Reading, agreement};
 
 /// Where the library on screen came from.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -74,8 +74,9 @@ pub enum Change {
     SetOwned { brand: String, name: String, owned: bool },
     /// Keeps a TD1S reading with the filament, its color and TD as they are.
     Record { brand: String, name: String, reading: Reading },
-    /// Takes a TD1S reading as the filament's color and TD, keeping it.
-    UseReading { brand: String, name: String, reading: Reading },
+    /// Takes the settled value of the filament's TD1S readings, the median
+    /// of those that agree, as its color and TD; refused until enough agree.
+    UseSettled { brand: String, name: String },
 }
 
 /// `library` after `change`, or why the change is refused.
@@ -107,8 +108,8 @@ pub fn apply(library: &Library, change: &Change) -> Result<Library, String> {
         }
         Change::SetOwned { brand, name, owned } => changed.filaments[find(brand, name)?].owned = *owned,
         Change::Record { brand, name, reading } => changed.filaments[find(brand, name)?].record(reading.clone()),
-        Change::UseReading { brand, name, reading } => {
-            changed.filaments[find(brand, name)?].take_reading(reading).map_err(|e| e.to_string())?;
+        Change::UseSettled { brand, name } => {
+            changed.filaments[find(brand, name)?].use_settled(READINGS_TO_AGREE).map_err(|e| e.to_string())?;
         }
     }
     Ok(changed)
@@ -193,20 +194,23 @@ impl Form {
         }
     }
 
-    /// Fills the color and TD from a TD1S reading.
-    pub fn fill_from(&mut self, reading: &Reading) {
-        self.color = reading.color;
-        self.hex = to_hex(reading.color);
-        self.td_mm = reading.td_mm;
+    /// Fills the color and TD from the settled value of TD1S readings.
+    pub fn fill_from(&mut self, settled: &Agreement) {
+        self.color = settled.color;
+        self.hex = to_hex(settled.color);
+        self.td_mm = settled.td_mm;
     }
 
     /// A TD1S reading taken while the form is open. A new filament's form
-    /// is filled from it, and it is kept with the filament once saved; a
-    /// changed filament's form shows it, to be used with one click.
+    /// keeps it, to go with the filament once saved, and is filled once
+    /// enough of its readings agree, never from one alone; a changed
+    /// filament's form shows it, the reading being kept with it at once.
     pub fn take_reading(&mut self, reading: Reading) {
         if self.editing.is_none() {
-            self.fill_from(&reading);
             self.readings.push(reading.clone());
+            if let Some(settled) = agreement(&self.readings, READINGS_TO_AGREE).filter(Agreement::settled) {
+                self.fill_from(&settled);
+            }
         }
         self.offered = Some(reading);
     }
@@ -320,11 +324,25 @@ mod tests {
         let kept = apply(&library, &Change::Record { brand: brand.clone(), name: name.clone(), reading: reading.clone() }).unwrap();
         assert_eq!((kept.filaments[1].color, kept.filaments[1].readings.len()), ([10, 20, 30], 1));
         assert!(kept.same_for_planning(&library));
-        let used = apply(&kept, &Change::UseReading { brand: brand.clone(), name: name.clone(), reading: reading.clone() }).unwrap();
-        assert_eq!((used.filaments[1].color, used.filaments[1].td_mm, used.filaments[1].readings.len()), (reading.color, 3.7, 1));
-        let unusable = Reading { td_mm: 0.0, ..reading.clone() };
-        assert!(apply(&kept, &Change::UseReading { brand, name, reading: unusable }).is_err());
-        assert!(apply(&kept, &Change::Record { brand: "Acme".into(), name: "Teal".into(), reading }).is_err());
+        // One reading is not enough to use; three that agree are.
+        let use_it = Change::UseSettled { brand: brand.clone(), name: name.clone() };
+        assert!(apply(&kept, &use_it).is_err());
+        let mut more = kept.clone();
+        for (td_mm, color) in [(3.8, [0x7b, 0x29, 0x38]), (11.1, [0x66, 0x5e, 0x96]), (3.7, [0x7a, 0x2a, 0x39])] {
+            more.filaments[1].record(Reading { td_mm, color, ..reading.clone() });
+        }
+        let used = apply(&more, &use_it).unwrap();
+        assert_eq!((used.filaments[1].color, used.filaments[1].td_mm, used.filaments[1].readings.len()), ([0x7a, 0x29, 0x38], 3.7, 4));
+        assert!(apply(&kept, &Change::Record { brand: "Acme".into(), name: "Teal".into(), reading: reading.clone() }).is_err());
+
+        // A new filament's form is filled only once three readings agree.
+        let mut form = Form::new_filament();
+        form.take_reading(reading.clone());
+        form.take_reading(Reading { td_mm: 11.1, color: [0x66, 0x5e, 0x96], ..reading.clone() });
+        form.take_reading(Reading { td_mm: 3.8, ..reading.clone() });
+        assert_eq!((form.color, form.td_mm), ([128; 3], 1.0), "not from one reading, nor two");
+        form.take_reading(Reading { td_mm: 3.7, color: [0x7b, 0x29, 0x38], ..reading.clone() });
+        assert_eq!((form.color, form.td_mm, form.readings.len()), ([0x7a, 0x29, 0x38], 3.7, 4));
     }
 
     #[test]

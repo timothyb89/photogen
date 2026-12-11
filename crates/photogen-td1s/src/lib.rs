@@ -60,6 +60,16 @@ pub enum Heard {
     Unreadable { line: String, why: String },
 }
 
+impl Heard {
+    /// The line as it came, without its line ending.
+    pub fn line(&self) -> &str {
+        match self {
+            Heard::Reading(reading) => &reading.line,
+            Heard::Message(line) | Heard::Unreadable { line, .. } => line,
+        }
+    }
+}
+
 /// What a line from the meter says. Spaces and line endings around it, and
 /// around each field, are ignored.
 pub fn parse_line(line: &str) -> Heard {
@@ -385,6 +395,49 @@ mod tests {
         assert_eq!(timestamp(0), "1970-01-01T00:00:00Z");
         assert_eq!(timestamp(951_782_400), "2000-02-29T00:00:00Z");
         assert_eq!(timestamp(1_796_911_385), "2026-12-10T14:03:05Z");
+    }
+
+    /// The user's first log from the meter: one spool (Panchroma Translucent
+    /// Cyan, library TD 5.3) read eight times, two `clearScreen` lines
+    /// before each reading (docs/findings.md, 2026-12-10).
+    const FIRST_LOG: [&str; 8] = [
+        "50591149876,,,,11.1,665E96",
+        "51805838229,,,,5.3,2B74F9",
+        "52416587514,,,,5.4,2A73F6",
+        "53085622368,,,,100,5B486D",
+        "55713881523,,,,5.3,2A71F2",
+        "56714637104,,,,5.3,2B72F4",
+        "57413461233,,,,5.4,2B74F9",
+        "58076283358,,,,5.4,2B72F5",
+    ];
+
+    #[test]
+    fn the_first_log_replayed_in_pieces_settles_on_six_readings() {
+        // Sent as the meter's port handed it over: a line's first letter
+        // apart from the rest.
+        let mut chunks = VecDeque::new();
+        for line in FIRST_LOG {
+            for piece in ["c", "learScreen\n", "clearScreen\n"] {
+                chunks.push_back(piece.as_bytes().to_vec());
+            }
+            chunks.push_back(format!("{line}\n").into_bytes());
+        }
+        let mut meter = Meter::new(Chunks(chunks));
+        let (mut lines, mut readings) = (Vec::new(), Vec::new());
+        while let Some(received) = meter.receive().unwrap() {
+            for heard in received.heard {
+                lines.push(heard.line().to_string());
+                if let Heard::Reading(r) = heard {
+                    readings.push(r.taken(String::new()));
+                }
+            }
+        }
+        assert_eq!(lines.len(), 24, "every line whole, messages included");
+        assert_eq!(lines.iter().filter(|l| *l == "clearScreen").count(), 16);
+        let agreed = photogen_core::filament::agreement(&readings, photogen_core::filament::READINGS_TO_AGREE).unwrap();
+        assert_eq!((agreed.agreeing.len(), agreed.set_aside.as_slice()), (6, &[0, 3][..]));
+        assert_eq!((agreed.td_mm, agreed.color), (5.3, [0x2b, 0x72, 0xf5]));
+        assert!(readings[3].at_ceiling());
     }
 
     #[test]

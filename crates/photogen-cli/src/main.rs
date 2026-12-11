@@ -557,18 +557,28 @@ fn describe(f: &Filament) -> String {
     format!("{:<34} {}  TD {:<5} {}{source}{}", f.label(), to_hex(f.color), f.td_mm, f.material, readings_words(f))
 }
 
-/// The TD1S readings kept with a filament, the latest in full; nothing
+/// The TD1S readings kept with a filament, and how far they agree; nothing
 /// when there are none.
 fn readings_words(f: &Filament) -> String {
-    match f.readings.last() {
-        None => String::new(),
-        Some(last) => {
-            let count = match f.readings.len() {
-                1 => "1 TD1S reading".to_string(),
-                n => format!("{n} TD1S readings"),
-            };
-            format!("  ({count}, latest TD {} {})", last.td_mm, to_hex(last.color))
-        }
+    let Some(agreed) = f.agreement() else {
+        return String::new();
+    };
+    let count = match f.readings.len() {
+        1 => "1 TD1S reading".to_string(),
+        n => format!("{n} TD1S readings"),
+    };
+    let aside = match agreed.set_aside.len() {
+        0 => String::new(),
+        n => format!(", {n} set aside"),
+    };
+    match agreed.settled() {
+        true => format!(
+            "  ({count}: {} agree on TD {} {}{aside})",
+            agreed.agreeing.len(),
+            agreed.td_mm,
+            to_hex(agreed.color)
+        ),
+        false => format!("  ({count}, not settled: {} of {} agree)", agreed.agreeing.len(), agreed.needed),
     }
 }
 

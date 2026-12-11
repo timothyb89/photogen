@@ -44,6 +44,94 @@ pub struct Reading {
     pub line: String,
 }
 
+/// How many readings of a filament must agree before their value is
+/// settled and may become its color and TD. One spool's first eight
+/// readings held two far-off ones (docs/findings.md, 2026-12-10); with
+/// three, two bad readings would have to agree with each other and with a
+/// good one to pass, and a third push of the strand costs a few seconds.
+pub const READINGS_TO_AGREE: usize = 3;
+
+/// Two TDs agree within this many mm: two steps of the 0.1 mm the meter
+/// reports in, where one spool's six good readings spread over one (5.3 to
+/// 5.4).
+pub const TD_AGREE_MM: f64 = 0.2;
+
+/// …or within this share of the larger, for translucent filaments whose
+/// TD runs to tens of mm: 2.5 times the 2% spread of those six.
+pub const TD_AGREE_SHARE: f64 = 0.05;
+
+/// Two colors agree within this color difference (100 times their Oklab
+/// distance; about 2 is just noticeable side by side): over twice the
+/// widest gap among one spool's six good readings (1.3), a fifth of the
+/// nearer outlier's distance from them (15.2).
+pub const COLOR_AGREE: f32 = 3.0;
+
+/// The highest TD the meter gives, in mm, as one far-off reading of a TD
+/// 5.3 filament gave it: a reading there is suspect.
+pub const METER_CEILING_MM: f64 = 100.0;
+
+impl Reading {
+    /// Whether two readings agree in both TD and color.
+    pub fn agrees_with(&self, other: &Reading) -> bool {
+        let td = (self.td_mm - other.td_mm).abs() <= TD_AGREE_MM.max(TD_AGREE_SHARE * self.td_mm.max(other.td_mm));
+        td && color_difference(self.color, other.color) <= COLOR_AGREE
+    }
+
+    /// Whether the TD is at the meter's ceiling, and so suspect.
+    pub fn at_ceiling(&self) -> bool {
+        self.td_mm >= METER_CEILING_MM
+    }
+}
+
+/// The color difference of two sRGB colors: 100 times their Oklab
+/// distance.
+pub fn color_difference(a: [u8; 3], b: [u8; 3]) -> f32 {
+    let lab = |c| crate::color::linear_to_oklab(srgb8_to_linear(c));
+    crate::color::delta_e(lab(a), lab(b))
+}
+
+/// How far a filament's meter readings agree.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Agreement {
+    /// The largest group of readings that agree, by position, oldest
+    /// first: those within tolerance of one of them, its middle.
+    pub agreeing: Vec<usize>,
+    /// Readings outside it: set aside, kept in the record, never used.
+    pub set_aside: Vec<usize>,
+    /// How many must agree to settle.
+    pub needed: usize,
+    /// The group's median TD, and its median color channel by channel:
+    /// the lower of the two middle values, so a TD the meter gave.
+    pub td_mm: f64,
+    pub color: [u8; 3],
+}
+
+impl Agreement {
+    /// Whether enough readings agree for their value to be used.
+    pub fn settled(&self) -> bool {
+        self.agreeing.len() >= self.needed
+    }
+}
+
+/// How far `readings` agree: the largest group within tolerance of one of
+/// them, and its median, settled once `needed` agree. Of equal groups the
+/// one around the latest reading wins, so a new spool's readings can
+/// overtake an old one's. `None` when there are no readings.
+pub fn agreement(readings: &[Reading], needed: usize) -> Option<Agreement> {
+    let group = |i: usize| -> Vec<usize> { (0..readings.len()).filter(|&j| readings[i].agrees_with(&readings[j])).collect() };
+    // The last of the largest, as max_by_key gives it.
+    let middle = (0..readings.len()).max_by_key(|&i| group(i).len())?;
+    let agreeing = group(middle);
+    let lower_median = |mut values: Vec<f64>| {
+        values.sort_by(f64::total_cmp);
+        values[(values.len() - 1) / 2]
+    };
+    let td_mm = lower_median(agreeing.iter().map(|&i| readings[i].td_mm).collect());
+    let color = [0, 1, 2].map(|c| lower_median(agreeing.iter().map(|&i| f64::from(readings[i].color[c])).collect()) as u8);
+    let set_aside = (0..readings.len()).filter(|i| !agreeing.contains(i)).collect();
+    Some(Agreement { agreeing, set_aside, needed: needed.max(1), td_mm, color })
+}
+
 impl Filament {
     pub fn label(&self) -> String {
         format!("{} {}", self.brand, self.name).trim().to_string()
@@ -85,16 +173,34 @@ impl Filament {
         }
     }
 
-    /// Takes a reading's color and TD as the filament's own, keeping the
-    /// reading with it. Refused, with the filament unchanged, when the
-    /// reading's TD could not be planned with.
-    pub fn take_reading(&mut self, reading: &Reading) -> Result<(), Error> {
-        let taken = Filament { color: reading.color, td_mm: reading.td_mm, ..self.clone() };
+    /// How far its readings agree, as [`agreement`] judges them with
+    /// [`READINGS_TO_AGREE`]; `None` when it has none.
+    pub fn agreement(&self) -> Option<Agreement> {
+        agreement(&self.readings, READINGS_TO_AGREE)
+    }
+
+    /// Takes the settled value of its readings, the median of those that
+    /// agree, as the filament's color and TD. Refused, with the filament
+    /// unchanged, while fewer than `needed` agree, or when the settled TD
+    /// could not be planned with. A lone reading is never taken: two of the
+    /// first eight readings of one spool were far off (docs/findings.md,
+    /// 2026-12-10).
+    pub fn use_settled(&mut self, needed: usize) -> Result<Agreement, Error> {
+        let Some(agreed) = agreement(&self.readings, needed) else {
+            return Err(Error::InvalidLibrary(format!("{} has no TD1S readings", self.label())));
+        };
+        if !agreed.settled() {
+            return Err(Error::InvalidLibrary(format!(
+                "{}: only {} of its {} TD1S readings agree, and {needed} must",
+                self.label(),
+                agreed.agreeing.len(),
+                self.readings.len()
+            )));
+        }
+        let taken = Filament { color: agreed.color, td_mm: agreed.td_mm, ..self.clone() };
         taken.check()?;
-        self.color = reading.color;
-        self.td_mm = reading.td_mm;
-        self.record(reading.clone());
-        Ok(())
+        (self.color, self.td_mm) = (agreed.color, agreed.td_mm);
+        Ok(agreed)
     }
 
     /// The filament as planning sees it: without its meter readings, which
@@ -560,14 +666,74 @@ mod tests {
         assert!(json.contains("\"readings\"") && json.contains("\"line\": \"5856212600,,,,3.7,#7a2938\""));
         assert_eq!(Library::from_json(&json).unwrap(), lib);
 
-        // Taken as the filament's own only when asked, and only a TD that
-        // could be planned with.
+        // Taken as the filament's own only when asked, and only once enough
+        // readings agree.
         let white = &mut lib.filaments[0];
-        assert!(white.take_reading(&reading(0.0, [1, 2, 3])).is_err());
+        assert!(white.use_settled(3).is_err(), "two readings that differ settle nothing");
         assert_eq!((white.color, white.td_mm), ([0xe6, 0xe1, 0xd7], 3.6));
-        white.take_reading(&reading(3.9, [0xe0, 0xe0, 0xd0])).unwrap();
-        assert_eq!((white.color, white.td_mm, white.readings.len()), ([0xe0, 0xe0, 0xd0], 3.9, 2));
+        white.record(reading(3.95, [0xe1, 0xe0, 0xd0]));
+        let settled = white.use_settled(2).unwrap();
+        assert_eq!((settled.agreeing.as_slice(), settled.set_aside.as_slice()), (&[1, 2][..], &[0][..]));
+        assert_eq!((white.color, white.td_mm, white.readings.len()), ([0xe0, 0xe0, 0xd0], 3.9, 3));
         assert!(!lib.same_for_planning(&before));
+
+        // A settled TD that could not be planned with is refused.
+        let mut clear = lib.filaments[0].clone();
+        clear.readings = vec![reading(0.0, [1, 2, 3]); 3];
+        assert!(clear.use_settled(3).is_err());
+    }
+
+    /// The first eight readings of one spool (Panchroma Translucent Cyan,
+    /// library TD 5.3), as the user's TD1S gave them (docs/findings.md,
+    /// 2026-12-10).
+    const CYAN: [(f64, &str); 8] = [
+        (11.1, "665E96"),
+        (5.3, "2B74F9"),
+        (5.4, "2A73F6"),
+        (100.0, "5B486D"),
+        (5.3, "2A71F2"),
+        (5.3, "2B72F4"),
+        (5.4, "2B74F9"),
+        (5.4, "2B72F5"),
+    ];
+
+    fn cyan() -> Vec<Reading> {
+        CYAN.iter().map(|&(td, hex)| Reading { td_mm: td, color: parse_hex(hex).unwrap(), taken: String::new(), line: hex.into() }).collect()
+    }
+
+    #[test]
+    fn the_first_spool_read_settles_on_its_six_close_readings() {
+        let readings = cyan();
+        let agreed = agreement(&readings, READINGS_TO_AGREE).unwrap();
+        assert_eq!(agreed.agreeing, [1, 2, 4, 5, 6, 7]);
+        assert_eq!(agreed.set_aside, [0, 3]);
+        assert!(agreed.settled());
+        assert_eq!((agreed.td_mm, to_hex(agreed.color)), (5.3, "#2b72f5".to_string()));
+        assert!(color_difference(agreed.color, parse_hex("#2b73f6").unwrap()) < 1.0);
+        assert!(readings[3].at_ceiling() && !readings[0].at_ceiling());
+
+        // The tolerances against what the meter gave: the six good readings
+        // sit well inside them, the two bad ones far outside.
+        let good: Vec<&Reading> = agreed.agreeing.iter().map(|&i| &readings[i]).collect();
+        let widest = good.iter().flat_map(|a| good.iter().map(|b| color_difference(a.color, b.color))).fold(0.0, f32::max);
+        let nearest_bad = [0, 3].iter().flat_map(|&i| good.iter().map(move |g| (i, g))).map(|(i, g)| color_difference(readings[i].color, g.color)).fold(f32::MAX, f32::min);
+        println!("widest gap among the six: {widest:.2}; nearest of an outlier to them: {nearest_bad:.1}");
+        assert!(widest < COLOR_AGREE / 2.0 && nearest_bad > 5.0 * COLOR_AGREE);
+
+        // Read in order, it settles at the fifth reading, the third good one.
+        let settles_at = (1..=readings.len()).find(|&n| agreement(&readings[..n], READINGS_TO_AGREE).unwrap().settled());
+        assert_eq!(settles_at, Some(5));
+        // A lone reading settles nothing, however it is asked.
+        assert!(!agreement(&readings[..1], READINGS_TO_AGREE).unwrap().settled());
+        assert!(agreement(&[], 3).is_none());
+    }
+
+    #[test]
+    fn of_equal_groups_the_latest_wins() {
+        let mut readings = cyan()[1..3].to_vec();
+        readings.extend([reading(2.0, [200, 0, 0]), reading(2.05, [201, 0, 0])]);
+        let agreed = agreement(&readings, 2).unwrap();
+        assert_eq!((agreed.agreeing.as_slice(), agreed.td_mm), (&[2, 3][..], 2.0));
     }
 
     #[test]

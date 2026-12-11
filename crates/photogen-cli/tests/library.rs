@@ -98,6 +98,20 @@ fn a_library_of_ones_own_is_built_changed_and_read_by_default() {
 /// readings with the TD fifth and the color sixth.
 const METER: &str = "clearScreen\r\n5856212600,,,,3.7,7A2938\r\nclearScreen\r\n1,,,,abc,123456\r\n5856212601,,,,0.4,#1C1C1C\r\n5856212602,,,,5.0,08abfb\n";
 
+/// The user's first log from the TD1S: one spool (Translucent Cyan, library
+/// TD 5.3) read eight times, two `clearScreen` lines before each reading
+/// (docs/findings.md, 2026-12-10).
+const FIRST_LOG: [&str; 8] = [
+    "50591149876,,,,11.1,665E96",
+    "51805838229,,,,5.3,2B74F9",
+    "52416587514,,,,5.4,2A73F6",
+    "53085622368,,,,100,5B486D",
+    "55713881523,,,,5.3,2A71F2",
+    "56714637104,,,,5.3,2B72F4",
+    "57413461233,,,,5.4,2B74F9",
+    "58076283358,,,,5.4,2B72F5",
+];
+
 #[test]
 fn readings_from_the_meter_are_kept_and_taken_only_when_asked() {
     let dir = std::env::temp_dir().join(format!("photogen-td1s-test-{}", std::process::id()));
@@ -105,6 +119,8 @@ fn readings_from_the_meter_are_kept_and_taken_only_when_asked() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("hueforge.json"), HUEFORGE).unwrap();
     std::fs::write(dir.join("meter.txt"), METER).unwrap();
+    let first_log: String = FIRST_LOG.iter().map(|line| format!("clearScreen\r\nclearScreen\r\n{line}\r\n")).collect();
+    std::fs::write(dir.join("cyan.txt"), first_log).unwrap();
 
     // With no library of one's own, nothing is read and it says why.
     refused_with(&photogen(&["library", "read", "white", "--replay", "meter.txt"], &dir), "library import");
@@ -112,35 +128,52 @@ fn readings_from_the_meter_are_kept_and_taken_only_when_asked() {
     let before = said(&photogen(&["filaments"], &dir));
     assert!(!before.contains("TD1S"), "{before}");
 
-    // The meter by itself: every reading, the malformed line told.
+    // The meter by itself: every reading, the malformed line told; --raw
+    // shows each whole line, messages included, and --bytes the pieces.
     let heard = photogen(&["td1s", "--replay", "meter.txt", "--raw"], &dir);
     let stdout = String::from_utf8_lossy(&heard.stdout);
     let stderr = String::from_utf8_lossy(&heard.stderr);
     assert!(stdout.contains("TD 3.7  #7a2938  (5856212600,,,,3.7,7A2938)") && stdout.contains("TD 0.4  #1c1c1c"), "{stdout}");
-    assert!(stderr.contains("did not read") && stderr.contains("clearScreen") && stderr.contains(r"\r\n"), "{stderr}");
+    assert!(stderr.contains("did not read"), "{stderr}");
+    assert_eq!(stderr.lines().filter(|l| l.starts_with("line clearScreen") && l.ends_with("a message")).count(), 2, "{stderr}");
+    assert!(!stderr.contains(r"\r\n"), "{stderr}");
+    let bytes = photogen(&["td1s", "--replay", "meter.txt", "--bytes"], &dir);
+    assert!(String::from_utf8_lossy(&bytes.stderr).contains(r"clearScreen\r\n"));
     let once = said(&photogen(&["td1s", "--replay", "meter.txt", "--once"], &dir));
     assert_eq!(once.lines().count(), 1, "{once}");
+    let first = said(&photogen(&["td1s", "--replay", "cyan.txt"], &dir));
+    assert_eq!(first.lines().count(), 8, "{first}");
+    assert!(first.contains("TD 100  #5b486d  (the meter's ceiling: suspect)"), "{first}");
 
-    // Two filaments read in one run: kept beside their values, which stay.
-    let read = said(&photogen(&["library", "read", "white", "black", "--replay", "meter.txt"], &dir));
-    assert!(read.contains("Test White: read TD 3.7  #7a2938; library TD 2.5  #e6dddb  (TD +1.20 mm"), "{read}");
-    assert!(read.contains("Test Black: read TD 0.4  #1c1c1c; library TD 0.3"), "{read}");
+    // Read until three agree: the far-off readings are set aside, and the
+    // filament's own values stay.
+    let read = said(&photogen(&["library", "read", "white", "--replay", "cyan.txt"], &dir));
+    assert!(read.contains("Test White: read TD 11.1  #665e96; 1 of 3 agree. Push it through again."), "{read}");
+    assert!(read.contains("Test White: read TD 5.4  #2a73f6; 2 of 3 agree; set aside: TD 11.1 #665e96. Push"), "{read}");
+    assert!(read.contains("2 of 3 agree; set aside: TD 11.1 #665e96, TD 100 #5b486d (ceiling)"), "{read}");
+    assert!(
+        read.contains("Test White: settled on TD 5.3  #2a73f6, the median of 3 agreeing readings (2 set aside); library TD 2.5  #e6dddb"),
+        "{read}"
+    );
     let listed = said(&photogen(&["filaments"], &dir));
-    assert!(listed.lines().any(|l| l.contains("Test White") && l.contains("#e6dddb") && l.contains("(1 TD1S reading, latest TD 3.7 #7a2938)")), "{listed}");
+    assert!(
+        listed.lines().any(|l| l.contains("Test White") && l.contains("#e6dddb") && l.contains("(5 TD1S readings: 3 agree on TD 5.3 #2a73f6, 2 set aside)")),
+        "{listed}"
+    );
     let file = std::fs::read_to_string(dir.join("mine/library.json")).unwrap();
-    assert!(file.contains("\"line\": \"5856212600,,,,3.7,7A2938\"") && file.contains("\"taken\": \"20"), "{file}");
+    assert!(file.contains("\"line\": \"50591149876,,,,11.1,665E96\"") && file.contains("\"taken\": \"20"), "{file}");
 
-    // Taken as the filament's own with --use. Each filament is given a
-    // reading it has not had, so that none repeats one before.
-    let used = said(&photogen(&["library", "read", "black", "white", "--use", "--replay", "meter.txt"], &dir));
-    assert!(used.contains("now Test White  #1c1c1c  TD 0.4"), "{used}");
-    let listed = said(&photogen(&["filaments"], &dir));
-    assert!(listed.lines().any(|l| l.contains("Test White") && l.contains("#1c1c1c  TD 0.4") && l.contains("2 TD1S readings")), "{listed}");
-    assert!(listed.lines().any(|l| l.contains("Test Black") && l.contains("#7a2938  TD 3.7")), "{listed}");
+    // The whole first log, six asked to agree: the six close readings
+    // settle and the two far-off ones are set aside.
+    let read = said(&photogen(&["library", "read", "cyan", "--agree", "6", "--replay", "cyan.txt"], &dir));
+    assert!(read.contains("Test Cyan: settled on TD 5.3  #2b72f5, the median of 6 agreeing readings (2 set aside)"), "{read}");
+    // Taken with --use: the settled value, not the latest reading (11.1).
+    let used = said(&photogen(&["library", "read", "cyan", "--use", "--replay", "cyan.txt"], &dir));
+    assert!(used.contains("now Test Cyan  #2b72f5  TD 5.3"), "{used}");
 
-    // More filaments than readings: the ones read are kept, and it says so.
-    refused_with(&photogen(&["library", "read", "cyan", "cyan", "cyan", "cyan", "--replay", "meter.txt"], &dir), "no more readings");
+    // Readings that run out before settling are kept, and it says so.
+    refused_with(&photogen(&["library", "read", "black", "--replay", "meter.txt"], &dir), "no more readings");
     let listed = said(&photogen(&["filaments"], &dir));
-    assert!(listed.lines().any(|l| l.contains("Test Cyan") && l.contains("(3 TD1S readings, latest TD 5 #08abfb)")), "{listed}");
+    assert!(listed.lines().any(|l| l.contains("Test Black") && l.contains("(3 TD1S readings, not settled: 1 of 3 agree)")), "{listed}");
     let _ = std::fs::remove_dir_all(&dir);
 }

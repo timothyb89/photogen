@@ -6,11 +6,11 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand};
-use photogen_core::color::{delta_e, linear_to_oklab, parse_hex, srgb8_to_linear, to_hex};
-use photogen_core::filament::{Filament, Library};
+use photogen_core::color::{parse_hex, to_hex};
+use photogen_core::filament::{Agreement, Filament, Library, READINGS_TO_AGREE, Reading, agreement, color_difference};
 use photogen_io::{hueforge_library_path, import_library, own_library_path, read_library, save_library};
 
-use crate::td1s::{Listener, MeterArgs, words};
+use crate::td1s::{Listener, MeterArgs, Next, typed_lines, words};
 
 #[derive(Args)]
 pub struct LibraryCommand {
@@ -71,21 +71,68 @@ enum Action {
         /// Any unambiguous part of "Brand Name"
         filament: String,
     },
-    /// Read filaments with a BIQU AJAX TD1S, one after another: each
-    /// reading is shown beside the filament's color and TD and kept with
-    /// it, and taken as its color and TD only with --use
+    /// Read filaments with a BIQU AJAX TD1S, one after another. Each spool
+    /// is read until enough of its readings agree; every reading is kept,
+    /// those that disagree set aside, and the median of those that agree
+    /// becomes its color and TD only with --use
     Read {
         /// The filaments to read, in the order you will push them through
         /// the meter; each any unambiguous part of "Brand Name"
         #[arg(required = true)]
         filaments: Vec<String>,
-        /// Take each reading as the filament's color and TD. Measured
-        /// optics from calibration.json are still used for planning
+        /// Take the settled value, the median of the readings that agree,
+        /// as each filament's color and TD. Measured optics from
+        /// calibration.json are still used for planning
         #[arg(long = "use")]
         take: bool,
+        /// How many readings must agree before a filament is settled
+        #[arg(long, value_name = "N", default_value_t = READINGS_TO_AGREE as u64, value_parser = clap::value_parser!(u64).range(2..))]
+        agree: u64,
         #[command(flatten)]
         meter: MeterArgs,
     },
+}
+
+/// Where reading one filament stands after a reading, or a word typed.
+#[derive(Debug, PartialEq)]
+enum Step {
+    /// Enough readings agree.
+    Settled(Agreement),
+    /// The user accepted what agrees so far.
+    Accepted(Agreement),
+    /// The user moved on without a value.
+    Skipped,
+    /// Another reading is wanted.
+    More(Option<Agreement>),
+}
+
+/// What to do once `readings` are kept and `typed` was typed, if anything:
+/// "s" skips, "a" accepts the largest group that agrees, however small.
+fn step(readings: &[Reading], needed: usize, typed: Option<&str>) -> Step {
+    let agreed = agreement(readings, needed);
+    match (typed, agreed) {
+        (Some("s" | "skip"), _) => Step::Skipped,
+        (Some("a" | "accept"), Some(agreed)) => {
+            Step::Accepted(Agreement { needed: agreed.agreeing.len(), ..agreed })
+        }
+        (_, Some(agreed)) if typed.is_none() && agreed.settled() => Step::Settled(agreed),
+        (_, agreed) => Step::More(agreed),
+    }
+}
+
+/// A settled or accepted value beside the filament's own.
+fn beside(agreed: &Agreement, f: &Filament) -> String {
+    format!(
+        "TD {}  {}, the median of {} agreeing readings ({} set aside); library TD {}  {}  (TD {:+.2} mm, color differs by {:.1})",
+        agreed.td_mm,
+        to_hex(agreed.color),
+        agreed.agreeing.len(),
+        agreed.set_aside.len(),
+        f.td_mm,
+        to_hex(f.color),
+        agreed.td_mm - f.td_mm,
+        color_difference(agreed.color, f.color)
+    )
 }
 
 /// The library at `path`, or an empty one if nothing is there yet.
@@ -98,17 +145,10 @@ fn line(f: &Filament) -> String {
     format!("{}  {}  TD {}  {}{owned}{}", f.label(), to_hex(f.color), f.td_mm, f.material, crate::readings_words(f))
 }
 
-/// How far a reading's color is from the filament's, as 100 times their
-/// Oklab distance (about 2 is just noticeable side by side).
-fn color_difference(a: [u8; 3], b: [u8; 3]) -> f32 {
-    let lab = |c| linear_to_oklab(srgb8_to_linear(c));
-    delta_e(lab(a), lab(b))
-}
-
-/// Reads each of `queries` in turn with the meter and keeps the reading
-/// with the filament, saving after each so that stopping part way loses
-/// nothing read.
-fn read(path: &Path, queries: &[String], take: bool, meter: &MeterArgs) -> Result<()> {
+/// Reads each of `queries` in turn with the meter until enough of its
+/// readings agree, keeping every reading with the filament and saving
+/// after each, so that stopping part way loses nothing read.
+fn read(path: &Path, queries: &[String], take: bool, needed: usize, meter: &MeterArgs) -> Result<()> {
     let mut mine = open(path)?;
     // Every name is checked before the first strand goes in.
     for query in queries {
@@ -121,41 +161,86 @@ fn read(path: &Path, queries: &[String], take: bool, meter: &MeterArgs) -> Resul
         })?;
     }
     let mut listener = Listener::open(meter)?;
+    let typed = typed_lines();
+    let mut settled = 0;
     for (n, query) in queries.iter().enumerate() {
         let at = mine.find(query)?;
         let f = &mine.filaments[at];
         let label = f.label();
         eprintln!(
-            "[{}/{}] Push {label} through the meter (library: TD {}  {})…",
+            "[{}/{}] Push {label} through the meter (library: TD {}  {}); it is read until {needed} readings agree. \
+             Type s and Enter to skip it, a and Enter to accept what agrees so far.",
             n + 1,
             queries.len(),
             f.td_mm,
             to_hex(f.color)
         );
-        let reading = listener.next().with_context(|| format!("reading {label}"))?;
-        let taken = reading.clone().taken(photogen_td1s::serial::now());
+        let done = loop {
+            let (reading, word) = match listener.next_or_typed(Some(&typed)).with_context(|| format!("reading {label}"))? {
+                Next::Reading(reading) => (Some(reading), None),
+                Next::Typed(word) => (None, Some(word)),
+            };
+            let f = &mut mine.filaments[at];
+            if let Some(reading) = &reading {
+                f.record(reading.clone().taken(photogen_td1s::serial::now()));
+                save_library(&mine, path)?;
+            }
+            let f = &mine.filaments[at];
+            match step(&f.readings, needed, word.as_deref()) {
+                Step::More(agreed) => {
+                    if let Some(reading) = &reading {
+                        let so_far = agreed.as_ref().map_or(0, |a| a.agreeing.len());
+                        let aside = agreed.as_ref().map_or(Vec::new(), |a| a.set_aside.iter().map(|&i| words_of(&f.readings[i])).collect());
+                        let aside = match aside.is_empty() {
+                            true => String::new(),
+                            false => format!("; set aside: {}", aside.join(", ")),
+                        };
+                        println!("{label}: read {}; {so_far} of {needed} agree{aside}. Push it through again.", words(reading));
+                    } else if word.is_some() {
+                        eprintln!("Type s to skip {label}, or a to accept what agrees so far.");
+                    }
+                }
+                done => break done,
+            }
+        };
         let f = &mut mine.filaments[at];
-        println!(
-            "{label}: read {}; library {}  (TD {:+.2} mm, color differs by {:.1})",
-            words(&reading),
-            format_args!("TD {}  {}", f.td_mm, to_hex(f.color)),
-            reading.td_mm - f.td_mm,
-            color_difference(reading.color, f.color)
-        );
-        if take {
-            f.take_reading(&taken).with_context(|| format!("taking the reading as {label}'s color and TD"))?;
-            println!("  now {}", line(f));
-        } else {
-            f.record(taken);
+        let agreed = match done {
+            Step::Skipped => {
+                println!("{label}: skipped; its {} readings are kept, none used", f.readings.len());
+                continue;
+            }
+            Step::Settled(agreed) => {
+                println!("{label}: settled on {}", beside(&agreed, f));
+                agreed
+            }
+            Step::Accepted(agreed) => {
+                println!("{label}: accepted by hand: {}", beside(&agreed, f));
+                agreed
+            }
+            Step::More(_) => unreachable!("the loop ends only when reading is done"),
+        };
+        if agreed.td_mm >= photogen_core::filament::METER_CEILING_MM {
+            println!("  note: TD {} is the meter's ceiling, which is suspect", agreed.td_mm);
         }
-        save_library(&mine, path)?;
+        settled += 1;
+        if take {
+            f.use_settled(agreed.needed).with_context(|| format!("taking the settled value as {label}'s color and TD"))?;
+            println!("  now {}", line(f));
+            save_library(&mine, path)?;
+        }
     }
-    let kept = if take { "kept and taken as the filaments' color and TD" } else { "kept beside the filaments' values" };
-    println!("{} readings {kept}, in {}", queries.len(), path.display());
-    if !take {
-        println!("Pass --use to take a reading as a filament's color and TD.");
+    let kept = if take { "and taken as their color and TD" } else { "and kept beside their values" };
+    println!("{settled} of {} filaments settled {kept}, in {}", queries.len(), path.display());
+    if !take && settled > 0 {
+        println!("Pass --use to take each settled value as its filament's color and TD.");
     }
     Ok(())
+}
+
+/// A kept reading in words, as [`words`] gives one heard.
+fn words_of(r: &Reading) -> String {
+    let suspect = if r.at_ceiling() { " (ceiling)" } else { "" };
+    format!("TD {} {}{suspect}", r.td_mm, to_hex(r.color))
 }
 
 pub fn run(command: &LibraryCommand) -> Result<()> {
@@ -235,7 +320,33 @@ pub fn run(command: &LibraryCommand) -> Result<()> {
             save_library(&mine, &path).with_context(|| format!("removing {}", removed.label()))?;
             println!("Removed {}", removed.label());
         }
-        Action::Read { filaments, take, meter } => read(&path, filaments, *take, meter)?,
+        Action::Read { filaments, take, agree, meter } => read(&path, filaments, *take, *agree as usize, meter)?,
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reading(td_mm: f64, hex: &str) -> Reading {
+        Reading { td_mm, color: parse_hex(hex).unwrap(), taken: String::new(), line: hex.into() }
+    }
+
+    #[test]
+    fn a_spool_is_read_until_enough_agree_or_the_user_says() {
+        let mut readings = vec![reading(11.1, "665E96"), reading(5.3, "2B74F9")];
+        assert!(matches!(step(&readings, 3, None), Step::More(Some(a)) if a.agreeing.len() == 1));
+        readings.push(reading(5.4, "2A73F6"));
+        assert!(matches!(step(&readings, 3, None), Step::More(Some(a)) if a.agreeing == [1, 2]));
+        // Accepted by hand: what agrees so far, however few.
+        let Step::Accepted(accepted) = step(&readings, 3, Some("a")) else { panic!() };
+        assert_eq!((accepted.agreeing.as_slice(), accepted.needed, accepted.td_mm), (&[1, 2][..], 2, 5.3));
+        assert_eq!(step(&readings, 3, Some("s")), Step::Skipped);
+        assert!(matches!(step(&readings, 3, Some("what")), Step::More(_)));
+        assert_eq!(step(&[], 3, Some("a")), Step::More(None), "nothing to accept yet");
+        readings.push(reading(5.3, "2A71F2"));
+        let Step::Settled(settled) = step(&readings, 3, None) else { panic!() };
+        assert_eq!((settled.set_aside.as_slice(), settled.td_mm), (&[0][..], 5.3));
+    }
 }

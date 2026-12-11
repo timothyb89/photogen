@@ -496,14 +496,20 @@ fn library_with_td1s() {
         library.filaments[library.position("PolyTerra", "Cotton White").unwrap()].clone()
     };
     harness.state_mut().read_meter_into("PolyTerra", "Cotton White");
-    told.borrow_mut().push(td1s_reading(3.9, "#ece8dc", "5856212600,,,,3.9,ECE8DC"));
-    step_until(&mut harness, Duration::from_secs(20), |app| white(app).readings.len() == 1);
+    let readings = [(3.9, "#ece8dc"), (11.1, "#665e96"), (3.9, "#ebe7db")];
+    for (n, (td, hex)) in readings.into_iter().enumerate() {
+        told.borrow_mut().push(td1s_reading(td, hex, &format!("585621260{n},,,,{td},{}", &hex[1..])));
+        step_until(&mut harness, Duration::from_secs(20), |app| white(app).readings.len() == n + 1);
+    }
+    save(&mut harness, "library-td1s-unsettled");
+    told.borrow_mut().push(td1s_reading(4.0, "#ece8dc", "5856212603,,,,4.0,ECE8DC"));
+    step_until(&mut harness, Duration::from_secs(20), |app| white(app).readings.len() == 4);
     let kept = white(harness.state());
-    println!("kept with {}: {:?}; its color {:?} and TD {}", kept.label(), kept.readings, kept.color, kept.td_mm);
+    println!("kept with {}: {:?}; its color {:?} and TD {}", kept.label(), kept.agreement(), kept.color, kept.td_mm);
     save(&mut harness, "library-td1s");
 
-    // Used as its color and TD, with one click.
-    harness.state_mut().use_last_reading();
+    // The settled value used as its color and TD, with one click.
+    harness.state_mut().use_settled();
     step_until(&mut harness, Duration::from_secs(20), |app| white(app).td_mm == 3.9);
     save(&mut harness, "library-td1s-used");
 
@@ -515,10 +521,13 @@ fn library_with_td1s() {
     save(&mut harness, "library-td1s-edit");
     harness.state_mut().close_windows();
 
-    // A new filament's form, filled from a reading.
+    // A new filament's form, filled once three readings agree.
     harness.state_mut().open_library_window(true);
-    told.borrow_mut().push(td1s_reading(5.2, "#3fa0d8", "5856212602,,,,5.2,3FA0D8"));
-    harness.run_steps(6);
+    for (td, hex) in [(5.2, "#3fa0d8"), (5.3, "#3fa1d8"), (100.0, "#5b486d"), (5.2, "#40a0d9")] {
+        told.borrow_mut().push(td1s_reading(td, hex, &format!("5856212602,,,,{td},{}", &hex[1..])));
+        harness.run_steps(2);
+    }
+    harness.run_steps(4);
     save(&mut harness, "library-td1s-add");
     harness.state_mut().close_windows();
     harness.run_steps(2);
