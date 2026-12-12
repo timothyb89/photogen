@@ -3160,3 +3160,19 @@ The model worker alone, in a scratch page under the same headers
 - **The user's guess, untried:** these prints should be realistic on a
   Bambu X1C with an AMS, since about 100 changes "is not all that much,
   even without a true toolchanger". They have one and have not tried it.
+
+## 2026-12-11: the dog cutout printed
+
+- **The print.** One of the user's photos, a dog, cut out at 100 mm wide
+  with 3 mm of texture, a following border and a tab, in Charcoal Black,
+  Cotton White, Translucent Magenta and Translucent Yellow at 0.4 mm
+  (100.0 x 157.6 x 4.04 mm, 172 tool changes, predicted 3.2 from the
+  source). It is the first print of Translucent Magenta, of a photo with
+  fur, and of tall texture on a subject other than the frog. Its tab was
+  laid out before the tab's top was made plain, so its top may vary.
+- **The user's judgment:** it "came out very well"; they are "very happy
+  with the result". It was not photographed for `compare`, which cannot
+  read a cutout. They said nothing of the border catching or of the tab's
+  strength, so those two questions stay open.
+- **Their plan for it:** a good candidate to print again with 0.2 mm
+  nozzles once all four are swapped over.

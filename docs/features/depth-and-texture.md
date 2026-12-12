@@ -1096,7 +1096,7 @@ Texture from depth:
 - [x] The texture's defaults settled with the user from a print: cliffs on the picture's edges, no terraces
 - [x] Cliffs on the picture's edges as the default for steep parts
 - [ ] Keep a strip a pixel or two wide on the side of a step it belongs to, where the picture alone cannot tell
-- [ ] Print texture of 3 mm or more, on an image that suits it better than the frog
+- [x] Print texture of 3 mm or more, on an image that suits it better than the frog (the user's dog, cut out: "came out very well", 2026-12-11)
 - [ ] Keep one-layer contours of height from showing as lines across a surface
 - [ ] Texture limited to chosen objects, added where the scene's structure calls for it
 - [ ] Give a subject's own shape more of the height than the gaps between things

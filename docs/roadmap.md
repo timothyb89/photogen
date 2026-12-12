@@ -228,6 +228,8 @@ Made by the user:
 | 2026-12-11 | The browser page runs its image models on threads: the host chosen can set the headers that needs, so the user sees no downside. |
 | 2026-12-11 | Backlog: a printer can be configured (number of toolheads, bed size, nozzle size, other options that matter) and chosen from a few common templates, the U1 being one; the set-up guide asks for it too. |
 | 2026-12-11 | Backlog: "Filaments" becomes a dedicated, resizable panel alongside Image and Settings. |
+| 2026-12-11 | Next to build, agreed: objects on levels in the app, and the printer configuration with the Filaments panel. |
+| 2026-12-11 | The dog cutout is the candidate for the 0.2 mm nozzle trial, once all four nozzles are swapped. |
 
 Open, waiting on the user:
 
