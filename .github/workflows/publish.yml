@@ -31,8 +31,13 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - uses: extractions/setup-just@v2
       # The pinned wasm-bindgen is built from source the first time and
-      # kept by the cache after that.
+      # kept by the cache after that. This also installs the pinned nightly
+      # toolchain, with its standard library's source, that the models'
+      # threaded program is built with; everything else stays on stable.
       - run: just web-tools
+      # The page, its planning worker and the models' two programs, with
+      # `_headers`, which has Cloudflare Pages serve the page cross-origin
+      # isolated so that the models run on threads.
       - run: just web
       - uses: cloudflare/wrangler-action@v4
         with:

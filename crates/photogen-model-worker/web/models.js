@@ -7,13 +7,21 @@
 // bytes to the program (photogen-model-worker), which reads the model and
 // runs it. The page stops a run by ending the worker.
 //
-// To the page it posts: { ready } or { failed } once; for a run with
-// `ticket`, { ticket, checking }, { ticket, fetched, total, name },
+// There are two builds of the program. With threads
+// (photogen-model-worker-threads), the models run on the pool of threads
+// the page asks for in this script's address (`models.js?threads=4`); it
+// needs memory shared between workers, which a browser gives only a page
+// that is cross-origin isolated (served with the headers in `_headers`).
+// Without (photogen-model-worker), they run on this worker's one thread,
+// about three to five times as slowly; it is used whenever the threaded one
+// cannot be.
+//
+// To the page it posts: { ready, threads, why } or { failed } once; for a
+// run with `ticket`, { ticket, checking }, { ticket, fetched, total, name },
 // { ticket, warning }, { ticket, task, request, error } from here and
 // { ticket, memory } after it, and the program's own replies as { bytes };
 // { held } once it holds an image; { kept: [key, ...] } in answer to
 // "kept"; { stored: key } or { stored: key, error } in answer to "store".
-import init, * as models from "./photogen-model-worker.js";
 
 // The folder of the page's private file system the files are kept in, each
 // under its pinned name, which carries its digest.
@@ -22,19 +30,39 @@ const FOLDER = "photogen-models";
 // Files taken in this visit where the browser would not keep them.
 const held = new Map();
 
+// The program's functions, and its instance (for its memory).
+let models = null;
 let program = null;
-// A program built with threads (not built by default) starts its pool of
-// workers first, which a page can do only when cross-origin isolated.
-const ready = init().then(async (exports) => {
-  if (typeof models.initThreadPool === "function" && self.crossOriginIsolated) {
-    await models.initThreadPool(navigator.hardwareConcurrency);
+
+// The threads asked for, and why the program runs on one, if it does.
+const asked = Math.max(1, Math.floor(Number(new URL(import.meta.url).searchParams.get("threads")) || 1));
+let why = null;
+
+async function load() {
+  if (asked > 1) {
+    if (!self.crossOriginIsolated || typeof SharedArrayBuffer !== "function") {
+      why = "the page is not cross-origin isolated, so its workers cannot share memory";
+    } else {
+      try {
+        const threaded = await import("./photogen-model-worker-threads.js");
+        const exports = await threaded.default();
+        await threaded.initThreadPool(asked);
+        models = threaded;
+        return { exports, threads: asked };
+      } catch (error) {
+        why = `the program with threads could not start (${error.message || error})`;
+      }
+    }
   }
-  return exports;
-});
+  models = await import("./photogen-model-worker.js");
+  return { exports: await models.default(), threads: 1 };
+}
+
+const ready = load();
 ready.then(
-  (exports) => {
+  ({ exports, threads }) => {
     program = exports;
-    self.postMessage({ ready: true });
+    self.postMessage({ ready: true, threads, why });
   },
   (error) => self.postMessage({ failed: String(error) }),
 );

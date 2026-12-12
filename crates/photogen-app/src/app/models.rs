@@ -39,10 +39,18 @@ const FIND_HELP: &str = "Find the photo's subject with BiRefNet lite, run on thi
 
 const PICK_HELP: &str = "Pick the subject yourself by clicking it, with MobileSAM run on this machine: \
     a click says \"this is it\", a right-click or Shift-click \"not this\", and the mask shows at once. \
-    It looks within the crop if one is set. In a browser the photo takes a few seconds to be seen first";
+    It looks within the crop if one is set. In a browser it is slower, and slower still on one thread";
 
 const MAKE_HELP: &str = "Estimate how near each part of the photo is with Depth Anything V2 Small, run on this machine; \
-    it takes a few seconds, or about ten in a browser. The whole photo is used, whatever the crop";
+    it takes a few seconds, longer in a browser. The whole photo is used, whatever the crop";
+
+/// A button's help, with the host's remark on how the models run there.
+fn with_note(help: &str, note: &Option<String>) -> String {
+    match note {
+        Some(note) => format!("{help}.\n\n{note}."),
+        None => help.to_string(),
+    }
+}
 
 impl App {
     /// Makes a depth map or finds the subject with a model, once the user
@@ -235,6 +243,7 @@ impl App {
                     MapKind::Depth => ("Make", MAKE_HELP),
                     MapKind::Subject => ("Find", FIND_HELP),
                 };
+                let note = self.host.model_note();
                 let unavailable = self.host.why_no_model(ModelUse::Map(kind));
                 let idle = self.making.is_none() && self.picking.is_none() && self.image.is_some();
                 let why_not = match (&self.making, &self.image) {
@@ -246,7 +255,7 @@ impl App {
                 };
                 let make = ui
                     .add_enabled(idle && unavailable.is_none(), egui::Button::new(words))
-                    .on_hover_text(make_help)
+                    .on_hover_text(with_note(make_help, &note))
                     .on_disabled_hover_text(why_not)
                     .accessible_name(match kind {
                         MapKind::Depth => "Make a depth map",
@@ -265,7 +274,7 @@ impl App {
                     };
                     let pick = ui
                         .add_enabled(idle && unavailable.is_none(), egui::Button::new("Pick…"))
-                        .on_hover_text(PICK_HELP)
+                        .on_hover_text(with_note(PICK_HELP, &note))
                         .on_disabled_hover_text(why_not)
                         .accessible_name("Pick the subject by clicking it");
                     if pick.clicked() {

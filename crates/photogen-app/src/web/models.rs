@@ -111,6 +111,9 @@ pub(super) struct Models {
     taking: Vec<&'static str>,
     /// When the worker was asked its last run, for the console.
     asked: f64,
+    /// The threads the worker's program runs on, once it has said, and
+    /// why only one if so.
+    threads: Option<(usize, Option<String>)>,
 }
 
 fn file_named(name: &str) -> Option<&'static ModelFile> {
@@ -156,6 +159,42 @@ pub(super) fn look_for_kept(shared: &Rc<RefCell<Shared>>, ctx: &egui::Context) {
     });
 }
 
+/// Whether the page is cross-origin isolated, so that its workers can
+/// share memory and the models can run on threads.
+fn isolated() -> bool {
+    Reflect::get(&window(), &"crossOriginIsolated".into()).ok().and_then(|v| v.as_bool()) == Some(true)
+        && Reflect::get(&js_sys::global(), &"SharedArrayBuffer".into()).is_ok_and(|v| v.is_function())
+}
+
+/// The threads to ask the model worker for: `threads=` in the page's
+/// address, for measuring, or the rule's share of the processors the
+/// browser reports; one where the page is not isolated.
+fn threads_wanted() -> usize {
+    let search = window().location().search().unwrap_or_default();
+    let named = search.trim_start_matches('?').split('&').find_map(|pair| pair.strip_prefix("threads=")?.parse::<usize>().ok());
+    let logical = Reflect::get(&window().navigator(), &"hardwareConcurrency".into()).ok().and_then(|v| v.as_f64()).unwrap_or(1.0);
+    match isolated() {
+        true => named.unwrap_or_else(|| photogen_model_worker::crossing::threads_for(logical as usize)).max(1),
+        false => 1,
+    }
+}
+
+/// What the "Make" and "Pick…" buttons add to their hover here: how many
+/// threads the models run on, and why only one if so.
+pub(super) fn note(shared: &Rc<RefCell<Shared>>) -> String {
+    let started = shared.borrow().models.threads.clone();
+    let (threads, why) = match started {
+        _ if !isolated() => (1, Some("the page is not cross-origin isolated (served without its headers)".to_string())),
+        Some(ran) => ran,
+        None => (threads_wanted(), None),
+    };
+    match (threads, why) {
+        (1, Some(why)) => format!("In this browser the models run on one thread, three to five times as slowly as on threads: {why}"),
+        (1, None) => "In this browser the models run on one thread".into(),
+        (n, _) => format!("In this browser the models run on {n} threads"),
+    }
+}
+
 /// Why `model_use` cannot run in this page, if it cannot.
 pub(super) fn why_not(model_use: ModelUse) -> Option<String> {
     match model_use {
@@ -176,7 +215,8 @@ fn worker(shared: &Rc<RefCell<Shared>>, ctx: &egui::Context) -> Result<web_sys::
     }
     let options = web_sys::WorkerOptions::new();
     options.set_type(web_sys::WorkerType::Module);
-    let worker = web_sys::Worker::new_with_options("models.js", &options)
+    let threads = threads_wanted();
+    let worker = web_sys::Worker::new_with_options(&format!("models.js?threads={threads}"), &options)
         .map_err(|e| format!("the model worker could not be started ({})", js_error(e)))?;
     let (weak, heard_ctx) = (Rc::downgrade(shared), ctx.clone());
     let heard = Closure::<dyn FnMut(web_sys::MessageEvent)>::new(move |event: web_sys::MessageEvent| {
@@ -424,7 +464,14 @@ fn heard(shared: &Rc<RefCell<Shared>>, ctx: &egui::Context, data: JsValue) {
         };
     }
     if Reflect::get(&data, &"ready".into()).ok().and_then(|r| r.as_bool()) == Some(true) {
-        return log("the model worker is ready");
+        let threads = number(&data, "threads").map_or(1, |t| t as usize);
+        let why = text(&data, "why");
+        match &why {
+            Some(why) => log(&format!("the model worker is ready, on one thread: {why}")),
+            None => log(&format!("the model worker is ready, on {threads} thread{}", if threads == 1 { "" } else { "s" })),
+        }
+        shared.borrow_mut().models.threads = Some((threads, why));
+        return ctx.request_repaint();
     }
     if let Some(why) = text(&data, "failed") {
         return ended(shared, ctx, &format!("its program could not be loaded ({why})"));

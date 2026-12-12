@@ -15,6 +15,11 @@ use wasm_bindgen::prelude::*;
 use crate::crossing::{self, Reply};
 use crate::work::{Model, Models};
 
+/// Starts the pool of threads the models run on (`initThreadPool` to the
+/// loader), in the program built with them.
+#[cfg(feature = "threads")]
+pub use wasm_bindgen_rayon::init_thread_pool;
+
 thread_local! {
     static MODELS: RefCell<Models> = RefCell::new(Models::default());
 }

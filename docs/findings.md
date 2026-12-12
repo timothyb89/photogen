@@ -3055,3 +3055,83 @@ already checked, "run" the model itself. The desktop column is from
   page, built from this tree): the guide opens by itself
   (`out/web-shots/first-visit-guide.png`). Nothing was clicked there.
 - Tests: 324 pass, 12 ignored.
+
+## 2026-12-11: the image models on threads in the browser page
+
+Measured in headless Chrome on this desktop (AMD Ryzen 7 9800X3D, 8 cores,
+16 logical processors; software drawing), the page built by `just web`
+and served from this machine by `tools/serve.py` (with `_headers`, so
+cross-origin isolated) or by Python's plain server (not isolated); the
+frog, the four charted filaments, model files already kept by the page.
+Times in seconds. Supersedes the threaded figures of the entry above,
+which came from a hand-made build.
+
+The real page, started by its address (`pick=0.594,0.508` or
+`make=depth`, with `threads=N`), two runs of each; "from opening" counts
+the worker's start, reading and checking the files and reading the model,
+with the first plan running in the planning worker meanwhile:
+
+| In the page | One thread (not isolated) | 2 | 4 | 8 (the rule here) | 16 |
+|---|---|---|---|---|---|
+| Opening "Pick…" to the photo seen | 4.32 to 4.55 | 3.51 to 3.53 | 2.89 to 3.10 | 2.71 to 3.01 | 2.77 to 2.78 |
+| The first click to its tint | 0.25 to 0.27 | 0.21 | 0.18 to 0.20 | 0.17 to 0.20 | 0.18 to 0.20 |
+| "Use" | 0.16 to 0.26 | 0.16 | 0.16 to 0.22 | 0.15 to 0.23 | 0.15 to 0.16 |
+| "Make" to the depth map | 8.95 to 9.36 | 5.29 to 6.69 | 3.87 to 4.12 | 3.49 to 4.97 | 3.32 to 3.37 |
+
+The model worker alone, in a scratch page under the same headers
+(`bench.html`, not kept), the program's own steps:
+
+| Worker alone | 1 | 2 | 4 | 6 | 8 | 12 | 16 |
+|---|---|---|---|---|---|---|---|
+| Click model read | 1.74 | 1.72 | 1.70 | 1.70 | 1.70 to 1.71 | 1.70 | 1.69 to 1.70 |
+| Photo seen (encoder) | 2.27 to 2.41 | 1.54 to 1.55 | 0.91 to 0.93 | 0.77 | 0.86 to 0.99 | 0.77 | 0.69 to 0.79 |
+| A later click | 0.12 to 0.13 | 0.07 to 0.08 | 0.05 | 0.04 | 0.04 to 0.05 | 0.04 | 0.04 |
+| Depth model read | 2.92 | 1.71 | 1.69 | 1.69 | 1.68 to 1.69 | 1.68 | 1.66 to 1.68 |
+| Depth map run | 5.31 to 5.48 | 3.39 | 1.81 to 1.84 | 1.43 | 1.56 to 1.89 | 1.45 to 1.47 | 1.09 to 1.30 |
+
+- The rule: half the logical processors, at most 8 (8 here). Clicks gain
+  nothing past 4 threads; the encoder and the depth model gain a little
+  more up to 16 (0.1 to 0.2 s and 0.3 to 0.6 s against 8), in the page
+  less still, as the planning worker and the drawing share the machine.
+  One thread a core leaves the second of each for the rest of the
+  machine, at that small cost.
+- Maps: the depth map made on 8 threads differs from the desktop's
+  exactly as the one-thread program's did (at most one level of 65535, in
+  0.53% of pixels). The plans in the page match the command line's from
+  the desktop's maps line for line on threads: with texture 3.6 mean, 95%
+  under 8.2, 59 tool changes; cut to the picked frog, a piece 123.2 x
+  58.0 mm, 3.3 and 7.9, 20 tool changes.
+- Memory, with threads: the model worker's program held 603 to 632 MB
+  after picking (2 to 16 threads; 599 MB on one) and 962 to 991 MB with
+  the depth model (957 MB); all of Chrome's processes peaked at 2.69 to
+  2.83 GB picking (2.67 to 2.71 on one) and 3.07 to 3.19 GB making depth
+  (2.98 to 2.99), the page and its planning worker included.
+- Sizes, gzipped at level 9: the threaded program 20.8 MB (3.81 MB) with
+  20 KB of script (4.9 KB) and the 2.9 KB helper `wasm-bindgen-rayon`
+  ships; the one-thread program 21.3 MB (3.85 MB); the loader 10.9 KB.
+  A visitor downloads one of the two programs, the first time a model is
+  asked for. Each of the pool's workers loads the same program from the
+  browser's cache.
+- Isolation and the rest of the page: under the headers the page is
+  isolated (`crossOriginIsolated` true, `SharedArrayBuffer` present); the
+  planning worker starts and plans; the browser's storage (local storage,
+  where a library brought in by address was kept, and the private file
+  system) works; Web Serial is present; a blob address, as downloads use,
+  works; and the 3MF exported by address is the same file with and
+  without the headers (3,470,609 bytes, FNV-1a 17a385fddcb97e38). Nothing
+  had to change for them.
+- **A real fetch from Hugging Face under isolation**: the loader, in a
+  scratch page under the page's headers and a fresh profile, fetched
+  MobileSAM's decoder (16.5 MB, the smallest file) from its pinned
+  `huggingface.co/.../resolve/...` address in about 0.5 s, checked its
+  SHA-256, kept it, and the photo was seen with it on 8 threads. The
+  request is a CORS one, which Hugging Face answers, so `require-corp`
+  needed no `credentialless`. The progress shown in the page's own window
+  for such a fetch was not watched.
+- Not isolated (Python's plain server): the page asked for one thread and
+  the loader ran the one-thread program; both builds were exercised by the
+  runs above. A browser that is isolated but cannot start the threaded
+  program falls back the same way; that case was not produced.
+- `wasm-bindgen-rayon`'s helper prints "using deprecated parameters for
+  the initialization function" once per pool worker; it is harmless.
+- Tests: 331 pass, 13 ignored.

@@ -14,16 +14,38 @@ never run, since there is no remote; there is no license file.
   program for the browser page, and what it says to the page),
   `photogen-td1s`, `photogen-cli` and `photogen-app`.
 - Tests: 179 unit tests in the core, 92 in the app, 26 in the models crate,
-  3 in the model worker crate, 11 in the file crate, 9 in the meter crate,
+  4 in the model worker crate, 11 in the file crate, 9 in the meter crate,
   1 in the command line and nine end-to-end tests that run the real binary
   on simulated photos of charts and prints, on pictures with masks and on
-  a replayed meter: 330 in all (2026-12-11). All pass; clippy is clean; the
+  a replayed meter: 331 in all (2026-12-11). All pass; clippy is clean; the
   core builds for `wasm32-unknown-unknown` without default features, and
   so do `photogen-models` (with or without its `run` feature, which
   brings tract) and `photogen-td1s` (its parsing, without its `serial`
-  feature). The model worker's program is built for the browser by `just
-  web-models`, with WebAssembly SIMD (`+simd128`, about three times as
-  fast for the models; every current browser has it).
+  feature). The model worker's program is built for the browser twice:
+  by `just web-models` on stable with WebAssembly SIMD (`+simd128`, about
+  three times as fast for the models; every current browser has it), and
+  by `just web-models-threads` on a pool of threads.
+- **Two toolchains.** Everything is built and checked on stable, `just
+  check` included, but for the models' threaded program, which needs the
+  standard library rebuilt with atomics and bulk memory (`-Z build-std`),
+  so a nightly: pinned to `nightly-2026-08-31` (rustc 1.100.0-nightly of
+  2026-08-30) in the `justfile`, installed with `rust-src` by `just
+  web-tools`. Its other flags: SIMD, and the linker told to share and
+  import the program's memory (at most 4 GB) and to export the symbols
+  each thread sets up its own storage with. It brings
+  `wasm-bindgen-rayon` 1.3.0 (Apache-2.0, built with its `no-bundler`
+  feature, so that its helper workers load the program by its own address
+  and the generated files need no patching), `crossbeam-channel` 0.5.17
+  and `wasm_sync` 0.1.2 (both MIT OR Apache-2.0), only in that program.
+- **`_headers`** (`crates/photogen-app/web/_headers`), copied into
+  `out/web/` by `just web`, has Cloudflare Pages serve every address with
+  `Cross-Origin-Opener-Policy: same-origin` and
+  `Cross-Origin-Embedder-Policy: require-corp`, which make the page
+  cross-origin isolated, as the threads need. `just serve` runs
+  `tools/serve.py` (Python through `uv`), which sends what `_headers`
+  says. `require-corp` was kept rather than `credentialless`: the only
+  cross-origin request the page makes, a model file from Hugging Face,
+  is a CORS request that Hugging Face answers, and it went through.
 - One dependency is outside MIT, Apache-2.0 and BSD: `serialport` 4.10.1
   (MPL-2.0), for the TD1S, accepted by the user. It is used without its
   `libudev` feature, so Linux needs no system package. It brings
@@ -41,18 +63,21 @@ never run, since there is no remote; there is no license file.
 - Four Python helpers run with `uv` (`tools/develop_raw.py`,
   `tools/depth_map.py`, `tools/subject_mask.py`, `tools/object_mask.py`),
   which declare their own dependencies. The last three are the reference
-  for `photogen depth`, `photogen mask` and `photogen object`.
+  for `photogen depth`, `photogen mask` and `photogen object`. A fifth,
+  `tools/serve.py`, serves the built page with its headers.
 - A `justfile`: `just check` (tests, clippy with warnings as failures, and
   the five builds for the browser, the model worker's program among them),
-  `just app`, `just cli`, `just web-tools`, `just web` (the page and both
-  workers into `out/web/`), `just web-models` (the model worker alone) and
-  `just serve`. Its recipes are plain commands, run by PowerShell on
+  `just app`, `just cli`, `just web-tools`, `just web` (the page, its
+  workers and `_headers` into `out/web/`), `just web-models` and `just
+  web-models-threads` (the model worker's two programs alone) and `just
+  serve`. Its recipes are plain commands, run by PowerShell on
   Windows and sh elsewhere. `just check` and `just web` were run on this
   Windows machine with the model worker (2026-12-11); the sh side has not
   been run.
 - Two GitHub workflows, written from the actions' documentation and never
   run: `ci.yml` runs `just check` on Windows for every push and pull
-  request; `publish.yml` builds the page on Linux with `just web` and
+  request; `publish.yml` builds the page on Linux with `just web-tools` (which
+  installs the pinned nightly) and `just web` and
   uploads `out/web` to Cloudflare Pages with `cloudflare/wrangler-action`
   when master changes. The second needs two secrets
   (`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`) and a variable
