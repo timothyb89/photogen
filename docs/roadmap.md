@@ -226,6 +226,8 @@ Made by the user:
 | 2026-12-11 | On a first run with no configuration of the user's own, a wizard asks where their filaments come from: an import from HueForge, or Polymaker's published definitions, which therefore ship with the tool; it then has them mark the filaments they own. Taken to settle the two questions open on the starter set: filaments are owned only when the user says so, and what is shown for them is the maker's figure. |
 | 2026-12-11 | Polymaker's published colors and TDs are included with the tool, with attribution. |
 | 2026-12-11 | The browser page runs its image models on threads: the host chosen can set the headers that needs, so the user sees no downside. |
+| 2026-12-11 | Backlog: a printer can be configured (number of toolheads, bed size, nozzle size, other options that matter) and chosen from a few common templates, the U1 being one; the set-up guide asks for it too. |
+| 2026-12-11 | Backlog: "Filaments" becomes a dedicated, resizable panel alongside Image and Settings. |
 
 Open, waiting on the user:
 

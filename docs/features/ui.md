@@ -955,6 +955,8 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - [ ] The image models driven by hand in a real browser, a fetch from Hugging Face shown in the window included
 - [x] The image models on a pool of threads where the page is cross-origin isolated (`_headers`), on one thread where it is not, both built by `just web`
 - [ ] The threaded build published and tried on Cloudflare Pages
+- [ ] Filaments in a panel of its own, resizable, beside Image and Settings
+- [ ] The printer chosen from templates or described in the app, and asked for in the set-up guide
 - [ ] Detail slider wired to the core's detail control
 - [x] Filament screen: library and calibration loading, measured marks, and suggestions for the image, crop and subject on screen
 - [ ] Suggestions in the filament screen that give their reasons

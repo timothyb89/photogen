@@ -3135,3 +3135,28 @@ The model worker alone, in a scratch page under the same headers
 - `wasm-bindgen-rayon`'s helper prints "using deprecated parameters for
   the initialization function" once per pool worker; it is harmless.
 - Tests: 331 pass, 13 ignored.
+
+## 2026-12-11: the browser page with threads, tried by the user; printers
+
+- **The user's judgment.** They built and tried the browser page after the
+  threaded models were merged: it "works well so far". The one limitation
+  they noticed is that "Find" does not run there (the subject model, out
+  of memory, as recorded on 2026-12-11). They did not say which of "Make",
+  "Pick…" and the fetch from Hugging Face they used, so the tasks for
+  those tried by hand stay open.
+- **Where the repository is.** A remote on GitHub now exists and `master`
+  in the main checkout holds everything up to the threaded models. The
+  remote's `master` is at the merge of hanging a cutout, which is before
+  the workflows were written, so neither workflow has run.
+- **What the planner takes a printer to be** (read from the code, not a
+  measurement): `Printer` holds a name, the number of filaments available
+  without a manual swap, the bed and the nozzle, and the Snapmaker U1 is
+  the only one. The number limits a set of filaments and the size
+  suggestions search, the bed limits a print's size, and the nozzle is the
+  pixel size and the line width the thin-width warnings use. Tool changes
+  are counted as one per filament present in each color layer and are
+  only reported. Nothing distinguishes a toolchanger from one nozzle fed
+  by a filament changer.
+- **The user's guess, untried:** these prints should be realistic on a
+  Bambu X1C with an AMS, since about 100 changes "is not all that much,
+  even without a true toolchanger". They have one and have not tried it.

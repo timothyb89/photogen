@@ -3,8 +3,8 @@
 Turning a plan into a file the slicer can print, and describing the printer.
 
 **Status:** 3MF export works; two charts, a photo and a sheet of four
-prints printed from it. Slicer settings and further
-printers are planned.
+prints printed from it. Slicer settings, a printer the user can
+describe and printer templates are planned.
 **Code:** `export.rs`, `frame.rs`, `printer.rs`, CLI `--export`, `--frame`,
 `--crop` and `sheet`.
 
@@ -47,7 +47,11 @@ printers are planned.
   reports on each separately. With `simulate --crop` this lets one run of
   the printer try several ways of planning the same part of a picture.
 - **Printer.** One built-in profile: Snapmaker U1 (4 tools, 270 mm bed,
-  0.4 mm nozzle). The nozzle sets the pixel size.
+  0.4 mm nozzle). The nozzle sets the pixel size. A printer is three
+  things to the planner: how many filaments it holds without a manual
+  swap, its bed and its nozzle. Whether those filaments sit on tools of
+  their own or feed one nozzle through a changer changes nothing in the
+  plan or the file.
 
 ## Results
 
@@ -79,6 +83,13 @@ printers are planned.
 - Geometry only: no filament colors, counts or print settings in the file.
   The slicer treats a file as a full project only when it claims to have
   been written by the slicer itself.
+- **Changes of filament are counted, not weighed.** The plan reports
+  one change per filament present in each layer and does nothing to
+  reduce them or say what they cost. On a toolchanger a change costs
+  seconds. On a printer that feeds one nozzle from a filament changer
+  each costs a purge of filament and more time, and filament left in
+  the nozzle could tint a thin color layer, which the model does not
+  know of. No print has been made on such a printer.
 - One printer, one nozzle size. The frame is sized in pixels, so at a
   0.2 mm nozzle it would be half as wide; it and the photo's resolution
   need checking before a 0.2 mm print is compared.
@@ -95,10 +106,20 @@ printers are planned.
 - [x] Print part of an image (`--crop`) and lay several prints out as one framed sheet (`sheet`)
 - [x] Print the four-panel frog sheet and photograph it (2026-12-08), relief panel included
 - [ ] Embed filament count, colors and key print settings so the slicer opens ready to print
-- [ ] Printer profiles beyond the U1, and 0.2 and 0.6 mm nozzles
+- [ ] A printer the user can describe and keep: number of filaments, bed size, nozzle size and whether it changes tools or feeds one nozzle
+- [ ] Printer templates to choose from, the Snapmaker U1 among them
+- [ ] Plans and frames checked at 0.2 and 0.6 mm nozzles
+- [ ] What a plan's changes of filament cost on the chosen printer (time, and purged filament where one nozzle is fed by a changer), said with the plan
+- [ ] A print on a printer that feeds one nozzle from a filament changer, to see whether thin color layers come out as planned
 
 ## Open questions
 
+- Which printers get templates, and which of a printer's options the
+  planner needs beyond filaments, bed and nozzle (the user named those
+  three and "other relevant options", 2026-12-11).
+- On a printer with one nozzle and a filament changer, is the usual
+  purge enough for 0.08 mm color layers, or does the previous
+  filament show in them? Needs a print.
 - Is writing a slicer project file acceptable for interoperability, given it
   must identify itself as slicer-written to be read as one? Needs a look at
   what Orca accepts, from format facts only.
