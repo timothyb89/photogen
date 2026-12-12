@@ -256,7 +256,6 @@ mod tests {
     #[test]
     fn the_measured_filaments_of_the_list_plan_with_their_measured_optics() {
         use photogen_core::job::{Maps, Settings, run};
-        use photogen_core::printer::SNAPMAKER_U1;
         use photogen_core::raster::LinearImage;
         let library = polymaker().library();
         let names = ["matte charcoal black", "matte cotton white", "translucent yellow", "translucent cyan"];
@@ -268,17 +267,17 @@ mod tests {
         let rgb: Vec<u8> = (0..w * h).flat_map(|i| [(i % 7 * 30) as u8, (90 + i % 11 * 15) as u8, (i % 5 * 20) as u8]).collect();
         let image = LinearImage::from_srgb8(w, h, &rgb);
         let settings = Settings { width_mm: 16.0, base: 1, ..Settings::default() };
-        let planned = run(&image, &Maps::default(), &four, &SNAPMAKER_U1, &settings).unwrap();
+        let planned = run(&image, &Maps::default(), &four, &settings).unwrap();
         // Estimated from the maker's figures, the same four plan otherwise.
         let estimated: Vec<Filament> = four.iter().map(|f| Filament { measured: None, ..f.clone() }).collect();
-        let guessed = run(&image, &Maps::default(), &estimated, &SNAPMAKER_U1, &settings).unwrap();
+        let guessed = run(&image, &Maps::default(), &estimated, &settings).unwrap();
         assert_ne!(planned.plan.stacks, guessed.plan.stacks);
         // Read back from the files a start writes, they plan as they did.
         let started = start_library_json(&library, None, None, Path::new("x")).unwrap();
         let mut back = Library::from_json(&started.library).unwrap();
         back.apply_calibration(started.calibration.as_deref().unwrap()).unwrap();
         let again: Vec<Filament> = names.iter().map(|q| pick(&back, q)).collect();
-        let replanned = run(&image, &Maps::default(), &again, &SNAPMAKER_U1, &settings).unwrap();
+        let replanned = run(&image, &Maps::default(), &again, &settings).unwrap();
         assert_eq!(planned.plan.stacks, replanned.plan.stacks);
     }
 

@@ -298,7 +298,6 @@ pub(crate) mod tests {
     use photogen_core::color::srgb8_to_linear;
     use photogen_core::cutout::SubjectMask;
     use photogen_core::job::{Maps, Mode, Settings, run};
-    use photogen_core::printer::SNAPMAKER_U1;
     use photogen_core::texture::DepthMap;
 
     pub(crate) fn filaments() -> Vec<Filament> {
@@ -361,21 +360,21 @@ pub(crate) mod tests {
     fn a_flat_plan_has_no_height_map_and_a_relief_has_its_ramps() {
         let (image, set) = (image(60, 45), filaments());
         let small = Settings { width_mm: 16.0, ..Settings::default() };
-        let flat = Pictures::of(&run(&image, &Maps::default(), &set, &SNAPMAKER_U1, &small).unwrap(), &set, 1);
+        let flat = Pictures::of(&run(&image, &Maps::default(), &set, &small).unwrap(), &set, 1);
         assert!(flat.has(Picture::Predicted) && flat.has(Picture::Layer) && flat.has(Picture::Solid));
         assert!(!flat.has(Picture::Shaded) && !flat.has(Picture::Height) && !flat.has(Picture::Ramps));
         assert!(!flat.has(Picture::Cutout));
         assert_eq!(flat.predicted.resolution(), [40, 30]);
 
         let relief = Settings { mode: Mode::Relief, layers: Some(8), ramps: 2, ..small.clone() };
-        let relief = Pictures::of(&run(&image, &Maps::default(), &set, &SNAPMAKER_U1, &relief).unwrap(), &set, 1);
+        let relief = Pictures::of(&run(&image, &Maps::default(), &set, &relief).unwrap(), &set, 1);
         assert!(relief.has(Picture::Shaded) && relief.has(Picture::Height) && relief.has(Picture::Ramps));
         assert!(relief.ramps.unwrap().pixels().iter().all(|p| RAMP_COLORS[..2].iter().any(|&[r, g, b]| *p == Color32::from_rgb(r, g, b))));
 
         let nearness = (0..60 * 45).map(|i| (i % 60) as f32).collect();
         let maps = Maps { depth: Some(DepthMap::new(60, 45, nearness).unwrap()), ..Maps::default() };
         let textured = Settings { texture_mm: 0.48, ..small };
-        let textured = Pictures::of(&run(&image, &maps, &set, &SNAPMAKER_U1, &textured).unwrap(), &set, 1);
+        let textured = Pictures::of(&run(&image, &maps, &set, &textured).unwrap(), &set, 1);
         let height = textured.height.as_ref().unwrap();
         // The far left is level, the near right the tallest.
         assert_eq!((height.pixels()[0], height.pixels()[39]), (Color32::from_gray(0), Color32::from_gray(255)));
@@ -398,7 +397,7 @@ pub(crate) mod tests {
         let (image, set) = (image(120, 90), filaments());
         let settings = Settings { width_mm: 32.0, cutout: true, border_mm: 1.2, ..Settings::default() };
         let maps = Maps { keep: Some(middle(120, 90)), ..Maps::default() };
-        let planned = run(&image, &maps, &set, &SNAPMAKER_U1, &settings).unwrap();
+        let planned = run(&image, &maps, &set, &settings).unwrap();
         let pictures = Pictures::of(&planned, &set, 1);
         let cutout = pictures.cutout.as_ref().unwrap();
         let parts = planned.cutout.as_ref().unwrap();
@@ -425,6 +424,6 @@ pub(crate) mod tests {
         // What is printed is the subject and its border, not the rectangle.
         let [w, h] = printed_extent(&planned.volume());
         assert!(w < width && w >= width / 2 && h < planned.plan.height && h >= planned.plan.height / 2, "{w} x {h}");
-        assert_eq!(printed_extent(&run(&image, &Maps::default(), &set, &SNAPMAKER_U1, &Settings { width_mm: 32.0, ..Settings::default() }).unwrap().volume()), [80, 60]);
+        assert_eq!(printed_extent(&run(&image, &Maps::default(), &set, &Settings { width_mm: 32.0, ..Settings::default() }).unwrap().volume()), [80, 60]);
     }
 }

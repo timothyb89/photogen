@@ -3187,3 +3187,49 @@ The model worker alone, in a scratch page under the same headers
   at hand in the screen. This tab was laid out before its top was made
   plain, and it stands on a tall piece, so a tab on a thin level piece is
   still unprinted.
+
+## 2026-12-11: printers the user can choose, and their templates
+
+- **Templates, each from its maker's own published specification**, read
+  on 2026-12-11 (library values, not measurements):
+
+  | Template | Filaments | Bed (mm) | Nozzle | Source |
+  |---|---|---|---|---|
+  | Snapmaker U1 | 4 toolheads ("Toolheads Included: 4") | 270 x 270 ("270mm × 270mm × 270mm") | 0.4 mm | <https://www.snapmaker.com/snapmaker-u1/specs>, read directly |
+  | Bambu Lab X1C with one AMS | 4, one nozzle (an AMS has 4 slots; the X1 takes up to 4 AMS, 16 colors) | 256 x 256 ("256 x 256 x 256 mm³") | 0.4 mm included; 0.2, 0.6, 0.8 optional | <https://public-cdn.bambulab.com/store/bambulab-X1-carbon-tech-specs.pdf>, <https://us.store.bambulab.com/products/ams-multicolor-printing> |
+  | Bambu Lab P1S with one AMS | 4, one nozzle (as the X1C) | 256 x 256 | 0.4 mm included; 0.2, 0.6, 0.8 optional | <https://us.store.bambulab.com/products/p1s>, the AMS page above |
+  | Bambu Lab A1 with AMS lite | 4, one nozzle (one AMS lite, at most 4 colors) | 256 x 256 | 0.4 mm; 0.2, 0.6, 0.8 optional | <https://bambulab.com/en/a1/tech-specs>, <https://us.store.bambulab.com/products/ams-lite> |
+  | Prusa XL with five toolheads | 5 toolheads ("Up to 5 independent toolheads") | 360 x 360 ("360 × 360 × 360 mm") | 0.4 mm ("Installed nozzle diameter: 0.4 mm") | <https://www.prusa3d.com/product/original-prusa-xl-semi-assembled-5-toolhead-3d-printer/>, read directly; the handbook <https://www.prusa3d.com/downloads/manual/prusa3d_manual_xl_1_06_en.pdf> (v1.06, 22 January 2026), page 9 |
+
+  bambulab.com, its store, wiki and CDN all refused automated reading
+  (403 or 402), so the four Bambu rows are the excerpts a web search
+  returned from those pages, quoted as Bambu's, not pages read whole.
+  Bambu's wiki also says the P1 series' full volume is reachable only
+  without the AMS; the templates take the whole bed. Left out: the Bambu
+  Lab H2D (two nozzles with an AMS), the A1 mini and the two-toolhead XL.
+- **Byte-identical with the default printer.** The frog, `simulate
+  --filaments "charcoal black,cotton white,translucent yellow,translucent
+  cyan" --calibration calibration.json --export`, before the change and
+  after it: every file written (the 3MF, its description and preview, and
+  the ten pictures) is the same byte for byte; the 3MF's SHA-256 is
+  a18e51b4…7414 both times, the description's 1e2b0ac5…0a06. With
+  `--printer u1` named, and with `--printer x1c`, the 3MF is the same
+  again: the kind changes only what is said, and the X1C's numbers that
+  matter to this plan (0.4 mm nozzle, a bed over 180 x 120 mm) are the
+  U1's. With the X1C the CLI adds after "Total: 3127 regions, 57 small; 20
+  tool changes": "The Bambu Lab X1C with one AMS feeds one nozzle, so each
+  change of filament also purges filament and takes time, more than a
+  toolchanger's; nothing has been printed on such a printer yet".
+- **What visibly changes at 0.2 mm** (`--nozzle 0.2 --frame`, the same
+  frog, the model's prediction only, nothing printed): 900 x 600 px; error
+  3.9 mean from the source, 95% under 9.3 (3.5 and 7.9 at 0.4); 4679
+  regions, 1168 of them under 1 mm² (3127 and 57 at 0.4); the same 20
+  tool changes; a 10.0 MB 3MF (3.5 MB). The frame, sized in pixels, comes
+  out 184 x 129 mm against 188 x 138 at 0.4. The run took 3.9 s.
+- **Old files.** A settings file or remembered state without a printer
+  opens as the U1 (tests `settings_carry_their_printer_and_older_ones_mean_the_u1`,
+  `the_printer_chosen_is_planned_for_remembered_and_kept_by_defaults`,
+  `a_settings_file_brings_its_printer_and_says_so`); an older remembered
+  layout keeps its column width and starts the panels' heights afresh
+  (`the_statistics_start_closed_and_the_layout_is_remembered`).
+

@@ -7,7 +7,6 @@
 use std::cell::RefCell;
 
 use js_sys::{Float32Array, Reflect, Uint8Array};
-use photogen_core::printer::SNAPMAKER_U1;
 use photogen_core::raster::LinearImage;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
@@ -15,7 +14,7 @@ use wasm_bindgen::prelude::*;
 use crate::crossing::{self, Reply, Request, Worker};
 
 thread_local! {
-    static WORKER: RefCell<Worker> = RefCell::new(Worker::new(SNAPMAKER_U1));
+    static WORKER: RefCell<Worker> = RefCell::new(Worker::new());
 }
 
 fn field(message: &JsValue, name: &str) -> JsValue {

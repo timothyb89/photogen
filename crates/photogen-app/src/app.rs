@@ -1,9 +1,9 @@
-//! The planning screen: opening, exporting and cropping in a toolbar along
-//! the top; the image, its maps and the filaments above the settings on the
-//! left, the two resizable; the source beside the predicted print in the
-//! middle; statistics in a panel on the right that starts closed, with their
-//! headline in the status line. It reaches files and threads only through
-//! [`Host`].
+//! The planning screen: opening, exporting, cropping and the printer in a
+//! toolbar along the top; the image and its maps, the filaments and the
+//! settings in three panels of their own on the left, each resizable; the
+//! source beside the predicted print in the middle; statistics in a panel on
+//! the right that starts closed, with their headline in the status line. It
+//! reaches files and threads only through [`Host`].
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -33,6 +33,7 @@ mod filaments;
 mod meter;
 mod models;
 mod picking;
+mod printer;
 mod wizard;
 
 use crate::maps::{MapKind, ModelUse};
@@ -95,16 +96,25 @@ pub struct Remembered {
     pub statistics_open: bool,
     /// The left column's width, in points.
     pub left_width: Option<f32>,
-    /// The height of the image and filaments above the settings, in points.
-    pub filaments_height: Option<f32>,
+    /// The heights of the Image and Filaments panels above the settings,
+    /// in points.
+    pub image_height: Option<f32>,
+    pub filaments_panel_height: Option<f32>,
+    /// The printer the user last described, when it is none of the
+    /// templates, to go back to after trying one.
+    pub own_printer: Option<Printer>,
 }
 
 /// The left column's width, in points, until the user drags it.
 const LEFT_WIDTH: f32 = 450.0;
 
-/// The height of the image and filaments above the settings, in points,
-/// until the user drags the split.
-const FILAMENTS_HEIGHT: f32 = 470.0;
+/// The shares of the left column's height the Image and Filaments panels
+/// take until the user drags their edges; the settings have the rest.
+const IMAGE_SHARE: f32 = 0.17;
+const FILAMENTS_SHARE: f32 = 0.43;
+
+/// The least height of the Image, Filaments and Settings panels, in points.
+const LEAST_PANEL: f32 = 90.0;
 
 /// A crop being dragged: the handle held, the crop when the drag began,
 /// and the crop as dragged so far. The settings take it when the drag ends.
@@ -153,7 +163,10 @@ struct Exported {
 
 pub struct App {
     host: Box<dyn Host>,
-    printer: Printer,
+    /// Whether the printer's window is open.
+    printer_window: bool,
+    /// The printer the user last described, when it is none of the templates.
+    own_printer: Option<Printer>,
 
     image: Option<(PathBuf, Arc<LinearImage>)>,
     image_preview: Option<TextureHandle>,
@@ -249,7 +262,10 @@ pub struct App {
 
     statistics_open: bool,
     left_width: f32,
-    filaments_height: f32,
+    /// The heights of the Image and Filaments panels; until the user drags
+    /// them, shares of the column.
+    image_height: Option<f32>,
+    filaments_height: Option<f32>,
     /// Whether the middle shows the whole image for choosing the crop.
     cropping: bool,
     crop_drag: Option<CropDrag>,
@@ -263,9 +279,9 @@ pub struct App {
 }
 
 impl App {
-    /// A screen for `printer`, restoring what was `remembered` and then
-    /// taking what `startup` names.
-    pub fn new(mut host: Box<dyn Host>, printer: Printer, remembered: Option<Remembered>, startup: Startup) -> Self {
+    /// A screen restoring what was `remembered`, the printer among the
+    /// settings, and then taking what `startup` names.
+    pub fn new(mut host: Box<dyn Host>, remembered: Option<Remembered>, startup: Startup) -> Self {
         let had_memory = remembered.is_some();
         let remembered = remembered.unwrap_or_default();
         let library_path = startup.library.or(remembered.library);
@@ -298,7 +314,8 @@ impl App {
             make_pending: startup.make,
             pick_pending: startup.pick.map(|at| (at, false)),
             host,
-            printer,
+            printer_window: false,
+            own_printer: remembered.own_printer,
             image: None,
             image_preview: None,
             depth: None,
@@ -326,7 +343,7 @@ impl App {
             wizard: Wizard::new(first_run),
             library_reloading: true,
             suggesting: {
-                let mut suggesting = Suggesting::new(printer.tools);
+                let mut suggesting = Suggesting::new(settings.printer.filaments);
                 if startup.suggest {
                     suggesting.open();
                 }
@@ -355,7 +372,8 @@ impl App {
             messages: Vec::new(),
             statistics_open: remembered.statistics_open,
             left_width: remembered.left_width.unwrap_or(LEFT_WIDTH),
-            filaments_height: remembered.filaments_height.unwrap_or(FILAMENTS_HEIGHT),
+            image_height: remembered.image_height,
+            filaments_height: remembered.filaments_panel_height,
             cropping: false,
             crop_drag: None,
             crop_shape: false,
@@ -372,7 +390,9 @@ impl App {
             settings: self.settings.clone(),
             statistics_open: self.statistics_open,
             left_width: Some(self.left_width),
-            filaments_height: Some(self.filaments_height),
+            image_height: self.image_height,
+            filaments_panel_height: self.filaments_height,
+            own_printer: self.own_printer.clone(),
         }
     }
 
@@ -548,6 +568,11 @@ impl App {
             Event::Suggested { ticket, result, seconds } => self.suggesting.arrived(ticket, result, seconds),
             Event::Settings(settings) => {
                 self.choice.take_positions(&settings);
+                // A settings file plans the print it was saved with, on its
+                // own printer; the user is told when that changes theirs.
+                if settings.printer != self.settings.printer {
+                    self.note(false, format!("These settings were saved for the {}, which is now the printer", settings.printer.name));
+                }
                 self.settings = *settings;
             }
             Event::Stage { ticket, stage } => {
@@ -763,8 +788,12 @@ impl App {
                 ui.label(format!("Planned in {:.1} s", shown.outcome.seconds));
                 // The numbers worth seeing without opening the statistics.
                 ui.separator();
-                ui.label(&shown.outcome.summary.report.headline)
-                    .on_hover_text("The print's size, its color error against the source, and its tool changes");
+                let report = &shown.outcome.summary.report;
+                let mut hover = "The print's size, its color error against the source, and its tool changes".to_string();
+                if let Some(changes) = &report.changes {
+                    hover = format!("{hover}. {changes}");
+                }
+                ui.label(&report.headline).on_hover_text(hover);
             }
             if let Some(note) = self.host.planning_note() {
                 ui.separator();
@@ -781,9 +810,8 @@ impl App {
         });
     }
 
-    /// The top of the left column: the image and its maps, then the
-    /// filaments.
-    fn image_and_filaments(&mut self, ui: &mut Ui) {
+    /// The Image panel: the image and its maps.
+    fn image_panel(&mut self, ui: &mut Ui) {
         ui.heading("Image");
         ui.horizontal(|ui| {
             if ui.button("Open…").on_hover_text("Open a photo; or drop one on the window").accessible_name("Open an image").clicked() {
@@ -803,8 +831,11 @@ impl App {
         if self.mask.is_some() {
             ui.indent("cutout", |ui| self.cutout_controls(ui));
         }
+    }
 
-        ui.separator();
+    /// The Filaments panel: the library, the calibration and the filaments
+    /// to print with.
+    fn filaments_panel(&mut self, ui: &mut Ui) {
         ui.heading("Filaments");
         self.library_controls(ui);
         self.filament_list(ui);
@@ -833,8 +864,7 @@ impl App {
             }
         });
         let has_depth = self.depth.is_some();
-        let printer = self.printer;
-        if settings_controls(ui, &mut self.settings, has_depth, &printer) {
+        if settings_controls(ui, &mut self.settings, has_depth) {
             self.set_cropping(true);
         }
     }
@@ -845,7 +875,7 @@ impl App {
         // Widths the nozzle cannot print, or prints as one fragile line,
         // noted on a row of their own under their controls, the sentence
         // saying why on hovering.
-        let warnings = width_warnings(&self.settings, &self.printer);
+        let warnings = width_warnings(&self.settings);
         let thin_tab = self.shown.as_ref().and_then(|shown| shown.outcome.summary.report.tab_warning.clone());
         let note = |ui: &mut Ui, whats: &[Width]| {
             for warning in warnings.iter().filter(|w| whats.contains(&w.what)) {
@@ -1101,7 +1131,8 @@ impl App {
             };
             return;
         }
-        let tools = self.printer.tools;
+        let printer = self.settings.printer.clone();
+        let tools = printer.filaments;
         ui.horizontal(|ui| {
             let suggest = ui
                 .add_enabled(self.image.is_some(), egui::Button::new("Suggest…"))
@@ -1110,14 +1141,23 @@ impl App {
             if suggest.clicked() {
                 self.open_suggestions();
             }
-            ui.add(
-                egui::Label::new(RichText::new(format!(
-                    "Choose up to {tools}, one per tool of the {}. Tools are numbered in the order chosen.",
-                    self.printer.name
-                )).weak())
-                .wrap(),
+            let holder = printer.holder();
+            let words = format!(
+                "Choose up to {tools}, one per {holder} of the {}. {}s are numbered in the order chosen.",
+                printer.name,
+                capitalize(holder)
             );
+            ui.add(egui::Label::new(RichText::new(words).weak()).wrap())
+                .on_hover_text("The printer is chosen with the Printer button at the top right");
         });
+        if self.choice.chosen.len() > tools {
+            let words = format!(
+                "{} filaments are chosen but the {} holds {tools}: untick some, or swap filaments by hand during the print.",
+                self.choice.chosen.len(),
+                printer.name
+            );
+            ui.add(egui::Label::new(RichText::new(words).color(ui.visuals().warn_fg_color)).wrap());
+        }
         self.filaments_next_step(ui);
         let Some(library) = &self.library else {
             return;
@@ -1143,7 +1183,7 @@ impl App {
                         let mut on = chosen;
                         let full = !chosen && self.choice.chosen.len() >= tools;
                         let text = match tool {
-                            Some(t) => format!("{} (tool {})", f.name, t + 1),
+                            Some(t) => format!("{} ({} {})", f.name, printer.holder(), t + 1),
                             None => f.name.clone(),
                         };
                         let response = ui.add_enabled(!full, egui::Checkbox::new(&mut on, text));
@@ -1286,6 +1326,8 @@ impl App {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.toggle_value(&mut self.statistics_open, "Statistics")
                     .on_hover_text("Everything `photogen simulate` says about the plan");
+                ui.separator();
+                self.printer_button(ui);
             });
         });
     }
@@ -1387,6 +1429,9 @@ impl App {
             });
             ui.add_space(4.0);
             ui.label(&r.total);
+            if let Some(changes) = &r.changes {
+                ui.add(egui::Label::new(RichText::new(changes).color(ui.visuals().warn_fg_color)).wrap());
+            }
             egui::CollapsingHeader::new(format!("Layers ({})", r.layers.len())).id_salt("layers").show(ui, |ui| {
                 ui.label(&r.layers_heading);
                 for l in &r.layers {
@@ -1684,22 +1729,38 @@ impl App {
         egui::Panel::top("toolbar").show(ui, |ui| self.toolbar(ui));
         egui::Panel::bottom("status").show(ui, |ui| self.status(ui));
         let left = egui::Panel::left("inputs").default_size(self.left_width).size_range(300.0..=720.0).show(ui, |ui| {
-            // The image and filaments above the settings, the split between
-            // them dragged to taste.
-            let top = egui::Panel::top("image and filaments")
+            // The image, the filaments and the settings, each a panel of its
+            // own, their edges dragged to taste. Each scrolls within itself
+            // and fills its height, so the height is the user's and not that
+            // of whatever it held when first drawn.
+            let column = ui.available_height();
+            let image_height = self.image_height.unwrap_or((column * IMAGE_SHARE).round());
+            let image = egui::Panel::top("image")
                 .resizable(true)
-                .default_size(self.filaments_height)
-                .size_range(160.0..=2000.0)
+                .default_size(image_height)
+                .size_range(LEAST_PANEL..=(column - 2.0 * LEAST_PANEL).max(LEAST_PANEL))
                 .show(ui, |ui| {
-                    // Filling the panel, so its height is the user's and not
-                    // that of whatever it held when first drawn.
-                    egui::ScrollArea::vertical()
-                        .id_salt("image and filaments")
-                        .auto_shrink(false)
-                        .show(ui, |ui| self.image_and_filaments(ui));
+                    egui::ScrollArea::vertical().id_salt("image").auto_shrink(false).show(ui, |ui| self.image_panel(ui));
                 });
-            self.filaments_height = top.response.rect.height();
-            egui::CentralPanel::no_frame().show(ui, |ui| {
+            let image_height = image.response.rect.height();
+            let filaments_height = self.filaments_height.unwrap_or((column * FILAMENTS_SHARE).round());
+            let filaments = egui::Panel::top("filaments")
+                .resizable(true)
+                .default_size(filaments_height)
+                .size_range(LEAST_PANEL..=(column - image_height - LEAST_PANEL).max(LEAST_PANEL))
+                .show(ui, |ui| {
+                    egui::ScrollArea::vertical()
+                        .id_salt("filaments")
+                        .auto_shrink(false)
+                        .show(ui, |ui| self.filaments_panel(ui));
+                });
+            // Kept once the user has dragged an edge, or once the column
+            // has been laid out, so the next run starts as this one ends.
+            self.image_height = Some(image_height);
+            self.filaments_height = Some(filaments.response.rect.height());
+            // Inset as the panels above it are, so the three headings line up.
+            let inset = egui::Frame::side_top_panel(ui.style());
+            egui::CentralPanel::no_frame().frame(inset).show(ui, |ui| {
                 egui::ScrollArea::vertical().id_salt("settings").auto_shrink(false).show(ui, |ui| self.settings_panel(ui));
             });
         });
@@ -1720,6 +1781,7 @@ impl App {
         self.suggestions_window(&ctx);
         self.library_window(&ctx);
         self.wizard_window(&ctx);
+        self.printer_window(&ctx);
         self.fetch_window(&ctx);
 
         if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
@@ -1744,7 +1806,7 @@ impl eframe::App for App {
 /// One control per setting, each showing the value the core will use.
 /// Controls that do not apply to the current mode are not shown.
 /// Returns whether the user asked to draw the crop on the image.
-fn settings_controls(ui: &mut Ui, s: &mut Settings, has_depth: bool, printer: &Printer) -> bool {
+fn settings_controls(ui: &mut Ui, s: &mut Settings, has_depth: bool) -> bool {
     let flat = s.mode == Mode::Flat;
     let mut draw_crop = false;
     egui::Grid::new("settings").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
@@ -1758,12 +1820,12 @@ fn settings_controls(ui: &mut Ui, s: &mut Settings, has_depth: bool, printer: &P
         ui.end_row();
 
         ui.label("Printed width").on_hover_text("Printed width in mm");
-        ui.add(slider(&mut s.width_mm, 10.0..=printer.bed_mm[0]).suffix(" mm").max_decimals(1))
+        ui.add(slider(&mut s.width_mm, 10.0..=s.printer.bed_mm[0]).suffix(" mm").max_decimals(1))
             .accessible_name("Printed width in mm");
         ui.end_row();
 
         ui.label("Pixel size").on_hover_text("Size of one printed pixel in mm; auto is the nozzle diameter");
-        let in_force = s.pixel_in_force(printer);
+        let in_force = s.pixel_in_force();
         auto(ui, "Pixel size in mm", &mut s.pixel_mm, in_force, |ui, v| {
             ui.add(slider(v, 0.2..=1.2).suffix(" mm").max_decimals(2))
         });
@@ -1897,7 +1959,7 @@ fn settings_controls(ui: &mut Ui, s: &mut Settings, has_depth: bool, printer: &P
             ui.label("Texture smoothing").on_hover_text(
                 "How gently the surface moves between heights: the width in mm of the blur the depth map gets (0 = none)",
             );
-            let in_force = s.texture_smoothing_in_force(s.pixel_in_force(printer));
+            let in_force = s.texture_smoothing_in_force(s.pixel_in_force());
             auto(ui, "Texture smoothing in mm", &mut s.texture_smoothing_mm, in_force, |ui, v| {
                 ui.add(slider(v, 0.0..=5.0).suffix(" mm").step_by(0.1).max_decimals(1))
             });
@@ -2187,7 +2249,7 @@ mod tests {
             filaments: vec!["cyan".into(), "test black".into()],
             ..Startup::default()
         };
-        let app = App::new(Box::new(Fake(calls.clone())), SNAPMAKER_U1, None, startup);
+        let app = App::new(Box::new(Fake(calls.clone())), None, startup);
         {
             let calls = calls.borrow();
             // HueForge's library, with the calibration found beside the app.
@@ -2208,7 +2270,7 @@ mod tests {
     /// Plans `job` as the host would, at a small size.
     fn planned(job: &Job) -> Event {
         let job = Job { settings: Settings { width_mm: 16.0, ..job.settings.clone() }, ..job.clone() };
-        crate::host::ended(job.ticket, Outcome::plan(&job, &SNAPMAKER_U1, &photogen_core::watch::unwatched))
+        crate::host::ended(job.ticket, Outcome::plan(&job, &photogen_core::watch::unwatched))
     }
 
     #[test]
@@ -2401,18 +2463,93 @@ mod tests {
         frame(&ctx, &mut app, 0.0);
         let remembered = app.remembered();
         assert!(!remembered.statistics_open);
-        // The column's width and its split, as drawn, to start from next time.
-        let (width, split) = (remembered.left_width.unwrap(), remembered.filaments_height.unwrap());
+        // The column's width and the heights of the Image and Filaments
+        // panels, as drawn, to start from next time; the settings below
+        // them keep room of their own.
+        let width = remembered.left_width.unwrap();
+        let (image, filaments) = (remembered.image_height.unwrap(), remembered.filaments_panel_height.unwrap());
         assert!((LEFT_WIDTH..=720.0).contains(&width), "{width}");
-        assert!(split > 100.0, "{split}");
+        let column = ctx.content_rect().height();
+        assert!(image >= LEAST_PANEL && filaments >= LEAST_PANEL, "{image} {filaments}");
+        assert!(filaments > image && image + filaments < column - LEAST_PANEL, "{image} {filaments} of {column}");
 
         app.set_statistics_open(true);
-        let again = App::new(Box::new(Fake(Rc::default())), SNAPMAKER_U1, Some(app.remembered()), Startup::default());
+        app.image_height = Some(150.0);
+        app.filaments_height = Some(260.0);
+        let again = App::new(Box::new(Fake(Rc::default())), Some(app.remembered()), Startup::default());
         assert!(again.remembered().statistics_open);
         assert_eq!(again.remembered().left_width, Some(width));
-        // An older memory without them starts from the defaults.
-        let old: Remembered = serde_json::from_str(r#"{"settings": {}}"#).unwrap();
-        assert!(!old.statistics_open && old.left_width.is_none());
+        assert_eq!((again.image_height, again.filaments_height), (Some(150.0), Some(260.0)));
+        // An older memory without them starts from the defaults, its
+        // split between the image and filaments and the settings let go.
+        let old: Remembered = serde_json::from_str(r#"{"settings": {}, "left_width": 500.0, "filaments_height": 470.0}"#).unwrap();
+        assert!(!old.statistics_open && old.left_width == Some(500.0));
+        assert!(old.image_height.is_none() && old.filaments_panel_height.is_none());
+    }
+
+    #[test]
+    fn the_printer_chosen_is_planned_for_remembered_and_kept_by_defaults() {
+        let (ctx, mut app, calls) = started();
+        assert_eq!(*app.printer(), SNAPMAKER_U1);
+        let x1c = photogen_core::printer::template("x1c").unwrap().printer.clone();
+        app.set_printer(x1c.clone());
+        assert!(app.own_printer().is_none(), "a template is not the user's own");
+        frame(&ctx, &mut app, 0.0);
+        frame(&ctx, &mut app, 0.5);
+        let job = calls.borrow().jobs[0].clone();
+        assert_eq!(job.settings.printer, x1c);
+        // The report says what its changes cost, in words and no numbers.
+        answer(&calls, planned(&job));
+        frame(&ctx, &mut app, 0.6);
+        let changes = app.report().unwrap().changes.clone().unwrap();
+        assert!(changes.contains("purges") && app.report().unwrap().lines().last() == Some(&changes), "{changes}");
+
+        // A nozzle swapped makes it the user's own, kept beside the choice
+        // and remembered with the settings.
+        let fine = Printer { nozzle_mm: 0.2, ..x1c.clone() };
+        app.set_printer(fine.clone());
+        assert_eq!(app.own_printer(), Some(&fine));
+        app.settings_mut().dither = 0.5;
+        app.settings = Settings { printer: app.settings.printer.clone(), ..Settings::default() };
+        let again = App::new(Box::new(Fake(Rc::default())), Some(app.remembered()), Startup::default());
+        assert_eq!((again.printer(), again.own_printer()), (&fine, Some(&fine)));
+
+        // Remembered state from before printers could be chosen is the U1's.
+        let old: Remembered = serde_json::from_str(r#"{"settings": {"width_mm": 100.0}}"#).unwrap();
+        let old = App::new(Box::new(Fake(Rc::default())), Some(old), Startup::default());
+        assert_eq!(*old.printer(), SNAPMAKER_U1);
+    }
+
+    #[test]
+    fn a_settings_file_brings_its_printer_and_says_so() {
+        let (ctx, mut app, calls) = started();
+        frame(&ctx, &mut app, 0.0);
+        let xl = photogen_core::printer::template("xl5").unwrap().printer.clone();
+        answer(&calls, Event::Settings(Box::new(Settings { printer: xl.clone(), ..Settings::default() })));
+        frame(&ctx, &mut app, 0.1);
+        assert_eq!(*app.printer(), xl);
+        assert!(app.messages.last().unwrap().1.contains("saved for the Prusa XL with five toolheads"));
+        // A file from before printers could be chosen was planned on the U1.
+        let old: Settings = serde_json::from_str(r#"{"width_mm": 120.0}"#).unwrap();
+        answer(&calls, Event::Settings(Box::new(old)));
+        frame(&ctx, &mut app, 0.2);
+        assert_eq!(*app.printer(), SNAPMAKER_U1);
+    }
+
+    #[test]
+    fn the_filaments_chosen_and_suggested_follow_the_printer() {
+        let (ctx, mut app, _) = started();
+        frame(&ctx, &mut app, 0.0);
+        assert_eq!(app.choice.chosen.len(), 2);
+        assert_eq!(app.suggesting.ask.set_size, 4);
+        app.set_printer(Printer { filaments: 1, ..SNAPMAKER_U1 });
+        frame(&ctx, &mut app, 0.1);
+        assert_eq!(app.suggesting.ask.set_size, 1);
+        // Two chosen on a printer of one: kept, and the list says so.
+        assert_eq!(app.choice.chosen.len(), 2);
+        app.set_printer(photogen_core::printer::template("xl5").unwrap().printer.clone());
+        frame(&ctx, &mut app, 0.2);
+        assert_eq!(app.suggesting.ask.set_size, 5);
     }
 
     #[test]
@@ -2576,7 +2713,7 @@ mod tests {
     #[test]
     fn hueforges_library_is_only_read_and_the_first_change_makes_ones_own() {
         let calls = Rc::new(RefCell::new(Calls { hueforge: Some("hueforge.json".into()), ..Calls::default() }));
-        let mut app = App::new(Box::new(Fake(calls.clone())), SNAPMAKER_U1, None, Startup::default());
+        let mut app = App::new(Box::new(Fake(calls.clone())), None, Startup::default());
         let ctx = egui::Context::default();
         let mut theirs = filaments();
         theirs[3].owned = false;
@@ -2617,7 +2754,7 @@ mod tests {
     #[test]
     fn with_no_library_at_all_the_screen_offers_to_start_one() {
         let calls = Rc::new(RefCell::new(Calls::default()));
-        let mut app = App::new(Box::new(Fake(calls.clone())), SNAPMAKER_U1, None, Startup::default());
+        let mut app = App::new(Box::new(Fake(calls.clone())), None, Startup::default());
         let ctx = egui::Context::default();
         let image = image(60, 45);
         answer(&calls, Event::Image { path: "frog.jpg".into(), preview: pictures::color_image(&image), image: Arc::new(image) });
@@ -2782,7 +2919,7 @@ mod tests {
     #[test]
     fn in_a_browser_the_meter_is_not_listened_for() {
         let calls = Rc::new(RefCell::new(Calls { no_models: true, ..Calls::default() }));
-        let mut app = App::new(Box::new(Fake(calls.clone())), SNAPMAKER_U1, None, Startup::default());
+        let mut app = App::new(Box::new(Fake(calls.clone())), None, Startup::default());
         let ctx = egui::Context::default();
         answer(&calls, own_library(filaments()));
         app.open_library_window(false);
@@ -2794,7 +2931,7 @@ mod tests {
     #[test]
     fn over_web_serial_the_meter_is_chosen_by_hand_then_read_as_on_the_desktop() {
         let calls = Rc::new(RefCell::new(Calls { no_models: true, ..Calls::default() }));
-        let mut app = App::new(Box::new(Fake(calls.clone())), SNAPMAKER_U1, None, Startup::default());
+        let mut app = App::new(Box::new(Fake(calls.clone())), None, Startup::default());
         let ctx = egui::Context::default();
         answer(&calls, own_library(filaments()));
         app.open_library_window(false);
@@ -2805,7 +2942,7 @@ mod tests {
 
         // One that can, through the browser's list.
         let calls = Rc::new(RefCell::new(Calls { meter_by_hand: true, ..Calls::default() }));
-        let mut app = App::new(Box::new(Fake(calls.clone())), SNAPMAKER_U1, None, Startup::default());
+        let mut app = App::new(Box::new(Fake(calls.clone())), None, Startup::default());
         answer(&calls, own_library(filaments()));
         app.open_library_window(false);
         frame(&ctx, &mut app, 0.0);
@@ -2833,7 +2970,7 @@ mod tests {
 
     fn newcomer_with(calls: Calls) -> (egui::Context, App, Rc<RefCell<Calls>>) {
         let calls = Rc::new(RefCell::new(calls));
-        let app = App::new(Box::new(Fake(calls.clone())), SNAPMAKER_U1, None, Startup::default());
+        let app = App::new(Box::new(Fake(calls.clone())), None, Startup::default());
         (egui::Context::default(), app, calls)
     }
 
@@ -2858,7 +2995,15 @@ mod tests {
         assert!(!app.wizard_open(), "not before the library has been read");
         answer(&calls, Event::NoLibrary);
         frame(&ctx, &mut app, 0.1);
-        assert!(app.wizard_open() && app.wizard_step() == GuideStep::Source);
+        // On a first run it starts with the printer, then the filaments.
+        assert!(app.wizard_open() && app.wizard_step() == GuideStep::Printer);
+        let x1c = photogen_core::printer::template("x1c").unwrap().printer.clone();
+        app.set_printer(x1c.clone());
+        app.wizard_go(GuideStep::Source);
+        frame(&ctx, &mut app, 0.15);
+        assert_eq!((app.wizard_step(), app.printer()), (GuideStep::Source, &x1c));
+        app.wizard_go(GuideStep::Done);
+        assert_eq!(app.wizard_step(), GuideStep::Source, "only a step that needs nothing chosen first");
         // Closed, it stays closed when the library is read again.
         app.close_wizard();
         answer(&calls, Event::NoLibrary);
@@ -2880,7 +3025,7 @@ mod tests {
         // Something remembered from an earlier run: it does not, even with
         // no library at all.
         let calls = Rc::new(RefCell::new(Calls::default()));
-        let mut app = App::new(Box::new(Fake(calls.clone())), SNAPMAKER_U1, Some(Remembered::default()), Startup::default());
+        let mut app = App::new(Box::new(Fake(calls.clone())), Some(Remembered::default()), Startup::default());
         answer(&calls, Event::NoLibrary);
         frame(&ctx, &mut app, 0.0);
         assert!(!app.wizard_open());
@@ -2888,7 +3033,7 @@ mod tests {
         // A library named at start-up: it does not.
         let calls = Rc::new(RefCell::new(Calls::default()));
         let startup = Startup { library: Some("hueforge.json".into()), ..Startup::default() };
-        let mut app = App::new(Box::new(Fake(calls.clone())), SNAPMAKER_U1, None, startup);
+        let mut app = App::new(Box::new(Fake(calls.clone())), None, startup);
         answer(&calls, hueforge_library(filaments()));
         frame(&ctx, &mut app, 0.0);
         assert!(!app.wizard_open());
@@ -2901,12 +3046,13 @@ mod tests {
         frame(&ctx, &mut app, 0.1);
         assert!(!app.wizard_open());
 
-        // An existing user opens it on purpose, from the library window.
+        // An existing user opens it on purpose, from the library window,
+        // at the filaments.
         let (ctx, mut app, _) = started();
         frame(&ctx, &mut app, 0.0);
         assert!(!app.wizard_open());
         app.open_wizard();
-        assert!(app.wizard_open());
+        assert!(app.wizard_open() && app.wizard_step() == GuideStep::Source);
     }
 
     #[test]
@@ -3003,6 +3149,8 @@ mod tests {
         answer(&calls, hueforge_library(theirs.clone()));
         frame(&ctx, &mut app, 0.0);
         assert!(app.wizard_open());
+        // Past the printer, to the filaments.
+        app.wizard_go(GuideStep::Source);
         app.wizard_choose_file("hueforge.json".into());
         assert_eq!(calls.borrow().read_files, [PathBuf::from("hueforge.json")]);
         // An answer for another file is not taken.
@@ -3068,7 +3216,7 @@ mod tests {
         // the guide makes nothing from it.
         let calls = Rc::new(RefCell::new(Calls::default()));
         let startup = Startup { library: Some("hueforge.json".into()), ..Startup::default() };
-        let mut app = App::new(Box::new(Fake(calls.clone())), SNAPMAKER_U1, None, startup);
+        let mut app = App::new(Box::new(Fake(calls.clone())), None, startup);
         answer(&calls, hueforge_library(filaments()));
         frame(&ctx, &mut app, 0.0);
         app.open_wizard();
@@ -3201,7 +3349,7 @@ mod tests {
             export: Some("frog.3mf".into()),
             ..Startup::default()
         };
-        let mut app = App::new(Box::new(Fake(calls.clone())), SNAPMAKER_U1, None, startup);
+        let mut app = App::new(Box::new(Fake(calls.clone())), None, startup);
         let ctx = egui::Context::default();
         let image = image(60, 45);
         answer(&calls, own_library(filaments()));
@@ -3434,7 +3582,7 @@ mod tests {
         with_models(&calls);
         let startup =
             Startup { image: Some("frog.jpg".into()), make: Some(MapKind::Depth), pick: Some([0.6, 0.5]), ..Startup::default() };
-        let mut app = App::new(Box::new(Fake(calls.clone())), SNAPMAKER_U1, None, startup);
+        let mut app = App::new(Box::new(Fake(calls.clone())), None, startup);
         let ctx = egui::Context::default();
         answer(&calls, own_library(filaments()));
         frame(&ctx, &mut app, 0.0);

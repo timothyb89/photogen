@@ -197,6 +197,11 @@ pub struct Settings {
     /// stands, the border climbing to it; when absent the tab stands as the
     /// border beside it does.
     pub tab_least_mm: Option<f64>,
+    /// The printer it is planned for: its nozzle is the pixel size unless
+    /// one is set and the narrowest line warned of, and its bed holds the
+    /// largest print. A settings file without one was planned for the
+    /// Snapmaker U1.
+    pub printer: Printer,
 }
 
 impl Default for Settings {
@@ -241,6 +246,7 @@ impl Default for Settings {
             tab_wall_mm: 2.0,
             tab_blend_mm: 2.5,
             tab_least_mm: None,
+            printer: Printer::default(),
         }
     }
 }
@@ -262,10 +268,10 @@ impl Settings {
         })
     }
 
-    /// The size of a printed pixel in mm on `printer`: the one set, or the
-    /// nozzle's diameter.
-    pub fn pixel_in_force(&self, printer: &Printer) -> f64 {
-        self.pixel_mm.unwrap_or(printer.nozzle_mm)
+    /// The size of a printed pixel in mm: the one set, or the diameter of
+    /// the printer's nozzle.
+    pub fn pixel_in_force(&self) -> f64 {
+        self.pixel_mm.unwrap_or(self.printer.nozzle_mm)
     }
 
     /// Layers the base rises under the nearest point of the scene, as
@@ -391,18 +397,18 @@ pub struct WidthWarning {
 pub const SMALLEST_USEFUL_HOLE_MM: f64 = 2.0;
 
 /// Warnings for the widths of a cutout's border, loop, tab and hole that
-/// `printer`'s nozzle cannot print or prints as a single fragile line, as
+/// the printer's nozzle cannot print or prints as a single fragile line, as
 /// the plan will print them: walls in whole pixels of the print. One line
 /// of the nozzle is the narrowest that prints at all, and a wall one line
 /// wide is a single extrusion that tears or lifts; two lines make a wall
 /// that holds. None for a print that is not cut out, or for widths not in
 /// use.
-pub fn width_warnings(settings: &Settings, printer: &Printer) -> Vec<WidthWarning> {
+pub fn width_warnings(settings: &Settings) -> Vec<WidthWarning> {
     let mut warnings = Vec::new();
     if !settings.cutout {
         return warnings;
     }
-    let (pixel, line) = (settings.pixel_in_force(printer), printer.nozzle_mm);
+    let (pixel, line) = (settings.pixel_in_force(), settings.printer.nozzle_mm);
     let mut wall = |what: Width, name: &str, mm: f64| {
         let printed = (mm / pixel).round() * pixel;
         let (short, why) = if printed <= 0.0 {
@@ -803,16 +809,10 @@ pub fn crop_px(image: &LinearImage, [left, top, right, bottom]: [f64; 4]) -> Res
     ])
 }
 
-/// Plans a print of `image` with `filaments` on `printer`. `maps` holds
-/// whatever else is known about the scene.
-pub fn run(
-    image: &LinearImage,
-    maps: &Maps,
-    filaments: &[Filament],
-    printer: &Printer,
-    settings: &Settings,
-) -> Result<Planned, Error> {
-    run_watched(image, maps, filaments, printer, settings, &unwatched)
+/// Plans a print of `image` with `filaments` on the printer the settings
+/// name. `maps` holds whatever else is known about the scene.
+pub fn run(image: &LinearImage, maps: &Maps, filaments: &[Filament], settings: &Settings) -> Result<Planned, Error> {
+    run_watched(image, maps, filaments, settings, &unwatched)
 }
 
 /// As [`run`], telling `watch` each stage as the run reaches it. When
@@ -821,10 +821,11 @@ pub fn run_watched(
     image: &LinearImage,
     maps: &Maps,
     filaments: &[Filament],
-    printer: &Printer,
     settings: &Settings,
     watch: Watch,
 ) -> Result<Planned, Error> {
+    let printer = &settings.printer;
+    printer.check()?;
     if settings.base >= filaments.len() {
         return Err(Error::InvalidStack("the base must be one of the print's filaments".into()));
     }
@@ -838,7 +839,7 @@ pub fn run_watched(
         ));
     }
 
-    let shaping = settings.texture_shaping(settings.pixel_in_force(printer));
+    let shaping = settings.texture_shaping(settings.pixel_in_force());
     let rise = shaping.top_layers();
     let depth = match (rise, settings.mode, &maps.depth) {
         (0, _, _) => None,
@@ -931,7 +932,7 @@ pub fn run_watched(
     };
 
     reached(watch, Stage::Sizing)?;
-    let pixel_mm = settings.pixel_in_force(printer);
+    let pixel_mm = settings.pixel_in_force();
     let area_px = |mm2: f64| (mm2 / (pixel_mm * pixel_mm)).ceil() as usize;
     let rules = cutout::OutlineRules {
         min_width_px: settings.cutout_min_width_mm / pixel_mm,
@@ -1392,7 +1393,7 @@ mod tests {
         let flat = Settings::default();
         assert_eq!((flat.smoothness_in_force(), flat.min_region_in_force()), (1.0, 1.0));
         assert_eq!(Settings { smoothness: Some(0.25), ..settings.clone() }.smoothness_in_force(), 0.25);
-        assert_eq!((flat.pixel_in_force(&SNAPMAKER_U1), Settings { pixel_mm: Some(0.2), ..flat }.pixel_in_force(&SNAPMAKER_U1)), (0.4, 0.2));
+        assert_eq!((flat.pixel_in_force(), Settings { pixel_mm: Some(0.2), ..flat }.pixel_in_force()), (0.4, 0.2));
         assert_eq!(Settings::default().stack_config(), StackConfig::default());
         // Texture is shaped unless asked otherwise with a pixel's blur,
         // whatever the pixel's size, every layer, and steep parts as cliffs
@@ -1430,9 +1431,35 @@ mod tests {
     }
 
     #[test]
+    fn settings_carry_their_printer_and_older_ones_mean_the_u1() {
+        // A file from before printers could be chosen was planned on the U1.
+        let older: Settings = serde_json::from_str(r#"{"width_mm": 100.0}"#).unwrap();
+        assert_eq!(older.printer, SNAPMAKER_U1);
+        let x1c = crate::printer::template("x1c").unwrap().printer.clone();
+        let fine = Settings { printer: Printer { nozzle_mm: 0.2, ..x1c }, ..Settings::default() };
+        let json = serde_json::to_string(&fine).unwrap();
+        assert!(json.contains(r#""printer":{"name":"Bambu Lab X1C with one AMS","kind":"fed_nozzle""#), "{json}");
+        assert_eq!(serde_json::from_str::<Settings>(&json).unwrap(), fine);
+        assert_eq!(fine.pixel_in_force(), 0.2);
+    }
+
+    #[test]
+    fn the_printer_sets_the_pixel_and_the_bed() {
+        let (image, filaments) = (image(120, 90), filaments());
+        let on = |printer: Printer| run(&image, &Maps::default(), &filaments, &Settings { printer, ..small() });
+        // A 0.8 mm nozzle prints pixels twice the size, half as many.
+        let coarse = on(Printer { nozzle_mm: 0.8, ..SNAPMAKER_U1 }).unwrap();
+        assert_eq!((coarse.size.width_px, coarse.size.height_px, coarse.size.pixel_mm), (20, 15, 0.8));
+        // A print wider than the bed is refused, naming the printer.
+        let error = on(Printer { name: "Small".into(), bed_mm: [10.0, 10.0], ..SNAPMAKER_U1 }).unwrap_err().to_string();
+        assert!(error.contains("Small bed"), "{error}");
+        assert!(on(Printer { filaments: 0, ..SNAPMAKER_U1 }).is_err());
+    }
+
+    #[test]
     fn a_flat_job_is_the_flat_planner_at_print_size() {
         let (image, filaments) = (image(120, 90), filaments());
-        let planned = run(&image, &Maps::default(), &filaments, &SNAPMAKER_U1, &small()).unwrap();
+        let planned = run(&image, &Maps::default(), &filaments, &small()).unwrap();
         assert_eq!((planned.size.width_px, planned.size.height_px), (40, 30));
         assert_eq!(planned.source, image.resize(40, 30));
 
@@ -1453,14 +1480,14 @@ mod tests {
     fn a_crop_plans_only_that_part_of_the_image() {
         let (image, filaments) = (image(120, 90), filaments());
         let settings = Settings { crop: Some([0.5, 0.0, 1.0, 1.0]), ..small() };
-        let planned = run(&image, &Maps::default(), &filaments, &SNAPMAKER_U1, &settings).unwrap();
+        let planned = run(&image, &Maps::default(), &filaments, &settings).unwrap();
         // Half as wide, so at the same printed width it is twice as tall.
         assert_eq!((planned.size.width_px, planned.size.height_px), (40, 60));
         assert_eq!(planned.source, image.crop([60, 0, 120, 90]).resize(40, 60));
 
         for crop in [[0.5, 0.0, 0.5, 1.0], [0.0, 0.0, 1.2, 1.0], [0.0, 0.6, 1.0, 0.4]] {
             let settings = Settings { crop: Some(crop), ..small() };
-            assert!(run(&image, &Maps::default(), &filaments, &SNAPMAKER_U1, &settings).is_err(), "{crop:?}");
+            assert!(run(&image, &Maps::default(), &filaments, &settings).is_err(), "{crop:?}");
         }
     }
 
@@ -1468,7 +1495,7 @@ mod tests {
     fn a_relief_job_reports_its_ramps_and_heights() {
         let (image, filaments) = (image(60, 45), filaments());
         let settings = Settings { mode: Mode::Relief, layers: Some(8), ramps: 2, ..small() };
-        let planned = run(&image, &Maps::default(), &filaments, &SNAPMAKER_U1, &settings).unwrap();
+        let planned = run(&image, &Maps::default(), &filaments, &settings).unwrap();
         assert_eq!(planned.plan.depth, 8);
         let Detail::Relief { ramps, ramp_of, heights } = &planned.detail else { panic!("not a relief") };
         assert!(!ramps.is_empty() && ramps.len() <= 2);
@@ -1489,12 +1516,12 @@ mod tests {
     #[test]
     fn texture_raises_the_base_and_keeps_the_colors() {
         let (image, filaments) = (image(120, 90), filaments());
-        let level = run(&image, &Maps::default(), &filaments, &SNAPMAKER_U1, &small()).unwrap();
+        let level = run(&image, &Maps::default(), &filaments, &small()).unwrap();
         assert!(level.texture.is_none() && level.shaded().is_none());
 
         // Half the size of the image: a map need only show the same view.
         let settings = Settings { texture_mm: 0.48, ..small() };
-        let textured = run(&image, &slope(60, 45), &filaments, &SNAPMAKER_U1, &settings).unwrap();
+        let textured = run(&image, &slope(60, 45), &filaments, &settings).unwrap();
         let rise = textured.texture.as_ref().unwrap();
         assert_eq!((rise[0], rise[39]), (0, 6));
         assert_eq!(textured.plan.depth, 5 + 6);
@@ -1524,7 +1551,7 @@ mod tests {
         let maps = Maps { depth: Some(DepthMap::new(120, 90, nearness).unwrap()), ..Maps::default() };
         let plan = |steep: Steep| {
             let settings = Settings { texture_mm: 3.0, texture_steep: steep, ..small() };
-            run(&image, &maps, &filaments, &SNAPMAKER_U1, &settings).unwrap()
+            run(&image, &maps, &filaments, &settings).unwrap()
         };
         let (slope, cliff, edge) = (plan(Steep::Slope), plan(Steep::Cliff), plan(Steep::Edge));
         assert!(cliff.stats.small_regions() < slope.stats.small_regions(), "{} {}", cliff.stats.small_regions(), slope.stats.small_regions());
@@ -1536,7 +1563,7 @@ mod tests {
         }
         let edges = cliff.step_edges().unwrap();
         assert_eq!(edges.steps, 30);
-        assert!(run(&image, &Maps::default(), &filaments, &SNAPMAKER_U1, &small()).unwrap().step_edges().is_none());
+        assert!(run(&image, &Maps::default(), &filaments, &small()).unwrap().step_edges().is_none());
     }
 
     #[test]
@@ -1557,7 +1584,7 @@ mod tests {
         let maps = with_subject(Maps { depth: Some(DepthMap::new(120, 90, nearness).unwrap()), ..Maps::default() });
         let settings = Settings { texture_mm: 1.2, border_mm: 0.8, ..cut() };
         for fitted in [false, true] {
-            let planned = run(&image, &maps, &filaments, &SNAPMAKER_U1, &Settings { fit_to_subject: fitted, ..settings.clone() }).unwrap();
+            let planned = run(&image, &maps, &filaments, &Settings { fit_to_subject: fitted, ..settings.clone() }).unwrap();
             let (rise, parts) = (planned.texture.as_ref().unwrap(), planned.cutout.as_ref().unwrap());
             // The subject's own lowest point stands on the base, its highest
             // at the asked height: nothing lies under everything.
@@ -1586,7 +1613,7 @@ mod tests {
         // Level all round, at half the subject's highest rise over its five
         // color layers.
         let level = Settings { border_height: BorderHeight::Level, border_rise: 0.5, ..settings };
-        let planned = run(&image, &maps, &filaments, &SNAPMAKER_U1, &level).unwrap();
+        let planned = run(&image, &maps, &filaments, &level).unwrap();
         let parts = planned.cutout.as_ref().unwrap();
         let heights: Vec<usize> = (0..parts.len()).filter(|&p| parts[p] == Part::Border).map(|p| planned.column_height(p)).collect();
         assert!(!heights.is_empty() && heights.iter().all(|&h| h == 5 + 8), "{heights:?}");
@@ -1596,7 +1623,7 @@ mod tests {
     fn a_crop_takes_its_part_of_the_depth_map() {
         let (image, filaments) = (image(120, 90), filaments());
         let settings = Settings { texture_mm: 0.32, crop: Some([0.5, 0.0, 1.0, 1.0]), ..small() };
-        let planned = run(&image, &slope(120, 90), &filaments, &SNAPMAKER_U1, &settings).unwrap();
+        let planned = run(&image, &slope(120, 90), &filaments, &settings).unwrap();
         // The crop's own farthest point is level and its nearest stands full height.
         let rise = planned.texture.unwrap();
         assert_eq!(rise.len(), 40 * 60);
@@ -1607,15 +1634,15 @@ mod tests {
     fn texture_that_cannot_be_made_is_refused() {
         let (image, filaments) = (image(60, 45), filaments());
         let textured = Settings { texture_mm: 0.4, ..small() };
-        let refused = |maps: &Maps, settings: &Settings| run(&image, maps, &filaments, &SNAPMAKER_U1, settings).is_err();
+        let refused = |maps: &Maps, settings: &Settings| run(&image, maps, &filaments, settings).is_err();
         assert!(refused(&Maps::default(), &textured), "no depth map");
         assert!(refused(&slope(60, 60), &textured), "a map of another shape");
         assert!(refused(&slope(60, 45), &Settings { mode: Mode::Relief, ..textured.clone() }));
         assert!(refused(&slope(60, 45), &Settings { texture_mm: 30.0, ..textured.clone() }), "too tall");
         assert!(!refused(&slope(60, 45), &textured));
         // A depth map with no texture asked for changes nothing.
-        let level = run(&image, &Maps::default(), &filaments, &SNAPMAKER_U1, &small()).unwrap();
-        assert_eq!(run(&image, &slope(60, 45), &filaments, &SNAPMAKER_U1, &small()).unwrap().plan, level.plan);
+        let level = run(&image, &Maps::default(), &filaments, &small()).unwrap();
+        assert_eq!(run(&image, &slope(60, 45), &filaments, &small()).unwrap().plan, level.plan);
     }
 
     /// A subject filling the middle of a 120 x 90 image, from columns 30 to
@@ -1637,7 +1664,7 @@ mod tests {
     #[test]
     fn a_cutout_prints_only_the_subject() {
         let (image, filaments) = (image(120, 90), filaments());
-        let planned = run(&image, &with_subject(Maps::default()), &filaments, &SNAPMAKER_U1, &cut()).unwrap();
+        let planned = run(&image, &with_subject(Maps::default()), &filaments, &cut()).unwrap();
         let parts = planned.cutout.as_ref().unwrap();
         let at = |x: usize, y: usize| y * 40 + x;
         assert_eq!((parts[at(0, 0)], parts[at(20, 15)], parts[at(9, 15)], parts[at(10, 15)]), (Part::Discarded, Part::Kept, Part::Discarded, Part::Kept));
@@ -1671,12 +1698,12 @@ mod tests {
                 *pixel = [0.0; 3];
             }
         }
-        let same = run(&dark, &with_subject(Maps::default()), &filaments, &SNAPMAKER_U1, &cut()).unwrap();
+        let same = run(&dark, &with_subject(Maps::default()), &filaments, &cut()).unwrap();
         assert_eq!(same.plan, planned.plan);
 
         // In relief too the base goes where the subject does not.
         let relief = Settings { mode: Mode::Relief, layers: Some(8), ramps: 2, ..cut() };
-        let relief = run(&image, &with_subject(Maps::default()), &filaments, &SNAPMAKER_U1, &relief).unwrap();
+        let relief = run(&image, &with_subject(Maps::default()), &filaments, &relief).unwrap();
         assert!(relief.volume().layers.iter().all(|layer| layer.cells[at(0, 0)] == EMPTY));
         assert_eq!(relief.volume().layers[0].cells[at(20, 15)], 0);
     }
@@ -1684,9 +1711,9 @@ mod tests {
     #[test]
     fn a_border_rings_the_subject_as_tall_as_its_edge() {
         let (image, filaments) = (image(120, 90), filaments());
-        let bare = run(&image, &with_subject(Maps::default()), &filaments, &SNAPMAKER_U1, &cut()).unwrap();
+        let bare = run(&image, &with_subject(Maps::default()), &filaments, &cut()).unwrap();
         let bordered = Settings { border_mm: 0.8, ..cut() };
-        let planned = run(&image, &with_subject(Maps::default()), &filaments, &SNAPMAKER_U1, &bordered).unwrap();
+        let planned = run(&image, &with_subject(Maps::default()), &filaments, &bordered).unwrap();
         let parts = planned.cutout.as_ref().unwrap();
         let at = |x: usize, y: usize| y * 40 + x;
         // Two pixels wide, in white: the lightest neutral filament.
@@ -1696,7 +1723,7 @@ mod tests {
         // On a level cutout the border's height and rise change nothing.
         for (border_height, border_rise) in [(BorderHeight::Level, 1.0), (BorderHeight::Follow, 0.0), (BorderHeight::Level, 1.5)] {
             let shaped = Settings { border_height, border_rise, ..bordered.clone() };
-            let again = run(&image, &with_subject(Maps::default()), &filaments, &SNAPMAKER_U1, &shaped).unwrap();
+            let again = run(&image, &with_subject(Maps::default()), &filaments, &shaped).unwrap();
             assert_eq!(again.plan, planned.plan);
         }
         assert_eq!(planned.total_height_mm(), None, "as tall as its base and color layers");
@@ -1707,12 +1734,12 @@ mod tests {
         assert_eq!(planned.stats.vs_source, bare.stats.vs_source);
         assert_eq!(planned.errors()[at(8, 15)], 0.0);
         let black = Settings { border_filament: Some(0), ..bordered };
-        let planned = run(&image, &with_subject(Maps::default()), &filaments, &SNAPMAKER_U1, &black).unwrap();
+        let planned = run(&image, &with_subject(Maps::default()), &filaments, &black).unwrap();
         assert_eq!(planned.plan.stacks[at(8, 15) * 5], 0);
 
         // On a textured print the border rises with the subject beside it.
         let textured = Settings { texture_mm: 0.48, border_mm: 0.8, ..cut() };
-        let planned = run(&image, &with_subject(slope(120, 90)), &filaments, &SNAPMAKER_U1, &textured).unwrap();
+        let planned = run(&image, &with_subject(slope(120, 90)), &filaments, &textured).unwrap();
         let height = |p: usize| planned.plan.stacks[p * planned.plan.depth..(p + 1) * planned.plan.depth].iter().filter(|&&f| f != EMPTY).count();
         // The subject's own farthest and nearest points set the range, as a crop's would.
         let rise = planned.texture.as_ref().unwrap();
@@ -1730,7 +1757,7 @@ mod tests {
         // Columns 15 to 105 of the image, in which the subject runs from a
         // sixth of the way across to five sixths: print columns 7 to 33.
         let settings = Settings { crop: Some([0.125, 0.0, 0.875, 1.0]), ..cut() };
-        let planned = run(&image, &with_subject(Maps::default()), &filaments, &SNAPMAKER_U1, &settings).unwrap();
+        let planned = run(&image, &with_subject(Maps::default()), &filaments, &settings).unwrap();
         assert_eq!((planned.size.width_px, planned.size.height_px), (40, 40));
         let parts = planned.cutout.unwrap();
         let row = |y: usize| -> Vec<Part> { parts[y * 40..(y + 1) * 40].to_vec() };
@@ -1751,10 +1778,10 @@ mod tests {
         // Unfitted, the subject is half the 16 mm print; fitted, the piece
         // with its border is the 16 mm.
         let bordered = Settings { border_mm: 0.8, ..cut() };
-        let whole = run(&image, &maps, &filaments, &SNAPMAKER_U1, &bordered).unwrap();
+        let whole = run(&image, &maps, &filaments, &bordered).unwrap();
         assert_eq!((whole.size.width_px, piece_width(&whole)), (40, 24));
         let fitted = Settings { fit_to_subject: true, ..bordered.clone() };
-        let planned = run(&image, &maps, &filaments, &SNAPMAKER_U1, &fitted).unwrap();
+        let planned = run(&image, &maps, &filaments, &fitted).unwrap();
         assert_eq!(planned.size.width_px, 40);
         assert!(piece_width(&planned).abs_diff(40) <= 2, "{}", piece_width(&planned));
         let [_, top, _, bottom] = planned.piece_px().unwrap();
@@ -1766,7 +1793,7 @@ mod tests {
         // At other sizes too.
         for (width_mm, border_mm) in [(30.0, 0.0), (24.0, 1.6), (60.0, 2.0)] {
             let settings = Settings { width_mm, border_mm, ..fitted.clone() };
-            let planned = run(&image, &maps, &filaments, &SNAPMAKER_U1, &settings).unwrap();
+            let planned = run(&image, &maps, &filaments, &settings).unwrap();
             let wanted = (width_mm / 0.4).round() as usize;
             assert!(piece_width(&planned).abs_diff(wanted) <= 2, "{width_mm} mm: {} px of {wanted}", piece_width(&planned));
         }
@@ -1774,7 +1801,7 @@ mod tests {
         // Within a crop that cuts the subject at its right, the piece is the
         // part of the subject in the crop, and fills the width asked for.
         let cropped = Settings { crop: Some([0.0, 0.0, 0.6, 1.0]), ..fitted.clone() };
-        let planned = run(&image, &maps, &filaments, &SNAPMAKER_U1, &cropped).unwrap();
+        let planned = run(&image, &maps, &filaments, &cropped).unwrap();
         assert!(piece_width(&planned).abs_diff(40) <= 2, "{}", piece_width(&planned));
         let parts = planned.cutout.as_ref().unwrap();
         let right = planned.size.width_px - 1;
@@ -1783,14 +1810,14 @@ mod tests {
         // The depth map is cropped along: the subject's farthest edge is
         // level and its nearest stands full height.
         let textured = Settings { texture_mm: 0.48, ..fitted.clone() };
-        let planned = run(&image, &with_subject(slope(120, 90)), &filaments, &SNAPMAKER_U1, &textured).unwrap();
+        let planned = run(&image, &with_subject(slope(120, 90)), &filaments, &textured).unwrap();
         let (rise, parts) = (planned.texture.as_ref().unwrap(), planned.cutout.as_ref().unwrap());
         let row = planned.size.height_px / 2 * planned.size.width_px;
         let kept: Vec<usize> = (row..row + planned.size.width_px).filter(|&p| parts[p] == Part::Kept).collect();
         assert_eq!((rise[kept[0]], rise[*kept.last().unwrap()]), (0, 6));
 
         // Fitting needs a cutout, and room for the border.
-        let refused = |settings: &Settings| run(&image, &maps, &filaments, &SNAPMAKER_U1, settings).is_err();
+        let refused = |settings: &Settings| run(&image, &maps, &filaments, settings).is_err();
         assert!(refused(&Settings { fit_to_subject: true, ..small() }));
         assert!(refused(&Settings { width_mm: 1.6, ..fitted }));
     }
@@ -1799,7 +1826,7 @@ mod tests {
     fn a_relief_cutout_describes_its_subject() {
         let (image, filaments) = (image(120, 90), filaments());
         let settings = Settings { mode: Mode::Relief, layers: Some(8), ramps: 2, border_mm: 0.8, ..cut() };
-        let planned = run(&image, &with_subject(Maps::default()), &filaments, &SNAPMAKER_U1, &settings).unwrap();
+        let planned = run(&image, &with_subject(Maps::default()), &filaments, &settings).unwrap();
         let Detail::Relief { ramp_of, heights, .. } = &planned.detail else { panic!("not a relief") };
         let parts = planned.cutout.as_ref().unwrap();
         for (p, part) in parts.iter().enumerate() {
@@ -1819,15 +1846,15 @@ mod tests {
         assert!((usage.mean_height - mean).abs() < 1e-9 && usage.mean_height > 0.0);
         // A whole relief counts every pixel.
         let whole = Settings { mode: Mode::Relief, layers: Some(8), ramps: 2, ..small() };
-        let whole = run(&image, &Maps::default(), &filaments, &SNAPMAKER_U1, &whole).unwrap();
+        let whole = run(&image, &Maps::default(), &filaments, &whole).unwrap();
         assert_eq!(whole.relief_use().unwrap().pixels, 40 * 30);
-        assert!(planned.relief_use().is_some() && run(&image, &Maps::default(), &filaments, &SNAPMAKER_U1, &small()).unwrap().relief_use().is_none());
+        assert!(planned.relief_use().is_some() && run(&image, &Maps::default(), &filaments, &small()).unwrap().relief_use().is_none());
     }
 
     #[test]
     fn cutouts_that_cannot_be_made_are_refused() {
         let (image, filaments) = (image(120, 90), filaments());
-        let refused = |maps: &Maps, settings: &Settings| run(&image, maps, &filaments, &SNAPMAKER_U1, settings).is_err();
+        let refused = |maps: &Maps, settings: &Settings| run(&image, maps, &filaments, settings).is_err();
         let subject = with_subject(Maps::default());
         assert!(refused(&Maps::default(), &cut()), "no mask");
         let square = Maps { keep: Some(SubjectMask::new(90, 90, vec![1.0; 90 * 90]).unwrap()), ..Maps::default() };
@@ -1841,8 +1868,8 @@ mod tests {
         assert!(refused(&Maps { keep: Some(thread), ..Maps::default() }, &cut()));
         assert!(!refused(&subject, &cut()));
         // A mask with no cutout asked for changes nothing.
-        let whole = run(&image, &Maps::default(), &filaments, &SNAPMAKER_U1, &small()).unwrap();
-        let ignored = run(&image, &subject, &filaments, &SNAPMAKER_U1, &small()).unwrap();
+        let whole = run(&image, &Maps::default(), &filaments, &small()).unwrap();
+        let ignored = run(&image, &subject, &filaments, &small()).unwrap();
         assert_eq!((ignored.plan, ignored.cutout), (whole.plan, None));
     }
 
@@ -1851,7 +1878,7 @@ mod tests {
         let (image, filaments) = (image(120, 90), filaments());
         let names: Vec<String> = filaments.iter().map(Filament::label).collect();
         let settings = Settings { width_mm: 80.0, border_mm: 0.8, ..cut() };
-        let smooth = run(&image, &with_subject(Maps::default()), &filaments, &SNAPMAKER_U1, &settings).unwrap();
+        let smooth = run(&image, &with_subject(Maps::default()), &filaments, &settings).unwrap();
         let outline = smooth.outline.as_ref().expect("smooth by default");
         assert!(outline.shift.iter().any(|&s| s != [0.0; 2]));
         let exported = smooth.export(&filaments, "test", false).unwrap();
@@ -1859,13 +1886,13 @@ mod tests {
         assert_ne!(exported.threemf, write_3mf(&exported.volume, &names, "test").unwrap());
         // The plan, its pictures and its description stay pixel by pixel.
         let stepped = Settings { smooth_outline: false, ..settings };
-        let stepped = run(&image, &with_subject(Maps::default()), &filaments, &SNAPMAKER_U1, &stepped).unwrap();
+        let stepped = run(&image, &with_subject(Maps::default()), &filaments, &stepped).unwrap();
         assert!(stepped.outline.is_none());
         assert_eq!((&stepped.plan, &stepped.cutout), (&smooth.plan, &smooth.cutout));
         let plain = stepped.export(&filaments, "test", false).unwrap();
         assert_eq!((&plain.threemf, &plain.description), (&write_3mf(&plain.volume, &names, "test").unwrap(), &exported.description));
         // A print that is not cut has no outline to smooth.
-        assert!(run(&image, &Maps::default(), &filaments, &SNAPMAKER_U1, &small()).unwrap().outline.is_none());
+        assert!(run(&image, &Maps::default(), &filaments, &small()).unwrap().outline.is_none());
     }
 
     /// The cutout of [`subject`] at 32 mm: 80 x 60 print pixels, the
@@ -1901,15 +1928,15 @@ mod tests {
         let (image, filaments) = (image(120, 90), filaments());
         let maps = with_subject(slope(120, 90));
         let plain = Settings { texture_mm: 0.48, border_mm: 0.8, ..hung(Hang::None) };
-        let planned = run(&image, &maps, &filaments, &SNAPMAKER_U1, &plain).unwrap();
+        let planned = run(&image, &maps, &filaments, &plain).unwrap();
         assert!(planned.hang.is_none() && planned.hang_words().is_none());
         // The hole's and loop's sizes and place change nothing until one is asked for.
         let sized = Settings { hole_mm: 5.0, loop_width_mm: 3.0, tab_wall_mm: 3.0, tab_blend_mm: 1.0, tab_least_mm: Some(2.0), hang_at: Some([0.1, 0.9]), ..plain.clone() };
-        let again = run(&image, &maps, &filaments, &SNAPMAKER_U1, &sized).unwrap();
+        let again = run(&image, &maps, &filaments, &sized).unwrap();
         assert_eq!((&again.plan, &again.cutout, &again.stats, &again.outline), (&planned.plan, &planned.cutout, &planned.stats, &planned.outline));
         // Nor does one asked for on a print that is not cut out.
-        let whole = run(&image, &Maps::default(), &filaments, &SNAPMAKER_U1, &small()).unwrap();
-        let ignored = run(&image, &maps, &filaments, &SNAPMAKER_U1, &Settings { hang: Hang::Loop, ..small() }).unwrap();
+        let whole = run(&image, &Maps::default(), &filaments, &small()).unwrap();
+        let ignored = run(&image, &maps, &filaments, &Settings { hang: Hang::Loop, ..small() }).unwrap();
         assert_eq!((ignored.plan, ignored.cutout, ignored.hang), (whole.plan, None, None));
         // A settings file saved before holes and loops reads as none, and
         // one with them survives being saved.
@@ -1924,8 +1951,8 @@ mod tests {
     fn a_hole_goes_through_everything_above_the_subjects_centre_with_a_wall_round_it() {
         let (image, filaments) = (image(120, 90), filaments());
         let maps = with_subject(Maps::default());
-        let bare = run(&image, &maps, &filaments, &SNAPMAKER_U1, &Settings { border_mm: 0.8, ..hung(Hang::None) }).unwrap();
-        let planned = run(&image, &maps, &filaments, &SNAPMAKER_U1, &Settings { border_mm: 0.8, ..hung(Hang::Hole) }).unwrap();
+        let bare = run(&image, &maps, &filaments, &Settings { border_mm: 0.8, ..hung(Hang::None) }).unwrap();
+        let planned = run(&image, &maps, &filaments, &Settings { border_mm: 0.8, ..hung(Hang::Hole) }).unwrap();
         let hole = planned.hang.as_ref().unwrap();
         // Straight above the subject's centre (column 39.5), as near the
         // top as a 1.2 mm wall allows to a pixel, the print the same size.
@@ -1958,7 +1985,7 @@ mod tests {
         assert!(words.starts_with("Hangs by a 3.0 mm hole") && words.contains("wall"), "{words}");
 
         // Asked for beside the subject's left edge, it goes there.
-        let left = run(&image, &maps, &filaments, &SNAPMAKER_U1, &Settings { hang_at: Some([0.2, 0.5]), ..hung(Hang::Hole) }).unwrap();
+        let left = run(&image, &maps, &filaments, &Settings { hang_at: Some([0.2, 0.5]), ..hung(Hang::Hole) }).unwrap();
         let centre = left.hang.as_ref().unwrap().centre;
         assert!(centre[0] < 32.0 && (centre[1] - 29.5).abs() < 2.0, "{centre:?}");
 
@@ -1966,10 +1993,10 @@ mod tests {
         // walls, and is refused, saying what would fit; a 2 mm one fits.
         let narrow = SubjectMask::new(120, 90, (0..120 * 90).map(|i| if (30..90).contains(&(i % 120)) && (36..54).contains(&(i / 120)) { 1.0 } else { 0.0 }).collect()).unwrap();
         let narrow = Maps { keep: Some(narrow), ..Maps::default() };
-        let error = run(&image, &narrow, &filaments, &SNAPMAKER_U1, &hung(Hang::Hole)).unwrap_err().to_string();
+        let error = run(&image, &narrow, &filaments, &hung(Hang::Hole)).unwrap_err().to_string();
         assert!(error.contains("no part of the piece has room") && error.contains("takes one of 2."), "{error}");
-        assert!(run(&image, &narrow, &filaments, &SNAPMAKER_U1, &Settings { hole_mm: 2.0, ..hung(Hang::Hole) }).is_ok());
-        assert!(run(&image, &maps, &filaments, &SNAPMAKER_U1, &Settings { hole_mm: 0.0, ..hung(Hang::Hole) }).is_err());
+        assert!(run(&image, &narrow, &filaments, &Settings { hole_mm: 2.0, ..hung(Hang::Hole) }).is_ok());
+        assert!(run(&image, &maps, &filaments, &Settings { hole_mm: 0.0, ..hung(Hang::Hole) }).is_err());
     }
 
     #[test]
@@ -1977,8 +2004,8 @@ mod tests {
         let (image, filaments) = (image(120, 90), filaments());
         let maps = with_subject(Maps::default());
         let bordered = Settings { border_mm: 0.8, ..hung(Hang::Loop) };
-        let bare = run(&image, &maps, &filaments, &SNAPMAKER_U1, &Settings { hang: Hang::None, ..bordered.clone() }).unwrap();
-        let planned = run(&image, &maps, &filaments, &SNAPMAKER_U1, &bordered).unwrap();
+        let bare = run(&image, &maps, &filaments, &Settings { hang: Hang::None, ..bordered.clone() }).unwrap();
+        let planned = run(&image, &maps, &filaments, &bordered).unwrap();
         let ring = planned.hang.as_ref().unwrap();
         let parts = planned.cutout.as_ref().unwrap();
         let width = planned.size.width_px;
@@ -2013,7 +2040,7 @@ mod tests {
         assert!(planned.hang_words().unwrap().starts_with("Hangs by a loop: a 1.6 mm ring round a 3.0 mm opening"));
 
         // With no border it is of the base's filament.
-        let plain = run(&image, &maps, &filaments, &SNAPMAKER_U1, &hung(Hang::Loop)).unwrap();
+        let plain = run(&image, &maps, &filaments, &hung(Hang::Loop)).unwrap();
         let parts = plain.cutout.as_ref().unwrap();
         assert!((0..parts.len()).filter(|&p| parts[p] == Part::Loop).all(|p| plain.plan.stacks[p * plain.plan.depth] == 0));
         assert!(steepest_join(&plain) <= 2);
@@ -2022,7 +2049,7 @@ mod tests {
         // climbs from it gently, sized by the subject or not.
         for fit_to_subject in [false, true] {
             let textured = Settings { texture_mm: 1.2, fit_to_subject, ..bordered.clone() };
-            let planned = run(&image, &with_subject(slope(120, 90)), &filaments, &SNAPMAKER_U1, &textured).unwrap();
+            let planned = run(&image, &with_subject(slope(120, 90)), &filaments, &textured).unwrap();
             assert!(steepest_join(&planned) <= 2, "{fit_to_subject}: {}", steepest_join(&planned));
             let ring = planned.hang.as_ref().unwrap();
             assert!(ring.layers > 8 && ring.layers <= 5 + 15, "{}", ring.layers);
@@ -2037,13 +2064,13 @@ mod tests {
             }
         }
         // To one side when asked.
-        let side = run(&image, &maps, &filaments, &SNAPMAKER_U1, &Settings { hang_at: Some([0.9, 0.5]), ..bordered.clone() }).unwrap();
+        let side = run(&image, &maps, &filaments, &Settings { hang_at: Some([0.9, 0.5]), ..bordered.clone() }).unwrap();
         let centre = side.hang.as_ref().unwrap().centre;
         assert!(centre[0] > 62.0 && (centre[1] - 29.5).abs() < 2.0, "{centre:?}");
         assert!(steepest_join(&side) <= 2);
         // In relief too.
         let relief = Settings { mode: Mode::Relief, layers: Some(8), ramps: 2, ..bordered };
-        let relief = run(&image, &maps, &filaments, &SNAPMAKER_U1, &relief).unwrap();
+        let relief = run(&image, &maps, &filaments, &relief).unwrap();
         let Detail::Relief { ramp_of, heights, .. } = &relief.detail else { panic!("not a relief") };
         let parts = relief.cutout.as_ref().unwrap();
         for p in (0..parts.len()).filter(|&p| parts[p] == Part::Loop) {
@@ -2100,8 +2127,8 @@ mod tests {
         let (image, filaments) = (image(120, 90), filaments());
         let maps = with_subject(Maps::default());
         let bordered = Settings { border_mm: 0.8, ..hung(Hang::Tab) };
-        let bare = run(&image, &maps, &filaments, &SNAPMAKER_U1, &Settings { hang: Hang::None, ..bordered.clone() }).unwrap();
-        let planned = run(&image, &maps, &filaments, &SNAPMAKER_U1, &bordered).unwrap();
+        let bare = run(&image, &maps, &filaments, &Settings { hang: Hang::None, ..bordered.clone() }).unwrap();
+        let planned = run(&image, &maps, &filaments, &bordered).unwrap();
         let tab = planned.hang.as_ref().unwrap();
         let parts = planned.cutout.as_ref().unwrap();
         let width = planned.size.width_px;
@@ -2136,10 +2163,10 @@ mod tests {
         // asked to, it stands 1.64 mm with the border climbing to it, and
         // is not.
         let thin_base = Settings { base_thickness_mm: 0.6, ..bordered.clone() };
-        let thin = run(&image, &maps, &filaments, &SNAPMAKER_U1, &thin_base).unwrap().tab_warning().expect("a 1.0 mm tab is thin");
+        let thin = run(&image, &maps, &filaments, &thin_base).unwrap().tab_warning().expect("a 1.0 mm tab is thin");
         assert_eq!((thin.what, thin.short.as_str()), (Width::TabHeight, "1.00 mm tall: thin"));
         assert!(thin.words.contains("2.0 mm² across, less than the 2.6 mm²"), "{}", thin.words);
-        let raised = run(&image, &maps, &filaments, &SNAPMAKER_U1, &Settings { tab_least_mm: Some(1.6), ..thin_base }).unwrap();
+        let raised = run(&image, &maps, &filaments, &Settings { tab_least_mm: Some(1.6), ..thin_base }).unwrap();
         assert_eq!(raised.hang.as_ref().unwrap().layers, 13);
         assert!(steepest_join(&raised) <= 2 && raised.tab_warning().is_none());
         assert!(steepest_join(&planned) <= 2, "{}", steepest_join(&planned));
@@ -2150,24 +2177,24 @@ mod tests {
         // tab with next to no fillet meets it in corners.
         let near = r + 2.0 / 0.4 + 2.0 * 2.5 / 0.4 + 2.0;
         let smooth = sharpest_turn(&planned, tab.centre, near);
-        let sharp = run(&image, &maps, &filaments, &SNAPMAKER_U1, &Settings { tab_blend_mm: 0.1, ..bordered.clone() }).unwrap();
+        let sharp = run(&image, &maps, &filaments, &Settings { tab_blend_mm: 0.1, ..bordered.clone() }).unwrap();
         let cornered = sharpest_turn(&sharp, sharp.hang.as_ref().unwrap().centre, near);
         assert!(smooth < 30.0 && cornered > 1.5 * smooth, "{smooth:.0} degrees with fillets, {cornered:.0} without");
         // With no border it is of the base's filament; on a textured
         // subject it climbs from it gently; in relief too.
-        let plain = run(&image, &maps, &filaments, &SNAPMAKER_U1, &hung(Hang::Tab)).unwrap();
+        let plain = run(&image, &maps, &filaments, &hung(Hang::Tab)).unwrap();
         let parts = plain.cutout.as_ref().unwrap();
         assert!((0..parts.len()).filter(|&p| parts[p] == Part::Loop).all(|p| plain.plan.stacks[p * plain.plan.depth] == 0));
         assert!(steepest_join(&plain) <= 2);
         for fit_to_subject in [false, true] {
             let textured = Settings { texture_mm: 1.2, fit_to_subject, ..bordered.clone() };
-            let planned = run(&image, &with_subject(slope(120, 90)), &filaments, &SNAPMAKER_U1, &textured).unwrap();
+            let planned = run(&image, &with_subject(slope(120, 90)), &filaments, &textured).unwrap();
             assert!(steepest_join(&planned) <= 2, "{fit_to_subject}: {}", steepest_join(&planned));
             assert_eq!(cutout::pieces(planned.cutout.as_ref().unwrap(), planned.size.width_px, planned.size.height_px), 1);
         }
         let relief = Settings { mode: Mode::Relief, layers: Some(8), ramps: 2, ..bordered.clone() };
-        assert!(steepest_join(&run(&image, &maps, &filaments, &SNAPMAKER_U1, &relief).unwrap()) <= 2);
-        assert!(run(&image, &maps, &filaments, &SNAPMAKER_U1, &Settings { tab_blend_mm: 0.0, ..bordered }).is_err());
+        assert!(steepest_join(&run(&image, &maps, &filaments, &relief).unwrap()) <= 2);
+        assert!(run(&image, &maps, &filaments, &Settings { tab_blend_mm: 0.0, ..bordered }).is_err());
     }
 
     #[test]
@@ -2186,21 +2213,21 @@ mod tests {
         // takes too.
         let level = Settings { border_mm: 0.8, border_height: BorderHeight::Level, ..hung(Hang::Tab) };
         for (maps, texture_mm) in [(with_subject(Maps::default()), 0.0), (with_subject(slope(120, 90)), 1.2)] {
-            let planned = run(&image, &maps, &filaments, &SNAPMAKER_U1, &Settings { texture_mm, ..level.clone() }).unwrap();
+            let planned = run(&image, &maps, &filaments, &Settings { texture_mm, ..level.clone() }).unwrap();
             let border = border_heights(&planned);
             assert!(border.iter().all(|&h| h == border[0]), "{texture_mm}: the border is level");
             assert!(tab_heights(&planned).iter().all(|&h| h == border[0]), "{texture_mm}: {:?} against {}", tab_heights(&planned), border[0]);
             assert_eq!(planned.hang.as_ref().unwrap().layers, border[0]);
         }
         // A hole in a level border leaves it level; a ring climbs from it.
-        let holed = run(&image, &with_subject(slope(120, 90)), &filaments, &SNAPMAKER_U1, &Settings { texture_mm: 1.2, hang: Hang::Hole, ..level.clone() }).unwrap();
+        let holed = run(&image, &with_subject(slope(120, 90)), &filaments, &Settings { texture_mm: 1.2, hang: Hang::Hole, ..level.clone() }).unwrap();
         let border = border_heights(&holed);
         assert!(border.iter().all(|&h| h == border[0]));
         // Following, on a subject that rises from left to right under the
         // tab: the tab's top is one height, the border meets it gently.
         let following = Settings { border_mm: 0.8, texture_mm: 1.2, ..hung(Hang::Tab) };
         let maps = with_subject(slope(120, 90));
-        let planned = run(&image, &maps, &filaments, &SNAPMAKER_U1, &following).unwrap();
+        let planned = run(&image, &maps, &filaments, &following).unwrap();
         let tab = tab_heights(&planned);
         assert!(tab.iter().all(|&h| h == tab[0]), "{tab:?}");
         assert!(steepest_join(&planned) <= 2);
@@ -2220,7 +2247,7 @@ mod tests {
         assert!(low <= tab[0] && tab[0] <= high, "{low}..{high}: {}", tab[0]);
         // A level border with a least height asked for climbs to it.
         let raised = Settings { tab_least_mm: Some(2.0), ..level.clone() };
-        let lifted = run(&image, &with_subject(Maps::default()), &filaments, &SNAPMAKER_U1, &raised).unwrap();
+        let lifted = run(&image, &with_subject(Maps::default()), &filaments, &raised).unwrap();
         assert!(tab_heights(&lifted).iter().all(|&h| h == 13) && steepest_join(&lifted) <= 2);
         // What the depth map says beyond the subject plays no part.
         let Some(depth) = &maps.depth else { unreachable!() };
@@ -2230,19 +2257,19 @@ mod tests {
                 *v = ((i * 7919) % 97) as f32;
             }
         }
-        let rough = run(&image, &Maps { depth: Some(rough), ..maps.clone() }, &filaments, &SNAPMAKER_U1, &following).unwrap();
+        let rough = run(&image, &Maps { depth: Some(rough), ..maps.clone() }, &filaments, &following).unwrap();
         assert_eq!((&rough.plan, &rough.cutout), (&planned.plan, &planned.cutout));
     }
 
     #[test]
     fn widths_the_nozzle_cannot_print_well_are_warned_of() {
         let cut = |settings: Settings| Settings { cutout: true, ..settings };
-        let warned = |settings: Settings| width_warnings(&cut(settings), &SNAPMAKER_U1);
+        let warned = |settings: Settings| width_warnings(&cut(settings));
         // None at the defaults, nor for a print that is not cut out.
         for hang in [Hang::None, Hang::Hole, Hang::Loop, Hang::Tab] {
             assert!(warned(Settings { border_mm: 1.5, hang, ..Settings::default() }).is_empty(), "{hang:?}");
         }
-        assert!(width_warnings(&Settings { border_mm: 0.4, ..Settings::default() }, &SNAPMAKER_U1).is_empty());
+        assert!(width_warnings(&Settings { border_mm: 0.4, ..Settings::default() }).is_empty());
         let only = |settings: Settings| {
             let warnings = warned(settings);
             assert_eq!(warnings.len(), 1, "{warnings:?}");
@@ -2264,7 +2291,7 @@ mod tests {
         assert_eq!(only(Settings { hang: Hang::Tab, hole_mm: 0.3, ..Settings::default() }).short, "closes up");
         // A hole's wall is three lines of a 0.4 mm nozzle, one of a 0.8 mm one.
         let wide = Printer { nozzle_mm: 0.8, ..SNAPMAKER_U1 };
-        let wall = width_warnings(&cut(Settings { hang: Hang::Hole, pixel_mm: Some(0.4), ..Settings::default() }), &wide);
+        let wall = width_warnings(&cut(Settings { hang: Hang::Hole, pixel_mm: Some(0.4), printer: wide, ..Settings::default() }));
         assert_eq!(wall.iter().map(|w| w.what).collect::<Vec<_>>(), [Width::HoleWall]);
     }
 
@@ -2275,7 +2302,7 @@ mod tests {
         let maps = with_subject(slope(120, 90));
         for hang in [Hang::Hole, Hang::Loop, Hang::Tab] {
             let settings = Settings { texture_mm: 0.48, border_mm: 0.8, ..hung(hang) };
-            let planned = run(&image, &maps, &filaments, &SNAPMAKER_U1, &settings).unwrap();
+            let planned = run(&image, &maps, &filaments, &settings).unwrap();
             let exported = planned.export(&filaments, "test", false).unwrap();
             let shift = planned.outline.as_ref().unwrap();
             let meshes: Vec<Mesh> = (0..4).map(|f| exported.volume.mesh_with(f, Some(shift))).collect();
@@ -2322,7 +2349,7 @@ mod tests {
     fn a_cutout_exports_without_a_frame_and_says_what_is_absent() {
         let (image, filaments) = (image(120, 90), filaments());
         let wide = Settings { width_mm: 80.0, border_mm: 0.8, ..cut() };
-        let planned = run(&image, &with_subject(Maps::default()), &filaments, &SNAPMAKER_U1, &wide).unwrap();
+        let planned = run(&image, &with_subject(Maps::default()), &filaments, &wide).unwrap();
         let error = planned.export(&filaments, "test", true).unwrap_err().to_string();
         assert!(error.contains("cannot be framed"), "{error}");
 
@@ -2352,7 +2379,7 @@ mod tests {
     #[test]
     fn an_export_is_what_was_planned_with_a_frame_if_asked() {
         let (image, filaments) = (image(120, 90), filaments());
-        let planned = run(&image, &Maps::default(), &filaments, &SNAPMAKER_U1, &small()).unwrap();
+        let planned = run(&image, &Maps::default(), &filaments, &small()).unwrap();
 
         let bare = planned.export(&filaments, "test", false).unwrap();
         assert_eq!(bare.volume, planned.volume());
@@ -2370,7 +2397,7 @@ mod tests {
         // A frame needs a print wide enough for its strip of tool swatches.
         assert!(planned.export(&filaments, "test", true).is_err());
         let wide = Settings { width_mm: 80.0, ..Settings::default() };
-        let wide = run(&image, &Maps::default(), &filaments, &SNAPMAKER_U1, &wide).unwrap();
+        let wide = run(&image, &Maps::default(), &filaments, &wide).unwrap();
         let framed = wide.export(&filaments, "test", true).unwrap();
         assert!(framed.volume.width > 200 && framed.volume.height > 150);
         assert_eq!((framed.preview.width, framed.preview.height), (framed.volume.width, framed.volume.height));
@@ -2403,9 +2430,9 @@ mod tests {
     #[test]
     fn levels_raise_each_object_on_a_sheet_of_base_and_keep_the_colors() {
         let (image, filaments) = (image(120, 90), filaments());
-        let level = run(&image, &Maps::default(), &filaments, &SNAPMAKER_U1, &small()).unwrap();
+        let level = run(&image, &Maps::default(), &filaments, &small()).unwrap();
         let settings = levelled(&[0.48, 0.96], small());
-        let planned = run(&image, &objects(Maps::default()), &filaments, &SNAPMAKER_U1, &settings).unwrap();
+        let planned = run(&image, &objects(Maps::default()), &filaments, &settings).unwrap();
         let levels = planned.levels.as_ref().unwrap();
         assert_eq!(levels.layers, [0, 6, 12]);
         let at = |x: usize, y: usize| levels.labels[y * 40 + x];
@@ -2437,9 +2464,9 @@ mod tests {
         let (image, filaments) = (image(120, 90), filaments());
         for settings in [small(), Settings { texture_mm: 0.48, ..small() }, Settings { texture_mm: 0.48, border_mm: 0.8, ..cut() }] {
             let maps = with_subject(slope(120, 90));
-            let before = run(&image, &maps, &filaments, &SNAPMAKER_U1, &settings).unwrap();
+            let before = run(&image, &maps, &filaments, &settings).unwrap();
             // Masks of objects with no levels asked for change nothing.
-            let after = run(&image, &objects(maps), &filaments, &SNAPMAKER_U1, &settings).unwrap();
+            let after = run(&image, &objects(maps), &filaments, &settings).unwrap();
             assert_eq!((&after.plan, &after.texture, &after.stats, &after.cutout), (&before.plan, &before.texture, &before.stats, &before.cutout));
             assert!(after.levels.is_none() && after.level_use().is_none());
         }
@@ -2461,7 +2488,7 @@ mod tests {
         // The depth map rises from left to right across the whole picture;
         // each object spans only part of it.
         let settings = levelled(&[0.48, 0.96], Settings { texture_mm: 0.48, ..small() });
-        let planned = run(&image, &objects(slope(120, 90)), &filaments, &SNAPMAKER_U1, &settings).unwrap();
+        let planned = run(&image, &objects(slope(120, 90)), &filaments, &settings).unwrap();
         let (levels, rise) = (planned.levels.as_ref().unwrap(), planned.texture.as_ref().unwrap());
         for (level, &layers) in levels.layers.iter().enumerate() {
             let above: Vec<usize> =
@@ -2481,7 +2508,7 @@ mod tests {
         let maps = Maps { objects: vec![block(60..120, 0..90)], ..with_subject(Maps::default()) };
         for hang_at in [None, Some([0.65, 0.1])] {
             let settings = levelled(&[0.96], Settings { border_mm: 0.8, hang_at, ..hung(Hang::Loop) });
-            let planned = run(&image, &maps, &filaments, &SNAPMAKER_U1, &settings).unwrap();
+            let planned = run(&image, &maps, &filaments, &settings).unwrap();
             let parts = planned.cutout.as_ref().unwrap();
             let levels = planned.levels.as_ref().unwrap();
             let width = planned.size.width_px;
@@ -2503,7 +2530,7 @@ mod tests {
     #[test]
     fn levels_that_cannot_be_made_are_refused() {
         let (image, filaments) = (image(120, 90), filaments());
-        let refused = |maps: &Maps, settings: &Settings| run(&image, maps, &filaments, &SNAPMAKER_U1, settings).is_err();
+        let refused = |maps: &Maps, settings: &Settings| run(&image, maps, &filaments, settings).is_err();
         let two = objects(Maps::default());
         assert!(refused(&two, &levelled(&[1.0], small())), "a level for each mask");
         assert!(refused(&Maps::default(), &levelled(&[1.0], small())), "no masks");
@@ -2526,7 +2553,7 @@ mod tests {
             }
             stop_at != Some(stage)
         };
-        let outcome = run_watched(&image, maps, &filaments, &SNAPMAKER_U1, settings, &watch);
+        let outcome = run_watched(&image, maps, &filaments, settings, &watch);
         (seen.into_inner(), outcome)
     }
 
@@ -2536,7 +2563,7 @@ mod tests {
         let (flat, outcome) = stages(&Maps::default(), &small(), None);
         assert_eq!(flat, [Sizing, Colors, Stacks, Tidying, Measuring]);
         // Being watched changes nothing about the plan.
-        let unwatched = run(&image(60, 45), &Maps::default(), &filaments(), &SNAPMAKER_U1, &small()).unwrap();
+        let unwatched = run(&image(60, 45), &Maps::default(), &filaments(), &small()).unwrap();
         assert_eq!(outcome.unwrap().plan, unwatched.plan);
 
         let textured = Settings { texture_mm: 0.4, ..small() };
@@ -2572,7 +2599,7 @@ mod tests {
     #[test]
     fn settings_that_cannot_be_printed_are_refused() {
         let (image, filaments) = (image(60, 45), filaments());
-        let refused = |settings: Settings| run(&image, &Maps::default(), &filaments, &SNAPMAKER_U1, &settings).is_err();
+        let refused = |settings: Settings| run(&image, &Maps::default(), &filaments, &settings).is_err();
         assert!(refused(Settings { base: 4, ..small() }));
         assert!(refused(Settings { cover: vec![9], ..small() }));
         assert!(refused(Settings { mode: Mode::Relief, cover: vec![1], ..small() }));

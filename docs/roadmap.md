@@ -159,8 +159,8 @@ In order, cheapest and least dependent first
 
 ### Throughout
 
-- Filament identity and settings in the 3MF, and more printer profiles
-  ([export](features/export.md)).
+- Filament identity and settings in the 3MF, and what changes of
+  filament cost on the chosen printer ([export](features/export.md)).
 - Commits, license files and CI ([infrastructure](features/infrastructure.md)).
 
 ## Why this order
@@ -233,6 +233,20 @@ Made by the user:
 
 Open, waiting on the user:
 
+- Choices made by the agent in building printers, to keep or change: the
+  printer is part of a job's settings, so a saved settings file carries it
+  and loading one changes the printer (with a note); "Defaults" keeps it;
+  templates are the U1 (default), Bambu Lab X1C, P1S (each with one AMS),
+  A1 with AMS lite and Prusa XL with five toolheads, the Bambu numbers
+  read through search excerpts of Bambu's pages, which refused automated
+  reading; a printer holds 1 to 16 filaments; options beyond filaments,
+  bed, nozzle and kind wait until the planner uses them
+  ([export](features/export.md)). And in the screen: Image, Filaments and
+  Settings stacked as three resizable panels in the left column (17%,
+  43% and the rest of its height to start), not side by side, and the
+  printer in the toolbar's "Printer: <name>" button and as the set-up
+  guide's first step, the guide reopened on purpose at the filaments
+  ([UI](features/ui.md)).
 - Choices made by the agent in shipping Polymaker's list, to keep or
   change: only colors with a TD above zero ship (every PolyLite, PolyMax,
   ABS, PETG, TPU and other line without one is left out); Panchroma CoPE

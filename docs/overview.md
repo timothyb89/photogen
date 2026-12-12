@@ -30,8 +30,12 @@ measurements.
   the browser (`wasm32-unknown-unknown`). It does no file or network I/O.
 - **License.** MIT OR Apache-2.0. Nothing is copied from AGPL, GPL or
   non-commercial sources; see [../AGENTS.md](../AGENTS.md) for the boundary.
-- **Default printer.** Snapmaker U1: four toolheads, 0.4 mm nozzle, 270 mm
-  bed. Other printers and nozzles are planned, not built.
+- **Printers.** The Snapmaker U1 (four toolheads, 0.4 mm nozzle, 270 mm
+  bed) is the default and the only printer anything has been printed on.
+  The user can choose another from five templates or describe theirs:
+  how many filaments it holds, its bed, its nozzle, and whether it has a
+  toolhead per filament or feeds one nozzle from a filament changer. See
+  [features/export.md](features/export.md).
 
 ## The pipeline
 
@@ -126,7 +130,8 @@ See [features/validation.md](features/validation.md).
 | `export` | Print volume, meshes and 3MF. |
 | `frame` | The surround that makes a photo of a print readable, the saved description of a print, and sheets of several prints. |
 | `proof` | Reading a photo of a print against its plan: references, expected colors, measured stacks. |
-| `printer`, `raster`, `par` | Printer facts, image buffer, optional parallelism. |
+| `printer` | A printer as the planner sees it, its kind, and the templates to start from. |
+| `raster`, `par` | Image buffer, optional parallelism. |
 
 ## The command-line tool
 
@@ -146,6 +151,7 @@ See [features/validation.md](features/validation.md).
 | `compare` | Compares a photo of a framed print or sheet with what was planned. |
 | `depth` | Makes a photo's depth map with a model run on this machine, fetching the model the first time. |
 | `mask` | Makes a mask of a photo's subject the same way. |
+| `printers` | Lists the printer templates `--printer` names, with their numbers and sources. |
 
 `photogen <command> --help` lists every option.
 

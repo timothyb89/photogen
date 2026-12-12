@@ -17,7 +17,6 @@ use std::sync::Arc;
 use eframe::egui;
 use photogen_core::filament::Library;
 use photogen_core::job::Settings;
-use photogen_core::printer::{Printer, SNAPMAKER_U1};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::{JsFuture, spawn_local};
@@ -71,13 +70,13 @@ pub struct Web {
 }
 
 impl Web {
-    pub fn new(ctx: egui::Context, printer: Printer) -> Self {
+    pub fn new(ctx: egui::Context) -> Self {
         let mut shared = Shared {
             files: HashMap::new(),
             events: Vec::new(),
             stopped: HashSet::new(),
             drawn: false,
-            helper: Helper::new(printer),
+            helper: Helper::new(),
             models: models::Models::default(),
         };
         // `?noworker` plans on the page itself, for comparing the two.
@@ -642,8 +641,8 @@ pub fn start() {
                 Box::new(move |cc| {
                     let remembered: Option<Remembered> =
                         if fresh { None } else { cc.storage.and_then(|s| eframe::get_value(s, eframe::APP_KEY)) };
-                    let host = Web::new(cc.egui_ctx.clone(), SNAPMAKER_U1);
-                    Ok(Box::new(App::new(Box::new(host), SNAPMAKER_U1, remembered, startup)))
+                    let host = Web::new(cc.egui_ctx.clone());
+                    Ok(Box::new(App::new(Box::new(host), remembered, startup)))
                 }),
             )
             .await;

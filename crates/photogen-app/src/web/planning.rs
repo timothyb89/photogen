@@ -16,7 +16,6 @@ use eframe::egui;
 use js_sys::{Array, Float32Array, Object, Reflect, Uint8Array};
 use photogen_core::cutout::SubjectMask;
 use photogen_core::job::Maps;
-use photogen_core::printer::Printer;
 use photogen_core::raster::LinearImage;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
@@ -75,7 +74,6 @@ enum HeldMaps {
 
 /// The worker, what it holds and what it has been asked.
 pub(super) struct Helper {
-    printer: Printer,
     pub(super) state: State,
     /// Numbers the image and maps are held under.
     generation: u64,
@@ -91,9 +89,8 @@ pub(super) struct Helper {
 }
 
 impl Helper {
-    pub(super) fn new(printer: Printer) -> Self {
+    pub(super) fn new() -> Self {
         Self {
-            printer,
             state: State::Idle,
             generation: 0,
             image: None,
@@ -164,9 +161,8 @@ pub(super) fn hand_over(shared: &Rc<RefCell<Shared>>, ctx: &egui::Context, work:
         }
     }
     if matches!(helper.state, State::Unavailable(_)) {
-        let printer = helper.printer;
         drop(guard);
-        return here(shared, ctx, printer, work);
+        return here(shared, ctx, work);
     }
     match post_work(helper, &work) {
         Ok(()) => helper.pending.push((work, now_s())),
@@ -405,7 +401,6 @@ fn failed(shared: &Rc<RefCell<Shared>>, ctx: &egui::Context, why: String) {
     let mut guard = shared.borrow_mut();
     let starting = matches!(guard.helper.state, State::Starting(_));
     let pending = guard.helper.end();
-    let printer = guard.helper.printer;
     if starting {
         guard.helper.state = State::Unavailable(format!("the planning worker could not start ({why})"));
     }
@@ -413,7 +408,7 @@ fn failed(shared: &Rc<RefCell<Shared>>, ctx: &egui::Context, why: String) {
     log(&format!("the planning worker failed: {why}"));
     for (work, _) in pending {
         match starting {
-            true => here(shared, ctx, printer, work),
+            true => here(shared, ctx, work),
             false => answer(shared, ctx, failure(&work, format!("the planning worker failed: {why}"))),
         }
     }
@@ -455,7 +450,7 @@ fn exported(name: &str, result: Result<ExportedFile, String>) -> Event {
 
 /// Does `work` on the page's own thread, which holds the page until it is
 /// done: "Planning…" is drawn first, but no stage after it.
-fn here(shared: &Rc<RefCell<Shared>>, ctx: &egui::Context, printer: Printer, work: Work) {
+fn here(shared: &Rc<RefCell<Shared>>, ctx: &egui::Context, work: Work) {
     let task_shared = shared.clone();
     spawn_task(shared, ctx, async move {
         pause().await;
@@ -465,7 +460,7 @@ fn here(shared: &Rc<RefCell<Shared>>, ctx: &egui::Context, printer: Printer, wor
                 if task_shared.borrow_mut().stopped.remove(&job.ticket) {
                     return Some(Event::Stopped { ticket: job.ticket });
                 }
-                let result = Outcome::plan(&job, &printer, &photogen_core::watch::unwatched).map(|mut outcome| {
+                let result = Outcome::plan(&job, &photogen_core::watch::unwatched).map(|mut outcome| {
                     outcome.seconds = now_s() - started;
                     log(&format!("planned on the page in {:.2} s: {}", outcome.seconds, outcome.summary.report.headline));
                     log(&outcome.summary.report.lines().join("\n"));
@@ -487,7 +482,7 @@ fn here(shared: &Rc<RefCell<Shared>>, ctx: &egui::Context, printer: Printer, wor
                         let Some(job) = recent else {
                             return Some(Event::Exported(Err("this plan is no longer at hand; plan it again".into())));
                         };
-                        match photogen_core::job::run(&job.image, &job.maps, &job.set, &printer, &job.settings) {
+                        match photogen_core::job::run(&job.image, &job.maps, &job.set, &job.settings) {
                             Ok(planned) => Arc::new(planned),
                             Err(e) => return Some(Event::Exported(Err(e.to_string()))),
                         }

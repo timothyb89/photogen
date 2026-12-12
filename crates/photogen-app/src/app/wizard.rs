@@ -1,7 +1,8 @@
-//! The set-up guide: where a newcomer's filaments come from (HueForge's
-//! library, or Polymaker's published list that ships with the tool), then
-//! which of them they have. It opens by itself only on a first run, and on
-//! purpose from the library window; finishing makes the user's library, or
+//! The set-up guide: the printer a newcomer prints on, where their
+//! filaments come from (HueForge's library, or Polymaker's published list
+//! that ships with the tool), then which of them they have. It opens by
+//! itself only on a first run, at the printer, and on purpose from the
+//! library window, at the filaments; finishing makes the user's library, or
 //! adds to the one they have without changing what is in it.
 
 use photogen_core::filament::Filament;
@@ -22,6 +23,8 @@ pub enum Source {
 /// The guide's step.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Step {
+    /// Which printer the user prints on: a template, or described.
+    Printer,
     /// Where the filaments come from.
     #[default]
     Source,
@@ -98,9 +101,18 @@ impl App {
         &self.wizard.entries
     }
 
-    /// Opens the set-up guide at its first step.
+    /// Opens the set-up guide at its filaments; the printer is a step back.
     pub fn open_wizard(&mut self) {
         self.wizard = Wizard { open: true, ..Wizard::default() };
+    }
+
+    /// Goes to a step of the guide that needs nothing chosen in it first:
+    /// the printer, or where the filaments come from.
+    pub fn wizard_go(&mut self, step: Step) {
+        if matches!(step, Step::Printer | Step::Source) {
+            self.wizard.step = step;
+            self.wizard.error = None;
+        }
     }
 
     /// Closes the guide; nothing chosen in it is kept.
@@ -250,6 +262,7 @@ impl App {
     pub(super) fn wizard_first_read(&mut self, own: bool) {
         if std::mem::take(&mut self.wizard.due) && !own {
             self.open_wizard();
+            self.wizard.step = Step::Printer;
         }
     }
 
@@ -259,7 +272,7 @@ impl App {
             return;
         }
         let mut open = true;
-        egui::Window::new("Set up your filaments")
+        egui::Window::new("Set up your printer and filaments")
             .id(egui::Id::unique("set-up guide"))
             .open(&mut open)
             .collapsible(false)
@@ -271,6 +284,7 @@ impl App {
             .pivot(egui::Align2::CENTER_TOP)
             .default_pos(ctx.content_rect().center_top() + vec2(0.0, 60.0))
             .show(ctx, |ui| match self.wizard.step {
+                Step::Printer => self.wizard_printer(ui),
                 Step::Source => self.wizard_source(ui),
                 Step::Owned => self.wizard_owned(ui),
                 Step::Done => self.wizard_done(ui),
@@ -280,6 +294,26 @@ impl App {
         }
     }
 
+    fn wizard_printer(&mut self, ui: &mut Ui) {
+        ui.label(RichText::new("Which printer do you print on?").heading());
+        ui.add(
+            egui::Label::new(
+                "photogen plans for as many filaments as your printer holds without a manual swap, for its bed and for \
+                 its nozzle. Choose your printer, or the nearest, and change what differs; the Printer button at the top \
+                 of the screen changes it later.",
+            )
+            .wrap(),
+        );
+        ui.add_space(6.0);
+        self.printer_editor(ui);
+        ui.separator();
+        ui.horizontal(|ui| {
+            if ui.button(RichText::new("Next: your filaments").strong()).clicked() {
+                self.wizard_go(Step::Source);
+            }
+        });
+    }
+
     fn wizard_source(&mut self, ui: &mut Ui) {
         let wrapped = |ui: &mut Ui, text: &str| {
             ui.add(egui::Label::new(text).wrap());
@@ -287,6 +321,12 @@ impl App {
         let weak = |ui: &mut Ui, text: &str| {
             ui.add(egui::Label::new(RichText::new(text).weak()).wrap());
         };
+        ui.horizontal_wrapped(|ui| {
+            ui.weak(format!("Printing on the {}.", self.settings.printer.name));
+            if ui.small_button("Change the printer…").on_hover_text("Back to the guide's first step").clicked() {
+                self.wizard_go(Step::Printer);
+            }
+        });
         ui.label(RichText::new("Where do your filaments come from?").heading());
         wrapped(
             ui,

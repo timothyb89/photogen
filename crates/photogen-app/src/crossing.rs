@@ -14,7 +14,6 @@ use std::sync::Arc;
 use photogen_core::cutout::SubjectMask;
 use photogen_core::filament::Filament;
 use photogen_core::job::{Maps, Planned, Settings};
-use photogen_core::printer::Printer;
 use photogen_core::raster::LinearImage;
 use photogen_core::recipe::StackConfig;
 use photogen_core::suggest::SuggestOptions;
@@ -172,8 +171,8 @@ pub enum Reply {
 }
 
 /// The worker: what it holds between messages, and what it does with each.
+#[derive(Default)]
 pub struct Worker {
-    printer: Printer,
     image: Option<(u64, Arc<LinearImage>)>,
     maps: Option<(u64, Arc<Maps>)>,
     /// The last plan made, with its ticket and the filaments it was made
@@ -182,8 +181,8 @@ pub struct Worker {
 }
 
 impl Worker {
-    pub fn new(printer: Printer) -> Self {
-        Self { printer, image: None, maps: None, kept: None }
+    pub fn new() -> Self {
+        Self::default()
     }
 
     /// Does what `request` asks, telling `reply` each answer as it comes,
@@ -268,7 +267,7 @@ impl Worker {
             }
             true
         };
-        let planned = photogen_core::job::run_watched(&job.image, &job.maps, &job.set, &self.printer, &job.settings, &watch)
+        let planned = photogen_core::job::run_watched(&job.image, &job.maps, &job.set, &job.settings, &watch)
             .map_err(|e| e.to_string())?;
         let summary = Summary::of(&planned, &job);
         // Kept for exporting; the one before goes.
@@ -282,10 +281,9 @@ mod tests {
     use super::*;
     use crate::host::Outcome;
     use crate::pictures::tests::{filaments, image, middle};
-    use photogen_core::printer::SNAPMAKER_U1;
 
     fn worker_with(image: &LinearImage, maps: &Maps) -> Worker {
-        let mut worker = Worker::new(SNAPMAKER_U1);
+        let mut worker = Worker::new();
         let none = &mut |_: Reply| {};
         worker.handle(Request::Image { generation: 1, image: image.clone() }, &|| 0.0, none);
         let maps = decode(&encode(&MapsData::of(maps))).unwrap();
@@ -299,7 +297,7 @@ mod tests {
         let maps = Maps { depth: Some(DepthMap::new(60, 45, vec![0.5; 2700]).unwrap()), keep: Some(middle(60, 45)), ..Maps::default() };
         let settings = Settings { width_mm: 16.0, texture_mm: 0.4, cutout: true, ..Settings::default() };
         let job = Job { ticket: 3, image: Arc::new(image.clone()), maps: Arc::new(maps.clone()), set: filaments(), settings };
-        let here = Outcome::plan(&job, &SNAPMAKER_U1, &photogen_core::watch::unwatched).unwrap();
+        let here = Outcome::plan(&job, &photogen_core::watch::unwatched).unwrap();
 
         let mut worker = worker_with(&image, &maps);
         let request: PlanRequest = decode(&encode(&PlanRequest { set: job.set.clone(), settings: job.settings.clone() })).unwrap();
@@ -347,7 +345,7 @@ mod tests {
 
     #[test]
     fn a_plan_of_an_image_the_worker_does_not_hold_is_refused() {
-        let mut worker = Worker::new(SNAPMAKER_U1);
+        let mut worker = Worker::new();
         let plan = PlanRequest { set: filaments(), settings: Settings::default() };
         let mut answer = None;
         worker.handle(Request::Plan { ticket: 1, image: 7, maps: 7, plan }, &|| 0.0, &mut |r| answer = Some(r));
@@ -363,7 +361,7 @@ mod tests {
         let job = SuggestJob::new(&library, &ask, Arc::new(image.clone()), &settings, Some(&middle(60, 45))).unwrap();
         let here = job.run().unwrap();
 
-        let mut worker = Worker::new(SNAPMAKER_U1);
+        let mut worker = Worker::new();
         let none = &mut |_: Reply| {};
         worker.handle(Request::Image { generation: 1, image }, &|| 0.0, none);
         worker.handle(Request::Maps { generation: 4, maps: ranking_mask(&job) }, &|| 0.0, none);

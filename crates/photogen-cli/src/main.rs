@@ -15,7 +15,6 @@ use photogen_core::frame::{self, FrameConfig, FrameFilaments, Panel, PrintFile, 
 use photogen_core::job::{self, Detail, Maps, Planned, SMALL_REGION_MM2, Settings, base_fits_layers};
 use photogen_core::levels::Level;
 use photogen_core::optics::{EstimateParams, Optics};
-use photogen_core::printer::SNAPMAKER_U1;
 use photogen_core::proof::{self, ColumnReading, black_level, expected, read_columns, reading_layout};
 use photogen_core::raster::LinearImage;
 use photogen_core::recipe::{EMPTY, StackConfig};
@@ -31,7 +30,10 @@ use photogen_core::validation::{
 };
 
 mod library;
+mod printer;
 mod td1s;
+
+use printer::PrinterArgs;
 
 #[derive(Parser)]
 #[command(name = "photogen", version, about = "Plan multi-filament photo prints")]
@@ -78,6 +80,9 @@ enum Command {
     /// Cut out the object under a click with a model run on this machine,
     /// as a mask
     Object(ObjectArgs),
+    /// List the printer templates `--printer` names, with their numbers
+    /// and where they came from
+    Printers,
 }
 
 #[derive(Args)]
@@ -185,6 +190,8 @@ struct SimulateArgs {
     library: LibraryArgs,
     #[command(flatten)]
     stack: StackArgs,
+    #[command(flatten)]
+    printer: PrinterArgs,
     /// Filaments to print with, comma separated; each must match one library entry
     #[arg(long, value_delimiter = ',', required = true)]
     filaments: Vec<String>,
@@ -351,6 +358,8 @@ struct ChartArgs {
     library: LibraryArgs,
     #[command(flatten)]
     stack: StackArgs,
+    #[command(flatten)]
+    printer: PrinterArgs,
     /// Filaments to measure, comma separated, in tool order
     #[arg(long, value_delimiter = ',', required = true)]
     filaments: Vec<String>,
@@ -546,7 +555,9 @@ struct SuggestArgs {
     library: LibraryArgs,
     #[command(flatten)]
     stack: StackArgs,
-    /// Filaments per set [default: the printer's tool count]
+    #[command(flatten)]
+    printer: PrinterArgs,
+    /// Filaments per set [default: as many as the printer holds]
     #[arg(long)]
     count: Option<usize>,
     /// Filaments every set must include, comma separated
@@ -637,7 +648,6 @@ const OUTLINE: [u8; 3] = [255, 0, 255];
 
 /// Resolves filament queries against the library, in the order given.
 fn select_filaments(library: &Library, queries: &[String]) -> Result<Vec<Filament>> {
-    let printer = SNAPMAKER_U1;
     let mut set: Vec<Filament> = Vec::new();
     for query in queries {
         let filament = &library.filaments[library.find(query)?];
@@ -645,14 +655,6 @@ fn select_filaments(library: &Library, queries: &[String]) -> Result<Vec<Filamen
             bail!("{} is listed twice", filament.label());
         }
         set.push(filament.clone());
-    }
-    if set.len() > printer.tools {
-        println!(
-            "note: {} filaments but the {} has {} tools, so this needs manual swaps",
-            set.len(),
-            printer.name,
-            printer.tools
-        );
     }
     Ok(set)
 }
@@ -714,8 +716,10 @@ fn export_print(volume: &PrintVolume, set: &[Filament], title: &str, path: &Path
 
 fn simulate(args: &SimulateArgs) -> Result<()> {
     let library = load_library(&args.library)?;
-    let printer = SNAPMAKER_U1;
+    let printer = args.printer.printer()?;
     let set = select_filaments(&library, &args.filaments)?;
+    printer::note_swaps(set.len(), &printer);
+    printer::note_nozzle(&printer);
     let base = match &args.base {
         Some(query) => position_in(&library, &set, query, "--base")?,
         None => 0,
@@ -818,6 +822,7 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
         tab_wall_mm: args.tab_wall,
         tab_blend_mm: args.tab_blend,
         tab_least_mm: args.tab_least,
+        printer,
     };
     if args.depth.is_some() && matches!(args.mode, Mode::Relief) {
         bail!("--depth applies to flat prints; a relief's height already carries its tones");
@@ -830,7 +835,7 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
         keep: args.keep.as_deref().map(load_mask).transpose()?,
         objects,
     };
-    let planned = job::run(&source, &maps, &set, &printer, &settings)?;
+    let planned = job::run(&source, &maps, &set, &settings)?;
     let Planned { size, config, plan, model, stats, .. } = &planned;
     let scaled = &planned.source;
     let pixel_mm = size.pixel_mm;
@@ -951,7 +956,7 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
         if let Some(words) = planned.hang_words() {
             println!("{words}");
         }
-        for warning in job::width_warnings(&settings, &printer) {
+        for warning in job::width_warnings(&settings) {
             println!("Warning: {}", warning.words);
         }
         if let Some(warning) = planned.tab_warning() {
@@ -1070,6 +1075,9 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
         stats.small_regions(),
         stats.tool_changes()
     );
+    if let Some(note) = settings.printer.changes_note() {
+        println!("{note}");
+    }
 
     let out = match &args.out {
         Some(dir) => dir.clone(),
@@ -1217,8 +1225,9 @@ struct ChartSetup {
 
 fn chart_setup(args: &ChartArgs) -> Result<ChartSetup> {
     let library = load_library(&args.library)?;
-    let printer = SNAPMAKER_U1;
+    let printer = args.printer.printer()?;
     let set = select_filaments(&library, &args.filaments)?;
+    printer::note_swaps(set.len(), &printer);
     let (darkest, lightest) = neutral_extremes(&set)?;
     let black = match &args.black {
         Some(query) => position_in(&library, &set, query, "--black")?,
@@ -2040,7 +2049,7 @@ fn compare(args: &CompareArgs) -> Result<()> {
 
 fn suggest_sets(args: &SuggestArgs) -> Result<()> {
     let library = load_library(&args.library)?;
-    let printer = SNAPMAKER_U1;
+    let printer = args.printer.printer()?;
     let required = args.require.iter().map(|q| library.find(q)).collect::<Result<Vec<_>, _>>()?;
     let candidates: Vec<usize> = (0..library.filaments.len())
         .filter(|&i| args.include_unowned || library.filaments[i].owned || required.contains(&i))
@@ -2050,7 +2059,7 @@ fn suggest_sets(args: &SuggestArgs) -> Result<()> {
     }
     let image = load_image(&args.image)?;
     let options = SuggestOptions {
-        set_size: args.count.unwrap_or(printer.tools),
+        set_size: args.count.unwrap_or(printer.filaments),
         results: args.top,
         required,
         crop: args.crop.as_ref().map(|c| [c[0], c[1], c[2], c[3]]),
@@ -2101,6 +2110,10 @@ fn main() -> Result<()> {
         Command::Depth(args) => run_model(args, &photogen_models::DEPTH),
         Command::Mask(args) => run_model(args, &photogen_models::SUBJECT),
         Command::Object(args) => object(args),
+        Command::Printers => {
+            printer::list();
+            Ok(())
+        }
     }
 }
 

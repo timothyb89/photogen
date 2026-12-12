@@ -51,6 +51,9 @@ pub struct Report {
     pub layers_heading: String,
     pub layers: Vec<LayerLine>,
     pub total: String,
+    /// What the changes of filament cost beyond a toolchanger's, on a
+    /// printer that feeds one nozzle.
+    pub changes: Option<String>,
 }
 
 /// Errors as the command line words them.
@@ -242,6 +245,7 @@ impl Report {
                 stats.small_regions(),
                 stats.tool_changes()
             ),
+            changes: settings.printer.changes_note(),
         }
     }
 
@@ -262,6 +266,7 @@ impl Report {
             self.layers.iter().map(|l| format!("  {}: {} regions, {} small; {}", l.number, l.regions, l.small, l.shares)),
         );
         lines.push(self.total.clone());
+        lines.extend(self.changes.clone());
         lines
     }
 }
@@ -271,13 +276,12 @@ mod tests {
     use super::*;
     use crate::pictures::tests::{filaments, image};
     use photogen_core::job::{Maps, Mode, Order, run};
-    use photogen_core::printer::SNAPMAKER_U1;
 
     #[test]
     fn a_flat_report_says_what_the_command_line_says() {
         let set = filaments();
         let settings = Settings { width_mm: 16.0, order: Order::Slabs, cover: vec![0], ..Settings::default() };
-        let planned = run(&image(120, 90), &Maps::default(), &set, &SNAPMAKER_U1, &settings).unwrap();
+        let planned = run(&image(120, 90), &Maps::default(), &set, &settings).unwrap();
         let report = Report::of(&planned, &set, &settings);
         assert_eq!(report.print, "Print: 16 x 12 mm, 40 x 30 px at 0.4 mm, 5 color layers of 0.08 mm on a 1 mm base");
         let e = &planned.stats.vs_source;
@@ -320,7 +324,7 @@ mod tests {
     fn a_relief_report_lists_its_ramps_and_heights() {
         let set = filaments();
         let settings = Settings { width_mm: 16.0, mode: Mode::Relief, layers: Some(8), ramps: 2, ..Settings::default() };
-        let planned = run(&image(60, 45), &Maps::default(), &set, &SNAPMAKER_U1, &settings).unwrap();
+        let planned = run(&image(60, 45), &Maps::default(), &set, &settings).unwrap();
         let report = Report::of(&planned, &set, &settings);
         assert!(report.print.contains("relief of up to 8 layers"));
         assert_eq!(report.detail[0], "Ramps, bottom to top, up to the tallest column that uses each:");
@@ -335,7 +339,7 @@ mod tests {
         let set = filaments();
         let maps = Maps { keep: Some(crate::pictures::tests::middle(120, 90)), ..Maps::default() };
         let settings = Settings { width_mm: 32.0, cutout: true, border_mm: 1.2, ..Settings::default() };
-        let planned = run(&image(120, 90), &maps, &set, &SNAPMAKER_U1, &settings).unwrap();
+        let planned = run(&image(120, 90), &maps, &set, &settings).unwrap();
         let (share, _) = planned.cutout_summary().unwrap();
         let report = Report::of(&planned, &set, &settings);
         // The lightest neutral filament makes the border when none is named.
@@ -359,7 +363,7 @@ mod tests {
 
         // A tab as thin as a 1.0 mm piece is warned of, as `simulate` says it.
         let thin = Settings { hang: photogen_core::cutout::Hang::Tab, base_thickness_mm: 0.6, ..settings };
-        let planned = run(&image(120, 90), &maps, &set, &SNAPMAKER_U1, &thin).unwrap();
+        let planned = run(&image(120, 90), &maps, &set, &thin).unwrap();
         let report = Report::of(&planned, &set, &thin);
         let (short, words) = report.tab_warning.clone().unwrap();
         assert_eq!(short, "1.00 mm tall: thin");

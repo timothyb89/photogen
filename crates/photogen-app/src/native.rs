@@ -14,7 +14,6 @@ use photogen_td1s::{Heard, Meter};
 use photogen_core::cutout::SubjectMask;
 use photogen_core::filament::Library;
 use photogen_core::job::Settings;
-use photogen_core::printer::Printer;
 use photogen_core::raster::LinearImage;
 use photogen_core::watch::Stage;
 use photogen_models::{Answer, Click, ModelFile, OBJECT_DECODER, OBJECT_ENCODER, Step};
@@ -34,7 +33,6 @@ const PICTURES: &[&str] = &["jpg", "jpeg", "png", "webp"];
 pub const MULTISAMPLING: u16 = 4;
 
 pub struct Native {
-    printer: Printer,
     /// Wakes the screen when an answer arrives.
     ctx: egui::Context,
     send: Sender<Event>,
@@ -52,10 +50,9 @@ pub struct Native {
 }
 
 impl Native {
-    pub fn new(ctx: egui::Context, printer: Printer) -> Self {
+    pub fn new(ctx: egui::Context) -> Self {
         let (send, receive) = channel();
         Self {
-            printer,
             ctx,
             send,
             receive,
@@ -494,7 +491,6 @@ impl Host for Native {
     }
 
     fn plan(&mut self, job: Job) {
-        let printer = self.printer;
         let stop = Arc::new(AtomicBool::new(false));
         self.planning = Some((job.ticket, stop.clone()));
         let (send, ctx) = (self.send.clone(), self.ctx.clone());
@@ -510,7 +506,7 @@ impl Host for Native {
                 }
                 !stop.load(Ordering::Relaxed)
             };
-            let result = Outcome::plan(&job, &printer, &watch).map(|mut outcome| {
+            let result = Outcome::plan(&job, &watch).map(|mut outcome| {
                 outcome.seconds = started.elapsed().as_secs_f64();
                 outcome
             });

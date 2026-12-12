@@ -14,7 +14,6 @@ use photogen_core::filament::{Filament, Imported, Library, Reading as MeterReadi
 pub use photogen_td1s::Found;
 use photogen_core::frame::neutral_extremes;
 use photogen_core::job::{Maps, Planned, Settings, run_watched};
-use photogen_core::printer::Printer;
 use photogen_core::raster::LinearImage;
 use photogen_core::texture::DepthMap;
 use photogen_core::watch::{Stage, Watch};
@@ -100,8 +99,8 @@ impl Outcome {
     /// Plans `job`, telling `watch` each stage, and prepares its pictures
     /// and report. This is the work that runs off the screen's thread. It
     /// ends with [`Error::Stopped`] when `watch` answers no.
-    pub fn plan(job: &Job, printer: &Printer, watch: Watch) -> Result<Self, Error> {
-        let planned = run_watched(&job.image, &job.maps, &job.set, printer, &job.settings, watch)?;
+    pub fn plan(job: &Job, watch: Watch) -> Result<Self, Error> {
+        let planned = run_watched(&job.image, &job.maps, &job.set, &job.settings, watch)?;
         let summary = Summary::of(&planned, job);
         Ok(Self { summary, set: job.set.clone(), seconds: 0.0, planned: Some(Arc::new(planned)) })
     }
@@ -390,7 +389,6 @@ mod tests {
 
     use super::*;
     use crate::pictures::tests::{filaments, image};
-    use photogen_core::printer::SNAPMAKER_U1;
 
     fn job() -> Job {
         Job {
@@ -409,7 +407,7 @@ mod tests {
             stages.borrow_mut().push(stage);
             true
         };
-        let result = Outcome::plan(&job(), &SNAPMAKER_U1, &watch);
+        let result = Outcome::plan(&job(), &watch);
         let stages = stages.into_inner();
         assert_eq!(stages.first(), Some(&Stage::Sizing));
         assert!(stages.contains(&Stage::Stacks) && stages.contains(&Stage::Measuring));
@@ -424,12 +422,12 @@ mod tests {
             *seen.borrow_mut() += 1;
             *seen.borrow() < 3
         };
-        let result = Outcome::plan(&job(), &SNAPMAKER_U1, &watch);
+        let result = Outcome::plan(&job(), &watch);
         assert!(matches!(result, Err(Error::Stopped)));
         assert!(matches!(ended(3, result), Event::Stopped { ticket: 3 }));
         // A plan that cannot be made is an error to show.
         let bad = Job { settings: Settings { base: 9, ..Settings::default() }, ..job() };
-        let failed = ended(4, Outcome::plan(&bad, &SNAPMAKER_U1, &|_| true));
+        let failed = ended(4, Outcome::plan(&bad, &|_| true));
         assert!(matches!(failed, Event::Planned { ticket: 4, result: Err(_) }));
     }
 }

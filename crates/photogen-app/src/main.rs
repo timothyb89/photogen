@@ -8,7 +8,6 @@ mod desktop {
     use eframe::egui;
     use photogen_app::app::{App, Remembered, Startup};
     use photogen_app::native::{MULTISAMPLING, Native, read_settings};
-    use photogen_core::printer::SNAPMAKER_U1;
 
     #[derive(Parser)]
     #[command(name = "photogen-app", version, about = "Plan multi-filament photo prints on screen")]
@@ -80,8 +79,8 @@ mod desktop {
             Box::new(move |cc| {
                 let remembered: Option<Remembered> =
                     if fresh { None } else { cc.storage.and_then(|s| eframe::get_value(s, eframe::APP_KEY)) };
-                let host = Native::new(cc.egui_ctx.clone(), SNAPMAKER_U1);
-                Ok(Box::new(App::new(Box::new(host), SNAPMAKER_U1, remembered, startup)))
+                let host = Native::new(cc.egui_ctx.clone());
+                Ok(Box::new(App::new(Box::new(host), remembered, startup)))
             }),
         )
         .map_err(|e| anyhow::anyhow!("{e}"))

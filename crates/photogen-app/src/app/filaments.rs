@@ -243,7 +243,7 @@ impl App {
                 self.library_error = None;
                 self.no_library = false;
                 if let Some(queries) = self.queries.take() {
-                    match Choice::from_queries(&library, &queries, self.printer.tools) {
+                    match Choice::from_queries(&library, &queries, self.settings.printer.filaments) {
                         Ok(choice) => self.choice = choice,
                         Err(e) => self.note(true, format!("--filaments: {e}")),
                     }
@@ -363,7 +363,7 @@ impl App {
     /// Starts a ranking of filament sets when one is due.
     pub(super) fn step_suggestions(&mut self, ctx: &egui::Context, now: f64) {
         self.suggesting.ask.required.retain(|label| self.choice.is_chosen(label));
-        self.suggesting.ask.set_size = self.suggesting.ask.set_size.clamp(1, self.printer.tools);
+        self.suggesting.ask.set_size = self.suggesting.ask.set_size.clamp(1, self.settings.printer.filaments);
         let key = self.suggest_key();
         self.suggesting.want(key, now);
         if let (Some(key), Some((_, image)), Some(library)) = (self.suggesting.due(now), &self.image, &self.library) {
@@ -433,7 +433,7 @@ impl App {
     }
 
     fn suggestions_contents(&mut self, ui: &mut Ui) -> Option<usize> {
-        let tools = self.printer.tools;
+        let tools = self.settings.printer.filaments;
         let owned_only = self.suggesting.ask.owned_only;
         let pool = self.library.as_ref().map_or(0, |l| {
             l.filaments.iter().filter(|f| !owned_only || f.owned || self.suggesting.ask.required.contains(&f.label())).count()
@@ -456,7 +456,7 @@ impl App {
             ui.separator();
             ui.label("Filaments per set:");
             ui.add(egui::DragValue::new(&mut ask.set_size).range(1..=tools))
-                .on_hover_text(format!("Normally one per tool; the {} has {tools}", self.printer.name))
+                .on_hover_text(format!("Normally as many as the printer holds; the {} holds {tools}", self.settings.printer.name))
                 .accessible_name("Filaments per set");
         });
         if !self.choice.chosen.is_empty() {
@@ -637,7 +637,7 @@ impl App {
             let text = format!(
                 "Choose the filaments to print with: tick up to {} on the left, or let Suggest… rank sets of them by how \
                  closely they print this image.",
-                self.printer.tools
+                self.settings.printer.filaments
             );
             return Some((text, Some(NextStep::Suggest)));
         }
@@ -699,7 +699,8 @@ impl App {
             );
             ui.add(egui::Label::new(RichText::new(words).weak()).wrap()).on_hover_text(makers_figures_words());
         }
-        let tools = self.printer.tools;
+        let tools = self.settings.printer.filaments;
+        let holder = self.settings.printer.holder();
         let chosen = self.choice.chosen.len();
         let text = if !library.filaments.iter().any(|f| f.owned) {
             "None of these filaments is marked as one you have, so none is offered. Tick the ones you have under Manage…"
@@ -708,11 +709,11 @@ impl App {
             "Next: open an image above. Then tick the filaments to print with, or let Suggest… pick them.".to_string()
         } else if chosen == 0 {
             format!(
-                "Next: tick up to {tools} filaments to print with, one per tool, or press Suggest… to rank sets of \
+                "Next: tick up to {tools} filaments to print with, one per {holder}, or press Suggest… to rank sets of \
                  them by how closely they print this image."
             )
         } else if chosen < tools.min(library.filaments.iter().filter(|f| f.owned).count()) {
-            format!("{chosen} of {tools} tools used: more filaments give more colors to mix.")
+            format!("{chosen} of {tools} {holder}s used: more filaments give more colors to mix.")
         } else {
             return;
         };

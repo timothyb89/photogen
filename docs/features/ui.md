@@ -20,6 +20,10 @@ worker so the page stays live, shows the stage and can stop a plan; it
 makes depth maps and picks the subject by clicking in a second worker, on threads where the page is cross-origin isolated,
 loaded only when first asked for, with the desktop's maps and plans (in
 headless Chrome; untried by hand), but cannot run the subject model.
+The printer is chosen from five templates or described, in a window the
+toolbar opens and as the set-up guide's first step, and Image, Filaments
+and Settings are three resizable panels (both seen only through the
+screenshot harness).
 **Code:** the `photogen-app` crate (egui): `native.rs` answers the screen
 on the desktop and `web.rs` in a browser, with `web/planning.rs` handing
 work to the worker; `crossing.rs` (what crosses to the worker and back,
@@ -184,11 +188,22 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
   web-sys bindings are needed.
 
 - **A toolbar along the top.** Open an image, export a 3MF (with the
-  frame option, disabled with its reason for a cutout), draw the crop, and
-  open or close the statistics.
-- **Inputs, on the left.** Two parts with a split the user drags: the
-  image, its maps and the filaments above, the settings below. The column's
-  width and the split are remembered. An image, opened or dropped on the
+  frame option, disabled with its reason for a cutout), draw the crop,
+  and on the right "Printer: <name>", which opens the printer's window,
+  and the statistics' switch.
+- **Inputs, on the left: three panels.** Image (the image and its maps,
+  with the cutout's controls under the mask), Filaments (the library,
+  the calibration and the filaments to print with) and Settings, stacked
+  in a column, each with its heading, each scrolling within itself, the
+  edges between them dragged to resize them. Image and Filaments start at
+  17% and 43% of the column's height and Settings has the rest (at the
+  screenshots' 1600 x 1000 window 161 and 407 points, leaving the
+  settings about 375; at 1024 x 700, 110 and 278, leaving about 255); none goes below 90 points. The
+  column's width and the two heights are remembered; a remembered state
+  from before the panels keeps its width and starts the heights afresh.
+  They are stacked rather than side by side because three columns left
+  the two pictures under 500 points wide at 1280 (a browser tab's usual
+  width), while stacked the pictures keep the rest of the window. An image, opened or dropped on the
   window, an optional depth map and an optional subject mask. A depth map brings
   texture with it, at the height the core starts from, with controls for
   its height (to 8 mm), smoothing, terrace steps and what its steep parts
@@ -274,7 +289,33 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
     only the subject mask, and hands back a mask at the whole image's size;
     asking it for one object among several, each for a level of its own,
     is a new target and what to do with the mask, not a new view.
-- **Suggested filaments** ("Suggest…" in the Filaments section) rank sets
+- **The printer** (`app/printer.rs`). "Printer: <name>" in the toolbar
+  opens a window, at any time, and the set-up guide's first step holds
+  the same controls: the template to start from (the five of
+  [export](export.md), and "Your own: <name>" once the user has described
+  one), its name, how it changes filament (a toolhead for each, or one
+  nozzle fed by a filament changer), the filaments it holds (1 to 16), its
+  bed (width by depth, in mm) and its nozzle: 0.2, 0.4, 0.6 or 0.8 at a
+  click, or any value from 0.1 to 2 mm typed or dragged. Under them, for a
+  template, the maker's specification it came from with its address; a
+  line that every measurement so far was printed with a 0.4 mm nozzle and
+  0.08 mm layers, so a plan at another is the model's prediction (in the
+  warning colour when the nozzle is not 0.4 mm); and for a fed nozzle the
+  sentence the statistics carry about its changes. A change plans again.
+  The printer is part of the settings ([export](export.md) says why), so
+  it is remembered with them, kept by "Defaults", and taken from a loaded
+  settings file with a note in the status line when that changes it. A
+  printer that is no template is also kept as the user's own, to go back
+  to. What follows the printer: the printed width's slider runs to the
+  bed's width, the pixel size's "auto" is the nozzle, the thin-width
+  warnings measure against the nozzle, the filament list lets up to as
+  many be chosen as the printer holds and numbers them "tool 1" on a
+  toolchanger and "slot 1" on a fed nozzle, with an orange line when more
+  are chosen than it holds (from a printer changed under them; they are
+  kept), and "Suggest…" ranks sets of as many as it holds, following a
+  change. A fed nozzle's plan has the changes sentence under "Total:" in
+  the statistics and on the status line's headline's hover.
+- **Suggested filaments** ("Suggest…" in the Filaments panel) rank sets
   through the core's own ranking, as `photogen suggest` does: the image,
   the crop in force and, for a cutout, its subject, judged as a flat print
   of the settings' layers. Options: owned only (on), filaments per set (one
@@ -287,7 +328,7 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
   the image, crop, subject, library or options last changed, one at a
   time; a ranking whose inputs changed, or that ends after the window is
   closed, is let go.
-- **The filament library** ("Manage…" beside the library) lists every
+- **The filament library** ("Manage…" beside the library, in the Filaments panel) lists every
   filament with swatch, brand, name, material, TD, an owned tick and the
   measured mark, with a filter. Filaments are added and changed in a form
   (color by picker or `#rrggbb`, TD, material, brand, name, owned) and
@@ -332,7 +373,7 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
   again. In a browser the meter is read over Web Serial (see "In a
   browser" above).
 - **The first run: the set-up guide** (`app/wizard.rs`, a window titled
-  "Set up your filaments"). It opens by itself when all three hold:
+  "Set up your printer and filaments"). It opens by itself when all three hold:
   nothing is remembered from an earlier run (the screen's saved state:
   eframe's storage on the desktop, the page's storage in a browser; the
   desktop's `--fresh` and the page's `?fresh` count as nothing
@@ -341,7 +382,12 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
   is HueForge's personal library read in its place). It never opens by
   itself for anyone with a library of their own or a remembered run, and
   it is reopened on purpose with "Set-up guide…" in the library window or
-  "Choose your filaments…" in the empty Filaments section.
+  "Choose your filaments…" in the empty Filaments panel, at its second
+  step, with the first a click back.
+  0. *Which printer do you print on?* Opened by itself, the guide starts
+     here, with the U1 chosen: the printer's controls as its window has
+     them (above), and "Next: your filaments". The next step says "Printing
+     on the <name>." with "Change the printer…" to come back.
   1. *Where do your filaments come from?* From HueForge: on the desktop,
      "Use HueForge's filament library" when it is found (only read), and
      "Another library file…"; in a browser, a file to upload. Or "Choose
@@ -350,7 +396,7 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
      figures are a weaker guide than a measurement (15.4 against 2.3 on a
      printed sheet), and that the 8 marked measured plan with this
      project's measurements. Or "Add my filaments by hand instead", which
-     closes the guide and opens the add form; the empty Filaments section
+     closes the guide and opens the add form; the empty Filaments panel
      then says what it said before, with the guide among its ways in.
   2. *Which of these do you have?* The filaments offered, with a filter
      (name, product line, brand, and older line names such as PolyTerra),
@@ -465,7 +511,9 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
   gives the slicing instructions. A cutout cannot be framed, and the
   screen says why.
 - **Between runs** it remembers the library, calibration, filaments,
-  settings, whether the statistics are open and the left column's sizes.
+  settings with the printer among them, the user's own printer, whether
+  the statistics are open, the left column's width and the heights of
+  its Image and Filaments panels.
 - **Room for what comes next.** Corrections to a map (touching up the
   subject) belong on its row; choosing among several objects is the
   picking view asked for another target.
@@ -898,6 +946,16 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - A HueForge user who chooses Polymaker's list in the guide gets a library
   of that list only; HueForge's filaments are brought in afterwards with
   Import.
+- **The printer's window, the guide's printer step and the three panels**
+  were seen only in the screenshot harness (`panels_and_printer` and
+  `first_run`; `panels*.png`, `printer-*.png` and `first-run-0-*.png` in
+  `out/app/`), at 1600 x 1000, 1280 x 800 and 1024 x 700 points, and not
+  in a browser. At 1024 x 700 the Filaments panel shows the library rows
+  and about four filaments before it scrolls. Dragging the panels' edges
+  was not tried; their heights are kept as drawn.
+- **A printer changed under a chosen set is not trimmed to it**: the
+  filaments chosen stay and the list says that more are chosen than the
+  printer holds, as the command line notes manual swaps.
 
 ## Tasks
 
@@ -955,8 +1013,9 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - [ ] The image models driven by hand in a real browser, a fetch from Hugging Face shown in the window included
 - [x] The image models on a pool of threads where the page is cross-origin isolated (`_headers`), on one thread where it is not, both built by `just web`
 - [ ] The threaded build published and tried on Cloudflare Pages
-- [ ] Filaments in a panel of its own, resizable, beside Image and Settings
-- [ ] The printer chosen from templates or described in the app, and asked for in the set-up guide
+- [x] Filaments in a panel of its own, resizable, beside Image and Settings
+- [x] The printer chosen from templates or described in the app, and asked for in the set-up guide
+- [ ] The printer's window, the set-up guide's printer step and the three panels tried by hand
 - [ ] Detail slider wired to the core's detail control
 - [x] Filament screen: library and calibration loading, measured marks, and suggestions for the image, crop and subject on screen
 - [ ] Suggestions in the filament screen that give their reasons

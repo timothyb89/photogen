@@ -22,6 +22,7 @@ use eframe::egui::{Pos2, Rect, Shape, TextureId, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use photogen_app::app::{App, GuideStep, Startup};
+use photogen_core::printer::{SNAPMAKER_U1, template};
 use photogen_app::crop::Handle;
 use photogen_app::host::{Event, ExportRequest, FileKind, Host, Job, MeterNews};
 use photogen_app::maps::{Made, MapJob, MapKind, ModelState, ModelUse};
@@ -35,7 +36,6 @@ use photogen_core::export::{CornerShift, EMPTY, PrintVolume, VolumeLayer};
 use photogen_core::filament::Library;
 use photogen_core::job::{Mode, Settings};
 use photogen_core::raster::LinearImage;
-use photogen_core::printer::SNAPMAKER_U1;
 use photogen_core::cutout::{BorderHeight, Hang};
 use photogen_core::texture::Steep;
 use photogen_core::watch::Stage;
@@ -208,26 +208,35 @@ fn screen(startup: Startup) -> Screen {
     screen_at(startup, 1.0)
 }
 
+/// The window's size, in points, unless a picture asks for another.
+const WINDOW: [f32; 2] = [1600.0, 1000.0];
+
 /// The screen drawn at `pixels_per_point` pixels to a point.
 fn screen_at(startup: Startup, pixels_per_point: f32) -> Screen {
-    screen_for(startup, pixels_per_point, None)
+    screen_for(startup, pixels_per_point, None, WINDOW)
+}
+
+/// The screen in a window of `size` points, as a smaller window or a
+/// browser's tab might be.
+fn screen_sized(startup: Startup, size: [f32; 2]) -> Screen {
+    screen_for(startup, 1.0, None, size)
 }
 
 /// The screen as a newcomer sees it, their own library kept in `dir`.
 fn newcomers_screen(dir: PathBuf) -> Screen {
-    screen_for(Startup::default(), 1.0, Some(dir))
+    screen_for(Startup::default(), 1.0, Some(dir), WINDOW)
 }
 
-fn screen_for(startup: Startup, pixels_per_point: f32, newcomer: Option<PathBuf>) -> Screen {
+fn screen_for(startup: Startup, pixels_per_point: f32, newcomer: Option<PathBuf>, size: [f32; 2]) -> Screen {
     let (hold, held, told) = (Rc::new(Cell::new(false)), Rc::new(RefCell::new(None)), Rc::new(RefCell::new(Vec::new())));
     let fresh = Rc::new(Cell::new(false));
     let host = (hold.clone(), held.clone(), told.clone(), fresh.clone(), newcomer);
-    let builder = Harness::builder().with_size(vec2(1600.0, 1000.0)).with_pixels_per_point(pixels_per_point);
+    let builder = Harness::builder().with_size(vec2(size[0], size[1])).with_pixels_per_point(pixels_per_point);
     let harness = builder.wgpu().build_eframe(move |cc| {
-        let native = Native::new(cc.egui_ctx.clone(), SNAPMAKER_U1);
+        let native = Native::new(cc.egui_ctx.clone());
         let newcomer = host.4.is_some();
         let host = Holding { native, hold: host.0, held: host.1, told: host.2, fresh: host.3, newcomer: host.4 };
-        let mut app = App::new(Box::new(host), SNAPMAKER_U1, None, startup);
+        let mut app = App::new(Box::new(host), None, startup);
         // Only a newcomer's screen is a first run, which the set-up guide opens for.
         if !newcomer {
             app.close_wizard();
@@ -846,6 +855,17 @@ fn first_run() {
     let Screen { mut harness, told, .. } = newcomers_screen(dir.clone());
     harness.run_steps(6);
     assert!(harness.state().wizard_open(), "the guide opens by itself on a first run");
+    // First the printer, the U1 to begin with; then a fed nozzle, which
+    // says what its changes cost; then back to the U1 for the rest.
+    assert_eq!(harness.state().wizard_step(), GuideStep::Printer);
+    harness.run_steps(6);
+    save(&mut harness, "first-run-0-printer");
+    harness.state_mut().set_printer(template("x1c").unwrap().printer.clone());
+    harness.run_steps(6);
+    save(&mut harness, "first-run-0-printer-x1c");
+    harness.state_mut().set_printer(SNAPMAKER_U1);
+    harness.state_mut().wizard_go(GuideStep::Source);
+    harness.run_steps(12);
     save(&mut harness, "first-run-1-guide");
 
     // Polymaker's list, nothing ticked.
@@ -918,6 +938,50 @@ fn first_run() {
     harness.state_mut().open_library_window(true);
     harness.run_steps(4);
     save(&mut harness, "first-run-10-add-by-hand");
+}
+
+/// The three panels on the left, Image, Filaments and Settings, at the size
+/// the other pictures use and at two smaller windows; then the printer's
+/// window, and a plan for a printer that feeds one nozzle. Needs the photo
+/// and HueForge's library.
+#[test]
+#[ignore = "needs a photo (PHOTOGEN_APP_IMAGE) and HueForge's library; run with --ignored"]
+fn panels_and_printer() {
+    let Ok(image) = std::env::var("PHOTOGEN_APP_IMAGE") else {
+        panic!("set PHOTOGEN_APP_IMAGE to a photo");
+    };
+    let startup = || Startup {
+        image: Some(image.clone().into()),
+        calibration: Some(repository().join("calibration.json")),
+        filaments: FILAMENTS.split(',').map(String::from).collect(),
+        ..Startup::default()
+    };
+    for (size, name) in [(WINDOW, "panels"), ([1280.0, 800.0], "panels-1280x800"), ([1024.0, 700.0], "panels-1024x700")] {
+        let Screen { mut harness, .. } = screen_sized(startup(), size);
+        wait_for_plan(&mut harness);
+        save(&mut harness, name);
+        let kept = harness.state().remembered();
+        println!(
+            "{name}: Image {:.0} and Filaments {:.0} points high, the column {:.0} wide",
+            kept.image_height.unwrap(),
+            kept.filaments_panel_height.unwrap(),
+            kept.left_width.unwrap()
+        );
+        if name == "panels" {
+            harness.state_mut().set_printer_window(true);
+            harness.run_steps(6);
+            save(&mut harness, "printer-window");
+            harness.state_mut().set_printer(template("x1c").unwrap().printer.clone());
+            wait_for_plan(&mut harness);
+            harness.state_mut().set_printer_window(false);
+            harness.state_mut().set_statistics_open(true);
+            harness.run_steps(20);
+            let report = harness.state().report().unwrap();
+            let changes = report.changes.clone().expect("a fed nozzle's changes are said to cost more");
+            println!("{}\n{changes}", report.total);
+            save(&mut harness, "printer-x1c-statistics");
+        }
+    }
 }
 
 /// The set-up guide's second step for someone coming from HueForge: their
