@@ -224,6 +224,8 @@ Made by the user:
 | 2026-12-10 | Backlog, once hosting is settled: build tooling beyond documented shell lines (a justfile, say) and a workflow that builds and publishes. |
 | 2026-12-10 | The browser page is hosted on Cloudflare Pages, built and published by GitHub Actions. The model files come from Hugging Face for now; Cloudflare R2 is the fallback if that fails. |
 | 2026-12-11 | On a first run with no configuration of the user's own, a wizard asks where their filaments come from: an import from HueForge, or Polymaker's published definitions, which therefore ship with the tool; it then has them mark the filaments they own. Taken to settle the two questions open on the starter set: filaments are owned only when the user says so, and what is shown for them is the maker's figure. |
+| 2026-12-11 | Polymaker's published colors and TDs are included with the tool, with attribution. |
+| 2026-12-11 | The browser page runs its image models on threads: the host chosen can set the headers that needs, so the user sees no downside. |
 
 Open, waiting on the user:
 
@@ -281,17 +283,6 @@ Open, waiting on the user:
   width asked for is the piece's without it; a hole's wall is at least
   1.2 mm, a tab's 2 mm with 2.5 mm fillets and its hole 0.8 mm from the
   subject ([depth and texture](features/depth-and-texture.md)).
-- Whether the browser page should run its image models on threads.
-  Measured in headless Chrome on the frog: picking's photo seen in 0.8 s
-  instead of 2.5, a click answered in 0.05 s instead of 0.14, a depth map
-  run in 1.3 s instead of 6. It needs the page cross-origin isolated (two
-  headers, which Cloudflare Pages can set from a `_headers` file), the
-  model worker's program built with a nightly Rust and the standard
-  library rebuilt, and `wasm-bindgen-rayon` (MIT OR Apache-2.0); the
-  page's own program and the planning worker could stay as they are.
-  Fetching the model files from Hugging Face under isolation should work,
-  as the fetch is a CORS one, but was not tried
-  ([depth and texture](features/depth-and-texture.md)).
 - Whether to look for a smaller subject model for the browser, where
   BiRefNet lite runs out of memory, or leave "Find" to the desktop and
   "Pick…" to the browser ([depth and texture](features/depth-and-texture.md)).
