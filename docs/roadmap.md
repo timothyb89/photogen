@@ -230,6 +230,8 @@ Made by the user:
 | 2026-12-11 | Backlog: "Filaments" becomes a dedicated, resizable panel alongside Image and Settings. |
 | 2026-12-11 | Next to build, agreed: objects on levels in the app, and the printer configuration with the Filaments panel. |
 | 2026-12-11 | The dog cutout is the candidate for the 0.2 mm nozzle trial, once all four nozzles are swapped. |
+| 2026-12-11 | Publishing: a push to master publishes the browser page to Cloudflare Pages' preview environment, and a push of a tag or release to production. Previews under the user's own domain would be useful and are less necessary. |
+| 2026-12-11 | Publishing: a push to master publishes the browser page to Cloudflare Pages' preview environment, and a push of a tag or release to production. Previews under the user's own domain would be useful and are less necessary. |
 
 Open, waiting on the user:
 
