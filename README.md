@@ -1,0 +1,114 @@
+# photogen
+
+A tool to turn your photos into 3D printable objects.
+
+[Try it in your browser!](https://photogen.cursed.industries/) <sup><a href="https://photogen-preview.cursed.industries/">Preview version</a></sup>
+
+## Screenshot
+
+<p align="center">
+    <a href="docs/screenshot.png"><img src="docs/screenshot.png" alt="Screenshot" width="700"></a><br>
+    <i>Image: <a href="https://en.wikipedia.org/wiki/Ad%C3%A9lie_penguin#/media/File:Hope_Bay-2016-Trinity_Peninsula%E2%80%93Ad%C3%A9lie_penguin_(Pygoscelis_adeliae)_04.jpg">Andrew Shiva / Wikipedia</a></i>
+</p>
+
+## What is it?
+
+Inspired by [HueForge](https://shop.thehueforge.com/) and
+[OrcaSlicer-FullSpectrum](https://github.com/ratdoux/OrcaSlicer-FullSpectrum),
+this analyzes photos along with a library of filaments, and produces a printable
+mesh that mixes filaments to approximate colors from the source photo. It runs
+entirely locally, in the browser or on the desktop.
+
+Unlike HueForge, it's designed for use with photos, and does not require layers
+to be a single color; it will freely mix filaments within a single layer to
+achieve a target color for a given pixel in the reference image.
+
+Beyond generating meshes for flat images, it can further process the image to
+generate a cutout (automatically extracting the subject if desired) and use a
+depth map for additional surface texturing. Individual image segments can even
+be further segmented and raised for a diorama-like effect.
+
+It runs entirely locally and requires no network access, except to download
+models for depth estimation and image segmentation, which 
+
+## Requirements
+
+* A 3D printer with a toolchanger or AMS. Toolchangers like the Snapmaker U1 or
+  Prusa XL are ideal, but not strictly necessary: with reasonably deep (3-4mm)
+  of texturing and 4 filaments, you can usually expect fewer than 200 tool
+  changes as a reasonable upper bound, which is doable on any AMS-style printer.
+  Flat images will be fewer (potentially 20 or so). 
+* Nozzles: 0.4mm or smaller. 0.4mm produces results with a somewhat pastel
+  painting effect, and 0.2mm meaningfully improves effective resolution.
+* Calibration: make sure your flow rates are well calibrated for the selected
+  filaments. You might even consider overextruding slightly, especially on the
+  lighter filaments, to better fill gaps.
+* Only OrcaSlicer has been tested with the generated .3mf files, YMMV with other
+  slicers.
+* A desktop browser. It technically runs on mobile browsers but the UI is not
+  designed for mobile and you won't like the result.
+
+## Quick Start
+
+1. Open the app in your browser at https://photogen.cursed.industries/
+2. Configure your printer and filament library. You can start with Polymaker's
+   published filaments as a template if you want to test the app quickly.
+3. Drag and drop an image onto the app.
+4. Under "Filaments", use the "Suggest" button to build a filament set
+   recommendation and select it.
+5. Once it finishes processing, you can export the .3mf and print.
+
+**To use advanced features**:
+- To add texturing, under Image -> Depth map, press "Make". You'll be prompted
+  to download the depth model on the first try. Once it finishes processing,
+  adjust the texture height as much as you like.
+
+  Use the view mode selector dropdowns above the image previews to switch to 3D
+  mode to see texture effects.
+- To generate a cutout, use "Pick..." and click on the subject you want to cut
+  out. You'll be prompted to download models on the first use. (The automatic
+  and higher-quality model currently only works in the desktop app.)
+
+**When printing**:
+- Set infil to 100% rectilinear (OrcaSlicer will prompt you to switch to
+  rectilinear)
+- Use 0.08mm layers, or whichever value you have configured in the app's "Layer
+  height" setting
+- Make sure your nozzle size matches what's configured in the app.
+- The objects in the slicer are named after the color configured in the app.
+  **Ensure these objects and their filaments are assigned correctly in the
+  slicer**.
+
+## Features
+
+- Works on arbitrary photos
+- Automatically suggests the best filaments from your library
+- Can generate a depth map using [Depth Anything V2](https://github.com/DepthAnything/Depth-Anything-V2)
+  and use the result to add texture to the image.
+- Can automatically generate cutouts with [BiRefNet Lite](https://github.com/zhengpeng7/birefnet)
+  (automatic, high quality) or [MobileSAM](https://github.com/chaoningzhang/mobilesam)
+  (runs in the browser, supports user-specified include/exclude points).
+- Can add holes or tabs to the resulting mesh so the result can be used on a
+  keychain or as a hanging ornament.
+- Runs entirely locally, so your images are never shared.
+- Can import filament libraries from your local HueForge library.
+- Supports Biqu's TD1s filament sensor to easily import colors and TD values
+  into your filament library, including over WebSerial in the browser.
+
+## Roadmap
+
+See [`TODO.md`](./TODO.md) for current status. Various features being considered
+include:
+- Supporting batched manual filament swaps in the planner, likely in tandem with
+  levels, so objects at a given level can use different sets of filament.
+- Lithophane mode, for back-lit scenes instead of front-lit.
+
+## LLM use disclosure
+
+All the code was written using Claude, primarily Fable 5.2 for planning and core
+implementation. You can see the planning documents I used in the
+[`docs/` folder](./docs/).
+
+## License
+
+MIT or Apache 2.
