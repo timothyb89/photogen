@@ -3,9 +3,11 @@
 The repository, its checks, its license and its documentation.
 
 **Status:** code, tests and docs are committed (from 2026-12-08); one
-command runs each build and check (`just`); workflows that run the checks
-and publish the browser page to Cloudflare Pages are written and have
-never run, since there is no remote; there is no license file.
+command runs each build and check (`just`); the workflow that publishes
+the browser page to Cloudflare Pages has built and uploaded it once, to the
+preview environment, and has since been changed to send master to preview
+and a tag to production, which has not run; whether the checks workflow has
+run is not known here; there is no license file.
 
 ## What exists
 
@@ -73,17 +75,34 @@ never run, since there is no remote; there is no license file.
   web-models-threads` (the model worker's two programs alone) and `just
   serve`. Its recipes are plain commands, run by PowerShell on
   Windows and sh elsewhere. `just check` and `just web` were run on this
-  Windows machine with the model worker (2026-12-11); the sh side has not
-  been run.
-- Two GitHub workflows, written from the actions' documentation and never
-  run: `ci.yml` runs `just check` on Windows for every push and pull
-  request; `publish.yml` builds the page on Linux with `just web-tools` (which
-  installs the pinned nightly) and `just web` and
-  uploads `out/web` to Cloudflare Pages with `cloudflare/wrangler-action`
-  when master changes. The second needs two secrets
+  Windows machine with the model worker (2026-12-11); on Linux `just web-tools` and
+  `just web` ran in the publishing workflow that day, by the user's report,
+  and `just check` has not been run there.
+- Two GitHub workflows, written from the actions' documentation.
+  `ci.yml` runs `just check` on Windows for every push and pull request.
+  `publish.yml` builds the page on Linux with `just web-tools` (which
+  installs the pinned nightly) and `just web` and uploads `out/web` to
+  Cloudflare Pages with `cloudflare/wrangler-action`. It needs two secrets
   (`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`) and a variable
-  (`CLOUDFLARE_PAGES_PROJECT`), and the Pages project's production branch
-  set to `master`.
+  (`CLOUDFLARE_PAGES_PROJECT`).
+- Where a published page lands. A Pages project has two environments,
+  production and preview, and no way to promote an upload from one to the
+  other. An upload is labelled with a branch name: the project's production
+  branch means production (`<project>.pages.dev` and the project's own
+  domains), any other name means preview, at `<name>.<project>.pages.dev`
+  and at an address of its own for that one upload. So `publish.yml` never
+  uses the name of the branch it built from. It asks Cloudflare for the
+  project's production branch and labels the upload with that for a push of
+  a `v*` tag, and with `preview` for a push to master, so the latest master
+  is always at `preview.<project>.pages.dev`. Run by hand it asks which. It
+  stops before building if Cloudflare names no production branch, or names
+  one called `preview`. The project's production branch needs no setting:
+  whatever it is, only a tag is published under it.
+- A preview under a domain of the user's own is Cloudflare's "custom
+  domain on a branch": add the domain to the project in the dashboard, then
+  point its CNAME record at `preview.<project>.pages.dev`. Cloudflare's
+  page says it works only with a proxied record in Cloudflare's own DNS;
+  otherwise the domain shows production. Not set up or tried.
 - This documentation, with upkeep rules in [../../AGENTS.md](../../AGENTS.md).
 
 ## Decisions waiting on the user
@@ -116,5 +135,6 @@ never run, since there is no remote; there is no license file.
 - [ ] A notices file naming the MPL and LGPL code a build includes, shipped with the app and the browser page
 - [ ] Continuous integration running tests, clippy and the browser-target check (written: `.github/workflows/ci.yml`; not yet run)
 - [x] One command for each build (desktop, browser page), in place of the documented shell lines
-- [ ] The browser page built and published to Cloudflare Pages by a workflow (written: `.github/workflows/publish.yml`; not yet run)
-- [ ] A remote on GitHub, with the Cloudflare token, account and project name the publishing workflow needs
+- [x] The browser page built on Linux and uploaded to Cloudflare Pages by a workflow (ran 2026-12-11, by the user's report; the upload landed in preview)
+- [x] A remote on GitHub, with the Cloudflare token, account and project name the publishing workflow needs
+- [ ] A push to master published to the preview environment and a `v*` tag to production (written: `.github/workflows/publish.yml`; not yet run in this form)

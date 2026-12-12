@@ -3297,3 +3297,42 @@ all numbers are predictions from the model; nothing was printed.
   (141 to 286) and the Filaments panel gave exactly that; removing them
   gave it back but for the one line saying a level was removed.
 - Tests: 354 pass, 15 ignored.
+
+## 2026-12-11: the first publish to Cloudflare Pages, and its environments
+
+- The user ran the publishing workflow: it built the page on Linux and
+  uploaded it, and the upload landed in the project's preview environment,
+  at an address made from the upload's id, not at the configured domain.
+  They found no way to promote it. (Their report; the run's log was not
+  read here.)
+- Why, from Cloudflare's documentation read that day. A project has a
+  production and a preview environment. An upload by `wrangler pages
+  deploy` carries a branch name, taken from the checkout when `--branch`
+  is not given; "To deploy assets to a preview environment, run: `npx
+  wrangler pages deploy <OUTPUT_DIRECTORY> --branch=<BRANCH_NAME>`", and a
+  production one is made with `--branch <PRODUCTION BRANCH>`. The upload
+  was labelled `master`, so the project's production branch is some other
+  name. Which name was not looked up; `main` is a guess.
+- A project made by direct upload has no setting for its production branch
+  in the dashboard; it is changed with a PATCH of `production_branch` to
+  `/accounts/{account_id}/pages/projects/{project_name}`, and read with a
+  GET of the same address (`result.production_branch`, by that page's
+  example).
+- A custom domain can show a preview branch: add it to the project, then
+  point its CNAME at `<branch>.<project>.pages.dev`. "This setup is only
+  supported when using a proxied Cloudflare DNS record"; with another DNS
+  provider or an unproxied record the domain "will be sent to the
+  production branch". Nothing was found that puts each upload's own
+  address under a custom domain.
+- The workflow now labels a master push `preview` and a `v*` tag with the
+  production branch it reads from Cloudflare. Not run on GitHub. Its
+  name-choosing step was run here against made-up answers, with stand-ins
+  for `curl` and `jq` (this machine has no `jq`, so the filter itself was
+  not run): preview and production each chose the right name for a
+  production branch of `main` and of `master`, and the step stopped for a
+  production branch called `preview`, for an answer with no project, and
+  for a failed request.
+- Sources: developers.cloudflare.com/pages/get-started/direct-upload,
+  /pages/configuration/branch-build-controls,
+  /pages/how-to/custom-branch-aliases,
+  /pages/functions/wrangler-configuration, and the API's "get project".

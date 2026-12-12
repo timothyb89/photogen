@@ -1,5 +1,19 @@
-# Builds the browser page (`just web`) and publishes it to Cloudflare Pages
-# when master changes, or when run by hand.
+# Builds the browser page (`just web`) and publishes it to Cloudflare Pages:
+#
+#   a push to master    the preview environment, at
+#                       preview.<project>.pages.dev
+#   a push of a v* tag  the production environment, at <project>.pages.dev
+#                       and the project's own domains
+#   run by hand         whichever is chosen
+#
+# A Pages project has two environments, production and preview, and no way
+# to promote a deployment from one to the other. Which one an upload lands
+# in is decided by the branch name it is labelled with: the project's
+# production branch means production, any other name means preview, with
+# its own address `<name>.<project>.pages.dev`. So this workflow never
+# labels an upload with the branch it was built from. It asks Cloudflare
+# for the project's production branch and uses that name for a release, and
+# the name `preview` for everything else.
 #
 # Needs, in the repository's settings:
 #   secret   CLOUDFLARE_API_TOKEN       a token allowed to edit Cloudflare Pages
@@ -10,10 +24,23 @@ name: publish
 on:
   push:
     branches: [master]
+    tags: ['v*']
   workflow_dispatch:
+    inputs:
+      environment:
+        description: Where to publish
+        type: choice
+        options: [preview, production]
+        default: preview
 
+env:
+  # A tag is a release; anything else is a preview unless asked otherwise.
+  ENVIRONMENT: ${{ github.event_name == 'workflow_dispatch' && inputs.environment || (startsWith(github.ref, 'refs/tags/') && 'production' || 'preview') }}
+
+# One upload at a time to each environment; a newer one replaces an older
+# one still building. A preview never holds up or cancels a release.
 concurrency:
-  group: publish
+  group: publish-${{ github.event_name == 'workflow_dispatch' && inputs.environment || (startsWith(github.ref, 'refs/tags/') && 'production' || 'preview') }}
   cancel-in-progress: true
 
 permissions:
@@ -25,6 +52,33 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # Before the long build, so that a wrong token or project name fails
+      # in seconds.
+      - name: Find the name to publish under
+        id: target
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PROJECT: ${{ vars.CLOUDFLARE_PAGES_PROJECT }}
+        run: |
+          production=$(curl --fail --silent --show-error \
+            --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$PROJECT" \
+            | jq --raw-output '.result.production_branch // empty')
+          if [ -z "$production" ]; then
+            echo "::error::Cloudflare did not name a production branch for the Pages project '$PROJECT'"
+            exit 1
+          fi
+          if [ "$ENVIRONMENT" = production ]; then
+            branch=$production
+          elif [ "$production" = preview ]; then
+            echo "::error::The Pages project's production branch is called 'preview', so a preview would be published as a release"
+            exit 1
+          else
+            branch=preview
+          fi
+          echo "Publishing to $ENVIRONMENT as '$branch' (the project's production branch is '$production')"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
@@ -43,5 +97,5 @@ jobs:
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy out/web --project-name=${{ vars.CLOUDFLARE_PAGES_PROJECT }}
+          command: pages deploy out/web --project-name=${{ vars.CLOUDFLARE_PAGES_PROJECT }} --branch=${{ steps.target.outputs.branch }}
           gitHubToken: ${{ secrets.GITHUB_TOKEN }}
