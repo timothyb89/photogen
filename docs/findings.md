@@ -3176,3 +3176,14 @@ The model worker alone, in a scratch page under the same headers
   strength, so those two questions stay open.
 - **Their plan for it:** a good candidate to print again with 0.2 mm
   nozzles once all four are swapped over.
+
+## 2026-12-11: the dog cutout's border and tab, judged
+
+- **Border.** The user, with the printed dog cutout in hand (a following
+  border, ramped gently where the subject steps): "border smoothing
+  worked well".
+- **Tab.** "Robust enough as is", at the defaults (2 mm wall, 2.5 mm
+  fillets) on a 4 mm piece; they note the controls to strengthen it are
+  at hand in the screen. This tab was laid out before its top was made
+  plain, and it stands on a tall piece, so a tab on a thin level piece is
+  still unprinted.

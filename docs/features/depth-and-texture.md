@@ -1062,7 +1062,7 @@ Cutouts:
 - [x] A border with no notches where the depth model's edge falls short of the outline
 - [x] A border whose height changes gently along its length, ramping across the subject's cliffs, with a level mode and a rise multiplier
 - [x] The print's total height shown wherever texture or relief changes it
-- [ ] Print a cutout with a gentle border and judge whether it still catches
+- [x] Print a cutout with a gentle border and judge whether it still catches (the dog cutout: "border smoothing worked well", 2026-12-11)
 - [x] A hole, or a loop at the edge, for hanging a cutout as a keychain or ornament: above the subject's centre or where asked, with its wall kept, joined without a step, round and manifold in the export
 - [x] A hole or loop placed by a click on the picture in the desktop screen
 - [x] A tab: the outline swelling round a hole with fillets on both sides, one body with the border, joined without a corner or a step, manifold in the export
@@ -1071,7 +1071,7 @@ Cutouts:
 - [x] A least height for a tab, off unless asked, from `simulate` and the screen, the border climbing to it
 - [x] A warning, in `simulate`, the report and the screen, for a tab thinner than the default ring's cross-section
 - [x] Warnings, in `simulate` and beside the screen's controls, for border, ring, tab and hole widths the nozzle cannot print or prints as one line, and for holes too small to pass a key ring
-- [ ] Print the frog with a tab or a hole and judge its strength and how the join feels
+- [x] Print a cutout with a tab or a hole and judge its strength and how the join feels (the dog cutout's tab: "robust enough as is", 2026-12-11)
 - [ ] Edit by hand what the models give: trim the mask, flatten or change the height of chosen parts
 - [x] A cutout sized by its subject: cropped to the mask, with the subject's printed width given
 - [x] Clean outlines on textured and relief cutouts
