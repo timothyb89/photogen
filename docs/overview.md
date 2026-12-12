@@ -89,7 +89,7 @@ See [features/validation.md](features/validation.md).
 | `crates/photogen-core` | The library: model, planners, charts, photo reading, export. No I/O. |
 | `crates/photogen-io` | The files the front ends share: reading libraries, images and depth maps, writing exported prints. |
 | `crates/photogen-models` | Depth maps, subject masks and the masks of clicked objects from image models run on this machine (tract), and fetching and checking their files. |
-| `crates/photogen-model-worker` | The image models in a browser: a worker program of their own beside the page, loaded only when a model is asked for, with its loader `web/models.js` (fetching, checking and keeping the model files), and what it says to the page. |
+| `crates/photogen-model-worker` | The image models in a browser: a worker program of their own beside the page, loaded only when a model is asked for, built twice (on a pool of threads, with a pinned nightly Rust, for a page served cross-origin isolated by its `_headers`; on one thread otherwise), with its loader `web/models.js` (fetching, checking and keeping the model files), and what it says to the page. |
 | `crates/photogen-td1s` | Reading a BIQU AJAX TD1S filament meter: what it sends, parsed with no I/O (builds for the browser), and its serial port, found by its USB ids, behind the default `serial` feature. |
 | `crates/photogen-cli` | The `photogen` command-line tool. |
 | `crates/photogen-app` | The planning screen, in egui, with filament suggestions, library management, depth maps and subject masks made by the models (in a browser, depth maps only), and the subject picked by clicking it. Desktop: `cargo run --release -p photogen-app`. Browser: built into `out/web/` and served from there, as [features/ui.md](features/ui.md) says under "In a browser"; the page is `crates/photogen-app/web/index.html`. |
@@ -97,6 +97,7 @@ See [features/validation.md](features/validation.md).
 | `tools/depth_map.py` | The reference for `photogen depth`: the same depth map through onnxruntime. Run with `uv run`. |
 | `tools/subject_mask.py` | The reference for `photogen mask`, and a way to try other subject models. Run with `uv run`. |
 | `tools/object_mask.py` | The reference for `photogen object`, and a way to try other click-to-select models. Run with `uv run`. |
+| `tools/serve.py` | Serves the built browser page from this machine with the headers its host sends (`just serve`). Run with `uv run`. |
 | `test-images/` | Four CC BY-SA photos used for experiments (sources in `IMAGES.md`). |
 | `docs/` | This documentation. |
 | `calibration.json` | Measured optics for the filaments calibrated so far. |

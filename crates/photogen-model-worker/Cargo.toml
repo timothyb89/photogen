@@ -9,6 +9,11 @@ license.workspace = true
 # The worker's program itself: the models' runtime (tract). Off for the page,
 # which only reads the worker's replies, so that its program stays small.
 run = ["photogen-models/run"]
+# The program run on a pool of threads, for a page that is cross-origin
+# isolated. Needs the pinned nightly toolchain and the standard library
+# rebuilt with atomics (`just web-models-threads`); stable builds leave it
+# off.
+threads = ["run", "dep:wasm-bindgen-rayon"]
 
 # Built only as the worker's program for a browser: on the desktop the app
 # runs the models on threads of its own.
@@ -32,3 +37,7 @@ photogen-models = { path = "../photogen-models", default-features = false, featu
 js-sys = "0.3"
 wasm-bindgen = "0.2"
 web-sys = { version = "0.3", features = ["DedicatedWorkerGlobalScope", "WorkerGlobalScope", "Performance", "console"] }
+# Starts the pool of threads in workers of its own (MIT OR Apache-2.0);
+# `no-bundler` has its helpers load the program by its own address, as a
+# page served as plain files needs.
+wasm-bindgen-rayon = { version = "1.3", features = ["no-bundler"], optional = true }

@@ -476,6 +476,10 @@ impl Host for Web {
         models::take_file(&self.shared, &self.ctx, model);
     }
 
+    fn model_note(&self) -> Option<String> {
+        Some(models::note(&self.shared))
+    }
+
     fn suggest(&mut self, job: SuggestJob) {
         hand_over(&self.shared, &self.ctx, Work::Rank(job));
     }
@@ -571,7 +575,7 @@ fn opened(shared: &Rc<RefCell<Shared>>, kind: FileKind, name: &str, bytes: Vec<u
 /// desktop's command line does: `?image=frog.jpg&library=library.json&
 /// calibration=calibration.json&filaments=a,b,c&depth=…&keep=…&settings=…
 /// &export=frog.3mf&pictures=Predicted print,3D&suggest&import=library.json
-/// &make=depth&pick=0.59,0.51&fresh&noworker`. Paths are relative to the
+/// &make=depth&pick=0.59,0.51&threads=4&fresh&noworker`. Paths are relative to the
 /// page; nothing else is fetched from anywhere but the page's server, but
 /// for the model files, after the same question "Make" asks.
 pub fn startup_from_address() -> (Startup, bool) {
@@ -614,7 +618,7 @@ pub fn startup_from_address() -> (Startup, bool) {
                 startup.pick = <[f32; 2]>::try_from(numbers).ok();
             }
             // Read by the host when it starts.
-            "noworker" => {}
+            "noworker" | "threads" => {}
             _ => log(&format!("the address's {key} is not understood, and is left alone")),
         }
     }

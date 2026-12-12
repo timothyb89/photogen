@@ -17,7 +17,7 @@ built, the crop being the one setting with a tool of its own. The same
 screen runs in a browser from a folder of static files, with the same
 numbers and a byte-identical 3MF, planning, ranking and exporting in a web
 worker so the page stays live, shows the stage and can stop a plan; it
-makes depth maps and picks the subject by clicking in a second worker,
+makes depth maps and picks the subject by clicking in a second worker, on threads where the page is cross-origin isolated,
 loaded only when first asked for, with the desktop's maps and plans (in
 headless Chrome; untried by hand), but cannot run the subject model.
 **Code:** the `photogen-app` crate (egui): `native.rs` answers the screen
@@ -42,19 +42,28 @@ ready-loaded.
 ### In a browser
 
 The `justfile` at the repository's root holds the commands. Once per
-machine, install the target and the tool that writes the page's script, at
-the version of `wasm-bindgen` in `Cargo.lock`:
+machine, install the target, the pinned nightly toolchain the models'
+threaded program needs (`nightly-2026-08-31`, with its standard library's
+source) and the tool that writes the page's script, at the version of
+`wasm-bindgen` in `Cargo.lock`:
 
 ```sh
 just web-tools
 ```
 
-Build the three programs, the page's, its planning worker's and the model
-worker's (`just web-models` alone, built with WebAssembly SIMD in
-`target/models/` so that the page's program is not rebuilt), into
-`out/web/`, and serve them from there to try the page (any static server
-will do; this one is Python's, through `uv`); no special headers are
-needed:
+Build the four programs into `out/web/`: the page's, its planning
+worker's, and the model worker's twice, on one thread (`just web-models`,
+stable, with WebAssembly SIMD, in `target/models/`) and on a pool of
+threads (`just web-models-threads`, the pinned nightly, in
+`target/models-threads/`), each in a folder of its own so that the page's
+program is not rebuilt. `just web` also copies `_headers`, which has the
+host serve every address with `Cross-Origin-Opener-Policy: same-origin`
+and `Cross-Origin-Embedder-Policy: require-corp`, making the page
+cross-origin isolated, which threads need. Serve the folder to try the
+page; `just serve` runs `tools/serve.py` through `uv`, a few lines over
+Python's own server that sends the headers `_headers` names, so the
+models run on threads here too. Any other static server works, with the
+models on one thread:
 
 ```sh
 just web
@@ -70,7 +79,8 @@ the first plan), `pictures=Predicted print,3D`, `import=` (bring a library
 into the browser's own), `suggest`, `make=depth` (press "Make" once the
 image is in), `pick=0.594,0.508` (open "Pick…", click there as shares of
 the photo seen, and use the model's choice), `fresh` (ignore what was
-remembered) and `noworker` (plan on the page itself, for comparison).
+remembered), `noworker` (plan on the page itself, for comparison) and
+`threads=4` (the models' threads, in place of the rule, for measuring).
 `make` and `pick` ask before fetching a model, as the buttons do.
 Put the files under `out/web/dev/`.
 
@@ -139,6 +149,25 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
   the program's own message. Clicks are answered and "Use" makes the
   mask in the worker too, so the page is never held by a model. Maps made
   here are rounded as their PNGs store them, as on the desktop.
+  **Threads.** The page starts the worker as `models.js?threads=N`, N
+  being half the logical processors the browser reports, at most 8
+  (`crossing::threads_for`; one a core on most desktops, which leaves the
+  machine usable and, measured, gives up little: past 4 threads a click
+  is no faster and the photo is seen 0.1 to 0.2 s sooner at 16 than at
+  8). Where the page is cross-origin isolated the loader imports the
+  threaded program (`photogen-model-worker-threads`) and starts its pool
+  with `wasm-bindgen-rayon`, whose helper workers load the same program by
+  its own address (its `no-bundler` build, so nothing in the loader or the
+  recipe is patched). Where it is not (served without the headers, or a
+  browser without shared memory), or the threaded program fails to start,
+  the loader imports the single-threaded SIMD program instead; the hover
+  of "Make" and "Pick…" says how many threads the models run on, or why
+  only one. Stop ends the worker and with it the pool's workers.
+  Isolation was checked against the rest of the page: the planning
+  worker, downloads (the exported 3MF is byte for byte the same either
+  way), the browser's storage, Web Serial's presence, and a fetch of a
+  model file from Hugging Face, which sends the CORS headers a
+  cross-origin isolated page needs.
 - **The TD1S** is read over Web Serial (`web/meter.rs`) in browsers that
   have it (Chrome, Edge and Opera on the desktop) and on a page served
   over https or from this machine. The browser lists the ports and the
@@ -550,6 +579,18 @@ From [findings](../findings.md), 2026-12-09:
   piece 123.2 x 58.0 mm, 3.3 and 7.9 flat, 3.5 and 8.7 textured). The
   subject model fails there, out of memory. The page's own program grew
   by 50 KB (20 KB gzipped).
+- The image models on threads in the page (2026-12-11, the same way, 8
+  threads by the rule, against the single-threaded program the same
+  hour): the photo seen 2.7 to 3.0 s after the picking view opened
+  (4.3 to 4.6 s on one thread), the first click's tint 0.17 to 0.20 s
+  later (0.25 to 0.27), "Use" 0.15 to 0.23 s (0.16 to 0.26), and "Make"
+  3.5 to 5.0 s (9.0 to 9.4). Most of what remains on first use is reading
+  and checking the files and reading the model (about 2.3 s), which
+  threads do not speed. Once seen, a photo takes 0.8 to 1.0 s and a later
+  click 0.04 to 0.05 s (2.3 to 2.4 s and 0.12 to 0.13 s on one thread).
+  Plans match the desktop's as before; the threaded program is 20.8 MB
+  (3.8 MB gzipped), the one-thread program 21.3 MB (3.9 MB), and a visitor
+  downloads one of them.
 
 - The set-up guide, driven on the desktop by the screenshot test
   `first_run` (no library, no HueForge, no calibration): it opened by
@@ -721,13 +762,22 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - **The image models in a browser** were run only through the address
   (`make=depth`, `pick=…`) in headless Chrome, with the model files put
   in the page's storage by a scratch page that hands them over as "Pick
-  the file…" does. Fetching from Hugging Face in the page (progress, a
-  stop part way, storage refused or full), the question window and "Pick
-  the file…" by hand, clicking with a mouse, and other browsers are
-  untried. The model worker holds 0.6 GB after picking and 1.1 GB after
-  both models, and keeps it while the page is open (WebAssembly's memory
-  does not shrink); Stop is the only way to give it back. Without threads
-  the click model sees the photo in 2.4 to 2.7 s, not the desktop's 0.7.
+  the file…" does; one file was fetched from Hugging Face by the loader
+  in a scratch page, under isolation. A fetch shown in the window (its
+  progress, a stop part way), storage refused or full, the question
+  window and "Pick the file…" by hand, clicking with a mouse, the hover
+  that names the threads, other browsers, and the page served by
+  Cloudflare Pages with its `_headers` are untried. The model worker
+  holds 0.6 GB after picking and 1.0 GB after the depth model, a little
+  more on threads, and keeps it while the page is open (WebAssembly's
+  memory does not shrink); Stop is the only way to give it back. On one
+  thread, where the page is not isolated, the click model sees the photo
+  in 2.3 to 2.4 s, not the desktop's 0.7; on 8 threads in 0.8 to 1.0 s.
+  Each of the pool's workers loads the program again, which prints a
+  harmless deprecation notice from `wasm-bindgen-rayon`'s helper on the
+  console. The threaded program needs a nightly Rust pinned to a day; a
+  later `wasm-bindgen-rayon` or nightly may need the recipe's flags
+  revisited.
   "Find" cannot run in a browser at all: BiRefNet lite asks for 822 MB at
   once while running and the worker, with WebAssembly's 4 GB, cannot have
   it, on a small image as on the frog.
@@ -901,8 +951,10 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - [ ] The first run tried by a newcomer (someone other than the user), on the desktop and in a browser
 - [x] "Make" and "Pick…" run their models in the browser page, in a worker loaded only when first asked for, with the files fetched after the same question, checked and kept in the page's storage, or picked from disk
 - [ ] "Find" in the browser page (the subject model runs out of WebAssembly's memory there)
-- [ ] The image models in the browser fetched from Hugging Face and driven by hand in a real browser
-- [ ] The image models on threads in a cross-origin isolated build of the page, if the user wants it (measured: three to five times as fast)
+- [x] A model file fetched from Hugging Face by the page's loader, checked and kept, under cross-origin isolation
+- [ ] The image models driven by hand in a real browser, a fetch from Hugging Face shown in the window included
+- [x] The image models on a pool of threads where the page is cross-origin isolated (`_headers`), on one thread where it is not, both built by `just web`
+- [ ] The threaded build published and tried on Cloudflare Pages
 - [ ] Detail slider wired to the core's detail control
 - [x] Filament screen: library and calibration loading, measured marks, and suggestions for the image, crop and subject on screen
 - [ ] Suggestions in the filament screen that give their reasons

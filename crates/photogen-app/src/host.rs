@@ -320,6 +320,11 @@ pub trait Host {
     /// [`Event::Note`] or [`Event::Failed`], and [`Host::model_state`]
     /// saying it is cached.
     fn take_model_file(&mut self, _model: &'static ModelFile) {}
+    /// A remark on how the models run here, for the hover of the buttons
+    /// that run them: in a browser, on how many threads, and why on one.
+    fn model_note(&self) -> Option<String> {
+        None
+    }
     /// Ranks filament sets off the screen's thread; answered with
     /// [`Event::Suggested`].
     fn suggest(&mut self, job: SuggestJob);

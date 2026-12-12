@@ -18,6 +18,18 @@ pub fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {
     postcard::from_bytes(bytes).map_err(|e| format!("a message from the model worker was garbled: {e}"))
 }
 
+/// The threads the models run on in a page, from the logical processors
+/// the browser reports: half of them, as most desktops have two to a core
+/// and the models gain nothing from the second, and no more than
+/// [`MOST_THREADS`], past which they gained nothing measured and the tab
+/// would take the whole machine.
+pub fn threads_for(logical: usize) -> usize {
+    (logical / 2).clamp(1, MOST_THREADS)
+}
+
+/// The most threads a page's models are given.
+pub const MOST_THREADS: usize = 8;
+
 /// A map the size of the whole image: a depth map's nearness or a mask's
 /// coverage, row by row.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -134,6 +146,15 @@ pub enum Reply {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_gives_its_models_a_thread_a_core_up_to_a_limit() {
+        assert_eq!(threads_for(0), 1);
+        assert_eq!(threads_for(1), 1);
+        assert_eq!(threads_for(4), 2);
+        assert_eq!(threads_for(16), 8);
+        assert_eq!(threads_for(64), MOST_THREADS);
+    }
 
     #[test]
     fn replies_cross_to_the_page_unchanged() {
