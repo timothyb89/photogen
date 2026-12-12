@@ -145,7 +145,7 @@ In order, cheapest and least dependent first
   line and the app's buttons, the subject also picked in the app by
   clicking it; the browser to come), then object maps.
 - Objects on levels from clicked objects' masks, with texture over each
-  (done from the command line; the screen and a print to come), then a
+  (done from the command line and the screen; a print to come), then a
   hiding slab and a filament set per plane once
   [manual swaps](features/manual-swaps.md) exist.
 
@@ -293,6 +293,15 @@ Open, waiting on the user:
   be chosen close enough to share printed layers of color, since levels
   further apart multiply tool changes ([depth and
   texture](features/depth-and-texture.md)).
+- Choices made by the agent for objects on levels in the screen, to keep
+  or change: levels travel in one levels file (JSON, each level's name,
+  height and mask as a base64 PNG, read by `simulate --levels`), never in
+  settings, and are not remembered between runs; opening a levels file
+  replaces the levels on screen, a single mask picture adds one; a new
+  level is called "Level N" and stands 1 mm above the highest so far; the
+  left picture switches to "Levels" once the first plan with them
+  arrives; the tool-change sentence turns to the warning color from twice
+  the changes of a print without levels ([UI](features/ui.md)).
 - Whether the tab replaces the ring as what "a loop" means (the agent
   recommends it: from the slicer the user found the ring easy to snap
   off), and choices made by the agent for hanging a cutout, to keep or

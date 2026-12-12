@@ -269,6 +269,11 @@ struct SimulateArgs {
     /// own, --texture tall, over its own range of depth
     #[arg(long, value_name = "MASK:MM")]
     level: Vec<String>,
+    /// Flat: objects on levels, each with its name, height and mask, from
+    /// a levels file the app saves (or one mask as a level 1 mm high). They
+    /// are laid down first, before any --level
+    #[arg(long, value_name = "FILE")]
+    levels: Option<PathBuf>,
     /// Print only the subject, cut to its outline: a grayscale picture of
     /// the same view as the image, white where the subject is and black
     /// elsewhere. Nothing is printed outside it, not even the base
@@ -747,16 +752,24 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
         }
         None => None,
     };
-    // Each level is a mask and a height, split at the last colon so that
-    // a path with a drive letter reads whole.
+    // A levels file's levels first, then each --level, a mask and a height
+    // split at the last colon so that a path with a drive letter reads
+    // whole, named after its file.
     let mut levels = Vec::with_capacity(args.level.len());
     let mut objects = Vec::with_capacity(args.level.len());
+    if let Some(path) = &args.levels {
+        for saved in photogen_io::levels::read_levels(path)? {
+            levels.push(saved.level());
+            objects.push(saved.mask);
+        }
+    }
     for level in &args.level {
         let usage = || format!("--level takes a mask and a height in mm, such as frog.png:2, not {level:?}");
         let (path, mm) = level.rsplit_once(':').with_context(usage)?;
         let height_mm: f64 = mm.trim().parse().with_context(usage)?;
         objects.push(load_mask(Path::new(path)).with_context(|| format!("reading the level mask {path}"))?);
-        levels.push(Level { height_mm });
+        let name = Path::new(path).file_stem().map_or_else(|| path.to_string(), |n| n.to_string_lossy().into_owned());
+        levels.push(Level { height_mm, name });
     }
     let covered = args.cover.iter().map(|query| position_in(&library, &set, query, "--cover")).collect::<Result<Vec<_>>>()?;
     if !covered.is_empty() && matches!(args.mode, Mode::Relief) {
@@ -886,28 +899,8 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
             None => rise.clone(),
         };
         let mean = subject.iter().map(|&h| f64::from(h)).sum::<f64>() / subject.len() as f64;
-        if let Some(uses) = planned.level_use() {
-            let mm = |layers: usize| layers as f64 * config.layer_height_mm;
-            let named: Vec<String> = uses
-                .iter()
-                .enumerate()
-                .map(|(i, used)| {
-                    let name = match i {
-                        0 => "the ground".to_string(),
-                        _ => {
-                            let path = args.level[i - 1].rsplit_once(':').map_or("", |(path, _)| path);
-                            Path::new(path).file_name().map_or(path.to_string(), |n| n.to_string_lossy().into_owned())
-                        }
-                    };
-                    let texture = match used.texture {
-                        0 => String::new(),
-                        t => format!(", texture up to {:.2} mm over it", mm(t)),
-                    };
-                    format!("{name} {:.1}% at {:.2} mm ({} layers){texture}", 100.0 * used.share, mm(used.layers), used.layers)
-                })
-                .collect();
-            let of = if planned.cutout.is_some() { "subject" } else { "picture" };
-            println!("Levels, bottom first, with their share of the {of}: {}", named.join("; "));
+        if let Some(line) = planned.levels_line(&settings.levels) {
+            println!("{line}");
         }
         println!(
             "{}: the base rises up to {tallest} layers ({:.2} mm) under the colors, {:.2} mm on average",

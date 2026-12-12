@@ -17,7 +17,7 @@ never run, since there is no remote; there is no license file.
   4 in the model worker crate, 11 in the file crate, 9 in the meter crate,
   3 in the command line and nine end-to-end tests that run the real binary
   on simulated photos of charts and prints, on pictures with masks and on
-  a replayed meter: 342 in all, 14 more ignored that need files on this
+  a replayed meter: 354 in all, 15 more ignored that need files on this
   machine (2026-12-11). All pass; clippy is clean; the
   core builds for `wasm32-unknown-unknown` without default features, and
   so do `photogen-models` (with or without its `run` feature, which

@@ -3233,3 +3233,67 @@ The model worker alone, in a scratch page under the same headers
   layout keeps its column width and starts the panels' heights afresh
   (`the_statistics_start_closed_and_the_layout_is_remembered`).
 
+## 2026-12-11: objects on levels made in the screen
+
+Built: the screen makes levels by clicking objects, names them, sets their
+heights, lays them in order and keeps them in a levels file; the command
+line reads the same file (`simulate --levels`). Measured on this desktop
+with the screenshot test `levels`, driving the screen through its own
+calls (no mouse), on the whole frog at 180 mm with Charcoal Black, Cotton
+White, Translucent Yellow and Translucent Cyan and `calibration.json`;
+all numbers are predictions from the model; nothing was printed.
+
+- **Picking.** "Leaf": a click at 0.105, 0.60 (the model's choice, 24.4%
+  of the photo), then "Add a part…" with a click at 0.5, 0.92 (19.2%);
+  "frog": a click at 0.594, 0.508 (21.7%). From opening the view to the
+  click answered: 1.1 to 2.5 s on a new photo over three runs (the model
+  read first), 0.25 to 0.26 s and
+  0.10 to 0.11 s for the two later pickings, the photo already seen.
+- **The plan**, leaf at 1 mm (13 layers, 1.04 mm) and frog at 2 mm (25):
+  the ground 33.5%, leaf 44.5%, frog 22.0% of the picture; 180 x 120 x
+  3.40 mm; mean error 3.5, 95% under 8.0 (without levels 3.5 and 7.9);
+  3,346 regions (57 small) against 3,127 (57); 75 tool changes against
+  20. The sentence beside the heights said "Colors lie in 15 printed
+  layers instead of 5, so expect about 3.0 times the tool changes"; the
+  statistics count 15 more, one in each layer between the bands that
+  holds the base alone. With 1 mm of texture over each level: 4.44 mm,
+  mean 3.6, 3,993 regions, 167 tool changes. Cut out with the mask of
+  frog and leaf (`frog-object-both.png`), 1.5 mm border, textured: a
+  piece 180.0 x 71.6 x 4.44 mm, leaf 53.8% and frog 46.2% of the subject,
+  mean 2.9, 146 tool changes.
+- **Against the command line.** The masks saved from the screen
+  (`leaf.png` 0.7 MB, `frog.png` 0.3 MB) given to `simulate --level
+  leaf.png:1 --level frog.png:2`, and the levels file saved from the
+  screen (1.3 MB) given to `simulate --levels`: every line of the screen's
+  statistics is in the command line's output, in order, flat (45 lines),
+  textured (58) and cut out (59), once the command line's column padding
+  of the filament lines is set aside (it pads, the screen does not, as
+  before levels); the command line also prints the steps-against-edges
+  line, which the screen does not. The 3MFs are the same byte for byte:
+  the screen's and the command line's flat and cut out, and `--level`'s
+  and `--levels`'s. The levels file opened again in the screen plans the
+  same statistics line for line.
+- **Without levels nothing changed**: the flat frog and the frog cut out
+  with 1.5 mm border, a tab and texture export byte for byte as the build
+  before this work (e8fd654) exported them, with the same output.
+- `--level` now names a level after its mask's file without the
+  extension ("leaf", not "leaf.png").
+- Tests: 342 pass, 14 ignored.
+
+## 2026-12-11: levels and the printer together in the screen
+
+- Merged, the two pieces of work disagreed in one place: the Image panel
+  started at 17% of the column (161 points at 1600 x 1000), which showed
+  the "Levels:" row and the first line of the first level and hid the
+  rest of the list and the sentence on its cost. The Image panel now
+  takes the height of what it holds when that changes (see
+  [UI](features/ui.md)).
+- Checked with the `levels` screenshot test on the frog (two levels,
+  leaf and frog): both levels, their second lines and the cost sentence
+  are in view at 1600 x 1000, with ten filaments showing below; with no
+  levels at 1024 x 700 the Image panel ends under its "Levels:" row and
+  the Filaments panel shows three filaments before it scrolls.
+- In the screen's own test, two levels made the panel 145 points taller
+  (141 to 286) and the Filaments panel gave exactly that; removing them
+  gave it back but for the one line saying a level was removed.
+- Tests: 354 pass, 15 ignored.

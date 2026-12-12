@@ -30,7 +30,10 @@ pub struct Report {
     pub print: String,
     /// The filaments, the base marked.
     pub filaments: Vec<String>,
-    /// How far the base rises, when it follows a depth map.
+    /// For a print with levels, each with its share of the picture, its
+    /// height and the texture over it.
+    pub levels: Option<String>,
+    /// How far the base rises, when it follows a depth map or levels.
     pub texture: Option<String>,
     /// How much of the image a cutout keeps, in how many pieces, and its
     /// border.
@@ -136,7 +139,8 @@ impl Report {
             };
             let mean = subject.iter().map(|&h| f64::from(h)).sum::<f64>() / subject.len().max(1) as f64;
             format!(
-                "Texture: the base rises up to {tallest} layers ({:.2} mm) under the colors, {:.2} mm on average",
+                "{}: the base rises up to {tallest} layers ({:.2} mm) under the colors, {:.2} mm on average",
+                if planned.levels.is_some() { "Levels and texture" } else { "Texture" },
                 f64::from(tallest) * config.layer_height_mm,
                 mean * config.layer_height_mm
             )
@@ -226,6 +230,7 @@ impl Report {
             headline,
             print,
             filaments,
+            levels: planned.levels_line(&settings.levels),
             texture,
             cutout,
             hang: planned.hang_words(),
@@ -253,6 +258,7 @@ impl Report {
     pub fn lines(&self) -> Vec<String> {
         let mut lines = vec![self.print.clone(), "Filaments:".into()];
         lines.extend(self.filaments.iter().map(|f| format!("  {f}")));
+        lines.extend(self.levels.clone());
         lines.extend(self.texture.clone());
         lines.extend(self.cutout.clone());
         lines.extend(self.hang.clone());
@@ -332,6 +338,29 @@ mod tests {
         assert!(report.detail.last().unwrap().starts_with("Relief height: mean "));
         // Relief columns stop at different heights, so upper layers are partly empty.
         assert!(report.layers.last().unwrap().shares.contains("empty"));
+    }
+
+    #[test]
+    fn a_report_on_levels_names_each_as_the_command_line_does() {
+        use photogen_core::levels::Level;
+        let set = filaments();
+        let maps = Maps { objects: vec![crate::pictures::tests::middle(120, 90)], ..Maps::default() };
+        let levels = vec![Level { height_mm: 1.0, name: "leaf".into() }];
+        let settings = Settings { width_mm: 32.0, levels, ..Settings::default() };
+        let planned = run(&image(120, 90), &maps, &set, &settings).unwrap();
+        let report = Report::of(&planned, &set, &settings);
+        let line = report.levels.clone().unwrap();
+        assert_eq!(Some(&line), planned.levels_line(&settings.levels).as_ref());
+        assert!(line.contains("; leaf ") && line.contains(" at 1.04 mm (13 layers)"), "{line}");
+        assert!(report.texture.as_ref().unwrap().starts_with("Levels and texture: the base rises up to 13 layers"));
+        // Said before the texture, as `simulate` prints them.
+        let lines = report.lines();
+        let at = |start: &str| lines.iter().position(|l| l.starts_with(start)).unwrap();
+        assert_eq!(at("Levels, bottom first") + 1, at("Levels and texture"));
+        // Without levels there is no such line.
+        let plain = Settings { levels: Vec::new(), ..settings };
+        let planned = run(&image(120, 90), &maps, &set, &plain).unwrap();
+        assert!(Report::of(&planned, &set, &plain).levels.is_none());
     }
 
     #[test]

@@ -695,6 +695,33 @@ impl Planned {
         Some(uses)
     }
 
+    /// For a print with levels, a line naming each, the ground first, with
+    /// its share of the picture (of the subject in a cutout), its height and
+    /// the texture over it, as `simulate` prints it. `levels` are those it
+    /// was planned with; one with no name is called by its place.
+    pub fn levels_line(&self, levels: &[Level]) -> Option<String> {
+        let mm = |layers: usize| layers as f64 * self.config.layer_height_mm;
+        let named: Vec<String> = self
+            .level_use()?
+            .iter()
+            .enumerate()
+            .map(|(i, used)| {
+                let name = match levels.get(i.wrapping_sub(1)).map(|l| l.name.as_str()) {
+                    _ if i == 0 => "the ground".to_string(),
+                    Some(name) if !name.is_empty() => name.to_string(),
+                    _ => format!("level {i}"),
+                };
+                let texture = match used.texture {
+                    0 => String::new(),
+                    t => format!(", texture up to {:.2} mm over it", mm(t)),
+                };
+                format!("{name} {:.1}% at {:.2} mm ({} layers){texture}", 100.0 * used.share, mm(used.layers), used.layers)
+            })
+            .collect();
+        let of = if self.cutout.is_some() { "subject" } else { "picture" };
+        Some(format!("Levels, bottom first, with their share of the {of}: {}", named.join("; ")))
+    }
+
     /// For a cutout, the extent of the piece, subject and border, in the
     /// print's pixels: left, top, right and bottom, right and bottom
     /// exclusive.
@@ -2424,7 +2451,7 @@ mod tests {
     }
 
     fn levelled(heights: &[f64], settings: Settings) -> Settings {
-        Settings { levels: heights.iter().map(|&height_mm| Level { height_mm }).collect(), ..settings }
+        Settings { levels: heights.iter().map(|&height_mm| Level::at(height_mm)).collect(), ..settings }
     }
 
     #[test]
@@ -2453,6 +2480,13 @@ mod tests {
         assert_eq!(uses.iter().map(|u| u.layers).collect::<Vec<_>>(), [0, 6, 12]);
         assert_eq!(uses.iter().map(|u| u.pixels).sum::<usize>(), 40 * 30);
         assert!(uses.iter().all(|u| u.pixels > 50 && u.texture == 0), "{uses:?}");
+        // Named in a line as `simulate` prints it, by name or by place.
+        let mut named = settings.levels.clone();
+        named[1].name = "top".into();
+        let line = planned.levels_line(&named).unwrap();
+        assert!(line.starts_with("Levels, bottom first, with their share of the picture: the ground "), "{line}");
+        assert!(line.contains("; level 1 ") && line.contains(" at 0.48 mm (6 layers); top ") && line.ends_with(" at 0.96 mm (12 layers)"), "{line}");
+        assert!(level.levels_line(&named).is_none());
         // Three levels whose color layers lie in printed layers of their
         // own cost at most three times the level print's tool changes.
         assert_eq!(planned.stats.layers.len(), 17);
@@ -2480,6 +2514,18 @@ mod tests {
         assert!(json.contains(r#""levels":[{"height_mm":1.0},{"height_mm":2.0}]"#), "{json}");
         assert_eq!(serde_json::from_str::<Settings>(&json).unwrap(), chosen);
         assert_eq!(chosen.level_layers(), [0, 13, 25]);
+        // A name is kept with its level, and plans nothing differently.
+        let mut named = chosen.clone();
+        named.levels[1].name = "frog".into();
+        let json = serde_json::to_string(&named).unwrap();
+        assert!(json.contains(r#"{"height_mm":2.0,"name":"frog"}"#), "{json}");
+        assert_eq!(serde_json::from_str::<Settings>(&json).unwrap(), named);
+        let maps = objects(Maps::default());
+        let plain = run(&image, &maps, &filaments, &levelled(&[0.48, 0.96], small())).unwrap();
+        let mut called = levelled(&[0.48, 0.96], small());
+        called.levels[0].name = "leaf".into();
+        let called = run(&image, &maps, &filaments, &called).unwrap();
+        assert_eq!((&called.plan, &called.texture, &called.stats), (&plain.plan, &plain.texture, &plain.stats));
     }
 
     #[test]

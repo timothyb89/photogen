@@ -30,6 +30,7 @@ use crate::host::{Event, ExportReport, ExportRequest, FileKind, Host, Job, Libra
 use crate::suggestions::Suggesting;
 
 mod filaments;
+mod levels;
 mod meter;
 mod models;
 mod picking;
@@ -82,6 +83,8 @@ pub struct Startup {
     /// A point to pick the subject at, as shares of the photo seen: the
     /// picking view is opened, clicked there and its guess used.
     pub pick: Option<[f32; 2]>,
+    /// Objects on levels: a levels file, or one object's mask.
+    pub levels: Option<PathBuf>,
 }
 
 /// What is kept between runs of the app.
@@ -115,6 +118,13 @@ const FILAMENTS_SHARE: f32 = 0.43;
 
 /// The least height of the Image, Filaments and Settings panels, in points.
 const LEAST_PANEL: f32 = 90.0;
+
+/// The most of the left column the Image panel takes by itself to show
+/// all it holds (a cutout's controls, a list of levels), and the least it
+/// leaves the Filaments panel when it grows. Past the first it scrolls; a
+/// drag of its edge can still go further.
+const IMAGE_MOST: f32 = 0.45;
+const FILAMENTS_LEAST: f32 = 0.22;
 
 /// A crop being dragged: the handle held, the crop when the drag began,
 /// and the crop as dragged so far. The settings take it when the drag ends.
@@ -180,6 +190,8 @@ pub struct App {
     asking_fetch: Option<ModelUse>,
     /// Picking an object by clicking it, while the view for it is open.
     picking: Option<Picking>,
+    /// Objects on levels of their own, bottom first.
+    levels: levels::Levels,
     /// What the next picking is for.
     pick_target: Target,
     /// The tint drawn for the guess in use, by picking, request and guess.
@@ -266,6 +278,11 @@ pub struct App {
     /// them, shares of the column.
     image_height: Option<f32>,
     filaments_height: Option<f32>,
+    /// How tall the Image panel's contents were when last drawn, and the
+    /// panel height that would show all of them, set when that changes
+    /// and taken up by the next frame.
+    image_content: Option<f32>,
+    image_fit: Option<f32>,
     /// Whether the middle shows the whole image for choosing the crop.
     cropping: bool,
     crop_drag: Option<CropDrag>,
@@ -294,8 +311,12 @@ impl App {
             (None, false) => host.default_calibration(),
         };
         let positions = startup.settings.clone();
-        let settings = startup.settings.unwrap_or(remembered.settings);
+        // Levels come with their masks, from a levels file, not with settings.
+        let settings = Settings { levels: Vec::new(), ..startup.settings.unwrap_or(remembered.settings) };
         host.load_library(library_path.clone(), calibration_path.clone());
+        if let Some(path) = startup.levels {
+            host.load_levels(path);
+        }
         if let Some(path) = startup.image {
             host.load_image(path);
         }
@@ -324,6 +345,7 @@ impl App {
             map_tickets: 0,
             asking_fetch: None,
             picking: None,
+            levels: levels::Levels::default(),
             pick_target: Target::Subject,
             pick_tint: None,
             pick_seconds: None,
@@ -374,6 +396,8 @@ impl App {
             left_width: remembered.left_width.unwrap_or(LEFT_WIDTH),
             image_height: remembered.image_height,
             filaments_height: remembered.filaments_panel_height,
+            image_content: None,
+            image_fit: None,
             cropping: false,
             crop_drag: None,
             crop_shape: false,
@@ -525,7 +549,9 @@ impl App {
                     self.reload_library();
                 }
                 FileKind::Settings => self.host.load_settings(path),
+                FileKind::Levels => self.host.load_levels(path),
             },
+            event @ (Event::Levels { .. } | Event::LevelsSaved(_)) => self.handle_levels(event),
             Event::Image { path, image, preview } => {
                 self.image_preview = Some(ctx.load_texture("image", preview, texture_options()));
                 self.image = Some((path, image));
@@ -574,6 +600,7 @@ impl App {
                     self.note(false, format!("These settings were saved for the {}, which is now the printer", settings.printer.name));
                 }
                 self.settings = *settings;
+                self.drop_levels_from_settings();
             }
             Event::Stage { ticket, stage } => {
                 if self.schedule.running_ticket() == Some(ticket) {
@@ -638,7 +665,7 @@ impl App {
         self.maps = Arc::new(Maps {
             depth: self.depth.as_ref().map(|(_, d)| d.clone()),
             keep: self.mask.as_ref().map(|(_, m)| m.clone()),
-            objects: Vec::new(),
+            objects: self.levels.masks(),
         });
         self.loads[1] += 1;
     }
@@ -680,7 +707,11 @@ impl App {
         }
         let resolved = self.choice.resolve(library, self.settings.mode).map_err(|e| capitalize(&e))?;
         let maps = self.maps.clone();
-        let settings = resolved.settings(&self.settings, self.depth.is_some(), self.mask.is_some());
+        let mut settings = resolved.settings(&self.settings, self.depth.is_some(), self.mask.is_some());
+        // Levels stand objects on flat prints; a relief leaves them out.
+        if settings.mode == Mode::Flat {
+            settings.levels = self.levels.levels();
+        }
         let inputs = Inputs {
             image: self.loads[0],
             maps: self.loads[1],
@@ -831,6 +862,7 @@ impl App {
         if self.mask.is_some() {
             ui.indent("cutout", |ui| self.cutout_controls(ui));
         }
+        self.levels_section(ui);
     }
 
     /// The Filaments panel: the library, the calibration and the filaments
@@ -1395,6 +1427,9 @@ impl App {
             for f in &r.filaments {
                 ui.label(format!("    {f}"));
             }
+            if let Some(levels) = &r.levels {
+                ui.label(levels);
+            }
             if let Some(texture) = &r.texture {
                 ui.label(texture);
             }
@@ -1734,20 +1769,45 @@ impl App {
             // and fills its height, so the height is the user's and not that
             // of whatever it held when first drawn.
             let column = ui.available_height();
-            let image_height = self.image_height.unwrap_or((column * IMAGE_SHARE).round());
-            let image = egui::Panel::top("image")
-                .resizable(true)
-                .default_size(image_height)
-                .size_range(LEAST_PANEL..=(column - 2.0 * LEAST_PANEL).max(LEAST_PANEL))
-                .show(ui, |ui| {
-                    egui::ScrollArea::vertical().id_salt("image").auto_shrink(false).show(ui, |ui| self.image_panel(ui));
-                });
+            let before = self.image_height.unwrap_or((column * IMAGE_SHARE).round());
+            let most = (column - 2.0 * LEAST_PANEL).max(LEAST_PANEL);
+            // When what the Image panel holds has changed height (a mask
+            // brought its cutout controls, a level was added or removed),
+            // the panel takes that height for this frame, so nothing new
+            // is hidden below its edge; the Filaments panel gives or takes
+            // the difference. Between such changes the edges are the
+            // user's to drag.
+            let fit = self.image_fit.take().map(|fit| fit.clamp(LEAST_PANEL, most.min((column * IMAGE_MOST).round())));
+            let image_range = fit.map_or(LEAST_PANEL..=most, |fit| fit..=fit);
+            let image = egui::Panel::top("image").resizable(true).default_size(before).size_range(image_range).show(ui, |ui| {
+                egui::ScrollArea::vertical().id_salt("image").auto_shrink(false).show(ui, |ui| self.image_panel(ui))
+            });
             let image_height = image.response.rect.height();
+            let (content, around) = (image.inner.content_size.y, image_height - image.inner.inner_rect.height());
+            if self.image_content.is_none_or(|was| (was - content).abs() > 1.0) {
+                // A height remembered from an earlier run is kept as it
+                // was left; anything later is a change in what is held.
+                let remembered = self.image_content.is_none() && self.image_height.is_some();
+                self.image_content = Some(content);
+                if !remembered {
+                    self.image_fit = Some((content + around).ceil());
+                    ui.ctx().request_repaint();
+                }
+            }
             let filaments_height = self.filaments_height.unwrap_or((column * FILAMENTS_SHARE).round());
+            let filaments_most = (column - image_height - LEAST_PANEL).max(LEAST_PANEL);
+            let filaments_range = match fit {
+                Some(_) => {
+                    let least = (column * FILAMENTS_LEAST).round().clamp(LEAST_PANEL, filaments_most);
+                    let given = (filaments_height - (image_height - before)).clamp(least, filaments_most.max(least));
+                    given..=given
+                }
+                None => LEAST_PANEL..=filaments_most,
+            };
             let filaments = egui::Panel::top("filaments")
                 .resizable(true)
                 .default_size(filaments_height)
-                .size_range(LEAST_PANEL..=(column - image_height - LEAST_PANEL).max(LEAST_PANEL))
+                .size_range(filaments_range)
                 .show(ui, |ui| {
                     egui::ScrollArea::vertical()
                         .id_salt("filaments")
@@ -2068,10 +2128,13 @@ mod tests {
 
     /// What the screen asked of the machine, and answers waiting for it.
     #[derive(Default)]
-    struct Calls {
+    pub(super) struct Calls {
         libraries: Vec<(Option<PathBuf>, Option<PathBuf>)>,
         images: Vec<PathBuf>,
-        jobs: Vec<Job>,
+        pub(super) jobs: Vec<Job>,
+        /// Levels asked to be read, and written with their names.
+        pub(super) level_loads: Vec<PathBuf>,
+        pub(super) level_saves: Vec<(crate::host::LevelsOut, String)>,
         stops: Vec<u64>,
         exports: Vec<bool>,
         /// Each export's plan ticket, and whether the plan itself came with it.
@@ -2085,13 +2148,13 @@ mod tests {
         /// HueForge's own library, when it is installed.
         hueforge: Option<PathBuf>,
         /// The model files on this machine.
-        cached: Vec<&'static photogen_models::ModelFile>,
+        pub(super) cached: Vec<&'static photogen_models::ModelFile>,
         /// Photos to be seen for picking, clicks to answer (ticket,
         /// request, clicks), stops asked for, and guesses to make masks of.
         pick_jobs: Vec<crate::pick::PickJob>,
-        pick_asks: Vec<(u64, u64, Vec<photogen_models::Click>)>,
+        pub(super) pick_asks: Vec<(u64, u64, Vec<photogen_models::Click>)>,
         pick_stops: Vec<u64>,
-        pick_uses: Vec<crate::pick::UsePick>,
+        pub(super) pick_uses: Vec<crate::pick::UsePick>,
         /// The models cannot run here, as in an old browser.
         no_models: bool,
         /// These uses cannot run here, as the subject model cannot in a
@@ -2179,6 +2242,12 @@ mod tests {
         fn make_picked(&mut self, pick: crate::pick::UsePick) {
             self.0.borrow_mut().pick_uses.push(pick);
         }
+        fn load_levels(&mut self, path: PathBuf) {
+            self.0.borrow_mut().level_loads.push(path);
+        }
+        fn save_levels(&mut self, levels: crate::host::LevelsOut, name: String) {
+            self.0.borrow_mut().level_saves.push((levels, name));
+        }
         fn make_map(&mut self, job: MapJob) {
             self.0.borrow_mut().map_jobs.push(job);
         }
@@ -2232,17 +2301,17 @@ mod tests {
         }
     }
 
-    fn frame(ctx: &egui::Context, app: &mut App, time: f64) {
+    pub(super) fn frame(ctx: &egui::Context, app: &mut App, time: f64) {
         let input = egui::RawInput { time: Some(time), ..Default::default() };
         let _ = ctx.run_ui(input, |ui| app.show(ui));
     }
 
-    fn answer(calls: &Rc<RefCell<Calls>>, event: Event) {
+    pub(super) fn answer(calls: &Rc<RefCell<Calls>>, event: Event) {
         calls.borrow_mut().answers.push(event);
     }
 
     /// A screen started with an image and filaments, both read.
-    fn started() -> (egui::Context, App, Rc<RefCell<Calls>>) {
+    pub(super) fn started() -> (egui::Context, App, Rc<RefCell<Calls>>) {
         let calls = Rc::new(RefCell::new(Calls::default()));
         let startup = Startup {
             image: Some("frog.jpg".into()),
@@ -2268,7 +2337,7 @@ mod tests {
     }
 
     /// Plans `job` as the host would, at a small size.
-    fn planned(job: &Job) -> Event {
+    pub(super) fn planned(job: &Job) -> Event {
         let job = Job { settings: Settings { width_mm: 16.0, ..job.settings.clone() }, ..job.clone() };
         crate::host::ended(job.ticket, Outcome::plan(&job, &photogen_core::watch::unwatched))
     }
@@ -2480,6 +2549,15 @@ mod tests {
         assert!(again.remembered().statistics_open);
         assert_eq!(again.remembered().left_width, Some(width));
         assert_eq!((again.image_height, again.filaments_height), (Some(150.0), Some(260.0)));
+        // Heights left by an earlier run stay as they were left, though
+        // the Image panel holds less than fills it.
+        let mut again = again;
+        let fresh = egui::Context::default();
+        for step in 0..3 {
+            frame(&fresh, &mut again, f64::from(step) * 0.01);
+        }
+        let (image, filaments) = (again.image_height.unwrap(), again.filaments_height.unwrap());
+        assert!((image - 150.0).abs() < 1.0 && (filaments - 260.0).abs() < 1.0, "{image} {filaments}");
         // An older memory without them starts from the defaults, its
         // split between the image and filaments and the settings let go.
         let old: Remembered = serde_json::from_str(r#"{"settings": {}, "left_width": 500.0, "filaments_height": 470.0}"#).unwrap();

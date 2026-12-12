@@ -22,7 +22,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 
 use crate::app::{App, Remembered, Startup};
-use crate::host::{Event, ExportRequest, FileKind, Host, Job, LibraryFile, Started};
+use crate::host::{Event, ExportRequest, FileKind, Host, Job, LevelsOut, LibraryFile, Started};
 use crate::maps::{Made, MapJob, MapKind, ModelState, ModelUse};
 use crate::pick::{PickJob, UsePick};
 use crate::pictures::Picture;
@@ -241,6 +241,7 @@ impl Host for Web {
         input.set_type("file");
         input.set_accept(match kind {
             FileKind::Image | FileKind::Depth | FileKind::Mask => "image/jpeg,image/png,image/webp",
+            FileKind::Levels => ".json,application/json,image/jpeg,image/png,image/webp",
             _ => ".json,application/json",
         });
         let (shared, ctx, chosen) = (self.shared.clone(), self.ctx.clone(), input.clone());
@@ -536,6 +537,22 @@ impl Host for Web {
         meter::why_not()
     }
 
+    fn load_levels(&mut self, path: PathBuf) {
+        self.load(path, |path, bytes| {
+            let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+            Ok(Event::Levels { levels: photogen_io::levels::levels_from_bytes(&bytes, &name)?, path })
+        });
+    }
+
+    fn save_levels(&mut self, levels: LevelsOut, name: String) {
+        let (bytes, kind) = match &levels {
+            LevelsOut::File(levels) => (photogen_io::levels::levels_json(levels).into_bytes(), "application/json"),
+            LevelsOut::Mask(mask) => (photogen_io::mask_png(mask), "image/png"),
+        };
+        let result = download(&name, &bytes, kind).map(|()| PathBuf::from(format!("{name} (downloaded)")));
+        self.shared.borrow_mut().events.push(Event::LevelsSaved(result));
+    }
+
     fn save_map(&mut self, map: Made, name: String) {
         let (kind, bytes) = match &map {
             Made::Depth(depth) => (MapKind::Depth, photogen_io::depth_png(depth)),
@@ -589,6 +606,7 @@ pub fn startup_from_address() -> (Startup, bool) {
             "image" => startup.image = path(),
             "depth" => startup.depth = path(),
             "keep" => startup.mask = path(),
+            "levels" => startup.levels = path(),
             "library" => startup.library = path(),
             "calibration" => startup.calibration = path(),
             "settings" => startup.settings_file = path(),

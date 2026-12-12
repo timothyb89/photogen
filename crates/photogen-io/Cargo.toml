@@ -10,6 +10,8 @@ license.workspace = true
 # front ends that plan turn them on.
 photogen-core = { path = "../photogen-core", default-features = false }
 anyhow = "1"
+# The masks of a levels file, as PNGs within its JSON.
+base64 = "0.23"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }

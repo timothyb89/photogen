@@ -17,6 +17,7 @@ use photogen_core::job::{Maps, Planned, Settings, run_watched};
 use photogen_core::raster::LinearImage;
 use photogen_core::texture::DepthMap;
 use photogen_core::watch::{Stage, Watch};
+pub use photogen_io::levels::SavedLevel;
 
 pub use crate::library::LibraryFile;
 use crate::maps::{Made, MapJob, MapKind, ModelState, ModelUse};
@@ -164,6 +165,16 @@ pub enum FileKind {
     ChooseFrom,
     Calibration,
     Settings,
+    /// Objects on levels: a levels file, or one object's mask.
+    Levels,
+}
+
+/// Levels to write: every one as a levels file, or one level's mask as a
+/// PNG, the form `simulate --level` reads.
+#[derive(Clone, Debug, PartialEq)]
+pub enum LevelsOut {
+    File(Vec<SavedLevel>),
+    Mask(SubjectMask),
 }
 
 pub enum Event {
@@ -214,6 +225,10 @@ pub enum Event {
     /// why it could not be made.
     PickMade { ticket: u64, result: Result<SubjectMask, String> },
     Settings(Box<Settings>),
+    /// Levels read from a file, bottom first.
+    Levels { path: PathBuf, levels: Vec<SavedLevel> },
+    /// Levels, or one level's mask, were written to this file, or why not.
+    LevelsSaved(Result<PathBuf, String>),
     /// The plan started with `ticket` has reached `stage`.
     Stage { ticket: u64, stage: Stage },
     Planned { ticket: u64, result: Result<Box<Outcome>, String> },
@@ -353,6 +368,11 @@ pub trait Host {
     /// Brings a picked guess to the photo's size and places it in the whole
     /// image, off the screen's thread: [`Event::PickMade`].
     fn make_picked(&mut self, pick: UsePick);
+    /// Reads a levels file, or one mask as a level: [`Event::Levels`].
+    fn load_levels(&mut self, path: PathBuf);
+    /// Asks where to write `levels`, as `name` by default, and writes them
+    /// there: [`Event::LevelsSaved`]. In a browser, a download.
+    fn save_levels(&mut self, levels: LevelsOut, name: String);
     /// Whether a TD1S meter can be read here: on the desktop, not (yet) in
     /// a browser.
     fn can_read_meter(&self) -> bool;

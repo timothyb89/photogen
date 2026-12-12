@@ -5,9 +5,8 @@
 //! kept apart from drawing and from the machine so that it can be tested
 //! without the model.
 //!
-//! What a picked mask is for is its [`Target`]. Today that is the subject
-//! mask; a print of several objects, each on a level of its own, will ask
-//! for one object among several in the same way.
+//! What a picked mask is for is its [`Target`]: the subject mask, or an
+//! object on a level of its own, picked in the same way.
 
 use std::sync::Arc;
 
@@ -19,6 +18,19 @@ use photogen_models::{Answer, Choice, Click, Step};
 pub enum Target {
     /// The subject mask, which cuts the print to its outline.
     Subject,
+    /// An object to stand on a level of its own.
+    Level(ForLevel),
+}
+
+/// What a mask picked for a level does, the level known by its id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ForLevel {
+    /// Makes a level of its own, laid over the others.
+    New,
+    /// Takes the place of the level's mask.
+    Replace(u64),
+    /// Is added to the level's mask, as another part of the same level.
+    Add(u64),
 }
 
 /// The photo, or the crop of it, to be seen by the click model.
