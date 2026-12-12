@@ -235,6 +235,9 @@ Made by the user:
 
 Open, waiting on the user:
 
+- Whether the browser page should get a layout for a phone-sized screen:
+  it runs there, models included, and the screen is not usable at that
+  size.
 - Choices made by the agent in building printers, to keep or change: the
   printer is part of a job's settings, so a saved settings file carries it
   and loading one changes the printer (with a note); "Defaults" keeps it;

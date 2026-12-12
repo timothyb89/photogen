@@ -3336,3 +3336,28 @@ all numbers are predictions from the model; nothing was printed.
   /pages/configuration/branch-build-controls,
   /pages/how-to/custom-branch-aliases,
   /pages/functions/wrangler-configuration, and the API's "get project".
+
+## 2026-12-11: the published page tried, and the checks workflow's first run
+
+The user's report, after the workflow was changed to two environments:
+
+- **Publishing worked**: a push to master landed in the preview
+  environment, and with DNS set up a domain of their own shows it. A tag
+  to production was not mentioned.
+- **Threads work as served by Cloudflare Pages**: the hover named 8
+  threads, and a depth map was made about as fast as in the desktop app
+  (their judgment, not timed).
+- **A phone**: Safari on a phone ran the models on 2 threads. The screen
+  is "not really usable" at that size.
+- **The checks workflow failed** in clippy, on `needless_range_loop` in a
+  test in `frame.rs`, reported by Rust 1.100. This machine was on 1.98,
+  whose clippy does not report it there, so `just check` had passed here.
+- Run here on 1.100.1, clippy reported that one place and no other. With
+  it fixed and the release pinned in `rust-toolchain.toml`, `just check`
+  passes on 1.100.1: 354 tests pass, 15 ignored. The workflows now install the pinned release
+  with `rustup toolchain install`, which was tried here (rustup 1.29.3) in
+  an empty folder holding only the file; it has not run on GitHub.
+- Cargo 1.100 also warns, without failing anything, of a dependency unused
+  in one build: `photogen-io` in the model worker's test build and
+  `anyhow` in `photogen-models` built for the browser without its default
+  features. Each is used in the crate's other builds; left as they are.

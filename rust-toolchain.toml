@@ -1,0 +1,10 @@
+# The Rust release everything is built and checked with, here and in the
+# workflows, so that a lint added by a newer release cannot fail a push that
+# did not touch the code it flags. Raise it on purpose: change the version,
+# run `just check`, fix what the new lints find. The models' threaded
+# program is the one exception; its pinned nightly is named in the justfile.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["clippy"]
+targets = ["wasm32-unknown-unknown"]
