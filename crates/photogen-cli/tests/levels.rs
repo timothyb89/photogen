@@ -45,7 +45,8 @@ fn simulate_stands_each_object_on_its_own_level() {
     assert!(output.status.success(), "{report}\n{}", String::from_utf8_lossy(&output.stderr));
     // The green block's two free corners are rounded by a pixel or so, as
     // a smoothed mask's are.
-    assert!(report.contains("Levels, bottom first, with their share of the picture: the ground 58.4% at 0.00 mm (0 layers); green.png 16.6% at 0.40 mm (5 layers); blue.png 25.0% at 0.80 mm (10 layers)"), "{report}");
+    let line = "Levels, bottom first, with their share of the picture: the ground 58.4% at 0.00 mm (0 layers); green 16.6% at 0.40 mm (5 layers); blue 25.0% at 0.80 mm (10 layers)";
+    assert!(report.contains(line), "{report}");
     assert!(report.contains("Print: 48 x 32 x 2.20 mm"), "{report}");
     for picture in ["texture.png", "shaded.png", "layer_15.png"] {
         assert!(dir.join("levels").join(picture).exists(), "{picture} was not written");
@@ -55,6 +56,24 @@ fn simulate_stands_each_object_on_its_own_level() {
     let print = PrintFile::from_json(&std::fs::read_to_string(dir.join("levels.print.json")).unwrap()).unwrap();
     let height = |x: usize| print.column(x, print.height / 2).len();
     assert_eq!([height(1), height(12), height(40), height(60), height(100), height(118)], [5, 10, 10, 15, 15, 5]);
+
+    // The same levels from a levels file, as the app saves them, plan the
+    // same print, named as the file names them; a mask alone is one level.
+    let saved = |name: &str, height_mm: f64| photogen_io::levels::SavedLevel {
+        name: name.into(),
+        height_mm,
+        mask: photogen_io::load_mask(&dir.join(format!("{name}.png"))).unwrap(),
+    };
+    photogen_io::levels::save_levels(&[saved("green", 0.4), saved("blue", 0.8)], &dir.join("levels.json")).unwrap();
+    let from_file = [&common[..], &["--levels", "levels.json", "--export", "from-file.3mf"]].concat();
+    let output = photogen(&from_file, &dir);
+    let again = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{again}\n{}", String::from_utf8_lossy(&output.stderr));
+    assert!(again.contains(line), "{again}");
+    assert_eq!(std::fs::read(dir.join("from-file.3mf")).unwrap(), std::fs::read(dir.join("levels.3mf")).unwrap());
+    let mixed = [&common[..], &["--levels", "green.png", "--level", "blue.png:0.8"]].concat();
+    let output = photogen(&mixed, &dir);
+    assert!(String::from_utf8_lossy(&output.stdout).contains("; green 16.6% at 1.04 mm (13 layers); blue 25.0% at 0.80 mm (10 layers)"));
 
     // A level is a mask and a height.
     let bad = photogen(&[&common[..], &["--level", "green.png"]].concat(), &dir);

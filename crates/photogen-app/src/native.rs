@@ -19,7 +19,7 @@ use photogen_core::raster::LinearImage;
 use photogen_core::watch::Stage;
 use photogen_models::{Answer, Click, ModelFile, OBJECT_DECODER, OBJECT_ENCODER, Step};
 
-use crate::host::{Event, ExportReport, ExportRequest, FileKind, Host, Job, LibraryFile, MeterNews, Outcome, Started, ended};
+use crate::host::{Event, ExportReport, ExportRequest, FileKind, Host, Job, LevelsOut, LibraryFile, MeterNews, Outcome, Started, ended};
 use crate::maps::{self, Made, MapJob, MapKind, ModelState, ModelUse};
 use crate::pick::{PickJob, UsePick};
 use crate::pictures::printed_extent;
@@ -223,6 +223,14 @@ pub fn picked(pick: &UsePick) -> SubjectMask {
 
 pub use photogen_io::read_settings;
 
+/// Writes levels as a levels file, or one level's mask as a PNG.
+pub fn write_levels(levels: &LevelsOut, path: &std::path::Path) -> anyhow::Result<()> {
+    match levels {
+        LevelsOut::File(levels) => photogen_io::levels::save_levels(levels, path),
+        LevelsOut::Mask(mask) => photogen_io::save_mask(mask, path),
+    }
+}
+
 impl Host for Native {
     fn pick(&mut self, kind: FileKind) {
         let dialog = rfd::FileDialog::new();
@@ -239,6 +247,9 @@ impl Host for Native {
             }
             FileKind::Calibration => dialog.set_title("Open a calibration").add_filter("JSON", &["json"]),
             FileKind::Settings => dialog.set_title("Load settings").add_filter("JSON", &["json"]),
+            FileKind::Levels => dialog
+                .set_title("Open levels, or one object's mask as a level")
+                .add_filter("Levels or a mask", &["json", "jpg", "jpeg", "png", "webp"]),
         };
         if let Some(path) = dialog.pick_file() {
             let _ = self.send.send(Event::Picked(kind, path));
@@ -425,6 +436,24 @@ impl Host for Native {
 
     fn make_picked(&mut self, pick: UsePick) {
         self.spawn(move || Event::PickMade { ticket: pick.ticket, result: Ok(picked(&pick)) });
+    }
+
+    fn load_levels(&mut self, path: PathBuf) {
+        self.spawn(move || match photogen_io::levels::read_levels(&path) {
+            Ok(levels) => Event::Levels { path, levels },
+            Err(e) => failed(e),
+        });
+    }
+
+    fn save_levels(&mut self, levels: LevelsOut, name: String) {
+        let (title, filter, extension) = match &levels {
+            LevelsOut::File(_) => ("Save the levels", "Levels", "json"),
+            LevelsOut::Mask(_) => ("Save the level's mask", "PNG", "png"),
+        };
+        let Some(path) = rfd::FileDialog::new().set_title(title).add_filter(filter, &[extension]).set_file_name(name).save_file() else {
+            return;
+        };
+        self.spawn(move || Event::LevelsSaved(write_levels(&levels, &path).map(|()| path).map_err(|e| format!("{e:#}"))));
     }
 
     fn save_map(&mut self, map: Made, name: String) {

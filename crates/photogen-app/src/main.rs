@@ -24,6 +24,10 @@ mod desktop {
         /// elsewhere
         #[arg(long, value_name = "FILE")]
         keep: Option<PathBuf>,
+        /// Objects on levels of their own: a levels file saved by the app, or
+        /// one object's mask as a level
+        #[arg(long, value_name = "FILE")]
+        levels: Option<PathBuf>,
         /// Filament library, photogen's own or a HueForge library JSON
         /// [default: your own library, or HueForge's personal one if you have not made one]
         #[arg(long, value_name = "FILE")]
@@ -54,6 +58,7 @@ mod desktop {
             image: args.image,
             depth: args.depth,
             mask: args.keep,
+            levels: args.levels,
             library: args.library,
             calibration: args.calibration,
             filaments: args.filaments,

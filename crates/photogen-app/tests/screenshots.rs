@@ -23,10 +23,10 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use photogen_app::app::{App, GuideStep, Startup};
 use photogen_app::crop::Handle;
-use photogen_app::host::{Event, ExportRequest, FileKind, Host, Job, MeterNews};
+use photogen_app::host::{Event, ExportRequest, FileKind, Host, Job, LevelsOut, MeterNews};
 use photogen_app::maps::{Made, MapJob, MapKind, ModelState, ModelUse};
 use photogen_app::native::Native;
-use photogen_app::pick::{PickJob, Sight, Target, UsePick};
+use photogen_app::pick::{ForLevel, PickJob, Sight, Target, UsePick};
 use photogen_app::pictures::Picture;
 use photogen_app::solid::{Camera, Orbit, Projection, Solid};
 use photogen_app::suggestions::SuggestJob;
@@ -187,6 +187,12 @@ impl Host for Holding {
     }
     fn make_picked(&mut self, pick: UsePick) {
         self.native.make_picked(pick);
+    }
+    fn load_levels(&mut self, path: PathBuf) {
+        self.native.load_levels(path);
+    }
+    fn save_levels(&mut self, levels: LevelsOut, name: String) {
+        self.native.save_levels(levels, name);
     }
     fn poll(&mut self) -> Vec<Event> {
         let mut events = self.native.poll();
@@ -690,6 +696,132 @@ fn picking() {
     harness.state_mut().cancel_picking();
     harness.state_mut().settings_mut().crop = None;
     harness.run_steps(3);
+}
+
+/// Objects on levels made by clicking them, with the click model if it is
+/// on this machine: on the frog photo, a "leaf" level from two picks (its
+/// upper part, then its lower part added) and a "frog" level over it, at 1
+/// and 2 mm; the list, the tints while picking, the picture of the levels
+/// and the 3D view. The plan's statistics are written to
+/// `out/app/levels/app-*.txt`, with the masks as PNGs and the levels file
+/// beside them and the 3MF, for `photogen simulate --level` and `--levels`
+/// to plan from; the levels file is opened again here and must plan the
+/// same. With PHOTOGEN_APP_DEPTH and PHOTOGEN_APP_MASK, the same with
+/// texture over each level, and cut out.
+#[test]
+#[ignore = "needs a photo, the click model and HueForge's library; see the module's comment"]
+fn levels() {
+    let Ok(image) = std::env::var("PHOTOGEN_APP_IMAGE") else {
+        panic!("set PHOTOGEN_APP_IMAGE to a photo");
+    };
+    let depth = std::env::var("PHOTOGEN_APP_DEPTH").ok().map(PathBuf::from);
+    let mask = std::env::var("PHOTOGEN_APP_MASK").ok().map(PathBuf::from);
+    let startup = Startup {
+        image: Some(image.into()),
+        calibration: Some(repository().join("calibration.json")),
+        filaments: FILAMENTS.split(',').map(String::from).collect(),
+        ..Startup::default()
+    };
+    let Screen { mut harness, .. } = screen(startup);
+    wait_for_plan(&mut harness);
+    let dir = repository().join("out/app/levels");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // One picking: the photo seen, each click answered, the guess used.
+    let pick = |harness: &mut Harness<'_, App>, for_level: ForLevel, clicks: &[(f32, f32)], picture: &str| {
+        let opened = Instant::now();
+        harness.state_mut().pick_level(for_level);
+        harness.run_steps(2);
+        let ready = |app: &App| matches!(app.picking().map(|p| &p.sight), Some(Sight::Ready(_)));
+        step_until(harness, Duration::from_secs(120), ready);
+        for &(x, y) in clicks {
+            harness.state_mut().pick_click(x, y, true);
+            step_until(harness, Duration::from_secs(30), |app| app.picking().unwrap().current());
+        }
+        let (_, answer, guess) = harness.state().picking().unwrap().shown().map(|(r, a, g)| (r, a.clone(), g)).unwrap();
+        println!("picked at {clicks:?}: the model's guess {guess}, {:.1}% of the photo, {:.2} s after opening", 100.0 * answer.share(guess), opened.elapsed().as_secs_f64());
+        save(harness, picture);
+        harness.state_mut().use_pick();
+        step_until(harness, Duration::from_secs(60), |app| app.picking().is_none());
+    };
+    let leaf = [(0.105, 0.60)];
+    let lower_leaf = [(0.5, 0.92)];
+    let frog = [(0.594, 0.508)];
+    pick(&mut harness, ForLevel::New, &leaf, "levels-pick-leaf");
+    let id = harness.state().level_id(0).unwrap();
+    pick(&mut harness, ForLevel::Add(id), &lower_leaf, "levels-pick-leaf-add");
+    harness.state_mut().set_level(0, "leaf", 1.0);
+    pick(&mut harness, ForLevel::New, &frog, "levels-pick-frog");
+    harness.state_mut().set_level(1, "frog", 2.0);
+    assert_eq!(harness.state().level_count(), 2);
+    println!("levels' cost: {:?}", harness.state().level_cost_words());
+
+    wait_for_plan(&mut harness);
+    harness.state_mut().show_pictures(Picture::Levels, Picture::Predicted);
+    harness.run_steps(3);
+    save(&mut harness, "levels");
+    harness.state_mut().show_pictures(Picture::Levels, Picture::Solid);
+    harness.state_mut().set_orbit(Orbit { camera: Camera { turn: 0.5, tilt: 0.65, ..Camera::START }, exaggeration: 3.0 });
+    harness.run_steps(3);
+    save(&mut harness, "levels-3d");
+    save_pane(&mut harness, "levels-3d-pane", 1);
+    harness.state_mut().set_orbit(Orbit::default());
+
+    // What the plan says, the masks and the levels file, and the export.
+    let write_lines = |harness: &Harness<'_, App>, name: &str| {
+        let lines = harness.state().report().unwrap().lines();
+        std::fs::write(dir.join(name), lines.join("\n") + "\n").unwrap();
+        for line in lines.iter().take(8) {
+            println!("{line}");
+        }
+        lines
+    };
+    let made = write_lines(&harness, "app-flat.txt");
+    let levels = harness.state().levels_on_screen();
+    for level in &levels {
+        photogen_io::save_mask(&level.mask, &dir.join(format!("{}.png", level.name))).unwrap();
+    }
+    photogen_io::levels::save_levels(&levels, &dir.join("frog-levels.json")).unwrap();
+    harness.state_mut().export(Some(dir.join("app-flat.3mf")));
+    step_until(&mut harness, Duration::from_secs(120), |app| app.export_result().is_some());
+    assert_eq!(harness.state().export_result(), Some(Ok(())));
+    harness.state_mut().close_export_report();
+
+    // The levels file opened again plans the same print.
+    harness.state_mut().remove_level(1);
+    harness.state_mut().open_levels(dir.join("frog-levels.json"));
+    step_until(&mut harness, Duration::from_secs(60), |app| app.level_count() == 2 && app.levels_on_screen() == levels);
+    wait_for_plan(&mut harness);
+    assert_eq!(harness.state().report().unwrap().lines(), made, "the levels file plans the same print");
+    println!("the plan from the levels file matches the plan from the levels picked here");
+
+    if let Some(depth) = depth {
+        harness.state_mut().open_depth(depth);
+        step_until(&mut harness, Duration::from_secs(60), |app| app.maps_loaded().0);
+        harness.state_mut().settings_mut().texture_mm = 1.0;
+        wait_for_plan(&mut harness);
+        write_lines(&harness, "app-textured.txt");
+        harness.state_mut().show_pictures(Picture::Levels, Picture::Solid);
+        harness.state_mut().set_orbit(Orbit { camera: Camera { turn: 0.5, tilt: 0.65, ..Camera::START }, exaggeration: 3.0 });
+        harness.run_steps(3);
+        save(&mut harness, "levels-textured-3d");
+        harness.state_mut().set_orbit(Orbit::default());
+        if let Some(mask) = mask {
+            harness.state_mut().open_mask(mask);
+            step_until(&mut harness, Duration::from_secs(60), |app| app.maps_loaded().1);
+            harness.state_mut().settings_mut().border_mm = 1.5;
+            wait_for_plan(&mut harness);
+            write_lines(&harness, "app-cut.txt");
+            harness.state_mut().export(Some(dir.join("app-cut.3mf")));
+            step_until(&mut harness, Duration::from_secs(120), |app| app.export_result().is_some());
+            harness.state_mut().close_export_report();
+            harness.state_mut().show_pictures(Picture::Levels, Picture::Solid);
+            harness.state_mut().set_orbit(Orbit { camera: Camera { turn: 0.5, tilt: 0.65, ..Camera::START }, exaggeration: 3.0 });
+            harness.run_steps(3);
+            save(&mut harness, "levels-cut-3d");
+        }
+    }
 }
 
 /// The 3D view of the frog cut out with a 1.5 mm border and a tab: the

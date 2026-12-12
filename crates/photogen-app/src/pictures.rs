@@ -10,6 +10,7 @@ use photogen_core::cutout::Part;
 use photogen_core::export::PrintVolume;
 use photogen_core::filament::Filament;
 use photogen_core::job::{Detail, NO_RAMP, Planned};
+use photogen_core::levels::{GROUND, OUTSIDE};
 use crate::host::Cells;
 use photogen_core::raster::LinearImage;
 use photogen_core::recipe::EMPTY;
@@ -55,6 +56,9 @@ pub enum Picture {
     /// For a cutout: the subject as in the image, the border in its
     /// filament, and what is cut away left clear.
     Cutout,
+    /// For a print with levels: the image, each level tinted in its own
+    /// color over it, as the plan has them.
+    Levels,
     /// The filament of every cell of one printed layer.
     Layer,
     /// The print as a solid to turn and look at from any side.
@@ -62,7 +66,7 @@ pub enum Picture {
 }
 
 impl Picture {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Source,
         Self::Predicted,
         Self::Shaded,
@@ -71,6 +75,7 @@ impl Picture {
         Self::Height,
         Self::Ramps,
         Self::Cutout,
+        Self::Levels,
         Self::Layer,
         Self::Solid,
     ];
@@ -85,6 +90,7 @@ impl Picture {
             Self::Height => "Height",
             Self::Ramps => "Ramps",
             Self::Cutout => "Cutout",
+            Self::Levels => "Levels",
             Self::Layer => "Printed layers",
             Self::Solid => "3D",
         }
@@ -101,6 +107,10 @@ impl Picture {
             Self::Ramps => "Which filament ramp each pixel of the relief uses".into(),
             Self::Cutout => {
                 "What is printed: the subject as in the image, its border and any loop in their filament; the checkerboard is cut away"
+                    .into()
+            }
+            Self::Levels => {
+                "Which level each part of the picture stands on, each tinted in its color in the Levels list; the ground is untinted"
                     .into()
             }
             Self::Layer => "The filament in each cell of one printed layer; the checkerboard is empty".into(),
@@ -122,6 +132,7 @@ pub struct Pictures {
     pub height: Option<ColorImage>,
     pub ramps: Option<ColorImage>,
     pub cutout: Option<ColorImage>,
+    pub levels: Option<ColorImage>,
     pub solid: Solid,
 }
 
@@ -161,6 +172,7 @@ impl Pictures {
                 let ring = parts.iter().position(|&p| p == Part::Loop).map(|p| usize::from(planned.plan.stacks[p * planned.plan.depth]));
                 cutout_map(&planned.source, parts, color(border), color(ring.unwrap_or(border)))
             }),
+            levels: planned.levels.as_ref().map(|levels| clear(levels_map(&planned.source, &levels.labels))),
             solid: Solid::of(&planned.volume(), &predicted, &colors, planned.outline.as_ref()),
         }
     }
@@ -177,6 +189,7 @@ impl Pictures {
             Picture::Height => self.height.as_ref(),
             Picture::Ramps => self.ramps.as_ref(),
             Picture::Cutout => self.cutout.as_ref(),
+            Picture::Levels => self.levels.as_ref(),
             Picture::Layer => None,
             Picture::Solid => Some(&self.solid.surface),
         }
@@ -214,6 +227,39 @@ pub fn cutout_map(source: &LinearImage, parts: &[Part], border: [u8; 3], ring: [
             Part::Border => opaque(border),
             Part::Loop => opaque(ring),
             Part::Discarded => UNPRINTED,
+        })
+        .collect();
+    ColorImage::new([source.width, source.height], pixels)
+}
+
+/// The color level `level` (1 for the first object) is tinted in, in the
+/// picture of the levels, in the list of them and while picking.
+pub fn level_color(level: usize) -> [u8; 3] {
+    // The ramps' colors but their gray, which would not show.
+    RAMP_COLORS[level.saturating_sub(1) % (RAMP_COLORS.len() - 1)]
+}
+
+/// How much of a level's color is laid over the picture.
+pub const LEVEL_TINT: f32 = 0.55;
+
+/// Which level each pixel stands on, as `labels` give it: the picture as it
+/// is on the ground and where nothing stands on a level (a cutout's border),
+/// and tinted in each level's color over it.
+pub fn levels_map(source: &LinearImage, labels: &[u8]) -> ColorImage {
+    let pixels = labels
+        .iter()
+        .enumerate()
+        .map(|(i, &label)| {
+            let seen = linear_to_srgb8(source.pixels[i]);
+            match label {
+                GROUND | OUTSIDE => opaque(seen),
+                level => {
+                    let tint = level_color(usize::from(level));
+                    opaque(std::array::from_fn(|c| {
+                        (f32::from(seen[c]) * (1.0 - LEVEL_TINT) + f32::from(tint[c]) * LEVEL_TINT).round() as u8
+                    }))
+                }
+            }
         })
         .collect();
     ColorImage::new([source.width, source.height], pixels)
@@ -380,6 +426,34 @@ pub(crate) mod tests {
         // The far left is level, the near right the tallest.
         assert_eq!((height.pixels()[0], height.pixels()[39]), (Color32::from_gray(0), Color32::from_gray(255)));
         assert!(textured.has(Picture::Shaded) && !textured.has(Picture::Ramps));
+    }
+
+    #[test]
+    fn the_levels_are_tinted_each_in_its_color_over_the_picture() {
+        use photogen_core::levels::Level;
+        let (image, set) = (image(120, 90), filaments());
+        let maps = Maps { objects: vec![middle(120, 90)], ..Maps::default() };
+        let settings = Settings { width_mm: 32.0, levels: vec![Level::at(0.8)], ..Settings::default() };
+        let planned = run(&image, &maps, &set, &SNAPMAKER_U1, &settings).unwrap();
+        let pictures = Pictures::of(&planned, &set, 1);
+        let levels = pictures.get(Picture::Levels).unwrap();
+        let labels = &planned.levels.as_ref().unwrap().labels;
+        let centre = planned.plan.width * planned.plan.height / 2 + planned.plan.width / 2;
+        assert_eq!((labels[0], labels[centre]), (GROUND, 1));
+        // The ground as it is; the level tinted toward its own color.
+        let [r, g, b] = linear_to_srgb8(planned.source.pixels[0]);
+        assert_eq!(levels.pixels()[0], Color32::from_rgb(r, g, b));
+        let seen = linear_to_srgb8(planned.source.pixels[centre]);
+        let tinted = levels.pixels()[centre];
+        let tint = level_color(1);
+        for (c, value) in [tinted.r(), tinted.g(), tinted.b()].into_iter().enumerate() {
+            let toward = (f32::from(value) - f32::from(seen[c])) * (f32::from(tint[c]) - f32::from(seen[c]));
+            assert!(toward >= 0.0, "channel {c}: {seen:?} to {tinted:?}, toward {tint:?}");
+        }
+        assert_ne!(level_color(1), level_color(2));
+        // A print without levels has no such picture.
+        let plain = run(&image, &Maps::default(), &set, &SNAPMAKER_U1, &Settings { width_mm: 32.0, ..Settings::default() }).unwrap();
+        assert!(!Pictures::of(&plain, &set, 1).has(Picture::Levels));
     }
 
     /// A subject filling the middle of the picture, as a mask.

@@ -11,7 +11,11 @@ agree (the meter found and opened here, its readings not yet taken by
 hand in the window). It makes depth maps
 and subject masks with the image models on this machine, and lets the user
 pick the subject by clicking it, the model's guess shown over the photo
-within a click's 0.05 to 0.3 s (untried with a mouse). The user has tried it
+within a click's 0.05 to 0.3 s (untried with a mouse), and stands
+objects on levels of their own, each made by clicking objects, named and
+given a height in a list that says what the heights cost in tool
+changes, tinted over the picture and planned, shown and exported as the
+command line plans them from the same masks. The user has tried it
 and found it useful for experimenting; all six of their layout points are
 built, the crop being the one setting with a tool of its own. The same
 screen runs in a browser from a folder of static files, with the same
@@ -30,12 +34,13 @@ crate (with `web/models.js`) for the image models in a browser; `job.rs` (`Setti
 `Exported`) and `watch.rs` (`Stage`) in the core; the `photogen-io` crate
 for files, read from paths or from bytes; `photogen-models` for the maps;
 `pick.rs` (one picking's state: clicks, undo, the model's answers and the
-guess in use) and `app/picking.rs` (its view) for picking by clicking.
+guess in use) and `app/picking.rs` (its view) for picking by clicking;
+`app/levels.rs` for objects on levels.
 
 ## How it works
 
 Run it with `cargo run --release -p photogen-app`, optionally followed by
-an image and `--depth`, `--library`, `--calibration`, `--filaments "a,b,c,d"`,
+an image and `--depth`, `--keep`, `--levels` (a levels file), `--library`, `--calibration`, `--filaments "a,b,c,d"`,
 `--settings FILE` or `--export FILE.3mf` (export the first plan) to start
 ready-loaded.
 
@@ -74,7 +79,7 @@ and open <http://127.0.0.1:8765/>. Files can also be named in the address,
 relative to the page, to start ready-loaded as the desktop's command line
 does; the page fetches them from its own server and nothing else:
 `?image=dev/frog.jpg&library=dev/library.json&calibration=dev/calibration.json&filaments=charcoal%20black,cotton%20white,translucent%20yellow,translucent%20cyan`,
-with `depth=`, `keep=` (a mask), `settings=`, `export=frog.3mf` (download
+with `depth=`, `keep=` (a mask), `levels=` (a levels file), `settings=`, `export=frog.3mf` (download
 the first plan), `pictures=Predicted print,3D`, `import=` (bring a library
 into the browser's own), `suggest`, `make=depth` (press "Make" once the
 image is in), `pick=0.594,0.508` (open "Pick…", click there as shares of
@@ -270,10 +275,59 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
     closes, as the subject model does, with the last photo seen: about 160
     MB once clicks of one, two and three points have been answered. It
     runs on `objects::threads()`, half the processors.
-  - **For several objects later.** A picking is made for a `Target`, today
-    only the subject mask, and hands back a mask at the whole image's size;
-    asking it for one object among several, each for a level of its own,
-    is a new target and what to do with the mask, not a new view.
+  - **For what.** A picking is made for a `Target`: the subject mask, or
+    a level (`ForLevel`: a new one, one picked again, or a part added to
+    one, the level known by an id that stays with it as it moves). The
+    view says which above its buttons, and its words ("click the object",
+    what "Use" and "Cancel" do) follow.
+- **Objects on levels** (`app/levels.rs`), a "Levels:" row under the
+  maps, then one entry per level, bottom first (laid down first; a later
+  one lies over an earlier one where they overlap).
+  - **Made by clicking.** "Pick a level…" opens the picking view; while
+    picking for a level, the levels already made are tinted over the
+    photo in their colors (each mask shrunk to 512 px on its longest side
+    once, when first drawn), all but the one being picked again. "Use"
+    makes the guess a level of its own, named "Level N" and a millimetre
+    above the highest so far; the row then says "Picked a new level…".
+    The mask is brought to the photo's size and rounded as its PNG
+    stores it, as a picked subject is.
+  - **Each level** has a swatch of its color, its name (a text box), its
+    height in mm (0 to 10, dragged or typed) with the whole layers it
+    rounds to and "Remove"; under them "Earlier" and "Later" (its place
+    in the order), "Pick again…" (a new mask in place of its own), "Add a
+    part…" (another pick joined to its mask, the more covered of the two
+    at each pixel) and "Save…" (its mask as a PNG, the form `simulate
+    --level` reads). One picked within a crop other than the one now set
+    says so.
+  - **The cost** in a sentence under the list, from the heights and the
+    stack in force: "Colors lie in 15 printed layers instead of 5, so
+    expect about 3.0 times the tool changes of this print without levels;
+    levels within 5 layers (0.40 mm) of each other share printed layers",
+    in the warning color from twice; with every level on the ground it
+    says they add none; with texture it adds that texture spreads them
+    further. The hover explains why.
+  - **Kept.** "Save…" on the "Levels:" row writes every level, names,
+    heights and masks, as one levels file (`PHOTO-levels.json`, a download
+    in a browser), and "Open…" reads one back in place of the levels on
+    screen, or adds a single mask picture as one more level, 1 mm up
+    ([depth and texture](depth-and-texture.md)). Settings never carry the
+    levels: they are put into the plan's settings when it is asked for,
+    left out of saved and remembered settings, and a settings file that
+    names some has them dropped, with a note saying so.
+  - **Planned** as `simulate --level` plans: the plan's settings take the
+    levels, names and heights, and its maps the masks, in order; in
+    relief they are left out (the row says why) and the relief plans. A
+    change of name or height plans again as any setting does; a change of
+    mask, order or count as a new map does. Once the first plan with
+    levels arrives, the left picture shows "Levels": the image as
+    planned, each level tinted in its color over it (55%), the ground
+    as it is. The statistics carry the line `simulate` prints, naming
+    each level, and the texture line becomes "Levels and texture". The 3D
+    view, the predicted print and the export show the levels as any
+    plan's.
+  - **In a browser** the same: picking runs in the model worker, the masks
+    go to the planning worker with the other maps, and saving is a
+    download.
 - **Suggested filaments** ("Suggest…" in the Filaments section) rank sets
   through the core's own ranking, as `photogen suggest` does: the image,
   the crop in force and, for a cutout, its subject, judged as a flat print
@@ -414,7 +468,7 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
   status line says so.
 - **Pictures, in the middle.** Two panes, each showing any of: source,
   predicted print, shaded surface, color error, as measured, height, ramps,
-  the cutout, the printed layers one at a time, and 3D. They zoom and pan together, and
+  the cutout, the levels, the printed layers one at a time, and 3D. They zoom and pan together, and
   magnified pixels are drawn as blocks, one per nozzle width. Where
   nothing is printed (what a cutout cuts away, a layer's empty cells) a
   gray checkerboard shows through, its squares a fixed size on screen.
@@ -490,7 +544,13 @@ the photo, the click model and HueForge's library: it opens the picking
 view through the desktop's own host, clicks through the screen's own calls
 (not the pointer) on the frog, on the leaf and on the leaf with a "not" on
 the frog, times each from click to tint, uses the frog and checks its plan
-against its saved PNG's (`pick-*.png`). `solid_view` needs the photo, its
+against its saved PNG's (`pick-*.png`). `levels` needs the same: it makes
+a "leaf" level from two picks and a "frog" level over it, writes the
+list, the tints while picking, the levels picture and the 3D view
+(`levels*.png`), and the statistics, masks, levels file and 3MF to
+`out/app/levels/` for the command line to plan from, and opens the levels
+file again to check it plans the same; with the depth map and a mask it
+does the same textured and cut out. `solid_view` needs the photo, its
 depth map and mask: it plans the frog cut out with a tab at 100 and 180
 mm, times the solid's building and a frame, and writes the 3D pane alone,
 whole and close on the tab and the nose (`solid-<view>-<tag>.png`, the tag
@@ -591,6 +651,15 @@ From [findings](../findings.md), 2026-12-09:
   Plans match the desktop's as before; the threaded program is 20.8 MB
   (3.8 MB gzipped), the one-thread program 21.3 MB (3.9 MB), and a visitor
   downloads one of them.
+
+- Objects on levels made in the screen ([findings](../findings.md),
+  2026-12-11, the screenshot test `levels` on the frog, with other work
+  on this desktop): the photo seen and the first click answered 1.1 to 2.5 s
+  after the view opened on a new photo, 0.1 to 0.3 s on later pickings;
+  the plan from a "leaf" of two picks at 1 mm and a "frog" at 2 mm has
+  every line of `simulate`'s statistics from the masks saved from the
+  screen, and from the levels file, and the same 3MF byte for byte, flat,
+  textured and cut out; the levels file opened again plans the same.
 
 - The set-up guide, driven on the desktop by the screenshot test
   `first_run` (no library, no HueForge, no calibration): it opened by
@@ -864,11 +933,25 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
   0.15 s more for the decoder to be prepared. Seeing the photo cannot be
   stopped while tract prepares the encoder for its shape (about 0.13 s).
   The click model and the last photo seen stay held (about 160 MB) until
-  the app closes. Only the subject mask can be picked so far. With a mask
+  the app closes. With a mask
   made here the subject row holds five buttons, and at the column's
   usual width its "picked here" is cut short to "pick…".
 - The app's program grew from 18.7 MB to 46.5 MB with the models'
   runtime.
+- **Objects on levels** have been made only through the screen's own
+  calls in the screenshot test, not with a mouse, and not in a browser:
+  the browser page builds with them, its worker is tested on the desktop
+  to plan levels as the screen does, and the levels file's download and
+  upload are untried. Opening a levels file replaces the levels on
+  screen; there is no undo for that, nor for "Remove". The tint over the
+  photo while picking is made from the whole mask once per change (a few
+  tens of milliseconds for the frog, not measured). A level's name is
+  part of the plan's settings, so renaming one plans again. Levels are
+  kept across another image being opened, as the other maps are, though
+  their masks are of the old photo; the core refuses masks of another
+  shape. Levels are not remembered between runs: they are kept only in a
+  levels file. The list sits under the maps, so with a subject mask open
+  it is below the cutout's controls and is scrolled to.
 - **The 3D view** is a parallel projection, not a perspective one. Sides
   show each filament's library color, not the light that a translucent
   layer lets through. A smoothed cutout's outline follows the export's
@@ -939,6 +1022,8 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - [x] Subject masks made in the app
 - [x] The subject picked in the app by clicking it: the model's guess shown at once as a tint, stepped smaller or larger, and used as a found mask is
 - [ ] Picking by clicking tried by hand with a mouse
+- [x] Objects on levels made in the screen by clicking them: a list with names, heights, order, colors and their cost in tool changes, tinted over the picture, planned and exported as `simulate --level` plans them, saved and opened as one levels file
+- [ ] Objects on levels made by hand with a mouse, on the desktop and in a real browser (the levels file downloaded and uploaded there)
 - [ ] Fast preview while a control moves, with reuse of palette, ramps and pieces between runs
 - [x] The planning screen running in a browser from static files, planning on the page's thread, with the desktop's numbers and 3MF
 - [x] Planning in a web worker, so the page stays live and shows stages while it plans

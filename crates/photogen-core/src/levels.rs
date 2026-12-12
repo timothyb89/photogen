@@ -19,12 +19,44 @@ use crate::plan::label_regions;
 use crate::texture::{self, CLIFF_STRAIGHTENING_PASSES, DepthMap, EDGE_WEIGHT, Shaping, blur};
 
 /// How far one chosen object stands above the ground.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Level {
     /// Height in mm of the object's sheet above the ground, rounded to
     /// whole layers.
     pub height_mm: f64,
+    /// What the object is called where the levels are listed, such as
+    /// "frog"; it changes nothing in the print.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub name: String,
+}
+
+impl Level {
+    /// A level `height_mm` above the ground, with no name.
+    pub fn at(height_mm: f64) -> Self {
+        Self { height_mm, name: String::new() }
+    }
+}
+
+/// How many printed layers hold color on a print whose levels rise these
+/// many layers (the ground's 0 among them) under stacks of `color_layers`.
+/// Each level's colors lie in the printed layers just above its rise, so
+/// levels within a stack of each other share printed layers, and levels
+/// further apart each take printed layers of their own, which the layers
+/// between them, holding the base alone, do not. Tool changes are made in
+/// the layers that hold color, so this over `color_layers` is about how many
+/// times the tool changes of a print without levels the levels cost, before
+/// any texture spreads the colors further.
+pub fn layers_with_color(rises: &[usize], color_layers: usize) -> usize {
+    let mut rises = rises.to_vec();
+    rises.sort_unstable();
+    let (mut layers, mut covered) = (0, 0);
+    for rise in rises {
+        let top = rise + color_layers;
+        layers += top.saturating_sub(rise.max(covered));
+        covered = covered.max(top);
+    }
+    layers
 }
 
 /// In a map of levels, the pixels in no object.
@@ -389,5 +421,17 @@ mod tests {
         let flat = super::rise(&labels, &[0, 12, 25], width, height, Some(&map), None, &Shaping::plain(0, 0));
         assert!((0..flat.len()).all(|p| usize::from(flat[p]) == [0, 12, 25][usize::from(labels[p])]));
         assert_eq!(flat, super::rise(&labels, &[0, 12, 25], width, height, None, None, &shaping));
+    }
+
+    #[test]
+    fn levels_a_stack_apart_hold_color_in_layers_of_their_own() {
+        // The frog's leaf at 1 mm and frog at 2 mm: three bands of five.
+        assert_eq!(layers_with_color(&[0, 13, 25], 5), 15);
+        // Within a stack of each other, levels share printed layers.
+        assert_eq!(layers_with_color(&[0, 3], 5), 8);
+        assert_eq!(layers_with_color(&[4, 0, 0, 2], 5), 9);
+        // No levels, or every level on the ground: the stack alone.
+        assert_eq!(layers_with_color(&[0], 5), 5);
+        assert_eq!(layers_with_color(&[0, 0], 5), 5);
     }
 }

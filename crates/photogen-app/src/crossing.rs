@@ -44,11 +44,13 @@ pub struct MapData {
     pub values: Vec<f32>,
 }
 
-/// The depth map and subject mask that go with the image, as plain data.
+/// The depth map, subject mask and the masks of objects on levels that go
+/// with the image, as plain data.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct MapsData {
     pub depth: Option<MapData>,
     pub keep: Option<MapData>,
+    pub objects: Vec<MapData>,
 }
 
 impl MapsData {
@@ -56,13 +58,19 @@ impl MapsData {
         Self {
             depth: maps.depth.as_ref().map(|d| MapData { width: d.width, height: d.height, values: d.nearness.clone() }),
             keep: maps.keep.as_ref().map(mask_data),
+            objects: maps.objects.iter().map(mask_data).collect(),
         }
     }
 
     pub fn into_maps(self) -> Result<Maps, String> {
         let depth = self.depth.map(|d| DepthMap::new(d.width, d.height, d.values)).transpose();
         let keep = self.keep.map(|k| SubjectMask::new(k.width, k.height, k.values)).transpose();
-        Ok(Maps { depth: depth.map_err(|e| e.to_string())?, keep: keep.map_err(|e| e.to_string())?, objects: Vec::new() })
+        let objects = self.objects.into_iter().map(|o| SubjectMask::new(o.width, o.height, o.values)).collect::<Result<_, _>>();
+        Ok(Maps {
+            depth: depth.map_err(|e| e.to_string())?,
+            keep: keep.map_err(|e| e.to_string())?,
+            objects: objects.map_err(|e| e.to_string())?,
+        })
     }
 }
 
@@ -124,7 +132,7 @@ impl RankRequest {
 
 /// The subject mask a ranking is judged by, as plain data to send.
 pub fn ranking_mask(job: &SuggestJob) -> MapsData {
-    MapsData { depth: None, keep: job.options.keep.as_ref().map(mask_data) }
+    MapsData { depth: None, keep: job.options.keep.as_ref().map(mask_data), objects: Vec::new() }
 }
 
 /// An exported print as the page hands it to the user.
@@ -343,6 +351,31 @@ mod tests {
         assert_eq!(replies.len(), 1, "no stages are told of a plan made for exporting");
         let Some(Reply::Exported { result: Ok(file), .. }) = replies.pop() else { panic!("not exported again") };
         assert_eq!(file.threemf, direct.threemf);
+    }
+
+    #[test]
+    fn objects_on_levels_cross_to_the_worker_and_plan_as_beside_the_screen() {
+        use photogen_core::levels::Level;
+        let image = image(60, 45);
+        let maps = Maps { objects: vec![middle(60, 45)], ..Maps::default() };
+        let levels = vec![Level { height_mm: 0.8, name: "middle".into() }];
+        let settings = Settings { width_mm: 16.0, levels, ..Settings::default() };
+        let job = Job { ticket: 5, image: Arc::new(image.clone()), maps: Arc::new(maps.clone()), set: filaments(), settings };
+        let here = Outcome::plan(&job, &SNAPMAKER_U1, &photogen_core::watch::unwatched).unwrap();
+        assert!(here.summary.report.levels.is_some());
+
+        let mut worker = worker_with(&image, &maps);
+        let plan = PlanRequest { set: job.set.clone(), settings: job.settings.clone() };
+        let mut there = None;
+        worker.handle(Request::Plan { ticket: 5, image: 1, maps: 1, plan }, &|| 0.0, &mut |r| {
+            if let Reply::Planned { result: Ok(summary), .. } = decode::<Reply>(&encode(&r)).unwrap() {
+                there = Some(summary);
+            }
+        });
+        let there = there.expect("planned in the worker");
+        assert_eq!(there.report, here.summary.report);
+        assert_eq!(there.pictures.levels, here.summary.pictures.levels);
+        assert_eq!(there.cells, here.summary.cells);
     }
 
     #[test]

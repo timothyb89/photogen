@@ -8,15 +8,30 @@ use photogen_models::{Choice, objects::LOW_SIDE, objects::SIDE, objects::fitted_
 
 use super::*;
 use crate::maps::{ModelUse, step_words, subject_rect};
-use crate::pick::{PickJob, Picking, Sight, Target};
+use crate::pick::{ForLevel, PickJob, Picking, Sight, Target};
 
 /// The tint over what the guess in use takes in, and how strong it is
 /// where the model is sure.
 const TINT: [u8; 3] = [40, 150, 255];
 const TINT_ALPHA: f32 = 130.0;
 
-/// Says how to click, under the picking view's buttons.
-const HOW_TO_PICK: &str = "Click the subject. Right-click, or Shift-click, what is not part of it. Ctrl+Z undoes a click.";
+/// What the picking view says for what is being picked.
+struct PickWords {
+    /// What the picking is for, above the buttons, when it is a level.
+    heading: Option<String>,
+    /// What to click, as "the subject".
+    what: &'static str,
+    /// What "Use" does, and what "Cancel" leaves.
+    used: String,
+    cancelled: &'static str,
+}
+
+impl PickWords {
+    /// Says how to click, under the picking view's buttons.
+    fn how(&self) -> String {
+        format!("Click {}. Right-click, or Shift-click, what is not part of it. Ctrl+Z undoes a click.", self.what)
+    }
+}
 
 /// What a button in the picking view asked for, done once drawing is over.
 enum Asked {
@@ -238,11 +253,40 @@ impl App {
                             self.set_mask(Some((MapSource::Made { crop, saved: None, picked: true }, mask)));
                             self.map_said.insert(MapKind::Subject, (false, "Picked".into()));
                         }
+                        Target::Level(for_level) => self.level_picked(for_level, mask, crop),
                     }
                 }
                 Err(e) => picking.not_made(capitalize(&e)),
             },
             _ => {}
+        }
+    }
+
+    /// What the picking view says for `target`.
+    fn pick_words(&self, target: Target) -> PickWords {
+        let named = |id: u64| self.level_name(id).map(str::to_string);
+        match target {
+            Target::Subject => PickWords {
+                heading: None,
+                what: "the subject",
+                used: "Make this the subject mask, and the print a cutout of it".into(),
+                cancelled: "Close, leaving the subject mask as it was",
+            },
+            Target::Level(for_level) => {
+                let (heading, used) = match (for_level, named_of(for_level).and_then(named)) {
+                    (ForLevel::Replace(_), Some(name)) => {
+                        (format!("Picking {name} again: its mask is not shown."), format!("Make this {name}'s mask, in place of the one it had"))
+                    }
+                    (ForLevel::Add(_), Some(name)) => {
+                        (format!("Adding a part to {name}, which is tinted in its color."), format!("Add this to {name}, to stand on the same level"))
+                    }
+                    _ => (
+                        "Picking a new level; the levels already made are tinted in their colors.".to_string(),
+                        "Stand this on a level of its own, over the levels already made".to_string(),
+                    ),
+                };
+                PickWords { heading: Some(heading), what: "the object", used, cancelled: "Close, leaving the levels as they were" }
+            }
         }
     }
 
@@ -252,8 +296,12 @@ impl App {
         let Some(picking) = &self.picking else {
             return;
         };
+        let words = self.pick_words(picking.target);
         let mut asked = None;
         let width = ui.available_width();
+        if let Some(heading) = &words.heading {
+            ui.strong(heading);
+        }
         ui.horizontal_wrapped(|ui| {
             ui.set_max_width(width);
             if ui.add_enabled(picking.can_undo(), egui::Button::new("Undo")).on_hover_text("Take back the last click (Ctrl+Z)").clicked() {
@@ -273,16 +321,14 @@ impl App {
             ui.label(guess_words(picking));
             ui.separator();
             let usable = picking.current() && !picking.answering() && !picking.using();
-            let use_why = if picking.using() { "Bringing it to the photo's size…" } else { "Click the subject, and wait for the model's answer" };
-            if ui
-                .add_enabled(usable, egui::Button::new("Use"))
-                .on_hover_text("Make this the subject mask, and the print a cutout of it")
-                .on_disabled_hover_text(use_why)
-                .clicked()
-            {
+            let use_why = match picking.using() {
+                true => "Bringing it to the photo's size…".to_string(),
+                false => format!("Click {}, and wait for the model's answer", words.what),
+            };
+            if ui.add_enabled(usable, egui::Button::new("Use")).on_hover_text(&words.used).on_disabled_hover_text(use_why).clicked() {
                 asked = Some(Asked::Use);
             }
-            if ui.button("Cancel").on_hover_text("Close, leaving the subject mask as it was").clicked() {
+            if ui.button("Cancel").on_hover_text(words.cancelled).clicked() {
                 asked = Some(Asked::Cancel);
             }
         });
@@ -327,17 +373,17 @@ impl App {
                             ui.colored_label(ui.visuals().error_fg_color, e);
                         }
                         None if !picking.clicks().is_empty() && !picking.has_object_click() => {
-                            ui.label("Click on the subject itself too: \"not\" points only say what to leave out.");
+                            ui.label(format!("Click on {} itself too: \"not\" points only say what to leave out.", words.what));
                         }
                         None => {
-                            ui.weak(HOW_TO_PICK);
+                            ui.weak(words.how());
                         }
                     }
                 }
             }
         });
         if self.settings.crop.is_some() {
-            ui.weak("Picking within the crop. Cropping close to the subject first helps the model.");
+            ui.weak(format!("Picking within the crop. Cropping close to {} first helps the model.", words.what));
         }
         self.pick_picture(ui);
         match asked {
@@ -369,19 +415,28 @@ impl App {
         let Some(texture) = self.image_preview.clone() else {
             return;
         };
+        // The levels already made, each in its color, when picking for one.
+        let level_tints = match self.picking.as_ref().map(|p| p.target) {
+            Some(Target::Level(_)) => self.level_tints(ui.ctx()),
+            _ => Vec::new(),
+        };
         let Some(picking) = &self.picking else {
             return;
         };
+        let what = self.pick_words(picking.target).what;
         let area = ui.available_rect_before_wrap();
         let response = ui
             .allocate_rect(area, Sense::click())
-            .accessible_name("The photo: click the subject; right-click or Shift-click what is not part of it");
+            .accessible_name(format!("The photo: click {what}; right-click or Shift-click what is not part of it"));
         let image = View::FIT.placement(area.shrink(12.0), picking.part_size());
         let [l, t, r, b] = picking.part();
         let uv = Rect::from_min_max(pos2(l as f32, t as f32), pos2(r as f32, b as f32));
         let painter = ui.painter_at(area);
         painter.rect_filled(area, 0.0, ui.visuals().extreme_bg_color);
         painter.image(texture.id(), image, uv, Color32::WHITE);
+        for tint in &level_tints {
+            painter.image(tint.id(), image, uv, Color32::WHITE);
+        }
 
         // The tint, from the model's own low mask: its cells cover the
         // photo seen and a little past its right and bottom edges.
@@ -439,6 +494,14 @@ impl App {
         if ui.ctx().memory(|m| m.focused().is_none()) && ui.input_mut(|i| i.consume_shortcut(&undo)) {
             self.pick_undo();
         }
+    }
+}
+
+/// The level a picking for `for_level` is about, if one already there.
+fn named_of(for_level: ForLevel) -> Option<u64> {
+    match for_level {
+        ForLevel::New => None,
+        ForLevel::Replace(id) | ForLevel::Add(id) => Some(id),
     }
 }
 

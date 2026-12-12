@@ -30,6 +30,7 @@ use crate::host::{Event, ExportReport, ExportRequest, FileKind, Host, Job, Libra
 use crate::suggestions::Suggesting;
 
 mod filaments;
+mod levels;
 mod meter;
 mod models;
 mod picking;
@@ -81,6 +82,8 @@ pub struct Startup {
     /// A point to pick the subject at, as shares of the photo seen: the
     /// picking view is opened, clicked there and its guess used.
     pub pick: Option<[f32; 2]>,
+    /// Objects on levels: a levels file, or one object's mask.
+    pub levels: Option<PathBuf>,
 }
 
 /// What is kept between runs of the app.
@@ -167,6 +170,8 @@ pub struct App {
     asking_fetch: Option<ModelUse>,
     /// Picking an object by clicking it, while the view for it is open.
     picking: Option<Picking>,
+    /// Objects on levels of their own, bottom first.
+    levels: levels::Levels,
     /// What the next picking is for.
     pick_target: Target,
     /// The tint drawn for the guess in use, by picking, request and guess.
@@ -278,8 +283,12 @@ impl App {
             (None, false) => host.default_calibration(),
         };
         let positions = startup.settings.clone();
-        let settings = startup.settings.unwrap_or(remembered.settings);
+        // Levels come with their masks, from a levels file, not with settings.
+        let settings = Settings { levels: Vec::new(), ..startup.settings.unwrap_or(remembered.settings) };
         host.load_library(library_path.clone(), calibration_path.clone());
+        if let Some(path) = startup.levels {
+            host.load_levels(path);
+        }
         if let Some(path) = startup.image {
             host.load_image(path);
         }
@@ -307,6 +316,7 @@ impl App {
             map_tickets: 0,
             asking_fetch: None,
             picking: None,
+            levels: levels::Levels::default(),
             pick_target: Target::Subject,
             pick_tint: None,
             pick_seconds: None,
@@ -505,7 +515,9 @@ impl App {
                     self.reload_library();
                 }
                 FileKind::Settings => self.host.load_settings(path),
+                FileKind::Levels => self.host.load_levels(path),
             },
+            event @ (Event::Levels { .. } | Event::LevelsSaved(_)) => self.handle_levels(event),
             Event::Image { path, image, preview } => {
                 self.image_preview = Some(ctx.load_texture("image", preview, texture_options()));
                 self.image = Some((path, image));
@@ -549,6 +561,7 @@ impl App {
             Event::Settings(settings) => {
                 self.choice.take_positions(&settings);
                 self.settings = *settings;
+                self.drop_levels_from_settings();
             }
             Event::Stage { ticket, stage } => {
                 if self.schedule.running_ticket() == Some(ticket) {
@@ -613,7 +626,7 @@ impl App {
         self.maps = Arc::new(Maps {
             depth: self.depth.as_ref().map(|(_, d)| d.clone()),
             keep: self.mask.as_ref().map(|(_, m)| m.clone()),
-            objects: Vec::new(),
+            objects: self.levels.masks(),
         });
         self.loads[1] += 1;
     }
@@ -655,7 +668,11 @@ impl App {
         }
         let resolved = self.choice.resolve(library, self.settings.mode).map_err(|e| capitalize(&e))?;
         let maps = self.maps.clone();
-        let settings = resolved.settings(&self.settings, self.depth.is_some(), self.mask.is_some());
+        let mut settings = resolved.settings(&self.settings, self.depth.is_some(), self.mask.is_some());
+        // Levels stand objects on flat prints; a relief leaves them out.
+        if settings.mode == Mode::Flat {
+            settings.levels = self.levels.levels();
+        }
         let inputs = Inputs {
             image: self.loads[0],
             maps: self.loads[1],
@@ -803,6 +820,7 @@ impl App {
         if self.mask.is_some() {
             ui.indent("cutout", |ui| self.cutout_controls(ui));
         }
+        self.levels_section(ui);
 
         ui.separator();
         ui.heading("Filaments");
@@ -1352,6 +1370,9 @@ impl App {
             ui.label("Filaments:");
             for f in &r.filaments {
                 ui.label(format!("    {f}"));
+            }
+            if let Some(levels) = &r.levels {
+                ui.label(levels);
             }
             if let Some(texture) = &r.texture {
                 ui.label(texture);
@@ -2006,10 +2027,13 @@ mod tests {
 
     /// What the screen asked of the machine, and answers waiting for it.
     #[derive(Default)]
-    struct Calls {
+    pub(super) struct Calls {
         libraries: Vec<(Option<PathBuf>, Option<PathBuf>)>,
         images: Vec<PathBuf>,
-        jobs: Vec<Job>,
+        pub(super) jobs: Vec<Job>,
+        /// Levels asked to be read, and written with their names.
+        pub(super) level_loads: Vec<PathBuf>,
+        pub(super) level_saves: Vec<(crate::host::LevelsOut, String)>,
         stops: Vec<u64>,
         exports: Vec<bool>,
         /// Each export's plan ticket, and whether the plan itself came with it.
@@ -2023,13 +2047,13 @@ mod tests {
         /// HueForge's own library, when it is installed.
         hueforge: Option<PathBuf>,
         /// The model files on this machine.
-        cached: Vec<&'static photogen_models::ModelFile>,
+        pub(super) cached: Vec<&'static photogen_models::ModelFile>,
         /// Photos to be seen for picking, clicks to answer (ticket,
         /// request, clicks), stops asked for, and guesses to make masks of.
         pick_jobs: Vec<crate::pick::PickJob>,
-        pick_asks: Vec<(u64, u64, Vec<photogen_models::Click>)>,
+        pub(super) pick_asks: Vec<(u64, u64, Vec<photogen_models::Click>)>,
         pick_stops: Vec<u64>,
-        pick_uses: Vec<crate::pick::UsePick>,
+        pub(super) pick_uses: Vec<crate::pick::UsePick>,
         /// The models cannot run here, as in an old browser.
         no_models: bool,
         /// These uses cannot run here, as the subject model cannot in a
@@ -2117,6 +2141,12 @@ mod tests {
         fn make_picked(&mut self, pick: crate::pick::UsePick) {
             self.0.borrow_mut().pick_uses.push(pick);
         }
+        fn load_levels(&mut self, path: PathBuf) {
+            self.0.borrow_mut().level_loads.push(path);
+        }
+        fn save_levels(&mut self, levels: crate::host::LevelsOut, name: String) {
+            self.0.borrow_mut().level_saves.push((levels, name));
+        }
         fn make_map(&mut self, job: MapJob) {
             self.0.borrow_mut().map_jobs.push(job);
         }
@@ -2170,17 +2200,17 @@ mod tests {
         }
     }
 
-    fn frame(ctx: &egui::Context, app: &mut App, time: f64) {
+    pub(super) fn frame(ctx: &egui::Context, app: &mut App, time: f64) {
         let input = egui::RawInput { time: Some(time), ..Default::default() };
         let _ = ctx.run_ui(input, |ui| app.show(ui));
     }
 
-    fn answer(calls: &Rc<RefCell<Calls>>, event: Event) {
+    pub(super) fn answer(calls: &Rc<RefCell<Calls>>, event: Event) {
         calls.borrow_mut().answers.push(event);
     }
 
     /// A screen started with an image and filaments, both read.
-    fn started() -> (egui::Context, App, Rc<RefCell<Calls>>) {
+    pub(super) fn started() -> (egui::Context, App, Rc<RefCell<Calls>>) {
         let calls = Rc::new(RefCell::new(Calls::default()));
         let startup = Startup {
             image: Some("frog.jpg".into()),
@@ -2206,7 +2236,7 @@ mod tests {
     }
 
     /// Plans `job` as the host would, at a small size.
-    fn planned(job: &Job) -> Event {
+    pub(super) fn planned(job: &Job) -> Event {
         let job = Job { settings: Settings { width_mm: 16.0, ..job.settings.clone() }, ..job.clone() };
         crate::host::ended(job.ticket, Outcome::plan(&job, &SNAPMAKER_U1, &photogen_core::watch::unwatched))
     }

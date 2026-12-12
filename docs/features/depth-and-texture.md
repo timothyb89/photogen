@@ -20,17 +20,20 @@ and picks by clicking in a worker, on threads where the page is isolated, but ca
 model, which needs more memory than a page gets. The mask
 of a clicked object is made by the tool from the command line, agreeing
 with the reference helper, and in the desktop screen the subject is picked
-by clicking it, the model's guess shown within a click's 0.05 to 0.3 s;
-several objects are to come there. Objects on levels of
-their own, from those masks, plan and export from the command line, with
-texture over each level and as cutouts; none is printed and the screen
-has no controls for them. After the first
+by clicking it, the model's guess shown within a click's 0.05 to 0.3 s.
+Objects on levels of their own, from those masks, plan and export from
+the command line and from the screen, where each level is made by
+clicking objects (one or several picks), named, given a height and saved
+with the others as one levels file; with texture over each level and as
+cutouts, the screen's plan matching the command line's from the same
+masks; none is printed. After the first
 relief print, this is where the user sees relief becoming worthwhile.
 **Code:** `texture.rs`, `cutout.rs`, `levels.rs`, `job.rs` (`Maps`,
-`Settings`), `export.rs` (`CornerShift`), the `photogen-models` crate
+`Settings`), `export.rs` (`CornerShift`), `photogen_io::levels` (the
+levels file), the app's `app/levels.rs`, the `photogen-models` crate
 (`objects.rs` for clicks), CLI `depth`, `mask`, `object`, `simulate
 --depth --texture --texture-smoothing --texture-steps --texture-steep`,
-`--level` and `--keep --border --fit-subject --stepped-outline
+`--level --levels` and `--keep --border --fit-subject --stepped-outline
 --hang --hang-at --hole --loop-width --tab-wall --tab-blend --tab-least`;
 `tools/depth_map.py`, `tools/subject_mask.py` and `tools/object_mask.py`
 as the reference.
@@ -394,6 +397,29 @@ Objects on levels, with `simulate --level MASK:MM` (repeatable, in order;
 `Settings::levels`, one `levels::Level` per mask in `Maps::objects`):
 stacked cut paper, each chosen object a flat sheet at its own height.
 
+- **Names.** A `Level` has a name, which changes nothing in the plan and
+  is left out of JSON when empty. `--level` names each level after its
+  mask's file, without the extension (`leaf.png` is "leaf").
+- **A levels file** (`photogen_io::levels`, `simulate --levels FILE`):
+  every level's name, height and mask in one JSON file, bottom first,
+  `{"format": "photogen levels", "version": 1, "levels": [{"name",
+  "height_mm", "mask_png"}]}`, each mask the 8-bit grayscale PNG a mask is
+  saved as, in base64 (the frog's two levels: 1.3 MB). One file is kept
+  beside the photo, downloaded from a browser and uploaded again, and the
+  command line plans from it as from the masks. A picture given in its
+  place is one level named after the file, 1 mm high. Its levels are laid
+  down before any `--level`. A file of another format or a newer version,
+  a mask that does not read, or a height below 0 is refused with why.
+  Settings never carry the screen's levels: they travel with their masks.
+- **In the screen** ([UI](ui.md)): "Pick a level…" opens the picking view,
+  and "Use" makes the guess a level of its own; "Add a part…" adds another
+  pick to a level (the more covered of the two masks at each pixel), and
+  "Pick again…" replaces it. The list names each level, sets its height,
+  lays it earlier or later, saves its mask or removes it, tints it in its
+  own color, and says in a sentence what the heights cost in tool changes
+  (`levels::layers_with_color`: the printed layers that hold color, over
+  the stack's 5).
+
 - **Masks.** Each is an object's mask (`photogen object` makes them),
   cropped and resized with the image, smoothed by a pixel and cut at one
   half, as a cutout's is. They are laid down in the order given: where two
@@ -440,9 +466,10 @@ stacked cut paper, each chosen object a flat sheet at its own height.
   level's layers, pixels, share of the image and tallest texture over
   it). `Planned::texture` is the whole rise, level and texture, so
   `texture.png`, `shaded.png`, the total height and the steps against the
-  picture all show the levels. `simulate` prints a line naming each level
-  by its mask's file, with its share of the picture (of the subject in a
-  cutout), its height and its texture.
+  picture all show the levels. `simulate` and the screen's statistics
+  print the same line (`Planned::levels_line`) naming each level, with its
+  share of the picture (of the subject in a cutout), its height and its
+  texture.
 - **Without levels** nothing changes: masks given with no levels are
   ignored, and a settings file saved before levels reads as none.
 - **Refused:** a level count that differs from the mask count, a negative
@@ -661,6 +688,18 @@ frog crop.
   stands as tall as it and joins with steps of a layer. All exports read
   as manifold in the slicer, and plans without levels are unchanged byte
   for byte.
+- **Objects on levels made in the screen** ([findings](../findings.md),
+  2026-12-11; predictions on the whole frog at 180 mm; nothing printed):
+  driven through the screen's own calls, a "leaf" level from two picks
+  (24.4% and 19.2% of the photo) and a "frog" level (21.7%), at 1 and 2
+  mm: the ground 33.5%, leaf 44.5%, frog 22.0%; 3.40 mm tall, mean error
+  3.5 (level 3.5), 75 tool changes against 20, as the sentence beside the
+  heights foretold (about 3 times, the 15 layers between counted once
+  each). The command line's plan from the masks saved from the screen, and
+  from the levels file, has every line of the screen's statistics and the
+  same 3MF byte for byte, flat, with 1 mm of texture over each level, and
+  cut out with texture; prints without levels export byte for byte as
+  before.
 
 ## Idea
 
@@ -967,8 +1006,16 @@ Models in use:
 - **Levels follow the masks' order only**: nothing orders them by depth,
   and a mask may not hold a hole cut for another object that should lie
   beneath it.
-- **The browser page's planning worker gets no object masks** (they are
-  not sent across); the screen has no levels yet, so nothing asks for them.
+- **A level's mask is held at the photo's size**, 4 bytes a pixel (73 MB
+  for the frog), twice on the desktop (the list and the maps planned
+  from) and once more in a browser's planning worker, which is sent them
+  with the other maps. Three levels of the frog are about 0.4 GB on the
+  desktop.
+- **The tool-change sentence counts color layers, not changes**: it says
+  how many printed layers hold color against a print without levels, so
+  it foretells the multiple before texture, which spreads colors further.
+  The statistics count one change in each layer between bands that holds
+  the base alone (75 for the frog's three levels, against 60 real).
 - **In a browser the models are slower and hungrier** (headless Chrome):
   reading a model is no faster on threads (the click model 1.7 s, the
   depth model 1.7 to 3.3 s, desktop 0.04 and part of 2.0); on 8 threads
@@ -1001,8 +1048,8 @@ Models in use:
   these tests, and with the other models' largest guess it did not remove
   the bird from the ground. Edges at photo size were not examined
   closely, and no model keeps fine parts such as toes or feathers.
-- **Picking in the screen is untried with a mouse** and picks only the
-  subject mask so far; see [UI](ui.md) for its limits.
+- **Picking in the screen is untried with a mouse**, for the subject and
+  for levels; see [UI](ui.md) for its limits.
 - **The click model's mask is a 256 x 256 answer enlarged**, so its edge
   is soft over several pixels of a large photo: each of its pixels spans
   four of the encoder's, about 20 of the frog's across.
@@ -1106,7 +1153,11 @@ Objects on planes:
 
 - [x] The planning job stands chosen objects on levels of their own from their masks and heights (`Maps::objects`, `Settings::levels`), the colors unchanged
 - [x] The command line takes each level as a clicked object's mask and a height (`simulate --level MASK:MM`) and reports each level's share
-- [ ] The user chooses the objects, or parts of one, that make each plane, by clicking them in the desktop screen, and sets their heights there
+- [x] The user chooses the objects, or parts of one, that make each plane, by clicking them in the desktop screen, and sets their heights there
+- [x] A level built from several picks, picked again in place, laid earlier or later and removed, in the screen
+- [x] Levels' names, heights and masks saved and opened again as one levels file, which `simulate --levels` plans from as the screen does
+- [x] The screen's plan on levels matches the command line's from the same saved masks, line for line and 3MF byte for byte (the frog, flat, textured and cut out)
+- [x] What levels' heights cost in tool changes said in a sentence beside the heights
 - [x] Levels ordered by the user: a later object lies over an earlier one where they overlap
 - [ ] Levels ordered front to back from the depth map
 - [x] Depth texture added on top of each level, over that level's own range of depth
