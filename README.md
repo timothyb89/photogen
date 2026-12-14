@@ -29,7 +29,9 @@ depth map for additional surface texturing. Individual image segments can even
 be further segmented and raised for a diorama-like effect.
 
 It runs entirely locally and requires no network access, except to download
-models for depth estimation and image segmentation, which 
+models for depth estimation and image segmentation. This is optional: you can
+ignore image model features entirely, fetch the model yourself, or bring your
+own depth map and subject mask generated from any other model.
 
 ## Requirements
 
@@ -79,10 +81,27 @@ models for depth estimation and image segmentation, which
   **Ensure these objects and their filaments are assigned correctly in the
   slicer**.
 
+### Ideal Photos
+
+There's no strict rules on what photos you can or can't use, but there are some
+guidelines worth following:
+- Pick photos that would work well if they were oil or pastel paintings. 0.4mm
+  nozzles can't reproduce detail all that well; 0.2mm is better, but still
+  nowhere near the resolution of a photo printer.
+- More colors require more toolheads. If you only have 4 toolheads, that
+  realistically means you can pick 2-3 colors, a base, and a highlight. A
+  combination that works well is:
+  - Black base
+  - White for highlights
+  - 2 colors, ideally translucent / high TD, for blending. Translucent
+    cyan/magenta/yellow are useful here.
+- For depth maps / texture, close-up subjects tend to work best, but you can
+  freely experiment or bring your own depth map.
+
 ## Features
 
-- Works on arbitrary photos
-- Automatically suggests the best filaments from your library
+- Works on arbitrary photos and doesn't require special preparation.
+- Automatically suggests the best filaments from your library.
 - Can generate a depth map using [Depth Anything V2](https://github.com/DepthAnything/Depth-Anything-V2)
   and use the result to add texture to the image.
 - Can automatically generate cutouts with [BiRefNet Lite](https://github.com/zhengpeng7/birefnet)
