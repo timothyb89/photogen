@@ -44,7 +44,8 @@ cli *args:
 # The nightly toolchain the models' threaded program is built with, pinned
 # to a day so that the build is the same tomorrow. Only that program needs
 # it: rebuilding the standard library with atomics is not possible on
-# stable. Everything else, `just check` included, stays on stable.
+# stable. Everything else, `just check` included, stays on the release
+# named in rust-toolchain.toml.
 models_nightly := "nightly-2026-08-31"
 
 # Once per machine: what building the browser page needs.

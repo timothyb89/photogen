@@ -79,9 +79,9 @@ jobs:
           fi
           echo "Publishing to $ENVIRONMENT as '$branch' (the project's production branch is '$production')"
           echo "branch=$branch" >> "$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
+      # The Rust release and browser target named in rust-toolchain.toml,
+      # the same one the checks run on.
+      - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - uses: extractions/setup-just@v2
       # The pinned wasm-bindgen is built from source the first time and

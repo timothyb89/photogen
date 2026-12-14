@@ -19,10 +19,10 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
-          components: clippy
+      # The Rust release, lints and browser target named in
+      # rust-toolchain.toml, so that the checks here are the ones run before
+      # a commit and a newer release's lints cannot fail an unrelated push.
+      - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - uses: extractions/setup-just@v2
       - run: just check

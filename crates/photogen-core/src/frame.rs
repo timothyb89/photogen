@@ -407,10 +407,11 @@ mod tests {
         assert_eq!(volume.layers.len(), 3);
         let at = |z: usize, x: usize, y: usize| volume.layers[z].cells[y * volume.width + x];
         // The image, pixel for pixel.
-        for z in 0..3 {
+        assert_eq!(image.layers.len(), 3);
+        for (z, layer) in image.layers.iter().enumerate() {
             for y in 0..8 {
                 for x in 0..60 {
-                    assert_eq!(at(z, x + 5, y + 5), image.layers[z].cells[y * 60 + x]);
+                    assert_eq!(at(z, x + 5, y + 5), layer.cells[y * 60 + x]);
                 }
             }
         }

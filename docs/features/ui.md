@@ -855,6 +855,9 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 
 ## Known limits
 
+- On a phone the page loads and runs its models, but the screen is laid
+  out for a desktop window and is not usable at that size (the user's
+  report, 2026-12-11).
 - On this desktop a whole `simulate` run of the 180 mm frog takes 0.8 s
   flat, 1.1 s with texture and 3.6 s in relief
   ([findings](../findings.md), 2026-12-09).
@@ -888,9 +891,11 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
   the file…" does; one file was fetched from Hugging Face by the loader
   in a scratch page, under isolation. A fetch shown in the window (its
   progress, a stop part way), storage refused or full, the question
-  window and "Pick the file…" by hand, clicking with a mouse, the hover
-  that names the threads, other browsers, and the page served by
-  Cloudflare Pages with its `_headers` are untried. The model worker
+  window and "Pick the file…" by hand, and browsers other than the two
+  below are untried. Served by Cloudflare Pages with its `_headers`, the
+  page ran its models on 8 threads in the user's desktop browser (the
+  hover said so), with a depth map about as fast as the desktop app's, and
+  on 2 threads in Safari on a phone (their report, 2026-12-11). The model worker
   holds 0.6 GB after picking and 1.0 GB after the depth model, a little
   more on threads, and keeps it while the page is open (WebAssembly's
   memory does not shrink); Stop is the only way to give it back. On one
@@ -1103,7 +1108,7 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - [x] A model file fetched from Hugging Face by the page's loader, checked and kept, under cross-origin isolation
 - [ ] The image models driven by hand in a real browser, a fetch from Hugging Face shown in the window included
 - [x] The image models on a pool of threads where the page is cross-origin isolated (`_headers`), on one thread where it is not, both built by `just web`
-- [ ] The threaded build published and tried on Cloudflare Pages
+- [x] The threaded build published and tried on Cloudflare Pages
 - [x] Filaments in a panel of its own, resizable, beside Image and Settings
 - [x] The printer chosen from templates or described in the app, and asked for in the set-up guide
 - [ ] The printer's window, the set-up guide's printer step and the three panels tried by hand
@@ -1116,6 +1121,8 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 
 ## Open questions
 
+- Is a layout for a phone-sized screen wanted? The page runs there; the
+  screen does not fit.
 - How fast must a preview be to feel interactive, and how small an image
   still shows what a control does?
 - A browser user's library and calibration live in the browser's storage

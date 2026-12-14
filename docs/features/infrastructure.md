@@ -3,11 +3,13 @@
 The repository, its checks, its license and its documentation.
 
 **Status:** code, tests and docs are committed (from 2026-12-08); one
-command runs each build and check (`just`); the workflow that publishes
-the browser page to Cloudflare Pages has built and uploaded it once, to the
-preview environment, and has since been changed to send master to preview
-and a tag to production, which has not run; whether the checks workflow has
-run is not known here; there is no license file.
+command runs each build and check (`just`), on one Rust release named in
+`rust-toolchain.toml`; the workflow that publishes the browser page to
+Cloudflare Pages works for a push to master, which lands in the preview
+environment, and its tag to production has not been reported run; the
+checks workflow ran once and failed on a lint this machine's older Rust
+did not have, which is fixed and has not been run there again; there is no
+license file.
 
 ## What exists
 
@@ -25,11 +27,18 @@ run is not known here; there is no license file.
   so do `photogen-models` (with or without its `run` feature, which
   brings tract) and `photogen-td1s` (its parsing, without its `serial`
   feature). The model worker's program is built for the browser twice:
-  by `just web-models` on stable with WebAssembly SIMD (`+simd128`, about
+  by `just web-models` on the pinned release with WebAssembly SIMD (`+simd128`, about
   three times as fast for the models; every current browser has it), and
   by `just web-models-threads` on a pool of threads.
-- **Two toolchains.** Everything is built and checked on stable, `just
-  check` included, but for the models' threaded program, which needs the
+- **Two toolchains, both pinned.** Everything is built and checked on the
+  Rust release named in `rust-toolchain.toml` (1.100.1, with clippy and
+  the browser target), here and in both workflows, which install it with
+  `rustup toolchain install`. The lints are errors, so a release that adds
+  a lint would otherwise fail a push that touched nothing it flags; that
+  happened on the first run of the checks workflow (2026-12-11), when this
+  machine was on 1.98 and GitHub on 1.100. Raising the release is done on
+  purpose: change the version, run `just check`, fix what it finds. The
+  one exception is the models' threaded program, which needs the
   standard library rebuilt with atomics and bulk memory (`-Z build-std`),
   so a nightly: pinned to `nightly-2026-08-31` (rustc 1.100.0-nightly of
   2026-08-30) in the `justfile`, installed with `rust-src` by `just
@@ -133,8 +142,10 @@ run is not known here; there is no license file.
 - [x] First commit (2026-12-08); work is committed as it is finished
 - [ ] License files
 - [ ] A notices file naming the MPL and LGPL code a build includes, shipped with the app and the browser page
-- [ ] Continuous integration running tests, clippy and the browser-target check (written: `.github/workflows/ci.yml`; not yet run)
+- [ ] Continuous integration running tests, clippy and the browser-target check (`.github/workflows/ci.yml` ran 2026-12-11 and failed on a newer release's lint; fixed, not run there since)
+- [x] One Rust release for every build and check, here and in the workflows (`rust-toolchain.toml`)
 - [x] One command for each build (desktop, browser page), in place of the documented shell lines
 - [x] The browser page built on Linux and uploaded to Cloudflare Pages by a workflow (ran 2026-12-11, by the user's report; the upload landed in preview)
 - [x] A remote on GitHub, with the Cloudflare token, account and project name the publishing workflow needs
-- [ ] A push to master published to the preview environment and a `v*` tag to production (written: `.github/workflows/publish.yml`; not yet run in this form)
+- [x] A push to master published to the preview environment (worked 2026-12-11, by the user's report, with a domain of their own showing it)
+- [ ] A `v*` tag published to production (written: `.github/workflows/publish.yml`; not reported run)
