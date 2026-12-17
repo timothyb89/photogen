@@ -93,7 +93,8 @@ From [findings](../findings.md), on the frog with measured filaments:
   found that multiplying the photo by a gain from a model's shading layer
   makes such faces read in the predicted print, while predicted color
   error barely moves (7.1 to 6.9 and 4.9 to 4.4 on two photos); nothing of
-  it is in the tool, and the user has not judged the pictures.
+  it is in the tool. The user calls it a viable path; 30% to 50% of the
+  shading kept reads best to the agent.
 
 ## Tasks
 
@@ -109,8 +110,10 @@ From [findings](../findings.md), on the frog with measured filaments:
 - [ ] Try the same crop with a 0.2 mm nozzle, with and without the extra detail
 - [ ] Edge-preserving smoothing before planning, as an option
 - [x] Try shadow reduction on photos with hard shadows on faces, with and without a model (2026-12-17: a gain from a model's shading evens faces and keeps dark things dark; a lift with no model grays them)
-- [ ] Shadow reduction from a shading map with one strength control: the photo multiplied by a gain, kept to the subject or off the sky
-- [ ] Have the user judge the trial's pictures, and a print planned from one
+- [ ] Shadow reduction from a shading map with one strength control: the photo multiplied by a gain smoothed along the photo's edges, kept to the subject or off the sky
+- [x] Have the user judge the trial's pictures (2026-12-17: a viable path; faces much clearer in the predicted print)
+- [x] Try a shadow-removal network against it (2026-12-17: ShadowRefiner recolors more than it removes shadows; dropped)
+- [ ] Print a photo planned with reduced shading beside the same photo planned as it is
 - [ ] A helper that makes a photo's shading map with a model on this machine, once the user has settled which model may be used
 - [ ] A shadow lift with no model, for where there is no shading map
 - [ ] Simplify the background from the subject mask (muted, flattened or replaced), to spend fewer colors on it

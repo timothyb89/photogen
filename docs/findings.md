@@ -3413,3 +3413,47 @@ Looks are the agent's reading of the pictures, not yet the user's.
   its code Apache-2.0. Careaga and Aksoy's decomposition is academic use
   only by its README.
 - Pictures: `out/deshadow/sheets/`; plans: `out/deshadow/<photo>-<variant>/`.
+
+## 2026-12-17: shadow reduction judged, finer strengths, and ShadowRefiner
+
+Following the trial above, same photos, filaments and settings.
+
+- **The user's judgment** of the first pictures: keeping 50% of the
+  shading "definitely reduces shadowing without eliminating it" and does
+  not degrade the picture much; 0% mostly removes it but looks sharpened,
+  a downgrade as a picture, which the predicted print largely hides. The
+  faces in the predicted prints are "much more clear" than from the
+  source. They call it a viable path for this use.
+- **The sharpened look comes from the gain's own fine detail.** Smoothing
+  the log gain along the photo's edges (a guided filter on log luminance,
+  radius 12 pixels of 1536, eps 0.05) takes most of the gritty skin away
+  at 0% to 20%; a little more of the shadow's edge on the baby's forehead
+  is left (the agent's reading).
+- **Strengths from 70% to 10%, with the smoothed gain** (model
+  predictions against each picture's own fitted target; regions in all
+  five layers):
+
+  | Shading kept | Pumpkin error | Regions | Toss error | Regions |
+  |---|---|---|---|---|
+  | source | 7.1 | 2882 | 4.9 | 7046 |
+  | 70% | 6.9 | 2958 | 4.6 | 7056 |
+  | 50% | 6.8 | 3090 | 4.4 | 6996 |
+  | 30% | 6.8 | 3198 | 4.2 | 6572 |
+  | 10% | 6.7 | 3307 | 4.1 | 6054 |
+
+  In the predicted prints 30% to 50% reads best to the agent: at 70% the
+  brim's shadow is still a dark band across the face, at 10% faces are
+  pale and lose their form. The user has not judged these.
+- **ShadowRefiner** (the NTIRE 2024 release, 407 million parameters,
+  1.6 GB of weights, run whole at 1536 pixels by a subagent): **worse
+  than the gain from Marigold's shading on all three photos.** It
+  recolors more than it removes shadows: the selfie's sky turns deeper
+  blue with a dark halo round the heads and the brim's shadow stays; the
+  baby's face under the tree is bleached in patches with the shadow's
+  edge still there, and the leaves turn orange; the frog is barely
+  changed, its glare kept. It took 210 to 281 s a photo, needing 24 to
+  27 GB where the card has 16. Dropped.
+- Marigold's lighting model's card names its license `openrail++`, read
+  directly this time.
+- Pictures: `out/deshadow/sheets/*-strengths.jpg`, `*-faces-raw*.jpg`
+  against `*-faces-s12*.jpg`, and `out/deshadow/shadowrefiner/`.
