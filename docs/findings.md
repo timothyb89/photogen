@@ -3361,3 +3361,55 @@ The user's report, after the workflow was changed to two environments:
   in one build: `photogen-io` in the model worker's test build and
   `anyhow` in `photogen-models` built for the browser without its default
   features. Each is used in the crate's other builds; left as they are.
+
+## 2026-12-17: reducing shadows before planning, tried three ways
+
+A trial with throwaway scripts, on two of the user's photos with hard
+shadows on faces (a selfie under overhead sun with a cap's brim, "pumpkin";
+a baby held up under a tree's dappled shade, "toss") and the frog, each at
+1536 pixels. Plans: `simulate` defaults at 0.4 mm with Charcoal Black,
+Cotton White, Translucent Magenta and Translucent Yellow, all measured.
+Looks are the agent's reading of the pictures, not yet the user's.
+
+- **A lift with no model** (log luminance smoothed by a guided filter,
+  what lies below its 60th percentile raised by a strength of 0.5 or 0.8):
+  lightens the faces' shadows somewhat, but cannot tell a dark thing from
+  a shaded one, so a black shirt and a dark hoodie turn gray, the picture
+  takes a hazy look at 0.8, and dark JPEG areas show color fringes.
+- **Marigold's intrinsic model** (`prs-eth/marigold-iid-lighting-v1-1`
+  through diffusers, about 0.4 s a photo on an RTX 5080 once loaded, a
+  Stable Diffusion 2 sized model): its **albedo is not usable as a
+  picture** (flat as a cartoon, a baby's face left without features, and
+  outdoors the sky and distant trees turn dark brown). Its **shading layer
+  is good**: it shows the brim's shadow, the dappled shade and the form of
+  the frog, while the black shirt stays lit. Its residual holds 12% to 36%
+  of the light outdoors, the sky among it, so it is not only glare.
+- **The photo multiplied by a gain from that shading** (shading relative
+  to its 75th percentile, raised to the power of strength − 1 where below
+  it, per channel): the photo keeps its own detail and only its light
+  changes. At 50% the selfie's faces are evened and the shirt stays black;
+  the dappled shade on the baby's face is weaker but its edge still shows,
+  less so at 25%. At 0% faces go flat with marks along the jaw. Faults:
+  sunglass lenses are lightened as if shaded, lifted skin is a little
+  redder, and **the sky of the "toss" photo is bleached**, since the model
+  calls the sky dark. The gain needs keeping to the subject, or off the
+  sky.
+- **In the predicted print the gain shows most**: planned from the source,
+  the shaded half of a face and the baby's whole face go to near-black
+  stacks; from the 50% picture both read as faces.
+- **The numbers barely move** (model predictions, each against its own
+  picture's fitted target): pumpkin 7.1 from the source, 7.0 lifted at
+  0.5, 6.9 and 6.8 with Marigold's shading at 50% and 25%; toss 4.9, 4.3
+  and 4.4. The selfie's error is mostly its blue sky, which this set
+  cannot print. Shadow reduction is for how the print reads, not for
+  color error.
+- **Glare on the frog**: taking Marigold's residual from the photo dulls
+  the sheen on its back, and also leaves dark specks on the leg and a
+  blue-black patch in the blurred background. Not usable as it stands.
+- **Not tried**: ShadowRefiner (MIT code, weights on Google Drive), whose
+  run this session's permission check refused.
+- Marigold's weights are under CreativeML Open RAIL++-M (read from the
+  appearance model's card; the lighting model's card not read directly),
+  its code Apache-2.0. Careaga and Aksoy's decomposition is academic use
+  only by its README.
+- Pictures: `out/deshadow/sheets/`; plans: `out/deshadow/<photo>-<variant>/`.

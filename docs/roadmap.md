@@ -280,6 +280,14 @@ Open, waiting on the user:
   Eigen, under MPL-2.0, is no longer an obstacle). Not recommended for
   now: tract is fast enough to use and builds from source
   ([depth and texture](features/depth-and-texture.md)).
+- Whether a shading map for shadow reduction may come from Marigold's
+  intrinsic model, run by a separate helper the user fetches the model
+  for (code Apache-2.0, weights CreativeML Open RAIL++-M, which allows
+  commercial use and carries a list of forbidden uses that must travel
+  with any copy of the weights; a Stable Diffusion 2 sized model needing
+  PyTorch, so not one the tool can run itself or in a browser). The trial
+  of 2026-12-17 found its shading good and its albedo unusable
+  ([tone and detail](features/tone-and-detail.md)).
 - Whether MobileSAM, recommended as the click-to-select model, may ship
   with the app and be fetched from Hugging Face on first use (about 44 MB).
   Its code is Apache-2.0 and the copy of its weights fetched carries an MIT
