@@ -232,6 +232,7 @@ Made by the user:
 | 2026-12-11 | The dog cutout is the candidate for the 0.2 mm nozzle trial, once all four nozzles are swapped. |
 | 2026-12-11 | Publishing: a push to master publishes the browser page to Cloudflare Pages' preview environment, and a push of a tag or release to production. Previews under the user's own domain would be useful and are less necessary. |
 | 2026-12-11 | Publishing: a push to master publishes the browser page to Cloudflare Pages' preview environment, and a push of a tag or release to production. Previews under the user's own domain would be useful and are less necessary. |
+| 2026-12-17 | Shadow reduction goes forward with Marigold's intrinsic model making the shading map, from a separate helper for which the user fetches the model themselves (code Apache-2.0, weights CreativeML Open RAIL++-M); the tool neither ships nor fetches it. ShadowRefiner, tried beside it, did not do better on either photo and is dropped. |
 
 Open, waiting on the user:
 

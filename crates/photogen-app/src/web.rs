@@ -240,7 +240,7 @@ impl Host for Web {
         let input: web_sys::HtmlInputElement = input.unchecked_into();
         input.set_type("file");
         input.set_accept(match kind {
-            FileKind::Image | FileKind::Depth | FileKind::Mask => "image/jpeg,image/png,image/webp",
+            FileKind::Image | FileKind::Depth | FileKind::Mask | FileKind::Shading => "image/jpeg,image/png,image/webp",
             FileKind::Levels => ".json,application/json,image/jpeg,image/png,image/webp",
             _ => ".json,application/json",
         });
@@ -299,6 +299,10 @@ impl Host for Web {
 
     fn load_mask(&mut self, path: PathBuf) {
         self.load(path, |path, bytes| Ok(Event::Mask { path, mask: photogen_io::mask_from_bytes(&bytes)? }));
+    }
+
+    fn load_shading(&mut self, path: PathBuf) {
+        self.load(path, |path, bytes| Ok(Event::Shading { path, shading: photogen_io::shading_from_bytes(&bytes)? }));
     }
 
     fn load_library(&mut self, library: Option<PathBuf>, calibration: Option<PathBuf>) {
@@ -589,7 +593,7 @@ fn opened(shared: &Rc<RefCell<Shared>>, kind: FileKind, name: &str, bytes: Vec<u
 
 /// What the page's address asks to open, from the page's own server, as the
 /// desktop's command line does: `?image=frog.jpg&library=library.json&
-/// calibration=calibration.json&filaments=a,b,c&depth=…&keep=…&settings=…
+/// calibration=calibration.json&filaments=a,b,c&depth=…&keep=…&shading=…&settings=…
 /// &export=frog.3mf&pictures=Predicted print,3D&suggest&import=library.json
 /// &make=depth&pick=0.59,0.51&threads=4&fresh&noworker`. Paths are relative to the
 /// page; nothing else is fetched from anywhere but the page's server, but
@@ -606,6 +610,7 @@ pub fn startup_from_address() -> (Startup, bool) {
             "image" => startup.image = path(),
             "depth" => startup.depth = path(),
             "keep" => startup.mask = path(),
+            "shading" => startup.shading = path(),
             "levels" => startup.levels = path(),
             "library" => startup.library = path(),
             "calibration" => startup.calibration = path(),

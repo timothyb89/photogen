@@ -235,6 +235,7 @@ impl Host for Native {
             FileKind::Image => dialog.set_title("Open an image").add_filter("Pictures", PICTURES),
             FileKind::Depth => dialog.set_title("Open a depth map").add_filter("Pictures", PICTURES),
             FileKind::Mask => dialog.set_title("Open a subject mask").add_filter("Pictures", PICTURES),
+            FileKind::Shading => dialog.set_title("Open a shading map").add_filter("Pictures", PICTURES),
             FileKind::Library => dialog.set_title("Open a filament library").add_filter("JSON", &["json"]),
             FileKind::ImportLibrary => {
                 dialog.set_title("Bring filaments in from a library: HueForge's or photogen's").add_filter("JSON", &["json"])
@@ -554,6 +555,13 @@ impl Host for Native {
     fn load_mask(&mut self, path: PathBuf) {
         self.spawn(move || match photogen_io::load_mask(&path) {
             Ok(mask) => Event::Mask { path, mask },
+            Err(e) => failed(e),
+        });
+    }
+
+    fn load_shading(&mut self, path: PathBuf) {
+        self.spawn(move || match photogen_io::load_shading(&path) {
+            Ok(shading) => Event::Shading { path, shading },
             Err(e) => failed(e),
         });
     }

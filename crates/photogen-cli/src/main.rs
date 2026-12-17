@@ -21,7 +21,7 @@ use photogen_core::recipe::{EMPTY, StackConfig};
 use photogen_core::suggest::{SuggestOptions, suggest};
 use photogen_core::texture;
 use photogen_core::cutout::{BorderHeight, Hang, Part};
-use photogen_io::{load_depth, load_image, load_mask, save_depth, save_mask, to_rgb_image, write_3mf_file};
+use photogen_io::{load_depth, load_image, load_mask, load_shading, save_depth, save_mask, to_rgb_image, write_3mf_file};
 use photogen_models::{ModelFile, Step};
 use std::sync::Mutex;
 use std::time::Instant;
@@ -350,6 +350,25 @@ struct SimulateArgs {
     /// Clip tones the filaments cannot reach instead of compressing the range
     #[arg(long)]
     no_fit_lightness: bool,
+    /// A shading map of the image: a picture of the light falling on the
+    /// scene, brighter where lit and darker in shade (`uv run
+    /// tools/shading_map.py` makes one). Hard shadows are then lifted
+    /// before planning, so that a shaded face does not print as a dark patch
+    #[arg(long, value_name = "FILE")]
+    shading: Option<PathBuf>,
+    /// With --shading: how much of the shading the picture keeps, from 1
+    /// (the photo as it is) to 0 (as if evenly lit)
+    #[arg(long, value_name = "SHARE", default_value_t = job::SHADING_KEPT_WITH_MAP, requires = "shading")]
+    shading_kept: f32,
+    /// With --shading: a mask of the image's subject, as --keep takes, to
+    /// lift shade on the subject only; a shading map calls the sky dark,
+    /// and lifting it bleaches the sky. A cutout's own mask does the same
+    #[arg(long, value_name = "FILE", requires = "shading", conflicts_with = "keep")]
+    shade_within: Option<PathBuf>,
+    /// With --shading and --keep: lift shade over the whole picture, not
+    /// only on the cutout's subject
+    #[arg(long, requires = "shading", conflicts_with = "shade_within")]
+    shade_everywhere: bool,
     /// Directory for the output images [default: out/<image name>]
     #[arg(long)]
     out: Option<PathBuf>,
@@ -798,6 +817,8 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
         base_thickness_mm: args.stack.base_thickness,
         first_layer_mm: args.stack.first_layer,
         fit_lightness: !args.no_fit_lightness,
+        shading_kept: if args.shading.is_some() { args.shading_kept } else { 1.0 },
+        shade_everywhere: args.shade_everywhere,
         dither: args.dither,
         smoothness: args.smoothness,
         min_region_mm2: args.min_region,
@@ -845,7 +866,8 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
     }
     let maps = Maps {
         depth: args.depth.as_deref().map(load_depth).transpose()?,
-        keep: args.keep.as_deref().map(load_mask).transpose()?,
+        shading: args.shading.as_deref().map(load_shading).transpose()?,
+        keep: args.keep.as_deref().or(args.shade_within.as_deref()).map(load_mask).transpose()?,
         objects,
     };
     let planned = job::run(&source, &maps, &set, &settings)?;
@@ -1034,6 +1056,16 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
         "Colors are judged as the print is seen: the {:.1}% that its darkest tone reflects is taken for black",
         100.0 * model.black_level()
     );
+    if settings.shading_kept < 1.0 {
+        let place = match (&maps.keep, settings.shade_everywhere) {
+            (Some(_), false) => "on the subject only",
+            _ => "over the whole picture",
+        };
+        println!(
+            "Shadows are lifted {place}: {:.0}% of the shading is kept, and the source shown and judged is the picture so lit",
+            100.0 * settings.shading_kept
+        );
+    }
     println!("Distinct stacks used by this image: {}", stats.stacks_used);
     for (name, e) in [("source image", &stats.vs_source), ("fitted target", &stats.vs_target)] {
         println!(

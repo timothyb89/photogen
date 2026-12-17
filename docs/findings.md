@@ -3361,3 +3361,149 @@ The user's report, after the workflow was changed to two environments:
   in one build: `photogen-io` in the model worker's test build and
   `anyhow` in `photogen-models` built for the browser without its default
   features. Each is used in the crate's other builds; left as they are.
+
+## 2026-12-17: reducing shadows before planning, tried three ways
+
+A trial with throwaway scripts, on two of the user's photos with hard
+shadows on faces (a selfie under overhead sun with a cap's brim, "pumpkin";
+a baby held up under a tree's dappled shade, "toss") and the frog, each at
+1536 pixels. Plans: `simulate` defaults at 0.4 mm with Charcoal Black,
+Cotton White, Translucent Magenta and Translucent Yellow, all measured.
+Looks are the agent's reading of the pictures, not yet the user's.
+
+- **A lift with no model** (log luminance smoothed by a guided filter,
+  what lies below its 60th percentile raised by a strength of 0.5 or 0.8):
+  lightens the faces' shadows somewhat, but cannot tell a dark thing from
+  a shaded one, so a black shirt and a dark hoodie turn gray, the picture
+  takes a hazy look at 0.8, and dark JPEG areas show color fringes.
+- **Marigold's intrinsic model** (`prs-eth/marigold-iid-lighting-v1-1`
+  through diffusers, about 0.4 s a photo on an RTX 5080 once loaded, a
+  Stable Diffusion 2 sized model): its **albedo is not usable as a
+  picture** (flat as a cartoon, a baby's face left without features, and
+  outdoors the sky and distant trees turn dark brown). Its **shading layer
+  is good**: it shows the brim's shadow, the dappled shade and the form of
+  the frog, while the black shirt stays lit. Its residual holds 12% to 36%
+  of the light outdoors, the sky among it, so it is not only glare.
+- **The photo multiplied by a gain from that shading** (shading relative
+  to its 75th percentile, raised to the power of strength − 1 where below
+  it, per channel): the photo keeps its own detail and only its light
+  changes. At 50% the selfie's faces are evened and the shirt stays black;
+  the dappled shade on the baby's face is weaker but its edge still shows,
+  less so at 25%. At 0% faces go flat with marks along the jaw. Faults:
+  sunglass lenses are lightened as if shaded, lifted skin is a little
+  redder, and **the sky of the "toss" photo is bleached**, since the model
+  calls the sky dark. The gain needs keeping to the subject, or off the
+  sky.
+- **In the predicted print the gain shows most**: planned from the source,
+  the shaded half of a face and the baby's whole face go to near-black
+  stacks; from the 50% picture both read as faces.
+- **The numbers barely move** (model predictions, each against its own
+  picture's fitted target): pumpkin 7.1 from the source, 7.0 lifted at
+  0.5, 6.9 and 6.8 with Marigold's shading at 50% and 25%; toss 4.9, 4.3
+  and 4.4. The selfie's error is mostly its blue sky, which this set
+  cannot print. Shadow reduction is for how the print reads, not for
+  color error.
+- **Glare on the frog**: taking Marigold's residual from the photo dulls
+  the sheen on its back, and also leaves dark specks on the leg and a
+  blue-black patch in the blurred background. Not usable as it stands.
+- **Not tried**: ShadowRefiner (MIT code, weights on Google Drive), whose
+  run this session's permission check refused.
+- Marigold's weights are under CreativeML Open RAIL++-M (read from the
+  appearance model's card; the lighting model's card not read directly),
+  its code Apache-2.0. Careaga and Aksoy's decomposition is academic use
+  only by its README.
+- Pictures: `out/deshadow/sheets/`; plans: `out/deshadow/<photo>-<variant>/`.
+
+## 2026-12-17: shadow reduction judged, finer strengths, and ShadowRefiner
+
+Following the trial above, same photos, filaments and settings.
+
+- **The user's judgment** of the first pictures: keeping 50% of the
+  shading "definitely reduces shadowing without eliminating it" and does
+  not degrade the picture much; 0% mostly removes it but looks sharpened,
+  a downgrade as a picture, which the predicted print largely hides. The
+  faces in the predicted prints are "much more clear" than from the
+  source. They call it a viable path for this use.
+- **The sharpened look comes from the gain's own fine detail.** Smoothing
+  the log gain along the photo's edges (a guided filter on log luminance,
+  radius 12 pixels of 1536, eps 0.05) takes most of the gritty skin away
+  at 0% to 20%; a little more of the shadow's edge on the baby's forehead
+  is left (the agent's reading).
+- **Strengths from 70% to 10%, with the smoothed gain** (model
+  predictions against each picture's own fitted target; regions in all
+  five layers):
+
+  | Shading kept | Pumpkin error | Regions | Toss error | Regions |
+  |---|---|---|---|---|
+  | source | 7.1 | 2882 | 4.9 | 7046 |
+  | 70% | 6.9 | 2958 | 4.6 | 7056 |
+  | 50% | 6.8 | 3090 | 4.4 | 6996 |
+  | 30% | 6.8 | 3198 | 4.2 | 6572 |
+  | 10% | 6.7 | 3307 | 4.1 | 6054 |
+
+  In the predicted prints 30% to 50% reads best to the agent: at 70% the
+  brim's shadow is still a dark band across the face, at 10% faces are
+  pale and lose their form. The user has not judged these.
+- **ShadowRefiner** (the NTIRE 2024 release, 407 million parameters,
+  1.6 GB of weights, run whole at 1536 pixels by a subagent): **worse
+  than the gain from Marigold's shading on all three photos.** It
+  recolors more than it removes shadows: the selfie's sky turns deeper
+  blue with a dark halo round the heads and the brim's shadow stays; the
+  baby's face under the tree is bleached in patches with the shadow's
+  edge still there, and the leaves turn orange; the frog is barely
+  changed, its glare kept. It took 210 to 281 s a photo, needing 24 to
+  27 GB where the card has 16. Dropped.
+- Marigold's lighting model's card names its license `openrail++`, read
+  directly this time.
+- Pictures: `out/deshadow/sheets/*-strengths.jpg`, `*-faces-raw*.jpg`
+  against `*-faces-s12*.jpg`, and `out/deshadow/shadowrefiner/`.
+
+## 2026-12-17: shadow reduction in the tool
+
+The user chose Marigold for the shading map, from a separate helper, after
+ShadowRefiner did no better on either photo. Built: `shade::reduce` in the
+core, `simulate --shading` and `tools/shading_map.py`. Run on the two
+original photos (1600 x 1200 and 5712 x 4284), `simulate` defaults at
+0.4 mm, Charcoal Black, Cotton White, Translucent Magenta and Translucent
+Yellow, masks from `photogen mask`. Errors are model predictions against
+each run's own fitted target; the looks are the agent's reading.
+
+| Run | Pumpkin error | Regions | Toss error | Regions |
+|---|---|---|---|---|
+| as it is | 7.2 | 2806 | 4.9 | 7248 |
+| 40% of the shading kept, on the subject | 6.9 | 2980 | 4.8 | 7235 |
+| 25% kept, on the subject | | | 4.8 | 7253 |
+| 40% kept, over the whole picture | 6.8 | 3106 | 4.4 | 6611 |
+
+- Kept to the subject, the faces read in the predicted print as they did
+  in the trial and the sky keeps its blue; over the whole picture the
+  "toss" sky is bleached, as in the trial.
+- The gain is made at the print's size (450 pixels here), where the trial
+  made it at 1536 and then shrank the picture; the faces look alike.
+- The helper took 9 to 18 s a photo on the RTX 5080 with the model already
+  fetched, nearly all of it starting up; a mask took 22 s.
+- A print cropped to a part wholly in shade was first left unlifted, since
+  shade was measured against the crop's own light; it is now measured
+  against the whole photo's (a test holds it).
+- `just check`'s commands pass: 364 tests, 15 ignored; clippy clean; the
+  four browser-target checks build.
+- Pictures: `out/deshadow/sheets/tool-pumpkin.jpg`, `tool-toss.jpg`.
+
+## 2026-12-17: shadow reduction in the planning screen
+
+- The screen's Image panel has "Shading map" rows between the depth map
+  and the subject mask: Open…, Clear, and with a map open a slider for
+  the share of the shading kept (5% steps, starting at 40%) and "Lift
+  shade on the subject only", which needs a subject mask.
+- Seen in a picture the test harness takes of the real screen
+  (`out/app/shading-lifted.png`, the pumpkin photo, its shading map and
+  mask, the cutout unticked): the rows fit the panel, "Source" shows the
+  faces lifted and the plan follows. The rows were first put under the
+  cutout's controls, which pushed them out of the panel; they stand above
+  the subject mask now. Nobody has used them by hand, and nothing was run
+  in a browser beyond the build check.
+- The screen keeps a shading map at no more than 768 pixels on its longer
+  side, since the maps cross to the browser's worker whole: 5 MB instead
+  of 21 MB for a 1536 pixel map.
+- `just check`'s commands pass: 366 tests, 16 ignored; clippy clean; the
+  four browser-target checks build.
