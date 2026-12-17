@@ -664,6 +664,7 @@ impl App {
     fn rebuild_maps(&mut self) {
         self.maps = Arc::new(Maps {
             depth: self.depth.as_ref().map(|(_, d)| d.clone()),
+            shading: None,
             keep: self.mask.as_ref().map(|(_, m)| m.clone()),
             objects: self.levels.masks(),
         });

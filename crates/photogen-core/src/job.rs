@@ -19,6 +19,7 @@ use crate::printer::{PrintSize, Printer};
 use crate::raster::LinearImage;
 use crate::recipe::{EMPTY, Palette, StackConfig, StackModel};
 use crate::relief::{ReliefOptions, plan_relief_watched};
+use crate::shade;
 use crate::texture::{self, DepthMap, Shaping, Steep, StepEdges};
 use crate::watch::{Stage, Watch, reached, unwatched};
 
@@ -31,6 +32,12 @@ pub const SMALL_REGION_MM2: f64 = 1.0;
 /// depth map and no height: enough to see on a print the size of a hand,
 /// for about half as many layers again as a level one.
 pub const TEXTURE_WITH_DEPTH_MM: f64 = 0.8;
+
+/// The share of the shading a front end keeps when it is given a shading
+/// map and no share: in the middle of the range that read best in
+/// predicted prints of two photos with hard shadows on faces, where more
+/// left a dark band across a face and less left faces pale and without form.
+pub const SHADING_KEPT_WITH_MAP: f32 = 0.4;
 
 /// The most color error, per pixel, that absorbing a sliver left by texture
 /// may add. Beside a step in height a sliver's only neighbour in its layer
@@ -113,6 +120,15 @@ pub struct Settings {
     /// Compress the image's tones into what the filaments can print instead
     /// of clipping them.
     pub fit_lightness: bool,
+    /// How much of the scene's shading the picture keeps, from 1 (the photo
+    /// as it is) to 0 (as if evenly lit), where [`Maps::shading`] shows the
+    /// light. Less than all of it lifts hard shadows, which otherwise print
+    /// as near-black patches, across a face for one.
+    pub shading_kept: f32,
+    /// Lift shade over the whole picture even when a subject mask is given.
+    /// Left off, the mask keeps the change to the subject, since a shading
+    /// map calls the sky dark and lifting it bleaches the sky.
+    pub shade_everywhere: bool,
     /// Flat: error-diffusion strength from 0 (off) to 1.
     pub dither: f32,
     /// Color error traded for coherence: what a pixel accepts per layer to
@@ -221,6 +237,8 @@ impl Default for Settings {
             base_thickness_mm: stack.base_thickness_mm,
             first_layer_mm: 0.2,
             fit_lightness: true,
+            shading_kept: 1.0,
+            shade_everywhere: false,
             dither: 0.0,
             smoothness: None,
             min_region_mm2: None,
@@ -331,7 +349,13 @@ impl Settings {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Maps {
     pub depth: Option<DepthMap>,
-    /// Which part of the scene is its subject, for a cutout.
+    /// The light falling on each point of the scene, as a picture: brighter
+    /// where lit, darker in shade, colored as the light is. An intrinsic
+    /// image model makes one. Used when [`Settings::shading_kept`] asks for
+    /// less than all of the shading.
+    pub shading: Option<LinearImage>,
+    /// Which part of the scene is its subject, for a cutout, and for
+    /// keeping a change of shading to it.
     pub keep: Option<SubjectMask>,
     /// Masks of chosen objects, or parts of one, each to stand on a level
     /// of its own ([`Settings::levels`]), in order.
@@ -510,7 +534,8 @@ pub struct Planned {
     pub first_layer_mm: f64,
     /// Which of the filaments makes the base slab.
     pub base: usize,
-    /// The image, cropped and at the print's resolution.
+    /// The image, cropped and at the print's resolution, under the light
+    /// the settings ask for ([`Settings::shading_kept`]).
     pub source: LinearImage,
     /// A filament for every pixel of every printed layer above the base
     /// slab, texture included.
@@ -913,6 +938,20 @@ pub fn run_watched(
     if rise + lift + settings.stack_config().color_layers >= usize::from(EMPTY) {
         return Err(Error::InvalidStack(format!("a column can be at most {} layers tall", EMPTY - 1)));
     }
+    if !(0.0..=1.0).contains(&settings.shading_kept) {
+        return Err(Error::InvalidPrint("the shading kept is a share from 0 (none) to 1 (all)".into()));
+    }
+    let shading = match &maps.shading {
+        _ if settings.shading_kept == 1.0 => None,
+        None => return Err(Error::InvalidPrint("reducing shadows needs a shading map of the image".into())),
+        Some(shading) => {
+            same_view("shading map", shading.width, shading.height, image)?;
+            if let (Some(mask), false) = (&maps.keep, settings.shade_everywhere) {
+                same_view("subject mask", mask.width, mask.height, image)?;
+            }
+            Some(shading)
+        }
+    };
     let keep = match (settings.cutout, &maps.keep) {
         (false, _) => None,
         (true, None) => return Err(Error::InvalidPrint("a cutout needs a mask of the image's subject".into())),
@@ -1000,6 +1039,20 @@ pub fn run_watched(
     };
     let mut size = printer.print_size(image.width, image.height, settings.width_mm, pixel_mm)?;
     let mut source = image.resize(size.width_px, size.height_px);
+    if let Some(shading) = shading {
+        // The shading map and the mask show the whole view; the print may
+        // show a part of it.
+        let part = match crop {
+            Some(crop) => shading.crop(crop_px(shading, crop)?),
+            None => shading.clone(),
+        };
+        let light = part.resize(size.width_px, size.height_px);
+        let within = match (&maps.keep, settings.shade_everywhere) {
+            (Some(mask), false) => Some(mask.fitted(crop, size.width_px, size.height_px).coverage),
+            _ => None,
+        };
+        source = shade::reduce(&source, &light, shade::lit_level(shading), settings.shading_kept, within.as_deref())?;
+    }
 
     let params = EstimateParams::default();
     let config = settings.stack_config();
@@ -1644,6 +1697,73 @@ mod tests {
         let parts = planned.cutout.as_ref().unwrap();
         let heights: Vec<usize> = (0..parts.len()).filter(|&p| parts[p] == Part::Border).map(|p| planned.column_height(p)).collect();
         assert!(!heights.is_empty() && heights.iter().all(|&h| h == 5 + 8), "{heights:?}");
+    }
+
+    /// The test image with its right half in shade a quarter as bright,
+    /// and the picture of that light.
+    fn shaded(width: usize, height: usize) -> (LinearImage, LinearImage) {
+        let mut photo = image(width, height);
+        let mut light = LinearImage { width, height, pixels: vec![[0.8; 3]; width * height] };
+        for i in (0..width * height).filter(|i| i % width >= width / 2) {
+            photo.pixels[i] = photo.pixels[i].map(|v| v * 0.25);
+            light.pixels[i] = [0.2; 3];
+        }
+        (photo, light)
+    }
+
+    #[test]
+    fn less_shading_kept_lifts_the_shade_before_planning() {
+        let (photo, light) = shaded(120, 90);
+        let filaments = filaments();
+        let maps = Maps { shading: Some(light), ..Maps::default() };
+        let as_it_is = run(&photo, &maps, &filaments, &small()).unwrap();
+        // A shading map with all of the shading kept changes nothing.
+        assert_eq!(as_it_is.source, run(&photo, &Maps::default(), &filaments, &small()).unwrap().source);
+        let even = run(&photo, &maps, &filaments, &Settings { shading_kept: 0.0, ..small() }).unwrap();
+        let (width, row) = (even.source.width, 10 * even.source.width);
+        let (lit, shade) = (row + width / 8, row + width * 7 / 8);
+        assert_eq!(even.source.pixels[lit], as_it_is.source.pixels[lit]);
+        assert!(even.source.pixels[shade][1] > 3.5 * as_it_is.source.pixels[shade][1]);
+        // The plan follows: the shaded half is no longer the darkest stacks.
+        assert_ne!(even.plan.stacks, as_it_is.plan.stacks);
+        // Asked for with no map of the light, it is refused, and so is a
+        // map of another view.
+        let less = Settings { shading_kept: 0.5, ..small() };
+        assert!(run(&photo, &Maps::default(), &filaments, &less).is_err());
+        let square = Maps { shading: Some(shaded(50, 50).1), ..Maps::default() };
+        assert!(run(&photo, &square, &filaments, &less).is_err());
+        assert!(run(&photo, &maps, &filaments, &Settings { shading_kept: 1.5, ..small() }).is_err());
+    }
+
+    #[test]
+    fn a_subject_mask_keeps_the_lifted_shade_to_the_subject() {
+        let (photo, light) = shaded(120, 90);
+        let filaments = filaments();
+        // The subject is the lower half of the picture.
+        let lower = SubjectMask::new(120, 90, (0..120 * 90).map(|i| if i / 120 >= 45 { 1.0 } else { 0.0 }).collect()).unwrap();
+        let maps = Maps { shading: Some(light), keep: Some(lower), ..Maps::default() };
+        let plain = run(&photo, &Maps::default(), &filaments, &small()).unwrap().source;
+        let even = Settings { shading_kept: 0.0, ..small() };
+        let kept_to_subject = run(&photo, &maps, &filaments, &even).unwrap().source;
+        let everywhere = run(&photo, &maps, &filaments, &Settings { shade_everywhere: true, ..even }).unwrap().source;
+        let (width, height) = (plain.width, plain.height);
+        let (sky, subject) = (2 * width + width * 7 / 8, (height - 3) * width + width * 7 / 8);
+        assert_eq!(kept_to_subject.pixels[sky], plain.pixels[sky]);
+        assert!(kept_to_subject.pixels[subject][1] > 3.5 * plain.pixels[subject][1]);
+        assert!(everywhere.pixels[sky][1] > 3.5 * plain.pixels[sky][1]);
+    }
+
+    #[test]
+    fn a_crop_takes_its_part_of_the_shading_map() {
+        // Cropped to its shaded right half, the print is lifted all over,
+        // by the light of that half of the map.
+        let (photo, light) = shaded(120, 90);
+        let filaments = filaments();
+        let maps = Maps { shading: Some(light), ..Maps::default() };
+        let right = Settings { crop: Some([0.5, 0.0, 1.0, 1.0]), ..small() };
+        let plain = run(&photo, &maps, &filaments, &right).unwrap().source;
+        let even = run(&photo, &maps, &filaments, &Settings { shading_kept: 0.0, ..right }).unwrap().source;
+        assert!(even.pixels.iter().zip(&plain.pixels).all(|(e, p)| e[1] > 3.5 * p[1]));
     }
 
     #[test]

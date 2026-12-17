@@ -3457,3 +3457,34 @@ Following the trial above, same photos, filaments and settings.
   directly this time.
 - Pictures: `out/deshadow/sheets/*-strengths.jpg`, `*-faces-raw*.jpg`
   against `*-faces-s12*.jpg`, and `out/deshadow/shadowrefiner/`.
+
+## 2026-12-17: shadow reduction in the tool
+
+The user chose Marigold for the shading map, from a separate helper, after
+ShadowRefiner did no better on either photo. Built: `shade::reduce` in the
+core, `simulate --shading` and `tools/shading_map.py`. Run on the two
+original photos (1600 x 1200 and 5712 x 4284), `simulate` defaults at
+0.4 mm, Charcoal Black, Cotton White, Translucent Magenta and Translucent
+Yellow, masks from `photogen mask`. Errors are model predictions against
+each run's own fitted target; the looks are the agent's reading.
+
+| Run | Pumpkin error | Regions | Toss error | Regions |
+|---|---|---|---|---|
+| as it is | 7.2 | 2806 | 4.9 | 7248 |
+| 40% of the shading kept, on the subject | 6.9 | 2980 | 4.8 | 7235 |
+| 25% kept, on the subject | | | 4.8 | 7253 |
+| 40% kept, over the whole picture | 6.8 | 3106 | 4.4 | 6611 |
+
+- Kept to the subject, the faces read in the predicted print as they did
+  in the trial and the sky keeps its blue; over the whole picture the
+  "toss" sky is bleached, as in the trial.
+- The gain is made at the print's size (450 pixels here), where the trial
+  made it at 1536 and then shrank the picture; the faces look alike.
+- The helper took 9 to 18 s a photo on the RTX 5080 with the model already
+  fetched, nearly all of it starting up; a mask took 22 s.
+- A print cropped to a part wholly in shade was first left unlifted, since
+  shade was measured against the crop's own light; it is now measured
+  against the whole photo's (a test holds it).
+- `just check`'s commands pass: 364 tests, 15 ignored; clippy clean; the
+  four browser-target checks build.
+- Pictures: `out/deshadow/sheets/tool-pumpkin.jpg`, `tool-toss.jpg`.

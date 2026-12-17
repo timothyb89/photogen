@@ -68,7 +68,9 @@ filament library ──► optics per filament ──► stack model ──► p
 5. **Tone fitting** bends the image's shadows and highlights into the range
    the filaments can print. Colors are planned and judged as the print is
    seen, with its darkest tone taken for black, not as a photo measures
-   them. See [features/tone-and-detail.md](features/tone-and-detail.md).
+   them. Before that, optionally, hard shadows are lifted with a picture of
+   the scene's light, so that a shaded face does not print as a dark patch.
+   See [features/tone-and-detail.md](features/tone-and-detail.md).
 6. **Texture**, optionally, raises the base under a flat print's colors by
    the scene's depth, so the surface follows the scene; its steep parts
    become cliffs on the picture's edges, and its height can rise in
@@ -91,7 +93,7 @@ See [features/validation.md](features/validation.md).
 | Path | What it holds |
 |---|---|
 | `crates/photogen-core` | The library: model, planners, charts, photo reading, export. No I/O. |
-| `crates/photogen-io` | The files the front ends share: reading libraries, images, depth maps and levels files, writing exported prints. |
+| `crates/photogen-io` | The files the front ends share: reading libraries, images, depth maps, shading maps and levels files, writing exported prints. |
 | `crates/photogen-models` | Depth maps, subject masks and the masks of clicked objects from image models run on this machine (tract), and fetching and checking their files. |
 | `crates/photogen-model-worker` | The image models in a browser: a worker program of their own beside the page, loaded only when a model is asked for, built twice (on a pool of threads, with a pinned nightly Rust, for a page served cross-origin isolated by its `_headers`; on one thread otherwise), with its loader `web/models.js` (fetching, checking and keeping the model files), and what it says to the page. |
 | `crates/photogen-td1s` | Reading a BIQU AJAX TD1S filament meter: what it sends, parsed with no I/O (builds for the browser), and its serial port, found by its USB ids, behind the default `serial` feature. |
@@ -99,6 +101,7 @@ See [features/validation.md](features/validation.md).
 | `crates/photogen-app` | The planning screen, in egui, with filament suggestions, library management, depth maps and subject masks made by the models (in a browser, depth maps only), the subject picked by clicking it, and objects on levels made by clicking them. Desktop: `cargo run --release -p photogen-app`. Browser: built into `out/web/` and served from there, as [features/ui.md](features/ui.md) says under "In a browser"; the page is `crates/photogen-app/web/index.html`. |
 | `tools/develop_raw.py` | Develops a camera raw file to linear data and finds a chart's corners. Run with `uv run`. |
 | `tools/depth_map.py` | The reference for `photogen depth`: the same depth map through onnxruntime. Run with `uv run`. |
+| `tools/shading_map.py` | Makes a photo's shading map with Marigold's intrinsic image model, for `simulate --shading`. The user fetches the model (weights under CreativeML Open RAIL++-M). Run with `uv run`. |
 | `tools/subject_mask.py` | The reference for `photogen mask`, and a way to try other subject models. Run with `uv run`. |
 | `tools/object_mask.py` | The reference for `photogen object`, and a way to try other click-to-select models. Run with `uv run`. |
 | `tools/serve.py` | Serves the built browser page from this machine with the headers its host sends (`just serve`). Run with `uv run`. |
@@ -120,6 +123,7 @@ See [features/validation.md](features/validation.md).
 | `plan` | Flat planner, tone fitting, per-layer clean-up, plan statistics. |
 | `relief` | Relief planner. |
 | `segment` | Edge-following pieces and graph-cut labelling, used by relief. |
+| `shade` | Lifting a photo's shadows by a gain made from a shading map. |
 | `texture` | Depth maps, the height field made from one (smoothed, steep parts made cliffs on the picture's edges, terraces), raising a plan's stacks on it, and measuring its steps against the picture. |
 | `cutout` | Subject masks, the outline and border made from one, and cutting a plan to it. |
 | `levels` | Objects on levels: which level each pixel stands on, from objects' masks in order, and the rise of each with its texture. |
@@ -140,7 +144,7 @@ See [features/validation.md](features/validation.md).
 | `filaments` | Lists a library, marking measured filaments and those with TD1S readings. |
 | `library` | Keeps the user's own library: add, change, remove, import from HueForge's, and `read` filaments with a TD1S. |
 | `td1s` | Listens to a TD1S filament meter and shows each reading, or everything it sends with `--raw`. |
-| `simulate` | Plans an image with a filament set, level or with texture from a depth map, with chosen objects on levels of their own (masks, or a levels file the app saves), whole or cut to its subject by a mask; writes previews and optionally a 3MF with a frame and a description. |
+| `simulate` | Plans an image with a filament set, level or with texture from a depth map, with chosen objects on levels of their own (masks, or a levels file the app saves), whole or cut to its subject by a mask, with hard shadows lifted from a shading map; writes previews and optionally a 3MF with a frame and a description. |
 | `suggest` | Ranks filament sets from the library for an image (flat mode only). |
 | `calibration` | Writes a printable calibration chart. |
 | `calibrate` | Fits optics from a photo of a printed calibration chart. |

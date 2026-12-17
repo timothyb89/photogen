@@ -67,6 +67,7 @@ impl MapsData {
         let objects = self.objects.into_iter().map(|o| SubjectMask::new(o.width, o.height, o.values)).collect::<Result<_, _>>();
         Ok(Maps {
             depth: depth.map_err(|e| e.to_string())?,
+            shading: None,
             keep: keep.map_err(|e| e.to_string())?,
             objects: objects.map_err(|e| e.to_string())?,
         })

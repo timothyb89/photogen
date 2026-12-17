@@ -222,6 +222,19 @@ pub fn load_image(path: &Path) -> Result<LinearImage> {
     image_from_bytes(&read_bytes(path, "image")?).with_context(|| format!("reading image {}", path.display()))
 }
 
+/// A shading map from the bytes of its file: a picture of the light falling
+/// on the scene, brighter where lit and darker in shade, stored as a photo
+/// is (`uv run tools/shading_map.py` makes one).
+pub fn shading_from_bytes(bytes: &[u8]) -> Result<LinearImage> {
+    image_from_bytes(bytes).context("reading shading map")
+}
+
+/// Reads a shading map: a picture of the light falling on the scene,
+/// brighter where lit and darker in shade, stored as a photo is.
+pub fn load_shading(path: &Path) -> Result<LinearImage> {
+    shading_from_bytes(&read_bytes(path, "shading map")?).with_context(|| format!("reading shading map {}", path.display()))
+}
+
 /// A depth map from the bytes of its file: a picture whose brightness is
 /// nearness, taken as it is stored, with no tone curve undone.
 pub fn depth_from_bytes(bytes: &[u8]) -> Result<DepthMap> {
@@ -487,6 +500,19 @@ mod tests {
         for (got, want) in back.coverage.iter().zip(expected) {
             assert!((got - want).abs() < 1e-6, "{got} {want}");
         }
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_shading_map_is_read_as_light_with_its_tone_curve_undone() {
+        // Stored as a photo is: sRGB 188 is half the light of white.
+        let path = folder("shading").join("shading.png");
+        image::RgbImage::from_raw(2, 1, vec![255, 255, 255, 188, 188, 137]).unwrap().save(&path).unwrap();
+        let light = load_shading(&path).unwrap();
+        assert_eq!((light.width, light.height), (2, 1));
+        assert!((light.pixels[0][0] - 1.0).abs() < 1e-6);
+        assert!((light.pixels[1][0] - 0.5).abs() < 0.005 && (light.pixels[1][2] - 0.25).abs() < 0.005, "{:?}", light.pixels[1]);
+        assert!(load_shading(&path.with_file_name("none.png")).unwrap_err().to_string().contains("shading map"));
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 }

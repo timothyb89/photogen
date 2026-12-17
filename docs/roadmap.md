@@ -232,6 +232,7 @@ Made by the user:
 | 2026-12-11 | The dog cutout is the candidate for the 0.2 mm nozzle trial, once all four nozzles are swapped. |
 | 2026-12-11 | Publishing: a push to master publishes the browser page to Cloudflare Pages' preview environment, and a push of a tag or release to production. Previews under the user's own domain would be useful and are less necessary. |
 | 2026-12-11 | Publishing: a push to master publishes the browser page to Cloudflare Pages' preview environment, and a push of a tag or release to production. Previews under the user's own domain would be useful and are less necessary. |
+| 2026-12-17 | Shadow reduction goes forward with Marigold's intrinsic model making the shading map, from a separate helper for which the user fetches the model themselves (code Apache-2.0, weights CreativeML Open RAIL++-M); the tool neither ships nor fetches it. ShadowRefiner, tried beside it, did not do better on either photo and is dropped. |
 
 Open, waiting on the user:
 
@@ -280,14 +281,6 @@ Open, waiting on the user:
   Eigen, under MPL-2.0, is no longer an obstacle). Not recommended for
   now: tract is fast enough to use and builds from source
   ([depth and texture](features/depth-and-texture.md)).
-- Whether a shading map for shadow reduction may come from Marigold's
-  intrinsic model, run by a separate helper the user fetches the model
-  for (code Apache-2.0, weights CreativeML Open RAIL++-M, which allows
-  commercial use and carries a list of forbidden uses that must travel
-  with any copy of the weights; a Stable Diffusion 2 sized model needing
-  PyTorch, so not one the tool can run itself or in a browser). The trial
-  of 2026-12-17 found its shading good and its albedo unusable
-  ([tone and detail](features/tone-and-detail.md)).
 - Whether MobileSAM, recommended as the click-to-select model, may ship
   with the app and be fetched from Hugging Face on first use (about 44 MB).
   Its code is Apache-2.0 and the copy of its weights fetched carries an MIT
