@@ -15,7 +15,7 @@ use eframe::egui::{
 };
 use photogen_core::cutout::{BorderHeight, Hang, SubjectMask};
 use photogen_core::filament::Library;
-use photogen_core::job::{Maps, Mode, Order, Settings, TEXTURE_WITH_DEPTH_MM, Width, base_fits_layers, width_warnings};
+use photogen_core::job::{Maps, Mode, Order, SHADING_KEPT_WITH_MAP, Settings, TEXTURE_WITH_DEPTH_MM, Width, base_fits_layers, width_warnings};
 use photogen_core::printer::Printer;
 use photogen_core::raster::LinearImage;
 use photogen_core::texture::{DepthMap, Steep};
@@ -50,6 +50,10 @@ use crate::schedule::{Schedule, stage_words};
 use crate::solid::{self, Orbit};
 use crate::view::{self, View};
 
+/// The longer side, in pixels, a shading map is kept at: more than a print
+/// of 270 mm has at a 0.4 mm nozzle.
+const SHADING_SIDE: usize = 768;
+
 /// Why a cutout has no frame, for the disabled frame box.
 const NO_FRAME_FOR_CUTOUT: &str = "A cutout cannot be framed: the frame would be a loose ring around a loose piece";
 
@@ -60,6 +64,8 @@ pub struct Startup {
     pub depth: Option<PathBuf>,
     /// A subject mask, for a cutout.
     pub mask: Option<PathBuf>,
+    /// A shading map, for lifting shadows.
+    pub shading: Option<PathBuf>,
     pub library: Option<PathBuf>,
     pub calibration: Option<PathBuf>,
     /// Queries such as "charcoal black", resolved against the library.
@@ -182,6 +188,9 @@ pub struct App {
     image_preview: Option<TextureHandle>,
     depth: Option<(MapSource, DepthMap)>,
     mask: Option<(MapSource, SubjectMask)>,
+    /// A picture of the light on the scene, for lifting shadows, and the
+    /// file it came from.
+    shading: Option<(PathBuf, LinearImage)>,
     /// A model making a depth map or finding the subject.
     making: Option<Making>,
     /// Counts model runs, to tell their answers apart.
@@ -326,6 +335,9 @@ impl App {
         if let Some(path) = startup.mask {
             host.load_mask(path);
         }
+        if let Some(path) = startup.shading {
+            host.load_shading(path);
+        }
         if let Some(path) = startup.settings_file {
             host.load_settings(path);
         }
@@ -341,6 +353,7 @@ impl App {
             image_preview: None,
             depth: None,
             mask: None,
+            shading: None,
             making: None,
             map_tickets: 0,
             asking_fetch: None,
@@ -538,6 +551,7 @@ impl App {
                 FileKind::Image => self.host.load_image(path),
                 FileKind::Depth => self.host.load_depth(path),
                 FileKind::Mask => self.host.load_mask(path),
+                FileKind::Shading => self.host.load_shading(path),
                 FileKind::Library => {
                     self.library_path = Some(path);
                     self.reload_library();
@@ -566,6 +580,7 @@ impl App {
                 self.map_said.remove(&MapKind::Subject);
                 self.set_mask(Some((MapSource::File(path), mask)));
             }
+            Event::Shading { path, shading } => self.set_shading(Some((path, shading))),
             event @ (Event::MapStep { .. } | Event::MapMade { .. } | Event::MapStopped { .. } | Event::MapSaved { .. }) => {
                 self.handle_maps(event);
             }
@@ -661,10 +676,32 @@ impl App {
         self.rebuild_maps();
     }
 
+    /// Takes a shading map, or none. A shading map brings the share of the
+    /// shading the command line keeps when none is set; without one the
+    /// photo is planned as it is. The map is kept no larger than a print
+    /// needs: it shows light, which has no fine detail worth carrying.
+    fn set_shading(&mut self, shading: Option<(PathBuf, LinearImage)>) {
+        if shading.is_none() {
+            self.settings.shading_kept = 1.0;
+        } else if self.settings.shading_kept == 1.0 {
+            self.settings.shading_kept = SHADING_KEPT_WITH_MAP;
+        }
+        self.shading = shading.map(|(path, light)| {
+            let longer = light.width.max(light.height);
+            if longer <= SHADING_SIDE {
+                return (path, light);
+            }
+            let side = |v: usize| (v * SHADING_SIDE / longer).max(1);
+            let small = light.resize(side(light.width), side(light.height));
+            (path, small)
+        });
+        self.rebuild_maps();
+    }
+
     fn rebuild_maps(&mut self) {
         self.maps = Arc::new(Maps {
             depth: self.depth.as_ref().map(|(_, d)| d.clone()),
-            shading: None,
+            shading: self.shading.as_ref().map(|(_, s)| s.clone()),
             keep: self.mask.as_ref().map(|(_, m)| m.clone()),
             objects: self.levels.masks(),
         });
@@ -681,7 +718,9 @@ impl App {
     fn job_settings(&self) -> Settings {
         let resolved = self.library.as_ref().and_then(|l| self.choice.resolve(l, self.settings.mode).ok());
         match resolved {
-            Some(resolved) => resolved.settings(&self.settings, self.depth.is_some(), self.mask.is_some()),
+            Some(resolved) => {
+                resolved.settings(&self.settings, self.depth.is_some(), self.mask.is_some(), self.shading.is_some())
+            }
             None => self.settings.clone(),
         }
     }
@@ -708,7 +747,8 @@ impl App {
         }
         let resolved = self.choice.resolve(library, self.settings.mode).map_err(|e| capitalize(&e))?;
         let maps = self.maps.clone();
-        let mut settings = resolved.settings(&self.settings, self.depth.is_some(), self.mask.is_some());
+        let mut settings =
+            resolved.settings(&self.settings, self.depth.is_some(), self.mask.is_some(), self.shading.is_some());
         // Levels stand objects on flat prints; a relief leaves them out.
         if settings.mode == Mode::Flat {
             settings.levels = self.levels.levels();
@@ -886,7 +926,7 @@ impl App {
                 self.host.save_settings(&settings);
             }
             let defaults = "Put every setting back to its default, as if the image's maps had just been opened: \
-                            a depth map brings its texture and a subject mask its cutout. \
+                            a depth map brings its texture, a subject mask its cutout and a shading map its lifted shadows. \
                             The filaments chosen, their base and the never-on-top marks stay as they are";
             if ui.small_button("Defaults").on_hover_text(defaults).clicked() {
                 self.settings = Settings::default();
@@ -894,6 +934,9 @@ impl App {
                     self.settings.texture_mm = TEXTURE_WITH_DEPTH_MM;
                 }
                 self.settings.cutout = self.mask.is_some();
+                if self.shading.is_some() {
+                    self.settings.shading_kept = SHADING_KEPT_WITH_MAP;
+                }
             }
         });
         let has_depth = self.depth.is_some();
@@ -1304,6 +1347,16 @@ impl App {
     /// Asks for a subject mask to be read; it arrives as the screen polls.
     pub fn open_mask(&mut self, path: PathBuf) {
         self.host.load_mask(path);
+    }
+
+    /// Asks for a shading map to be read; it arrives as the screen polls.
+    pub fn open_shading(&mut self, path: PathBuf) {
+        self.host.load_shading(path);
+    }
+
+    /// Whether a shading map is loaded.
+    pub fn shading_loaded(&self) -> bool {
+        self.shading.is_some()
     }
 
     /// Whether a depth map and a subject mask are loaded.
@@ -2263,6 +2316,7 @@ mod tests {
         }
         fn load_depth(&mut self, _: PathBuf) {}
         fn load_mask(&mut self, _: PathBuf) {}
+        fn load_shading(&mut self, _: PathBuf) {}
         fn load_library(&mut self, library: Option<PathBuf>, calibration: Option<PathBuf>) {
             self.0.borrow_mut().libraries.push((library, calibration));
         }
@@ -2433,6 +2487,30 @@ mod tests {
         // elsewhere, and hands over the plan where the host made it here.
         app.export(Some("frog.3mf".into()));
         assert_eq!(calls.borrow().export_plans, [(third.ticket, true)]);
+    }
+
+    #[test]
+    fn a_shading_map_brings_its_lifted_shadows_and_is_planned_with() {
+        let (ctx, mut app, calls) = started();
+        let light = |width: usize, height: usize| LinearImage { width, height, pixels: vec![[0.5; 3]; width * height] };
+        answer(&calls, Event::Shading { path: "light.png".into(), shading: light(60, 45) });
+        frame(&ctx, &mut app, 0.0);
+        assert_eq!(app.settings.shading_kept, SHADING_KEPT_WITH_MAP);
+        // A share already set stays when another map comes, and a large map
+        // is kept no larger than a print needs, in its own proportions.
+        app.settings_mut().shading_kept = 0.2;
+        answer(&calls, Event::Shading { path: "large.png".into(), shading: light(3072, 1536) });
+        frame(&ctx, &mut app, 0.1);
+        frame(&ctx, &mut app, 1.0);
+        assert_eq!(app.settings.shading_kept, 0.2);
+        let job = calls.borrow().jobs.last().unwrap().clone();
+        let kept = job.maps.shading.as_ref().unwrap();
+        assert_eq!((kept.width, kept.height, job.settings.shading_kept), (768, 384, 0.2));
+        // Cleared, the photo is planned as it is, whatever the slider said.
+        app.set_shading(None);
+        assert_eq!(app.settings.shading_kept, 1.0);
+        app.settings_mut().shading_kept = 0.2;
+        assert_eq!(app.job_settings().shading_kept, 1.0);
     }
 
     #[test]

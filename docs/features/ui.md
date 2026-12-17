@@ -8,7 +8,8 @@ It suggests filament sets for what is on screen and manages the user's
 own filament library, with HueForge's as an import, reading a TD1S meter
 into it on the desktop, a filament taking only the median of readings that
 agree (the meter found and opened here, its readings not yet taken by
-hand in the window). It makes depth maps
+hand in the window). It lifts hard shadows from a shading map the
+user opens (untried by hand, and in a browser). It makes depth maps
 and subject masks with the image models on this machine, and lets the user
 pick the subject by clicking it, the model's guess shown over the photo
 within a click's 0.05 to 0.3 s (untried with a mouse), and stands
@@ -215,7 +216,16 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
   They are stacked rather than side by side because three columns left
   the two pictures under 500 points wide at 1280 (a browser tab's usual
   width), while stacked the pictures keep the rest of the window. An image, opened or dropped on the
-  window, an optional depth map and an optional subject mask. A depth map brings
+  window, an optional depth map, an optional shading map and an optional
+  subject mask. A shading map (a picture of the scene's light, which
+  `tools/shading_map.py` makes outside the screen; nothing here makes
+  one) brings lifted shadows with it, at the share of the shading the core
+  starts from, with a slider for that share and, with a subject mask open,
+  a box that keeps the change to the subject, ticked unless unticked
+  ([tone and detail](tone-and-detail.md)); it is kept at no more than 768
+  pixels on its longer side, and "Source" shows the picture so lit. The
+  desktop's command line takes `--shading` and the page's address
+  `shading=`. A depth map brings
   texture with it, at the height the core starts from, with controls for
   its height (to 8 mm), smoothing, terrace steps and what its steep parts
   become ([depth and texture](depth-and-texture.md)); a mask turns the
@@ -923,6 +933,10 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
   makes a plain `Summary` of it, which costs the desktop one copy of the
   printed layers' cells (0.7 MB for the flat frog).
 - Sheets and charts are still put together in `photogen-cli`.
+- **A shading map cannot be made in the screen.** Its model needs PyTorch
+  and about 5 GB of files, so the user runs `tools/shading_map.py` and
+  opens what it writes; the row's hover says so. In a browser that means a
+  second program on the same computer.
 - **Untried by hand.** The user has driven the live window, its dialogs
   and the basic workflow. Remembering between runs and stopping a long
   plan were exercised only through tests that stand in for them, and the
@@ -1089,6 +1103,8 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - [ ] The TD1S read over Web Serial with the meter, by hand in a real browser
 - [x] Depth maps made in the app
 - [x] Subject masks made in the app
+- [x] Hard shadows lifted from a shading map opened in the screen, with a slider for the share of shading kept and a box that keeps it to the subject
+- [ ] The shading map's rows tried by hand, on the desktop and in a browser
 - [x] The subject picked in the app by clicking it: the model's guess shown at once as a tint, stepped smaller or larger, and used as a found mask is
 - [ ] Picking by clicking tried by hand with a mouse
 - [x] Objects on levels made in the screen by clicking them: a list with names, heights, order, colors and their cost in tool changes, tinted over the picture, planned and exported as `simulate --level` plans them, saved and opened as one levels file

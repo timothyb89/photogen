@@ -8,11 +8,12 @@ much fine detail survives smoothing.
 found substantially closer to the first print than measured color. A print
 planned that way looks about the same to them as one planned the old way.
 The smoothing defaults stand for a 0.4 mm nozzle. Hard shadows can be
-lifted before planning from a shading map, from the command line; nothing
-planned that way is printed, and the screen does not offer it.
+lifted before planning from a shading map, from the command line and the
+planning screen; nothing planned that way is printed.
 **Code:** `color.rs` (`as_viewed`), `recipe.rs` (`StackModel`), `plan.rs`
 (`fit_lightness`), smoothing options in `plan.rs` and `relief.rs`,
-`shade.rs` (`reduce`), `simulate --shading`, `tools/shading_map.py`.
+`shade.rs` (`reduce`), `simulate --shading`, `tools/shading_map.py`, the
+"Shading map" rows of the planning screen ([UI](ui.md)).
 
 ## How it works
 
@@ -48,7 +49,8 @@ planned that way is printed, and the screen does not offer it.
   not show, and is never more than eightfold. `--shade-within MASK`, or a
   cutout's own mask, keeps the change to the subject; `--shade-everywhere`
   undoes that for a cutout. The picture so lit is the source every preview
-  shows and every error is judged against.
+  shows and every error is judged against. The planning screen does the
+  same from a shading map opened in its Image panel.
 - **Previews.** `compare.png` shows the source beside the print as it
   should look, and `predicted.png` the print alone. `measured.png` is the
   reflectance, for setting beside a calibrated photo. `error.png` maps the
@@ -148,7 +150,7 @@ From [findings](../findings.md), on the frog with measured filaments:
 - [x] Try a shadow-removal network against it (2026-12-17: ShadowRefiner recolors more than it removes shadows; dropped)
 - [ ] Print a photo planned with reduced shading beside the same photo planned as it is
 - [x] A helper that makes a photo's shading map with a model on this machine (`tools/shading_map.py`, Marigold, fetched by the user)
-- [ ] Shadow reduction in the planning screen: open a shading map, a slider for the share kept
+- [x] Shadow reduction in the planning screen: open a shading map, a slider for the share kept, a box that keeps it to the subject
 - [ ] Have the user judge 40% as the share kept unless told, on photos of their own
 - [ ] A shadow lift with no model, for where there is no shading map
 - [ ] Simplify the background from the subject mask (muted, flattened or replaced), to spend fewer colors on it

@@ -158,6 +158,8 @@ pub enum FileKind {
     Depth,
     /// A subject mask, for a cutout.
     Mask,
+    /// A shading map, for lifting shadows.
+    Shading,
     Library,
     /// A library to bring into the user's own.
     ImportLibrary,
@@ -184,6 +186,8 @@ pub enum Event {
     Image { path: PathBuf, image: Arc<LinearImage>, preview: ColorImage },
     Depth { path: PathBuf, depth: DepthMap },
     Mask { path: PathBuf, mask: SubjectMask },
+    /// A picture of the light on the scene, for lifting shadows.
+    Shading { path: PathBuf, shading: LinearImage },
     /// A library, with its calibration laid over it, and the file it came from.
     Library { library: Library, unmatched: Vec<String>, file: LibraryFile },
     /// There is no library to read: the user has made none, and there is
@@ -279,6 +283,7 @@ pub trait Host {
     fn load_image(&mut self, path: PathBuf);
     fn load_depth(&mut self, path: PathBuf);
     fn load_mask(&mut self, path: PathBuf);
+    fn load_shading(&mut self, path: PathBuf);
     /// Reads a library, the user's own or failing that HueForge's when `library` is `None`, with a
     /// calibration laid over it.
     fn load_library(&mut self, library: Option<PathBuf>, calibration: Option<PathBuf>);

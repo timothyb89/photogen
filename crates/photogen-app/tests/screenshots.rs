@@ -90,6 +90,9 @@ impl Host for Holding {
     fn load_mask(&mut self, path: PathBuf) {
         self.native.load_mask(path);
     }
+    fn load_shading(&mut self, path: PathBuf) {
+        self.native.load_shading(path);
+    }
     fn load_library(&mut self, library: Option<PathBuf>, calibration: Option<PathBuf>) {
         match (library, self.newcomers_library()) {
             (None, Some(own)) if !own.exists() => self.told.borrow_mut().push(Event::NoLibrary),
@@ -1114,6 +1117,38 @@ fn panels_and_printer() {
             save(&mut harness, "printer-x1c-statistics");
         }
     }
+}
+
+/// The screen with a shading map open: its row, the share of the shading
+/// kept and the box that keeps the change to the subject, with the photo as
+/// it is beside it. PHOTOGEN_APP_SHADING is the map; PHOTOGEN_APP_MASK, if
+/// set, a mask of the subject, opened without cutting the print to it.
+#[test]
+#[ignore = "needs a photo, its shading map and HueForge's library; run with --ignored"]
+fn shading() {
+    let (Ok(image), Ok(light)) = (std::env::var("PHOTOGEN_APP_IMAGE"), std::env::var("PHOTOGEN_APP_SHADING")) else {
+        panic!("set PHOTOGEN_APP_IMAGE to a photo and PHOTOGEN_APP_SHADING to its shading map");
+    };
+    let Screen { mut harness, .. } = screen(Startup {
+        image: Some(image.into()),
+        calibration: Some(repository().join("calibration.json")),
+        filaments: FILAMENTS.split(',').map(String::from).collect(),
+        ..Startup::default()
+    });
+    wait_for_plan(&mut harness);
+    save(&mut harness, "shading-none");
+    println!("as it is: {}", harness.state().report().unwrap().lines()[0]);
+
+    harness.state_mut().open_shading(light.into());
+    step_until(&mut harness, Duration::from_secs(60), App::shading_loaded);
+    if let Ok(mask) = std::env::var("PHOTOGEN_APP_MASK") {
+        harness.state_mut().open_mask(mask.into());
+        step_until(&mut harness, Duration::from_secs(60), |app| app.maps_loaded().1);
+        harness.state_mut().settings_mut().cutout = false;
+    }
+    wait_for_plan(&mut harness);
+    save(&mut harness, "shading-lifted");
+    println!("lifted: {}", harness.state().report().unwrap().lines()[0]);
 }
 
 /// The set-up guide's second step for someone coming from HueForge: their

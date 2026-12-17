@@ -171,11 +171,13 @@ impl Choice {
 impl Resolved {
     /// The settings a plan is made with: the screen's, with this set's base,
     /// cover and border, texture only where it can be made, on a flat print
-    /// with a depth map, a cutout only with a subject mask, and the print
-    /// sized by its subject only when it is cut out.
-    pub fn settings(&self, settings: &Settings, has_depth: bool, has_mask: bool) -> Settings {
+    /// with a depth map, a cutout only with a subject mask, the print
+    /// sized by its subject only when it is cut out, and shadows lifted
+    /// only with a shading map.
+    pub fn settings(&self, settings: &Settings, has_depth: bool, has_mask: bool, has_shading: bool) -> Settings {
         let textured = has_depth && settings.mode == Mode::Flat;
         Settings {
+            shading_kept: if has_shading { settings.shading_kept } else { 1.0 },
             base: self.base,
             cover: self.cover.clone(),
             border_filament: self.border,
@@ -298,17 +300,21 @@ mod tests {
     fn texture_and_cutout_are_asked_for_only_where_they_can_be_made() {
         let resolved = Resolved { set: library().filaments, base: 2, cover: vec![1], border: Some(3) };
         let settings = Settings { texture_mm: 0.8, cutout: true, ..Settings::default() };
-        let planned = resolved.settings(&settings, true, true);
+        let planned = resolved.settings(&settings, true, true, false);
         assert_eq!((planned.base, planned.cover.clone(), planned.texture_mm), (2, vec![1], 0.8));
         assert_eq!((planned.cutout, planned.border_filament), (true, Some(3)));
-        assert_eq!(resolved.settings(&settings, false, true).texture_mm, 0.0);
-        assert!(!resolved.settings(&settings, true, false).cutout, "no mask");
+        assert_eq!(resolved.settings(&settings, false, true, false).texture_mm, 0.0);
+        assert!(!resolved.settings(&settings, true, false, false).cutout, "no mask");
         // A print is sized by its subject only when it is cut to it.
         let fitted = Settings { fit_to_subject: true, ..settings.clone() };
-        assert!(resolved.settings(&fitted, true, true).fit_to_subject);
-        assert!(!resolved.settings(&fitted, true, false).fit_to_subject, "no mask");
-        assert!(!resolved.settings(&Settings { cutout: false, ..fitted }, true, true).fit_to_subject);
+        assert!(resolved.settings(&fitted, true, true, false).fit_to_subject);
+        assert!(!resolved.settings(&fitted, true, false, false).fit_to_subject, "no mask");
+        assert!(!resolved.settings(&Settings { cutout: false, ..fitted }, true, true, false).fit_to_subject);
         let relief = Settings { mode: Mode::Relief, ..settings };
-        assert_eq!(resolved.settings(&relief, true, true).texture_mm, 0.0);
+        assert_eq!(resolved.settings(&relief, true, true, false).texture_mm, 0.0);
+        // Shadows are lifted only when there is a shading map to lift them by.
+        let lifted = Settings { shading_kept: 0.3, ..Settings::default() };
+        assert_eq!(resolved.settings(&lifted, false, false, true).shading_kept, 0.3);
+        assert_eq!(resolved.settings(&lifted, true, true, false).shading_kept, 1.0);
     }
 }

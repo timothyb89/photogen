@@ -41,6 +41,11 @@ const PICK_HELP: &str = "Pick the subject yourself by clicking it, with MobileSA
     a click says \"this is it\", a right-click or Shift-click \"not this\", and the mask shows at once. \
     It looks within the crop if one is set. In a browser it is slower, and slower still on one thread";
 
+/// What a shading map is and where one comes from, for its row.
+const SHADING_HELP: &str = "A picture of the light falling on the scene: white where it is fully lit, darker in shade. \
+     With one, hard shadows are lifted before planning. No model here makes it: \
+     `uv run tools/shading_map.py PHOTO OUT.png` does, on a computer with Python";
+
 const MAKE_HELP: &str = "Estimate how near each part of the photo is with Depth Anything V2 Small, run on this machine; \
     it takes a few seconds, longer in a browser. The whole photo is used, whatever the crop";
 
@@ -212,16 +217,75 @@ impl App {
     }
 
     /// The rows for the depth map and the subject mask, each with what it
-    /// is, ways to open, make, clear and save it, and a run's progress.
+    /// is, ways to open, make, clear and save it, and a run's progress, with
+    /// the shading map's rows between them: the subject mask comes last so
+    /// that the cutout's controls stand under it.
     pub(super) fn map_rows(&mut self, ui: &mut Ui) {
         egui::Grid::new("maps").num_columns(2).show(ui, |ui| {
             let depth_help = "A grayscale picture of the image in which lighter is nearer; flat prints then rise to follow the scene";
             self.map_row(ui, MapKind::Depth, "Depth map", depth_help);
             ui.end_row();
+            self.shading_rows(ui);
             let mask_help = "A grayscale picture of the image, white where the subject is and black elsewhere; the print is then cut to the subject's outline";
             self.map_row(ui, MapKind::Subject, "Subject mask", mask_help);
             ui.end_row();
         });
+    }
+
+    /// The rows for the shading map: what it is, ways to open and clear it
+    /// and, with one open, how much of the scene's shading the print keeps.
+    /// No model here makes one; a helper outside the screen does.
+    fn shading_rows(&mut self, ui: &mut Ui) {
+        ui.label("Shading map:").on_hover_text(SHADING_HELP);
+        ui.horizontal(|ui| {
+            if ui.button("Open…").on_hover_text(SHADING_HELP).accessible_name("Open a shading map").clicked() {
+                self.host.pick(FileKind::Shading);
+            }
+            if self.shading.is_some() && ui.button("Clear").accessible_name("Clear the shading map").clicked() {
+                self.set_shading(None);
+            }
+            match &self.shading {
+                None => {
+                    ui.weak("none");
+                }
+                Some((path, _)) => {
+                    ui.add(egui::Label::new(file_name(path)).truncate()).on_hover_text(path.display().to_string());
+                }
+            }
+        });
+        ui.end_row();
+        if self.shading.is_none() {
+            return;
+        }
+        {
+            let has_mask = self.mask.is_some();
+            let s = &mut self.settings;
+            ui.label("");
+            let mut percent = (s.shading_kept * 100.0).round();
+            let kept = ui
+                .add(egui::Slider::new(&mut percent, 0.0..=100.0).step_by(5.0).suffix("%").text("of the shading kept"))
+                .on_hover_text(
+                    "How much of the scene's shading the print keeps: 100% is the photo as it is, 0% as if evenly lit. \
+                     Less lifts hard shadows, which otherwise print as dark patches, across a face for one; \
+                     near 0% faces turn pale and lose their form",
+                );
+            if kept.changed() {
+                s.shading_kept = percent / 100.0;
+            }
+            ui.end_row();
+            ui.label("");
+            let mut subject_only = has_mask && !s.shade_everywhere;
+            let only = ui
+                .add_enabled(has_mask, egui::Checkbox::new(&mut subject_only, "Lift shade on the subject only"))
+                .on_hover_text(
+                    "Lift shade only where the subject mask is white. A shading map calls the sky dark, and lifting that bleaches it",
+                )
+                .on_disabled_hover_text("With a subject mask, shade can be lifted on the subject alone, leaving the sky as it is");
+            if only.changed() {
+                s.shade_everywhere = !subject_only;
+            }
+            ui.end_row();
+        }
     }
 
     fn map_row(&mut self, ui: &mut Ui, kind: MapKind, what: &str, help: &str) {

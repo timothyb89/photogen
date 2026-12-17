@@ -23,6 +23,11 @@ mod desktop {
         /// elsewhere
         #[arg(long, value_name = "FILE")]
         keep: Option<PathBuf>,
+        /// A shading map of the image, a picture of the light on the scene
+        /// (`uv run tools/shading_map.py` makes one); hard shadows are then
+        /// lifted before planning
+        #[arg(long, value_name = "FILE")]
+        shading: Option<PathBuf>,
         /// Objects on levels of their own: a levels file saved by the app, or
         /// one object's mask as a level
         #[arg(long, value_name = "FILE")]
@@ -57,6 +62,7 @@ mod desktop {
             image: args.image,
             depth: args.depth,
             mask: args.keep,
+            shading: args.shading,
             levels: args.levels,
             library: args.library,
             calibration: args.calibration,

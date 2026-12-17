@@ -3488,3 +3488,22 @@ each run's own fitted target; the looks are the agent's reading.
 - `just check`'s commands pass: 364 tests, 15 ignored; clippy clean; the
   four browser-target checks build.
 - Pictures: `out/deshadow/sheets/tool-pumpkin.jpg`, `tool-toss.jpg`.
+
+## 2026-12-17: shadow reduction in the planning screen
+
+- The screen's Image panel has "Shading map" rows between the depth map
+  and the subject mask: Open…, Clear, and with a map open a slider for
+  the share of the shading kept (5% steps, starting at 40%) and "Lift
+  shade on the subject only", which needs a subject mask.
+- Seen in a picture the test harness takes of the real screen
+  (`out/app/shading-lifted.png`, the pumpkin photo, its shading map and
+  mask, the cutout unticked): the rows fit the panel, "Source" shows the
+  faces lifted and the plan follows. The rows were first put under the
+  cutout's controls, which pushed them out of the panel; they stand above
+  the subject mask now. Nobody has used them by hand, and nothing was run
+  in a browser beyond the build check.
+- The screen keeps a shading map at no more than 768 pixels on its longer
+  side, since the maps cross to the browser's worker whole: 5 MB instead
+  of 21 MB for a 1536 pixel map.
+- `just check`'s commands pass: 366 tests, 16 ignored; clippy clean; the
+  four browser-target checks build.

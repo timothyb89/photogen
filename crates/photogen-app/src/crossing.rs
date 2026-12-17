@@ -43,11 +43,20 @@ pub struct MapData {
     pub values: Vec<f32>,
 }
 
-/// The depth map, subject mask and the masks of objects on levels that go
-/// with the image, as plain data.
+/// A picture in linear light: its size and a color per pixel.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PictureData {
+    pub width: usize,
+    pub height: usize,
+    pub pixels: Vec<[f32; 3]>,
+}
+
+/// The depth map, shading map, subject mask and the masks of objects on
+/// levels that go with the image, as plain data.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct MapsData {
     pub depth: Option<MapData>,
+    pub shading: Option<PictureData>,
     pub keep: Option<MapData>,
     pub objects: Vec<MapData>,
 }
@@ -56,6 +65,7 @@ impl MapsData {
     pub fn of(maps: &Maps) -> Self {
         Self {
             depth: maps.depth.as_ref().map(|d| MapData { width: d.width, height: d.height, values: d.nearness.clone() }),
+            shading: maps.shading.as_ref().map(|s| PictureData { width: s.width, height: s.height, pixels: s.pixels.clone() }),
             keep: maps.keep.as_ref().map(mask_data),
             objects: maps.objects.iter().map(mask_data).collect(),
         }
@@ -64,10 +74,17 @@ impl MapsData {
     pub fn into_maps(self) -> Result<Maps, String> {
         let depth = self.depth.map(|d| DepthMap::new(d.width, d.height, d.values)).transpose();
         let keep = self.keep.map(|k| SubjectMask::new(k.width, k.height, k.values)).transpose();
+        let shading = match self.shading {
+            Some(s) if s.width == 0 || s.pixels.len() != s.width * s.height => {
+                return Err("the shading map's pixels do not fill its size".into());
+            }
+            Some(s) => Some(LinearImage { width: s.width, height: s.height, pixels: s.pixels }),
+            None => None,
+        };
         let objects = self.objects.into_iter().map(|o| SubjectMask::new(o.width, o.height, o.values)).collect::<Result<_, _>>();
         Ok(Maps {
             depth: depth.map_err(|e| e.to_string())?,
-            shading: None,
+            shading,
             keep: keep.map_err(|e| e.to_string())?,
             objects: objects.map_err(|e| e.to_string())?,
         })
@@ -132,7 +149,7 @@ impl RankRequest {
 
 /// The subject mask a ranking is judged by, as plain data to send.
 pub fn ranking_mask(job: &SuggestJob) -> MapsData {
-    MapsData { depth: None, keep: job.options.keep.as_ref().map(mask_data), objects: Vec::new() }
+    MapsData { depth: None, shading: None, keep: job.options.keep.as_ref().map(mask_data), objects: Vec::new() }
 }
 
 /// An exported print as the page hands it to the user.
@@ -298,6 +315,17 @@ mod tests {
         let maps = decode(&encode(&MapsData::of(maps))).unwrap();
         worker.handle(Request::Maps { generation: 1, maps }, &|| 0.0, none);
         worker
+    }
+
+    #[test]
+    fn a_shading_map_crosses_to_the_worker_as_it_is() {
+        let light = LinearImage { width: 3, height: 2, pixels: (0..6).map(|i| [i as f32 / 8.0, 0.5, 1.0]).collect() };
+        let maps = Maps { shading: Some(light), keep: Some(middle(60, 45)), ..Maps::default() };
+        let crossed: MapsData = decode(&encode(&MapsData::of(&maps))).unwrap();
+        assert_eq!(crossed.clone().into_maps().unwrap(), maps);
+        // One whose pixels do not fill its size is refused, not planned with.
+        let short = MapsData { shading: crossed.shading.map(|s| PictureData { width: 4, ..s }), ..MapsData::default() };
+        assert!(short.into_maps().is_err());
     }
 
     #[test]
