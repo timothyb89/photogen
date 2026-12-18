@@ -3,12 +3,14 @@
 Planning a print that is looked at with a light behind it, as a lithophane
 is, with color from the same layered filaments.
 
-**Status:** planned; no code. The existing model run in transmission on the
-measured filaments says what such a print has to work with
-([findings](../findings.md), 2026-12-18). Nothing is measured from behind
-yet.
-**Code:** none. It will touch `optics.rs`, `recipe.rs` (`StackModel`),
-`relief.rs`, `calibration.rs`, `capture.rs` and `job.rs`.
+**Status:** begun. The model says what any stack passes and turns back,
+and `photogen backlit` writes a chart for measuring that on a light panel.
+Nothing reads a backlit photo yet, nothing is planned by transmitted
+light, and nothing is measured from behind. What the measured filaments
+are predicted to pass is in [findings](../findings.md), 2026-12-18.
+**Code:** `optics.rs` (`Passage`), `backlit.rs` (the chart), CLI `backlit`.
+Planning will touch `recipe.rs` (`StackModel`), `relief.rs`, `capture.rs`
+and `job.rs`.
 
 ## Idea
 
@@ -128,13 +130,40 @@ The panels draw about 2.3 W at full brightness (the user's measurement),
 over an area large enough that heat is not expected to matter for a
 photo. Prints meant to stay lit get ventilation holes in their holder.
 
+## The backlit chart
+
+`photogen backlit --filaments BLACK,WHITE,A,B` writes a chart that is
+itself an insert for the jig: a black plate 144.4 x 96.4 x 2.76 mm with a
+border the slots can cover and 104 wells of 8 mm, 13 by 8, between black
+walls 1.6 mm wide. Each well holds one stack from the bed up and nothing
+above it, so lit from behind, bed side to the light, it shows what that
+stack alone passes; the walls keep one well's light out of the next. Its
+description (`.json` beside the `.3mf`) says what is in each well, and
+the command lists each with what it is predicted to pass.
+
+For black, white and two colors the wells hold:
+
+- white and each color alone at nine thicknesses from 0.2 mm (the first
+  layer) to the whole 2.76 mm;
+- black alone, as the zero, and one and two layers of it on thin white;
+- each color at 1, 2, 4, 8 and 16 layers on 0.36 mm of white, and four
+  layers of it on white of four thicknesses up to 2.12 mm, as a rear-lit
+  print would carry color on tone;
+- each color under white as well as on it, which pass nearly the same
+  light and send different light back to the panel;
+- the two colors over thin white in both orders and five proportions;
+- 38 wells of 0.52 mm white spread through the grid, which show how the
+  light varies across the chart and stand in for a plain white card.
+
+More than two colors do not fit one chart; black and white go on each.
+The first layer is thicker than the rest, so a stack cannot be turned
+over exactly on the chart.
+
 The existing step charts can be photographed this way at once. Their
 white-backed rows are 2.6 mm thick and predicted to pass 0 to 11% per
 channel (the bare white 4.5%, 2.5% and 0.8% in red, green and blue), which
 tests the extrapolation in thick, warm white. They do not cover the thin
-stacks a rear-lit print would be made of. A chart for that purpose has
-steps of each filament alone on a thin white carrier, and is made 48 mm
-wide to cover a panel edge to edge.
+stacks a rear-lit print would be made of; the backlit chart does.
 
 ## The color of the light
 
@@ -180,13 +209,15 @@ wide to cover a panel edge to edge.
 
 ## Tasks
 
-- [ ] Predict what a stack passes, and what it reflects from its back, beside what it reflects from its front
+- [x] Predict what a stack passes, and what it reflects from its back, beside what it reflects from its front
 - [ ] Read a card photographed in the black jig: corners from a ring-lit frame of the white-edged card against black, patches scaled by a plain white card's frame, joined from bracketed exposures
 - [ ] Photograph the printed step charts in the jig and read them
 - [ ] Compare those readings with the transmission predicted from the present optics, and record how far the extrapolation holds
 - [ ] Measure the panel: its color from the white card's frame and its reflectance from a photo of it switched off
 - [ ] Decide from those readings whether front-lit optics serve or backlit readings must join the fit
-- [ ] Design a transmission chart: steps of each filament alone on a thin carrier, 48 mm wide, with repeated patches that show the returned light
+- [x] Write a chart for measuring what filaments pass: each alone in steps, on white and under it, mixed, with reference patches throughout, as an insert for the jig
+- [ ] Print the backlit chart and photograph it in the jig
+- [ ] Read a photo of the backlit chart: its wells from the description, scaled by its own reference wells
 - [ ] Fit optics to front-lit and backlit readings together, with the panel's return as a term
 - [ ] Describe the light in settings: the panel's color and reflectance and the room's share
 - [ ] Judge a rear-lit plan against its lightest stack as white, and say the range of tone the set can reach

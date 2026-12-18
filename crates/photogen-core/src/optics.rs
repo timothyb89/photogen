@@ -71,6 +71,43 @@ impl LayerRt {
     }
 }
 
+/// What a stack of layers does with light that reaches it from either
+/// side: the share it passes, and the share it turns back from its top and
+/// from its bottom. A print lit from behind is seen by what it passes; what
+/// its bottom turns back goes to the light panel, which may return it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Passage {
+    pub t: [f64; 3],
+    pub r_top: [f64; 3],
+    pub r_bottom: [f64; 3],
+}
+
+impl Passage {
+    /// No material at all: everything passes.
+    pub fn clear() -> Self {
+        Self { t: [1.0; 3], r_top: [0.0; 3], r_bottom: [0.0; 3] }
+    }
+
+    /// This stack with one more layer laid on top, including the light
+    /// that bounces between the two.
+    pub fn topped_with(&self, layer: &LayerRt) -> Self {
+        let mut out = *self;
+        for c in 0..3 {
+            let between = 1.0 - layer.r[c] * self.r_top[c];
+            out.t[c] = layer.t[c] * self.t[c] / between;
+            out.r_top[c] = layer.r[c] + layer.t[c] * layer.t[c] * self.r_top[c] / between;
+            out.r_bottom[c] = self.r_bottom[c] + self.t[c] * self.t[c] * layer.r[c] / between;
+        }
+        out
+    }
+
+    /// The share of a panel's light seen through the stack when it lies
+    /// over a panel that returns `panel` of what the stack turns back.
+    pub fn over_panel(&self, panel: [f64; 3]) -> [f64; 3] {
+        std::array::from_fn(|c| self.t[c] / (1.0 - self.r_bottom[c] * panel[c]))
+    }
+}
+
 /// How a filament's hex color and transmission distance (TD) are turned into
 /// `k` and `s` when no measurement is available.
 ///
@@ -147,6 +184,43 @@ mod tests {
             assert!(close(thin[c], backing[c], 1e-6));
             assert!(close(thick[c], r_inf[c], 1e-9));
         }
+    }
+
+    #[test]
+    fn what_a_stack_passes_does_not_depend_on_which_way_up_it_is() {
+        let (a, b) = (Optics { k: [0.8, 2.0, 0.1], s: [3.0, 1.0, 9.0] }, Optics { k: [5.0, 0.2, 1.0], s: [0.5, 4.0, 2.0] });
+        let a_on_b = Passage::clear().topped_with(&b.layer(0.4)).topped_with(&a.layer(0.16));
+        let b_on_a = Passage::clear().topped_with(&a.layer(0.16)).topped_with(&b.layer(0.4));
+        for c in 0..3 {
+            assert!(close(a_on_b.t[c], b_on_a.t[c], 1e-12));
+            // Turned over, the top is the other's bottom.
+            assert!(close(a_on_b.r_top[c], b_on_a.r_bottom[c], 1e-12));
+            assert!(a_on_b.t[c] + a_on_b.r_top[c] <= 1.0 + 1e-12);
+        }
+        assert!(!close(a_on_b.r_top[0], b_on_a.r_top[0], 1e-3), "the two sides should look different lit from the front");
+    }
+
+    #[test]
+    fn a_stack_passes_what_one_layer_of_its_whole_thickness_would() {
+        let optics = Optics { k: [0.8, 2.0, 0.1], s: [3.0, 1.0, 9.0] };
+        let built = (0..5).fold(Passage::clear(), |stack, _| stack.topped_with(&optics.layer(0.08)));
+        let whole = optics.layer(0.4);
+        for c in 0..3 {
+            assert!(close(built.t[c], whole.t[c], 1e-12));
+            assert!(close(built.r_top[c], whole.r[c], 1e-12));
+            assert!(close(built.r_bottom[c], whole.r[c], 1e-12));
+            // What it shows from the front over black is the same thing.
+            assert!(close(built.r_top[c], whole.over([0.0; 3])[c], 1e-12));
+        }
+    }
+
+    #[test]
+    fn a_panel_that_returns_light_brightens_a_stack_that_reflects() {
+        let white = Passage::clear().topped_with(&Optics { k: [0.05; 3], s: [4.0; 3] }.layer(0.4));
+        let clear = Passage::clear().topped_with(&Optics { k: [1.0; 3], s: [0.0; 3] }.layer(0.4));
+        assert_eq!(white.over_panel([0.0; 3]), white.t);
+        assert!(white.over_panel([0.8; 3])[0] > 1.5 * white.t[0]);
+        assert_eq!(clear.over_panel([0.8; 3]), clear.t);
     }
 
     #[test]

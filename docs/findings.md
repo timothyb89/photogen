@@ -4220,6 +4220,12 @@ term. The plan this led to is [rear-lit prints](features/lithophane.md).
   across the filaments' steps 0 to 11% per channel. Black-backed rows
   pass nothing.
 
+**What a stack passes is not only a matter of how much of each filament
+it holds.** Two slabs pass the same either way up; three do not. On the
+backlit chart, 0.36 mm of white, then 0.64 mm of cyan, then 0.16 mm of
+yellow is predicted to pass 3.5%, 13.1% and 5.3% of red, green and blue,
+and with the yellow under the cyan 3.7%, 13.4% and 4.5%.
+
 From the user, 2026-12-18: their light panels are 48 x 144 mm and
 stackable, need about 5 mm of distance to blend their LEDs behind a base
 of the usual thickness, and are a fairly cool white, not measured. The

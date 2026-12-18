@@ -3,6 +3,7 @@
 //! The crate does no file or network I/O and builds for `wasm32` with the
 //! `parallel` feature disabled.
 
+pub mod backlit;
 pub mod calibration;
 pub mod capture;
 pub mod color;

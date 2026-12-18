@@ -7,6 +7,7 @@ use photogen_core::calibration::{
     Chart, ChartConfig, Layout, Patch, PatchKind, PatchMeasurement, Reading, chart, fit_optics, fit_optics_together,
     predict_chart, predict_patch,
 };
+use photogen_core::backlit::{self, BacklitConfig, BacklitKind};
 use photogen_core::capture::{CaptureOptions, ChartReading, Corners, read_chart, rectify};
 use photogen_core::color::{as_viewed, delta_e, linear_to_oklab, linear_to_srgb8, to_hex};
 use photogen_core::export::{PrintVolume, write_3mf};
@@ -61,6 +62,9 @@ enum Command {
     Calibration(CalibrationArgs),
     /// Measure filaments from a photo of a printed calibration chart
     Calibrate(CalibrateArgs),
+    /// Write a printable chart for measuring the light filaments pass, to
+    /// be photographed on a light panel
+    Backlit(BacklitArgs),
     /// Write a printable chart of mixed stacks for checking measured filaments
     Validation(ValidationArgs),
     /// Compare a photo of a printed validation chart with what the model predicts
@@ -441,6 +445,28 @@ struct CalibrationArgs {
     chart: ChartArgs,
     /// Output file
     #[arg(long, default_value = "out/calibration.3mf")]
+    out: PathBuf,
+}
+
+#[derive(Args)]
+struct BacklitArgs {
+    #[command(flatten)]
+    chart: ChartArgs,
+    /// The opening of the light panel's holder in mm, as WxH; the chart is
+    /// made to fit it
+    #[arg(long, default_value = "144.5x96.5", value_name = "WxH")]
+    size_mm: String,
+    /// The holder's slot in mm; the chart is the most whole layers that fit
+    #[arg(long, default_value_t = 2.8)]
+    thickness_mm: f64,
+    /// Black border around the patches in mm, for the holder's slots to cover
+    #[arg(long, default_value_t = 6.0)]
+    border_mm: f64,
+    /// Width of the black walls between patches in mm
+    #[arg(long, default_value_t = 1.6)]
+    wall_mm: f64,
+    /// Output file; the chart's description is written beside it
+    #[arg(long, default_value = "out/backlit.3mf")]
     out: PathBuf,
 }
 
@@ -1408,6 +1434,69 @@ fn calibration(args: &CalibrationArgs) -> Result<()> {
     Ok(())
 }
 
+fn backlit(args: &BacklitArgs) -> Result<()> {
+    let setup = chart_setup(&args.chart)?;
+    let ChartSetup { set, black, white, pixel_mm, patch_px, .. } = &setup;
+    let stack = &args.chart.stack;
+    let usage = "--size-mm takes the holder's opening as WxH in mm, such as 144.5x96.5";
+    let (width_mm, height_mm) = args.size_mm.split_once('x').context(usage)?;
+    let config = BacklitConfig {
+        width_mm: width_mm.trim().parse().context(usage)?,
+        height_mm: height_mm.trim().parse().context(usage)?,
+        thickness_mm: args.thickness_mm,
+        pixel_mm: *pixel_mm,
+        first_layer_mm: stack.first_layer(),
+        layer_height_mm: stack.layer_height,
+        patch_px: *patch_px,
+        wall_px: ((args.wall_mm / pixel_mm).round() as usize).max(1),
+        border_mm: args.border_mm,
+    };
+    let chart = backlit::chart(set.len(), *black, *white, &config)?;
+    let layout = &chart.layout;
+    export_print(&chart.volume, set, "photogen backlit chart", &args.out, stack)?;
+    let description = args.out.with_extension("json");
+    std::fs::write(&description, layout.to_json()).with_context(|| format!("writing {}", description.display()))?;
+    println!("Wrote {} (keep it: a photo of the chart is read with it)", description.display());
+
+    // What each patch is, and what the filaments' present optics say it passes.
+    let params = EstimateParams::default();
+    let optics: Vec<Optics> = set.iter().map(|f| f.optics(&params)).collect();
+    let columns = layout.patches.iter().take_while(|p| p.rect_px[1] == layout.patches[0].rect_px[1]).count();
+    let references = layout.patches.iter().filter(|p| p.kind == BacklitKind::Reference).count();
+    println!(
+        "{} patches in {} rows of {columns}, the bed side toward the light; {references} are the reference ({}), marked =",
+        layout.patches.len(),
+        layout.patches.len() / columns,
+        set[*white].label()
+    );
+    println!("Each patch from the bed up, with the light it is predicted to pass (red, green, blue):");
+    for (index, patch) in layout.patches.iter().enumerate() {
+        if patch.kind == BacklitKind::Reference && index != layout.patches.iter().position(|p| p.kind == BacklitKind::Reference).unwrap_or(0) {
+            continue;
+        }
+        let mut below = 0;
+        let slabs: Vec<String> = patch
+            .runs()
+            .into_iter()
+            .map(|(f, layers)| {
+                let mm = layout.thickness_mm(below + layers) - layout.thickness_mm(below);
+                below += layers;
+                format!("{} {mm:.2} mm", set[f].name)
+            })
+            .collect();
+        let passed = layout.passage(&optics, patch).t.map(|t| format!("{:.1}%", 100.0 * t));
+        println!(
+            "  row {} column {}{}: {} ({})",
+            index / columns + 1,
+            index % columns + 1,
+            if patch.kind == BacklitKind::Reference { " =" } else { "" },
+            slabs.join(", then "),
+            passed.join(", ")
+        );
+    }
+    Ok(())
+}
+
 fn parse_corners(values: &[String]) -> Result<Corners> {
     let mut corners = [[0.0; 2]; 4];
     for (corner, text) in corners.iter_mut().zip(values) {
@@ -2279,6 +2368,7 @@ fn main() -> Result<()> {
         Command::Suggest(args) => suggest_sets(args),
         Command::Calibration(args) => calibration(args),
         Command::Calibrate(args) => calibrate(args),
+        Command::Backlit(args) => backlit(args),
         Command::Validation(args) => validation(args),
         Command::Validate(args) => validate_photo(args),
         Command::Fit(args) => fit(args),
