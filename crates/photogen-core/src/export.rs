@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::io::{Cursor, Write as _};
+use std::ops::Range;
 
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
@@ -159,11 +160,11 @@ impl PrintVolume {
     /// Covers one filament's cells with boxes: runs along each row, merged
     /// down rows and then up layers wherever the footprint repeats exactly.
     /// Pixels for which `alone` is true are left out, to be built a pixel
-    /// at a time.
-    fn cuboids(&self, filament: u8, alone: &dyn Fn(usize, usize) -> bool) -> Vec<Cuboid> {
+    /// at a time. Only the layers `within` are covered.
+    fn cuboids(&self, filament: u8, within: &Range<usize>, alone: &dyn Fn(usize, usize) -> bool) -> Vec<Cuboid> {
         let mut done = Vec::new();
         let mut below: HashMap<([usize; 2], [usize; 2]), usize> = HashMap::new();
-        for (z, layer) in self.layers.iter().enumerate() {
+        for (z, layer) in self.layers.iter().enumerate().filter(|(z, _)| within.contains(z)) {
             let mut rects: Vec<([usize; 2], [usize; 2])> = Vec::new();
             let mut open: HashMap<[usize; 2], usize> = HashMap::new();
             for y in 0..self.height {
@@ -222,6 +223,14 @@ impl PrintVolume {
     /// longer box runs past a moved corner and leaves a gap or an overlap
     /// beside it; layers above one another still merge.
     pub fn mesh_with(&self, filament: u8, shift: Option<&CornerShift>) -> Mesh {
+        self.mesh_within(filament, 0..self.layers.len(), shift)
+    }
+
+    /// As [`mesh_with`](Self::mesh_with), of what is printed in the layers
+    /// `within` alone, the base slab being layer 0: the part of a filament
+    /// that one tool prints, where the filament in a tool is changed
+    /// partway up.
+    pub fn mesh_within(&self, filament: u8, within: Range<usize>, shift: Option<&CornerShift>) -> Mesh {
         if let Some(shift) = shift {
             assert_eq!((shift.width, shift.height), (self.width, self.height), "one shift per corner of the print");
         }
@@ -231,7 +240,7 @@ impl PrintVolume {
             heights.push(heights[heights.len() - 1] + layer.thickness_mm);
         }
         let mut mesh = Mesh::default();
-        for c in self.cuboids(filament, &alone) {
+        for c in self.cuboids(filament, &within, &alone) {
             let y = [self.height - c.y[1], self.height - c.y[0]];
             mesh.push_box(
                 [c.x[0] as f64 * self.pixel_mm, y[0] as f64 * self.pixel_mm, heights[c.z[0]]],
@@ -247,14 +256,15 @@ impl PrintVolume {
         for y in 0..self.height {
             for x in (0..self.width).filter(|&x| alone(x, y)) {
                 let footprint = [corner(x, y + 1), corner(x + 1, y + 1), corner(x + 1, y), corner(x, y)];
-                let mut z = 0;
-                while z < self.layers.len() {
+                let top = within.end.min(self.layers.len());
+                let mut z = within.start;
+                while z < top {
                     if self.layers[z].cells[y * self.width + x] != filament {
                         z += 1;
                         continue;
                     }
                     let start = z;
-                    while z < self.layers.len() && self.layers[z].cells[y * self.width + x] == filament {
+                    while z < top && self.layers[z].cells[y * self.width + x] == filament {
                         z += 1;
                     }
                     mesh.push_prism(footprint, [heights[start], heights[z]]);
@@ -301,6 +311,42 @@ pub fn write_3mf(volume: &PrintVolume, names: &[String], title: &str) -> Result<
 /// As [`write_3mf`], with the corners of the pixel grid moved by `shift`
 /// (see [`PrintVolume::mesh_with`]).
 pub fn write_3mf_with(volume: &PrintVolume, names: &[String], title: &str, shift: Option<&CornerShift>) -> Result<Vec<u8>, Error> {
+    let parts: Vec<PartSpec> = names
+        .iter()
+        .enumerate()
+        .map(|(filament, name)| PartSpec { filament: filament as u8, layers: 0..volume.layers.len(), name: name.clone(), extruder: filament + 1 })
+        .collect();
+    write_3mf_parts(volume, &parts, title, shift, &[])
+}
+
+/// One part of an exported print: what one tool prints of one filament.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PartSpec {
+    pub filament: u8,
+    /// The layers of the print it is made from, the base slab being layer
+    /// 0: all of them, unless the filament is in its tool for only part of
+    /// the print.
+    pub layers: Range<usize>,
+    /// What the slicer shows the part as.
+    pub name: String,
+    /// The slicer's number for the tool that prints it, from 1.
+    pub extruder: usize,
+}
+
+/// A file to put in the 3MF beside the model: its path in the archive and
+/// what it holds.
+pub type Extra<'a> = (&'a str, &'a str);
+
+/// Writes a 3MF holding one object made of `parts`, each assigned to its
+/// extruder as [`write_3mf`] says, with `extras` beside the model. Parts
+/// with nothing in them are left out.
+pub fn write_3mf_parts(
+    volume: &PrintVolume,
+    parts: &[PartSpec],
+    title: &str,
+    shift: Option<&CornerShift>,
+    extras: &[Extra],
+) -> Result<Vec<u8>, Error> {
     let failed = |e: &dyn std::fmt::Display| Error::Export(e.to_string());
     let mut model = String::from(concat!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
@@ -311,13 +357,14 @@ pub fn write_3mf_with(volume: &PrintVolume, names: &[String], title: &str, shift
     ));
     let mut settings = String::new();
     let mut components = String::new();
-    for (filament, name) in names.iter().enumerate() {
-        let mesh = volume.mesh_with(filament as u8, shift);
+    for (index, part) in parts.iter().enumerate() {
+        let mesh = volume.mesh_within(part.filament, part.layers.clone(), shift);
         if mesh.triangles.is_empty() {
             continue;
         }
-        let id = filament + 1;
-        let name = xml_escape(name);
+        let id = index + 1;
+        let extruder = part.extruder;
+        let name = xml_escape(&part.name);
         let _ = writeln!(model, "  <object id=\"{id}\" type=\"model\" name=\"{name}\">\n   <mesh>\n    <vertices>");
         for v in &mesh.vertices {
             let [x, y, z] = v.map(coordinate);
@@ -332,13 +379,13 @@ pub fn write_3mf_with(volume: &PrintVolume, names: &[String], title: &str, shift
         let _ = writeln!(
             settings,
             "    <part id=\"{id}\" subtype=\"normal_part\">\n      <metadata key=\"name\" value=\"{name}\"/>\n      \
-             <metadata key=\"extruder\" value=\"{id}\"/>\n    </part>"
+             <metadata key=\"extruder\" value=\"{extruder}\"/>\n    </part>"
         );
     }
     if components.is_empty() {
         return Err(Error::Export("the print is empty".into()));
     }
-    let assembly = names.len() + 1;
+    let assembly = parts.len() + 1;
     let title = xml_escape(title);
     let _ = write!(
         model,
@@ -354,12 +401,13 @@ pub fn write_3mf_with(volume: &PrintVolume, names: &[String], title: &str, shift
     // Named as made on one kind of system whatever this one is, so that the
     // same print gives the same file from Windows, elsewhere or a browser.
     let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated).system(zip::System::Unix);
-    for (path, content) in [
+    let files = [
         ("[Content_Types].xml", CONTENT_TYPES),
         ("_rels/.rels", RELATIONSHIPS),
         ("3D/3dmodel.model", model.as_str()),
         ("Metadata/model_settings.config", settings.as_str()),
-    ] {
+    ];
+    for (path, content) in files.into_iter().chain(extras.iter().copied()) {
         zip.start_file(path, options).map_err(|e| failed(&e))?;
         zip.write_all(content.as_bytes()).map_err(|e| failed(&e))?;
     }
@@ -418,7 +466,7 @@ mod tests {
     #[test]
     fn identical_footprints_merge_into_one_box() {
         let v = volume(2, &[(1.0, &[0, 0, 0, 0]), (0.1, &[0, 0, 0, 0]), (0.1, &[0, 0, 0, 1])]);
-        assert_eq!(v.cuboids(0, &|_, _| false), [
+        assert_eq!(v.cuboids(0, &(0..3), &|_, _| false), [
             Cuboid { x: [0, 2], y: [0, 2], z: [0, 2] },
             Cuboid { x: [0, 2], y: [0, 1], z: [2, 3] },
             Cuboid { x: [0, 1], y: [1, 2], z: [2, 3] },

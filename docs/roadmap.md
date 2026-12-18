@@ -127,7 +127,9 @@ Make the output look the way the user wants, with controls to match.
 - An improved calibration chart and more charted filaments
   ([calibration](features/calibration.md)).
 - Manual swap planning for more than four filaments per print
-  ([manual swaps](features/manual-swaps.md)).
+  ([manual swaps](features/manual-swaps.md)): built for levels with
+  filaments of their own, with the pause in the exported file and a sheet
+  of what to change; a print with a pause to come.
 
 ### 5. Depth and texture (begun, alongside phases 3 and 4)
 
@@ -145,9 +147,10 @@ In order, cheapest and least dependent first
   line and the app's buttons, the subject also picked in the app by
   clicking it; the browser to come), then object maps.
 - Objects on levels from clicked objects' masks, with texture over each
-  (done from the command line and the screen; a print to come), then a
-  hiding slab and a filament set per plane once
-  [manual swaps](features/manual-swaps.md) exist.
+  (done from the command line and the screen; a print to come), and a
+  filament set per level on a slab of its own base
+  ([manual swaps](features/manual-swaps.md); done, unprinted), then a
+  slab sized to hide what is under it.
 
 ### 6. A user interface (begun, alongside phases 3 and 4)
 
@@ -231,10 +234,28 @@ Made by the user:
 | 2026-12-11 | Next to build, agreed: objects on levels in the app, and the printer configuration with the Filaments panel. |
 | 2026-12-11 | The dog cutout is the candidate for the 0.2 mm nozzle trial, once all four nozzles are swapped. |
 | 2026-12-11 | Publishing: a push to master publishes the browser page to Cloudflare Pages' preview environment, and a push of a tag or release to production. Previews under the user's own domain would be useful and are less necessary. |
-| 2026-12-11 | Publishing: a push to master publishes the browser page to Cloudflare Pages' preview environment, and a push of a tag or release to production. Previews under the user's own domain would be useful and are less necessary. |
 | 2026-12-17 | Shadow reduction goes forward with Marigold's intrinsic model making the shading map, from a separate helper for which the user fetches the model themselves (code Apache-2.0, weights CreativeML Open RAIL++-M); the tool neither ships nor fetches it. ShadowRefiner, tried beside it, did not do better on either photo and is dropped. |
 
+| 2026-12-17 | Manual filament swap planning is next from the backlog: filament sets for levels as planned; a simplified form in which the subject mask's subject is a level above the background, each with its own set if wanted, since the subject model's cutouts are better than the click model's and nobody should have to choose between levels and it; and a summary or instructions at export, the pauses set in the 3MF where that can be done and otherwise the user told how to set them, with the swapping explained for when a pause is reached. |
+
 Open, waiting on the user:
+
+- Choices made by the agent in building filament changes, to keep or
+  change ([manual swaps](features/manual-swaps.md)): a level's own
+  filaments replace the print's for that level, the first named making
+  its slab; a pause comes as late as it can, just under the first layer
+  that needs a new filament; the tool given up at a pause is any the
+  rest of the print does not use, the lowest numbered first; the sets
+  share the black of whichever prints the darkest tone; a level too low
+  to stand clear is refused with the height that works, not raised for
+  the user; a cutout's border defaults to the lightest filament every set
+  has; a framed print shows only the print's own filaments' swatches;
+  the 3MF carries the pauses without claiming to be a slicer's file,
+  which Snapmaker Orca and OrcaSlicer read and Bambu Studio does not.
+- Whether the slicer runs made while finding how pauses are read may
+  have sent crash reports: Snapmaker Orca ships a crash reporter, five of
+  its command-line runs on test files crashed, and a report could hold
+  this machine's paths ([findings](findings.md), 2026-12-17).
 
 - Whether the browser page should get a layout for a phone-sized screen:
   it runs there, models included, and the screen is not usable at that

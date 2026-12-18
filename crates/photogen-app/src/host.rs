@@ -12,8 +12,7 @@ use photogen_core::Error;
 use photogen_core::cutout::SubjectMask;
 use photogen_core::filament::{Filament, Imported, Library, Reading as MeterReading};
 pub use photogen_td1s::Found;
-use photogen_core::frame::neutral_extremes;
-use photogen_core::job::{Maps, Planned, Settings, run_watched};
+use photogen_core::job::{Maps, Planned, Settings, border_in_force, run_watched};
 use photogen_core::raster::LinearImage;
 use photogen_core::texture::DepthMap;
 use photogen_core::watch::{Stage, Watch};
@@ -75,7 +74,7 @@ impl Summary {
     pub fn of(planned: &Planned, job: &Job) -> Self {
         let plan = &planned.plan;
         Self {
-            pictures: Pictures::of(planned, &job.set, border_filament(&job.settings, &job.set)),
+            pictures: Pictures::of(planned, &job.set, border_in_force(&job.settings, &job.set)),
             report: Report::of(planned, &job.set, &job.settings),
             cells: Cells { width: plan.width, height: plan.height, depth: plan.depth, stacks: plan.stacks.clone() },
             layer_height_mm: planned.config.layer_height_mm,
@@ -105,12 +104,6 @@ impl Outcome {
         let summary = Summary::of(&planned, job);
         Ok(Self { summary, set: job.set.clone(), seconds: 0.0, planned: Some(Arc::new(planned)) })
     }
-}
-
-/// Which of `set` makes a cutout's border under `settings`: the one asked
-/// for, or as the core picks when none is, the lightest neutral filament.
-pub fn border_filament(settings: &Settings, set: &[Filament]) -> usize {
-    settings.border_filament.unwrap_or_else(|| neutral_extremes(set).map_or(settings.base, |(_, light)| light))
 }
 
 /// How a planning run ended, as the screen hears of it.
@@ -149,6 +142,9 @@ pub struct ExportReport {
     /// 3MF where there is somewhere to write them.
     pub preview: Option<PathBuf>,
     pub description: Option<PathBuf>,
+    /// For a print that pauses for filaments to be changed, the sheet the
+    /// person printing it follows (`Sheet::text`), and where it was written.
+    pub sheet: Option<(String, PathBuf)>,
 }
 
 /// Which file a dialog is for.

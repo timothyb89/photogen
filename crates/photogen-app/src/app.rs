@@ -149,6 +149,10 @@ struct Inputs {
     maps: u64,
     library: u64,
     chosen: Vec<String>,
+    /// Every filament the job is given, the print's own and then those
+    /// only levels use, by label: one level's own filament in place of
+    /// another can leave every position in the settings as it was.
+    set: Vec<String>,
     settings: Settings,
 }
 
@@ -237,6 +241,9 @@ pub struct App {
     library_reloading: bool,
     /// Filament sets suggested for the image.
     suggesting: Suggesting<SuggestKey>,
+    /// The level, by id, whose own filaments the suggestions are for; the
+    /// print's when none.
+    suggest_for: Option<u64>,
     /// Counts rankings started, to tell their answers apart.
     suggest_tickets: u64,
     /// Filaments named on the command line, waiting for the library.
@@ -385,6 +392,7 @@ impl App {
                 suggesting
             },
             suggest_tickets: 0,
+            suggest_for: None,
             queries: (!startup.filaments.is_empty()).then_some(startup.filaments),
             positions,
             choice: remembered.choice,
@@ -749,18 +757,26 @@ impl App {
         let maps = self.maps.clone();
         let mut settings =
             resolved.settings(&self.settings, self.depth.is_some(), self.mask.is_some(), self.shading.is_some());
-        // Levels stand objects on flat prints; a relief leaves them out.
+        // Levels stand objects on flat prints; a relief leaves them out. A
+        // level's own filaments join the set after the print's own, as
+        // `simulate --levels` adds them, and the settings say how many are
+        // the print's; with none added, the job is the print's alone.
+        let mut set = resolved.set;
+        settings.print_set = None;
         if settings.mode == Mode::Flat {
-            settings.levels = self.levels.levels();
+            let own = set.len();
+            settings.levels = self.levels.for_job(library, &mut set).map_err(|e| capitalize(&e))?;
+            settings.print_set = (set.len() > own).then_some(own);
         }
         let inputs = Inputs {
             image: self.loads[0],
             maps: self.loads[1],
             library: self.loads[2],
             chosen: self.choice.chosen.clone(),
+            set: set.iter().map(|f| f.label()).collect(),
             settings: settings.clone(),
         };
-        Ok((inputs, Job { ticket: 0, image: image.clone(), maps, set: resolved.set, settings }))
+        Ok((inputs, Job { ticket: 0, image: image.clone(), maps, set, settings }))
     }
 
     /// Reads answers, notices changed inputs and starts a plan when due.
@@ -865,7 +881,15 @@ impl App {
                 if let Some(changes) = &report.changes {
                     hover = format!("{hover}. {changes}");
                 }
-                ui.label(&report.headline).on_hover_text(hover);
+                // Where it pauses for filaments to be changed, when and what.
+                for line in report.pauses.iter().chain(&report.no_loading) {
+                    hover = format!("{hover}\n{line}");
+                }
+                let color = match report.no_loading {
+                    Some(_) => ui.visuals().warn_fg_color,
+                    None => ui.visuals().text_color(),
+                };
+                ui.label(RichText::new(&report.headline).color(color)).on_hover_text(hover);
             }
             if let Some(note) = self.host.planning_note() {
                 ui.separator();
@@ -1228,7 +1252,8 @@ impl App {
         });
         if self.choice.chosen.len() > tools {
             let words = format!(
-                "{} filaments are chosen but the {} holds {tools}: untick some, or swap filaments by hand during the print.",
+                "{} filaments are chosen but the {} holds {tools}: untick some. A level can have filaments of its own \
+                 instead (\"Its own…\" on its row of the levels), put in at a pause in the print.",
                 self.choice.chosen.len(),
                 printer.name
             );
@@ -1239,76 +1264,9 @@ impl App {
             return;
         };
         let flat = self.settings.mode == Mode::Flat;
-        let mut toggle = None;
-        let mut base = None;
-        let mut cover = None;
-        {
-            egui::Grid::new("filaments").num_columns(4).striped(true).show(ui, |ui| {
-                ui.weak("Filament");
-                ui.weak("TD mm");
-                ui.weak("Base");
-                ui.weak(if flat { "Never on top" } else { "" });
-                ui.end_row();
-                for f in library.filaments.iter().filter(|f| f.owned || self.choice.is_chosen(&f.label())) {
-                    let label = f.label();
-                    let chosen = self.choice.is_chosen(&label);
-                    ui.horizontal(|ui| {
-                        let (rect, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
-                        ui.painter().rect_filled(rect, 2.0, Color32::from_rgb(f.color[0], f.color[1], f.color[2]));
-                        let tool = self.choice.chosen.iter().position(|c| *c == label);
-                        let mut on = chosen;
-                        let full = !chosen && self.choice.chosen.len() >= tools;
-                        let text = match tool {
-                            Some(t) => format!("{} ({} {})", f.name, printer.holder(), t + 1),
-                            None => f.name.clone(),
-                        };
-                        let response = ui.add_enabled(!full, egui::Checkbox::new(&mut on, text));
-                        let response = response.on_hover_text(report::describe(f));
-                        if response.changed() {
-                            toggle = Some(label.clone());
-                        }
-                        if f.measured.is_some() {
-                            ui.label(RichText::new("measured").small().strong())
-                                .on_hover_text("Measured from a printed chart; not estimated from color and TD");
-                        }
-                    });
-                    ui.label(format!("{}", f.td_mm));
-                    if chosen {
-                        let radio = ui.radio(self.choice.is_base(&label), "").on_hover_text("Makes the base slab");
-                        if radio.accessible_name(format!("{} makes the base", f.name)).clicked() {
-                            base = Some(label.clone());
-                        }
-                        if flat {
-                            let mut covered = self.choice.is_covered(&label);
-                            if ui
-                                .checkbox(&mut covered, "")
-                                .on_hover_text(
-                                    "Never a stack's top layer. An opaque filament on top shows only its own matte surface; under a layer of a translucent one it keeps the depth of the rest of the print",
-                                )
-                                .accessible_name(format!("{} never on top", f.name))
-                                .changed()
-                            {
-                                cover = Some(label.clone());
-                            }
-                        } else {
-                            ui.label("");
-                        }
-                    } else {
-                        ui.label("");
-                        ui.label("");
-                    }
-                    ui.end_row();
-                }
-            });
-        }
-        if let Some(label) = toggle {
-            self.choice.toggle(&label, tools);
-        }
-        if let Some(label) = base {
-            self.choice.set_base(&label);
-        }
-        if let Some(label) = cover {
-            self.choice.toggle_cover(&label);
+        let asked = choose_filaments(ui, library, &self.choice, tools, Some(printer.holder()), flat, "");
+        if let Some(asked) = asked {
+            asked.apply(&mut self.choice, tools);
         }
     }
 
@@ -1337,6 +1295,13 @@ impl App {
     /// Whether an export has finished, and its error if it failed.
     pub fn export_result(&self) -> Option<Result<(), &str>> {
         self.exported.as_ref().map(|e| e.as_ref().map(|_| ()).map_err(String::as_str))
+    }
+
+    /// For the last export, of a print that pauses for filaments to be
+    /// changed, the sheet that says what to change and where it was written.
+    pub fn export_sheet(&self) -> Option<(&str, &Path)> {
+        let exported = self.exported.as_ref()?.as_ref().ok()?;
+        exported.report.sheet.as_ref().map(|(text, path)| (text.as_str(), path.as_path()))
     }
 
     /// Asks for a depth map to be read; it arrives as the screen polls.
@@ -1436,12 +1401,40 @@ impl App {
                     e.report.path.display(),
                     e.report.megabytes
                 ));
-                ui.label(format!(
-                    "Slice with layer height {} mm, first layer height {} mm and 100% infill, and load:",
-                    e.slicing.layer_height_mm, e.slicing.first_layer_mm
-                ));
-                for (i, label) in e.slicing.labels.iter().enumerate() {
-                    ui.label(format!("    filament {}: {label}", i + 1));
+                match &e.report.sheet {
+                    // A print that pauses is loaded as its sheet says, not in
+                    // the order the filaments were given.
+                    Some((text, path)) => {
+                        ui.label(format!(
+                            "Slice with layer height {} mm, first layer height {} mm and 100% infill.",
+                            e.slicing.layer_height_mm, e.slicing.first_layer_mm
+                        ));
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(format!(
+                                    "It pauses for filaments to be changed: follow these instructions, also written to {}.",
+                                    path.display()
+                                ))
+                                .strong(),
+                            )
+                            .wrap(),
+                        );
+                        if ui.button("Copy").on_hover_text("Copy the instructions as text").accessible_name("Copy the filament changes").clicked() {
+                            ui.ctx().copy_text(text.clone());
+                        }
+                        egui::ScrollArea::vertical().id_salt("sheet").max_height(360.0).show(ui, |ui| {
+                            ui.add(egui::Label::new(RichText::new(text).monospace()).wrap());
+                        });
+                    }
+                    None => {
+                        ui.label(format!(
+                            "Slice with layer height {} mm, first layer height {} mm and 100% infill, and load:",
+                            e.slicing.layer_height_mm, e.slicing.first_layer_mm
+                        ));
+                        for (i, label) in e.slicing.labels.iter().enumerate() {
+                            ui.label(format!("    filament {}: {label}", i + 1));
+                        }
+                    }
                 }
                 match (&e.report.preview, &e.report.description) {
                     (Some(preview), Some(description)) => ui.label(format!(
@@ -1484,6 +1477,9 @@ impl App {
             if let Some(levels) = &r.levels {
                 ui.label(levels);
             }
+            for line in r.sets.iter().chain(&r.level_errors) {
+                ui.label(line);
+            }
             if let Some(texture) = &r.texture {
                 ui.label(texture);
             }
@@ -1520,6 +1516,12 @@ impl App {
             ui.label(&r.total);
             if let Some(changes) = &r.changes {
                 ui.add(egui::Label::new(RichText::new(changes).color(ui.visuals().warn_fg_color)).wrap());
+            }
+            for line in &r.pauses {
+                ui.label(line);
+            }
+            if let Some(none) = &r.no_loading {
+                ui.add(egui::Label::new(RichText::new(none).color(ui.visuals().warn_fg_color)).wrap());
             }
             egui::CollapsingHeader::new(format!("Layers ({})", r.layers.len())).id_salt("layers").show(ui, |ui| {
                 ui.label(&r.layers_heading);
@@ -1893,6 +1895,7 @@ impl App {
         });
         self.export_report(&ctx);
         self.suggestions_window(&ctx);
+        self.level_filaments_window(&ctx);
         self.library_window(&ctx);
         self.wizard_window(&ctx);
         self.printer_window(&ctx);
@@ -1915,6 +1918,101 @@ impl eframe::App for App {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         eframe::set_value(storage, eframe::APP_KEY, &self.remembered());
     }
+}
+
+/// A change asked for in a list of filaments to choose from, by label.
+enum Chose {
+    Toggle(String),
+    Base(String),
+    Cover(String),
+}
+
+impl Chose {
+    /// Makes the change in `choice`, of at most `tools` filaments.
+    fn apply(self, choice: &mut Choice, tools: usize) {
+        match self {
+            Chose::Toggle(label) => choice.toggle(&label, tools),
+            Chose::Base(label) => choice.set_base(&label),
+            Chose::Cover(label) => choice.toggle_cover(&label),
+        }
+    }
+}
+
+/// The owned filaments of `library`, and any chosen, to choose up to
+/// `tools` of: each with its swatch and TD, and once chosen, whether it
+/// makes the base and, on a flat print, whether it is never on top. With
+/// `numbered`, each chosen is numbered by the tool or slot it goes in.
+/// `named` starts the names a screen reader gives the base and cover
+/// controls, and the list's id, to tell one list from another. Returns the
+/// change asked for.
+fn choose_filaments(
+    ui: &mut Ui,
+    library: &Library,
+    choice: &Choice,
+    tools: usize,
+    numbered: Option<&str>,
+    flat: bool,
+    named: &str,
+) -> Option<Chose> {
+    let mut asked = None;
+    egui::Grid::new(("filaments", named)).num_columns(4).striped(true).show(ui, |ui| {
+        ui.weak("Filament");
+        ui.weak("TD mm");
+        ui.weak("Base");
+        ui.weak(if flat { "Never on top" } else { "" });
+        ui.end_row();
+        for f in library.filaments.iter().filter(|f| f.owned || choice.is_chosen(&f.label())) {
+            let label = f.label();
+            let chosen = choice.is_chosen(&label);
+            ui.horizontal(|ui| {
+                let (rect, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+                ui.painter().rect_filled(rect, 2.0, Color32::from_rgb(f.color[0], f.color[1], f.color[2]));
+                let tool = choice.chosen.iter().position(|c| *c == label);
+                let mut on = chosen;
+                let full = !chosen && choice.chosen.len() >= tools;
+                let text = match (tool, numbered) {
+                    (Some(t), Some(holder)) => format!("{} ({holder} {})", f.name, t + 1),
+                    _ => f.name.clone(),
+                };
+                let response = ui.add_enabled(!full, egui::Checkbox::new(&mut on, text));
+                let response = response.on_hover_text(report::describe(f));
+                if response.changed() {
+                    asked = Some(Chose::Toggle(label.clone()));
+                }
+                if f.measured.is_some() {
+                    ui.label(RichText::new("measured").small().strong())
+                        .on_hover_text("Measured from a printed chart; not estimated from color and TD");
+                }
+            });
+            ui.label(format!("{}", f.td_mm));
+            if chosen {
+                let radio = ui.radio(choice.is_base(&label), "").on_hover_text("Makes the base slab");
+                if radio.accessible_name(format!("{named}{} makes the base", f.name)).clicked() {
+                    asked = Some(Chose::Base(label.clone()));
+                }
+                if flat {
+                    let mut covered = choice.is_covered(&label);
+                    if ui
+                        .checkbox(&mut covered, "")
+                        .on_hover_text(
+                            "Never a stack's top layer. An opaque filament on top shows only its own matte surface; under a layer of a translucent one it keeps the depth of the rest of the print",
+                        )
+                        .accessible_name(format!("{named}{} never on top", f.name))
+                        .changed()
+                    {
+                        asked = Some(Chose::Cover(label.clone()));
+                    }
+                } else {
+                    ui.label("");
+                }
+            } else {
+                ui.label("");
+                ui.label("");
+            }
+            ui.end_row();
+        }
+    });
+    asked
 }
 
 /// One control per setting, each showing the value the core will use.
@@ -2198,7 +2296,7 @@ mod tests {
         saved: Vec<(Library, PathBuf)>,
         /// Imports asked for: from, into, owned only.
         imports: Vec<(PathBuf, PathBuf, bool)>,
-        suggestions: Vec<SuggestJob>,
+        pub(super) suggestions: Vec<SuggestJob>,
         /// HueForge's own library, when it is installed.
         hueforge: Option<PathBuf>,
         /// The model files on this machine.
@@ -2387,7 +2485,7 @@ mod tests {
     }
 
     /// The user's own library, read.
-    fn own_library(filaments: Vec<Filament>) -> Event {
+    pub(super) fn own_library(filaments: Vec<Filament>) -> Event {
         Event::Library { library: Library { filaments }, unmatched: Vec::new(), file: LibraryFile::Own(MINE.into()) }
     }
 
@@ -2737,7 +2835,7 @@ mod tests {
     }
 
     /// A suggested set of the test filaments, `base` making its base.
-    fn suggested(names: &[&str], base: &str, score: f32) -> Suggested {
+    pub(super) fn suggested(names: &[&str], base: &str, score: f32) -> Suggested {
         let member = |name: &&str| Member { label: format!("Test {name}"), name: name.to_string(), color: [9, 9, 9], measured: false };
         Suggested { set: names.iter().map(member).collect(), base: format!("Test {base}"), score }
     }

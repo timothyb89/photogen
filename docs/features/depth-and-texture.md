@@ -26,7 +26,8 @@ the command line and from the screen, where each level is made by
 clicking objects (one or several picks), named, given a height and saved
 with the others as one levels file; with texture over each level and as
 cutouts, the screen's plan matching the command line's from the same
-masks; none is printed. After the first
+masks; a level can have filaments of its own, the print pausing under
+it for them ([manual swaps](manual-swaps.md)); none is printed. After the first
 relief print, this is where the user sees relief becoming worthwhile.
 **Code:** `texture.rs`, `cutout.rs`, `levels.rs`, `job.rs` (`Maps`,
 `Settings`), `export.rs` (`CornerShift`), `photogen_io::levels` (the
@@ -410,6 +411,15 @@ stacked cut paper, each chosen object a flat sheet at its own height.
   place is one level named after the file, 1 mm high. Its levels are laid
   down before any `--level`. A file of another format or a newer version,
   a mask that does not read, or a height below 0 is refused with why.
+- **Filaments of a level's own** (`Level::filaments`, `simulate
+  --level-filaments LEVEL=NAMES`, and `"filaments": {"filaments",
+  "base", "cover"}` by name in a levels file): the level's colors are
+  planned with them on a slab of its own base, and where the printer
+  cannot hold them beside the print's the print pauses under the level
+  for them to be put in. How that is planned, scheduled and exported is in
+  [manual swaps](manual-swaps.md). With them, levels are told apart before
+  anything is planned, by the picture's own colors, where otherwise the
+  lines between levels settle onto the edges of the level print's colors.
   Settings never carry the screen's levels: they travel with their masks.
 - **In the screen** ([UI](ui.md)): "Pick a level…" opens the picking view,
   and "Use" makes the guess a level of its own; "Add a part…" adds another
@@ -745,17 +755,17 @@ set it. There depth helps form regions and choose which ramp an object uses.
 ### Objects on planes
 
 Objects sit at different heights, as layers of cut paper do in a diorama,
-before any texture is added. Built as levels for one filament set, with
-the user's order and texture on top (see "How it works"); what follows
-beyond that is planned.
+before any texture is added. Built as levels, with the user's order and
+texture on top, and with a filament set and a slab of its own base for
+each level that is given one (see "How it works" and
+[manual swaps](manual-swaps.md)); what follows beyond that is planned.
 
 - Each plane is a slab that hides what is beneath it, then a color stack.
   Above the slab the color starts again from a known base, so a plane's
-  colors do not depend on what lies under it.
-- Planes that do not overlap in height can use different filaments, with a
-  [manual swap](manual-swaps.md) between them: one filament set per plane.
-  Within four filaments, planes work with no swap at all.
-- The slab's thickness comes from measured optics. One 0.08 mm layer of
+  colors do not depend on what lies under it. As built, a level's slab is
+  as thick as its height and the printer allow, and its colors are
+  planned for what shows through it.
+- A slab thick enough to hide would come from measured optics. One 0.08 mm layer of
   Charcoal Black hides completely; Cotton White hides 31% per layer
   ([findings](../findings.md), 2026-12-08), which by calculation is about
   thirteen layers to hide 99%.
@@ -1166,9 +1176,9 @@ Objects on planes:
 - [ ] A texture height chosen for each level
 - [ ] Print the frog on levels, whole and cut out, and judge whether it reads as stacked cut paper
 - [ ] A hiding slab under each plane, sized from measured optics
-- [ ] Plan each plane's colors from its own base
+- [x] Plan each plane's colors from its own base
 - [ ] Print a two-plane panel and compare each plane with its prediction
-- [ ] A filament set per plane, with the swap heights handed to manual swaps
+- [x] A filament set per plane, with the swap heights handed to manual swaps
 
 ## Open questions
 

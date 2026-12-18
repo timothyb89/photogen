@@ -836,6 +836,86 @@ fn levels() {
     }
 }
 
+/// The subject on a level of its own with filaments of its own: the subject
+/// mask (PHOTOGEN_APP_MASK) made a level with "Subject as a level", the print
+/// not cut out, given cotton white, translucent yellow and army dark green
+/// on a slab of white; first too low, with the height that clears it
+/// offered, then raised to it; the list and its window, the statistics,
+/// and the export's sheet of filament changes. Written to `out/app/own/`:
+/// the pictures, the report's lines, the levels file and the exported 3MF
+/// with its sheet, for `photogen simulate --levels` to plan from and be
+/// compared with.
+#[test]
+#[ignore = "needs a photo, its subject mask and HueForge's library; see the module's comment"]
+fn own_filaments() {
+    let (Ok(image), Ok(mask)) = (std::env::var("PHOTOGEN_APP_IMAGE"), std::env::var("PHOTOGEN_APP_MASK")) else {
+        panic!("set PHOTOGEN_APP_IMAGE to a photo and PHOTOGEN_APP_MASK to its subject mask");
+    };
+    // Taller than the other pictures, so that the levels' list shows below
+    // the cutout's controls without scrolling.
+    let startup = Startup {
+        image: Some(image.into()),
+        calibration: Some(repository().join("calibration.json")),
+        filaments: FILAMENTS.split(',').map(String::from).collect(),
+        ..Startup::default()
+    };
+    let Screen { mut harness, .. } = screen_sized(startup, [1600.0, 1600.0]);
+    wait_for_plan(&mut harness);
+    let dir = repository().join("out/app/own");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    harness.state_mut().open_mask(mask.into());
+    step_until(&mut harness, Duration::from_secs(60), |app| app.maps_loaded().1);
+    harness.state_mut().settings_mut().cutout = false;
+    harness.state_mut().subject_as_level();
+    assert_eq!(harness.state().levels_on_screen()[0].name, "Subject");
+    let library = harness.state().library().unwrap().clone();
+    let label = |query: &str| library.filaments[library.find(query).unwrap()].label();
+    let own = ["cotton white", "translucent yellow", "polyterra army dark green"].map(label);
+    let own: Vec<&str> = own.iter().map(String::as_str).collect();
+    let base = label("cotton white");
+    harness.state_mut().set_level_filaments(0, &own, Some(&base));
+    // Too low: its colors would lie among the ground's.
+    harness.state_mut().set_level(0, "Subject", 0.24);
+    harness.state_mut().choose_level_filaments(0);
+    harness.state_mut().set_statistics_open(true);
+    step_until(&mut harness, Duration::from_secs(300), |app| app.plan_error().is_some() || app.planned_and_current());
+    let least = harness.state_mut().level_least_mm()[0].expect("a height clears the subject");
+    println!("too low: {:?}; it stands clear from {least:.2} mm", harness.state().plan_error());
+    save(&mut harness, "own-too-low");
+
+    harness.state_mut().set_level(0, "Subject", least);
+    // The refusal stays on screen until the plan that replaces it arrives.
+    let started = Instant::now();
+    while !harness.state().planned_and_current() {
+        assert!(started.elapsed() < Duration::from_secs(300), "still planning: {:?}", harness.state().plan_error());
+        std::thread::sleep(Duration::from_millis(50));
+        harness.step();
+    }
+    harness.run_steps(3);
+    harness.state_mut().show_pictures(Picture::Levels, Picture::Predicted);
+    harness.run_steps(3);
+    save(&mut harness, "own-levels");
+    harness.state_mut().close_windows();
+    let lines = harness.state().report().unwrap().lines();
+    std::fs::write(dir.join("app-own.txt"), lines.join("\n") + "\n").unwrap();
+    for line in lines.iter().filter(|l| l.starts_with("Filaments of") || l.starts_with("Mean color error vs source image by") || l.starts_with("Pause")) {
+        println!("{line}");
+    }
+    let levels = harness.state().levels_on_screen();
+    photogen_io::levels::save_levels(&levels, &dir.join("frog-own-levels.json")).unwrap();
+
+    harness.state_mut().export(Some(dir.join("app-own.3mf")));
+    step_until(&mut harness, Duration::from_secs(120), |app| app.export_result().is_some());
+    assert_eq!(harness.state().export_result(), Some(Ok(())));
+    let (_, written) = harness.state().export_sheet().expect("a sheet for a print that pauses");
+    println!("the sheet was written to {}", written.display());
+    harness.run_steps(3);
+    save(&mut harness, "own-export");
+    harness.state_mut().close_export_report();
+}
+
 /// The 3D view of the frog cut out with a 1.5 mm border and a tab: the
 /// whole piece, the tab and its hole close up, and the border along the
 /// frog's nose, at 100 mm wide; and the time to build the solid and to

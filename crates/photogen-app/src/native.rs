@@ -81,7 +81,8 @@ fn failed(error: anyhow::Error) -> Event {
 }
 
 /// Writes the 3MF at `path` and the print's description and preview beside
-/// it, as `photogen simulate --export` does.
+/// it, and for a print that pauses, the sheet of its filament changes, as
+/// `photogen simulate --export` does.
 pub fn export(request: &ExportRequest, path: PathBuf) -> anyhow::Result<ExportReport> {
     let planned = request.planned.as_ref().ok_or_else(|| anyhow::anyhow!("the plan is no longer at hand; plan again"))?;
     let exported = planned.export(&request.set, &request.title, request.framed)?;
@@ -91,6 +92,7 @@ pub fn export(request: &ExportRequest, path: PathBuf) -> anyhow::Result<ExportRe
     Ok(ExportReport {
         size_mm: [width as f64 * volume.pixel_mm, depth as f64 * volume.pixel_mm, volume.thickness_mm()],
         megabytes: exported.threemf.len() as f64 / 1e6,
+        sheet: exported.sheet.as_ref().map(|sheet| (sheet.text(), photogen_io::sheet_path(&path))),
         path,
         preview: Some(preview),
         description: Some(description),
@@ -689,6 +691,33 @@ mod tests {
 
     use super::*;
     use photogen_td1s::Chunks;
+
+    #[test]
+    fn a_print_that_pauses_is_exported_with_its_sheet_beside_it_and_one_that_does_not_without() {
+        let (maps, settings) = crate::report::tests::own_level();
+        let set = crate::report::tests::six();
+        let image = crate::pictures::tests::image(120, 90);
+        let planned = Arc::new(photogen_core::job::run(&image, &maps, &set, &settings).unwrap());
+        let dir = std::env::temp_dir().join(format!("photogen-app-{}-sheet", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let request = |planned: &Arc<photogen_core::job::Planned>, set: &[photogen_core::filament::Filament]| ExportRequest {
+            ticket: 1,
+            planned: Some(planned.clone()),
+            set: set.to_vec(),
+            title: "own".into(),
+            framed: false,
+        };
+        let report = export(&request(&planned, &set), dir.join("own.3mf")).unwrap();
+        let (text, path) = report.sheet.expect("a sheet for a print that pauses");
+        assert_eq!(path, dir.join("own.swaps.txt"));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        assert!(text.contains("Pause 1, with the print "), "{text}");
+        // A print loaded once has none, and no file is written for one.
+        let plain = Arc::new(photogen_core::job::run(&image, &photogen_core::job::Maps::default(), &set[..4], &Settings { width_mm: 16.0, ..Settings::default() }).unwrap());
+        let report = export(&request(&plain, &set[..4]), dir.join("plain.3mf")).unwrap();
+        assert!(report.sheet.is_none() && !dir.join("plain.swaps.txt").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn what_a_meter_sends_reaches_the_screen_as_readings_with_their_time() {

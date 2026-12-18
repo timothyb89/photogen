@@ -7,9 +7,17 @@
 //! levels go to the planning job as `Settings::levels` and `Maps::objects`,
 //! as `simulate --level` gives them, and travel together, names, heights
 //! and masks, in one levels file (`photogen_io::levels`).
+//!
+//! A level may have filaments of its own, in place of the print's: where
+//! it stands clear of the colors of every level below it, the print pauses
+//! under it for them to be put in. They are chosen by label, as the print's
+//! are, travel by label in the levels file, and reach the planning job as
+//! `simulate --levels` gives them: appended after the print's own, with
+//! `Settings::print_set` saying how many are the print's.
 
+use photogen_core::filament::Filament;
 use photogen_core::levels::{Level, layers_with_color};
-use photogen_io::levels::SavedLevel;
+use photogen_io::levels::{SavedLevel, SavedSet};
 
 use super::*;
 use crate::host::LevelsOut;
@@ -45,6 +53,21 @@ pub(super) struct Row {
     /// Its mask tinted in its color, for drawing over the photo while
     /// picking; made when first drawn.
     tint: Option<TextureHandle>,
+    /// Its own filaments, by label, with its base and those never on top;
+    /// none chosen when it is planned with the print's.
+    own: Choice,
+}
+
+impl Row {
+    /// Its own filaments as a levels file holds them, if it has any.
+    fn own_set(&self) -> Option<SavedSet> {
+        let own = &self.own;
+        (!own.chosen.is_empty()).then(|| SavedSet {
+            filaments: own.chosen.clone(),
+            base: own.chosen.iter().find(|label| own.is_base(label)).cloned(),
+            cover: own.cover.iter().filter(|label| own.is_chosen(label)).cloned().collect(),
+        })
+    }
 }
 
 /// The levels on screen, bottom first.
@@ -56,12 +79,25 @@ pub(super) struct Levels {
     show_when_planned: bool,
     /// What the section last said, and whether it was a failure.
     said: Option<(bool, String)>,
+    /// The level whose own filaments are being chosen, in a window.
+    choosing: Option<u64>,
 }
 
 impl Levels {
-    /// The levels as the planning job takes them.
-    pub(super) fn levels(&self) -> Vec<Level> {
-        self.rows.iter().map(|r| Level { height_mm: r.height_mm, name: r.name.clone() }).collect()
+    /// The levels as the planning job takes them, as `simulate --levels`
+    /// reads them from a levels file: each level's own filaments are found
+    /// in `library` by label and appended to `set`, the print's own, where
+    /// it does not have them, and named by their positions in it.
+    pub(super) fn for_job(&self, library: &Library, set: &mut Vec<Filament>) -> Result<Vec<Level>, String> {
+        // Only names, heights and filaments are read; a stand-in mask
+        // spares copying each level's, the size of the photo, every frame.
+        let blank = SubjectMask::new(1, 1, vec![0.0]).expect("a one-pixel mask is a mask");
+        let saved: Vec<SavedLevel> = self
+            .rows
+            .iter()
+            .map(|r| SavedLevel { filaments: r.own_set(), ..SavedLevel::new(r.name.clone(), r.height_mm, blank.clone()) })
+            .collect();
+        photogen_io::levels::with_filaments(&saved, library, set).map_err(|e| format!("{e:#}"))
     }
 
     /// Their masks, in the same order.
@@ -69,10 +105,16 @@ impl Levels {
         self.rows.iter().map(|r| r.mask.clone()).collect()
     }
 
+    /// Whether any level has filaments of its own.
+    pub(super) fn any_own(&self) -> bool {
+        self.rows.iter().any(|r| !r.own.chosen.is_empty())
+    }
+
     fn push(&mut self, name: String, height_mm: f64, mask: SubjectMask, picked_within: Option<Option<[f64; 4]>>, file: Option<PathBuf>) {
         self.next_id += 1;
         let height_mm = height_mm.clamp(0.0, MAX_LEVEL_MM);
-        self.rows.push(Row { id: self.next_id, name, height_mm, mask, picked_within, file, tint: None });
+        let own = Choice::default();
+        self.rows.push(Row { id: self.next_id, name, height_mm, mask, picked_within, file, tint: None, own });
     }
 
     fn position(&self, id: u64) -> Option<usize> {
@@ -167,7 +209,71 @@ impl App {
 
     /// The levels on screen, bottom first, as a levels file holds them.
     pub fn levels_on_screen(&self) -> Vec<SavedLevel> {
-        self.levels.rows.iter().map(|r| SavedLevel { name: r.name.clone(), height_mm: r.height_mm, mask: r.mask.clone() }).collect()
+        self.levels
+            .rows
+            .iter()
+            .map(|r| SavedLevel { filaments: r.own_set(), ..SavedLevel::new(r.name.clone(), r.height_mm, r.mask.clone()) })
+            .collect()
+    }
+
+    /// Gives the level at `index` filaments of its own, by label, `base`
+    /// making its slab (the first when it is none of them); none plans it
+    /// with the print's. At most as many are kept as the printer holds.
+    pub fn set_level_filaments(&mut self, index: usize, labels: &[&str], base: Option<&str>) {
+        let tools = self.settings.printer.filaments;
+        if let Some(row) = self.levels.rows.get_mut(index) {
+            row.own = Choice::default();
+            for label in labels {
+                row.own.toggle(label, tools);
+            }
+            if let Some(base) = base {
+                row.own.set_base(base);
+            }
+        }
+    }
+
+    /// Adds the subject mask, the one the cutout uses, as one more level
+    /// called "Subject", a step above the highest, whether or not the print
+    /// is cut out: so that the subject found by "Find" can stand on a level
+    /// of its own, with filaments of its own.
+    pub fn subject_as_level(&mut self) {
+        let Some((source, mask)) = &self.mask else { return };
+        let (picked_within, file) = match source {
+            MapSource::File(path) => (None, Some(path.clone())),
+            MapSource::Made { crop, .. } => (Some(*crop), None),
+        };
+        let (mask, height) = (mask.clone(), self.levels.new_height());
+        let name = match self.levels.rows.iter().any(|r| r.name == SUBJECT_LEVEL) {
+            false => SUBJECT_LEVEL.to_string(),
+            true => self.levels.new_name(),
+        };
+        self.levels.said = Some((false, format!("Added the subject mask as the level {name}, {height:.2} mm up: give it filaments of its own with \"Its own…\" on its row")));
+        self.levels.push(name, height, mask, picked_within, file);
+        self.levels.show_when_planned = true;
+        self.rebuild_maps();
+    }
+
+    /// The least height at which the level at `index` stands clear of the
+    /// colors below it that it does not share filaments with, so that the
+    /// printer holds what every layer needs, as the core works it out for
+    /// the plan that would be made now; none when no plan can be made or no
+    /// height up to the tallest print does.
+    pub fn level_least_mm(&mut self) -> Vec<Option<f64>> {
+        let count = self.levels.rows.len();
+        match self.job_inputs() {
+            Ok((_, job)) if job.settings.levels.len() == count => {
+                (0..count).map(|i| job.settings.least_level_mm(&job.set, i)).collect()
+            }
+            _ => vec![None; count],
+        }
+    }
+
+    /// Whether the level at `index` stands lower than `least_mm`, counted
+    /// in the whole layers both are printed at.
+    fn too_low(&self, index: usize, least_mm: f64) -> bool {
+        let layer_mm = self.job_settings().layer_height_mm;
+        let layers = |mm: f64| (mm / layer_mm).round();
+        self.levels.rows.get(index).is_some_and(|r| layers(r.height_mm) < layers(least_mm))
     }
 
     /// Asks for a levels file, or a mask, to be read; it arrives as the
@@ -247,7 +353,11 @@ impl App {
                 }
                 let count = levels.len();
                 for level in levels {
+                    let own = level.filaments.map(|set| self.own_choice(set)).unwrap_or_default();
                     self.levels.push(level.name, level.height_mm, level.mask, None, Some(path.clone()));
+                    if let Some(row) = self.levels.rows.last_mut() {
+                        row.own = own;
+                    }
                 }
                 let what = if count == 1 { "1 level".to_string() } else { format!("{count} levels") };
                 self.levels.said = Some((false, format!("Opened {what} from {}", file_name(&path))));
@@ -262,10 +372,30 @@ impl App {
         }
     }
 
+    /// A level's own filaments from a levels file, as the screen chooses
+    /// them: each name, which may be part of a label as on the command
+    /// line, made the label it finds in the library, so that the list of
+    /// filaments shows it chosen. A name the library does not have is kept
+    /// as it is, and planning says so.
+    fn own_choice(&self, set: SavedSet) -> Choice {
+        let label = |query: String| match &self.library {
+            Some(library) => library.find(&query).map_or(query, |i| library.filaments[i].label()),
+            None => query,
+        };
+        Choice {
+            chosen: set.filaments.into_iter().map(label).collect(),
+            base: set.base.map(label),
+            cover: set.cover.into_iter().map(label).collect(),
+            border: None,
+        }
+    }
+
     /// Levels never come in with settings: they travel with their masks in
     /// a levels file. Settings that bring some have them taken out, with a
-    /// note saying so.
+    /// note saying so, and with them how many of the filaments are the
+    /// print's own, which the screen works out from the levels.
     pub(super) fn drop_levels_from_settings(&mut self) {
+        self.settings.print_set = None;
         let count = self.settings.levels.len();
         if count > 0 {
             self.settings.levels.clear();
@@ -308,6 +438,20 @@ impl App {
     /// name, height, color and ways to change each, and what the heights
     /// cost.
     pub(super) fn levels_section(&mut self, ui: &mut Ui) {
+        // Wrapped within the part of the panel in view: a wide row above
+        // (the cutout's) can make the panel's contents wider than it shows,
+        // and a refusal or a height to raise to cut off at the edge would
+        // not be read.
+        let in_view = ui.clip_rect().right() - ui.cursor().left() - 4.0;
+        ui.scope(|ui| {
+            if in_view > 100.0 && in_view < ui.available_width() {
+                ui.set_max_width(in_view);
+            }
+            self.levels_list(ui);
+        });
+    }
+
+    fn levels_list(&mut self, ui: &mut Ui) {
         // The picture of the levels is shown once a plan with them is.
         if self.levels.show_when_planned
             && let Some(shown) = &self.shown
@@ -348,10 +492,21 @@ impl App {
             if open.clicked() {
                 self.host.pick(FileKind::Levels);
             }
+            let subject = ui
+                .add_enabled(self.mask.is_some(), egui::Button::new("Subject as a level"))
+                .on_hover_text(
+                    "Stand the subject mask (from \"Find\", \"Pick…\" or \"Open…\" above) on a level of its own, over those already here, \
+                     whether or not the print is cut out to it; then give it filaments of its own with \"Its own…\" on its row",
+                )
+                .on_disabled_hover_text("Find, pick or open a subject mask first, in the Subject mask row above")
+                .accessible_name("Add the subject mask as a level");
+            if subject.clicked() {
+                self.subject_as_level();
+            }
             if !self.levels.rows.is_empty()
                 && ui
                     .button("Save…")
-                    .on_hover_text("Write every level, with its name, height and mask, as one levels file, to open here again or plan with `photogen simulate --levels`")
+                    .on_hover_text("Write every level, with its name, height, mask and any filaments of its own, as one levels file, to open here again or plan with `photogen simulate --levels`")
                     .accessible_name("Save the levels as a levels file")
                     .clicked()
             {
@@ -367,6 +522,13 @@ impl App {
         let layer_mm = self.job_settings().layer_height_mm;
         let crop = self.settings.crop;
         let count = self.levels.rows.len();
+        // Where a level stands too low for the printer to hold its colors'
+        // filaments beside those of the colors below it, the least height
+        // that clears them.
+        let least = if self.levels.any_own() { self.level_least_mm() } else { vec![None; count] };
+        let low: Vec<Option<f64>> = least.iter().enumerate().map(|(i, mm)| mm.filter(|&mm| self.too_low(i, mm))).collect();
+        let swatches: Vec<Vec<([u8; 3], String)>> = self.levels.rows.iter().map(|r| self.own_swatches(&r.own)).collect();
+        let holder = self.settings.printer.holder();
         for (i, row) in self.levels.rows.iter_mut().enumerate() {
             let number = i + 1;
             ui.horizontal(|ui| {
@@ -408,6 +570,45 @@ impl App {
                     button(ui, free, "Add a part…", "Pick another object, or part, to stand on this same level", Asked::Add);
                     button(ui, true, "Save…", "Write this level's mask as a PNG, the form `photogen simulate --level MASK:MM` reads", Asked::Save);
                 });
+                // Its filaments: the print's, or its own, and the way to
+                // choose them.
+                ui.horizontal_wrapped(|ui| {
+                    ui.weak("Filaments:").on_hover_text("What its colors are planned with: the print's, or its own, the base making its slab");
+                    if swatches[i].is_empty() {
+                        ui.weak("the print's");
+                    }
+                    for (color, name) in &swatches[i] {
+                        super::filaments::swatch(ui, *color);
+                        ui.weak(name);
+                    }
+                    let words = if swatches[i].is_empty() { "Its own…" } else { "Change…" };
+                    let choose = ui
+                        .add(egui::Button::new(words).small())
+                        .on_hover_text(format!(
+                            "Plan this level's colors with filaments of its own, in place of the print's: where it stands clear of the colors \
+                             below it, the print pauses there for them to be put in the {holder}s"
+                        ))
+                        .accessible_name(format!("Choose filaments of its own for level {number}"));
+                    if choose.clicked() {
+                        asked = Some((i, Asked::Filaments));
+                    }
+                });
+                if let Some(mm) = low[i] {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.colored_label(ui.visuals().warn_fg_color, format!("Too low: it stands clear of the colors below it from {mm:.2} mm"))
+                            .on_hover_text(format!(
+                                "Where its colors share printed layers with colors of other filaments, the {holder}s cannot hold them all at once. \
+                                 From this height they lie above those, and the print can pause between them"
+                            ));
+                        let raise = ui
+                            .add(egui::Button::new(format!("Raise to {mm:.2} mm")).small())
+                            .on_hover_text("Set its height to the least at which it stands clear")
+                            .accessible_name(format!("Raise level {number} to {mm:.2} mm"));
+                        if raise.clicked() {
+                            asked = Some((i, Asked::Raise(mm)));
+                        }
+                    });
+                }
                 if let Some(within) = row.picked_within
                     && within != crop
                 {
@@ -423,11 +624,16 @@ impl App {
                  so levels further apart than that each take layers of their own, and the layers between, holding the base alone, need none",
             );
         }
+        // A refusal of levels with filaments of their own is said here too,
+        // where the heights that would cure it are set, and in full.
+        if self.levels.any_own()
+            && let Some(error) = &self.plan_error
+        {
+            ui.add(egui::Label::new(RichText::new(format!("Cannot plan this: {error}")).color(ui.visuals().error_fg_color)).wrap());
+        }
         if let Some((error, said)) = &self.levels.said {
-            match error {
-                true => ui.add(egui::Label::new(RichText::new(said).color(ui.visuals().error_fg_color)).wrap()),
-                false => ui.weak(said),
-            };
+            let color = if *error { ui.visuals().error_fg_color } else { ui.visuals().weak_text_color() };
+            ui.add(egui::Label::new(RichText::new(said).color(color)).wrap());
         }
         match asked {
             Some((i, Asked::Earlier)) => self.move_level(i, false),
@@ -444,8 +650,145 @@ impl App {
             }
             Some((i, Asked::Save)) => self.save_level_mask(i),
             Some((i, Asked::Remove)) => self.remove_level(i),
+            Some((i, Asked::Filaments)) => self.choose_level_filaments(i),
+            Some((i, Asked::Raise(mm))) => {
+                if let Some(row) = self.levels.rows.get_mut(i) {
+                    row.height_mm = mm.clamp(0.0, MAX_LEVEL_MM);
+                }
+            }
             None => {}
         }
+    }
+
+    /// The swatch and name of each of a level's own filaments, its base
+    /// marked; a name the library does not have, as it is.
+    fn own_swatches(&self, own: &Choice) -> Vec<([u8; 3], String)> {
+        own.chosen
+            .iter()
+            .map(|label| {
+                let found = self.library.as_ref().and_then(|l| l.filaments.iter().find(|f| f.label() == *label));
+                let (color, name) = found.map_or(([128, 128, 128], label.clone()), |f| (f.color, f.name.clone()));
+                (color, if own.is_base(label) { format!("{name} (base)") } else { name })
+            })
+            .collect()
+    }
+
+    /// Opens the window that chooses the own filaments of the level at
+    /// `index`.
+    pub fn choose_level_filaments(&mut self, index: usize) {
+        let Some(id) = self.level_id(index) else { return };
+        // Names opened before the library was read become its labels now.
+        if let Some(row) = self.levels.rows.get(index) {
+            let set = row.own_set();
+            if let Some(set) = set {
+                let own = self.own_choice(set);
+                self.levels.rows[index].own = own;
+            }
+        }
+        self.levels.choosing = Some(id);
+    }
+
+    /// Closes the window that chooses a level's own filaments.
+    pub fn close_level_filaments(&mut self) {
+        self.levels.choosing = None;
+    }
+
+    /// The window in which one level's own filaments are chosen from the
+    /// library, as the print's are, with its base and those never on top.
+    pub(super) fn level_filaments_window(&mut self, ctx: &egui::Context) {
+        let Some(id) = self.levels.choosing else { return };
+        let Some(index) = self.levels.position(id) else {
+            self.levels.choosing = None;
+            return;
+        };
+        let least = self.level_least_mm().get(index).copied().flatten().filter(|&mm| self.too_low(index, mm));
+        let printer = self.settings.printer.clone();
+        let tools = printer.filaments;
+        let name = self.levels.rows[index].name.clone();
+        let mut open = true;
+        let mut asked = None;
+        let mut raise = false;
+        let mut suggest = false;
+        let mut clear = false;
+        egui::Window::new(format!("Filaments of {name}"))
+            .id(egui::Id::unique(("level filaments", id)))
+            .open(&mut open)
+            .collapsible(false)
+            .default_width(460.0)
+            .max_height(ctx.content_rect().height() - 140.0)
+            .default_pos(ctx.content_rect().left_top() + vec2(self.left_width + 30.0, 90.0))
+            .show(ctx, |ui| {
+                ui.add(
+                    egui::Label::new(format!(
+                        "Plan this level's colors with filaments of its own, in place of the print's: up to {tools}, one per {} of the {}. \
+                         The base makes the slab its colors lie on. Where it stands clear of the colors below it, the print pauses there \
+                         for these to be put in; the export says what to change, and when.",
+                        printer.holder(),
+                        printer.name
+                    ))
+                    .wrap(),
+                );
+                ui.horizontal(|ui| {
+                    let ranks = ui
+                        .add_enabled(self.image.is_some(), egui::Button::new("Suggest…"))
+                        .on_hover_text("Rank sets of your filaments by how closely they would print this level's part of the picture")
+                        .on_disabled_hover_text("Open an image to have filaments suggested for it")
+                        .accessible_name(format!("Suggest filaments for {name}"));
+                    suggest = ranks.clicked();
+                    let own = !self.levels.rows[index].own.chosen.is_empty();
+                    clear = ui
+                        .add_enabled(own, egui::Button::new("Use the print's filaments"))
+                        .on_hover_text("Plan this level with the print's filaments, as a level without its own is")
+                        .accessible_name(format!("Plan {name} with the print's filaments"))
+                        .clicked();
+                });
+                if self.levels.rows[index].own.chosen.is_empty() {
+                    ui.weak("None chosen: it is planned with the print's filaments.");
+                }
+                if let Some(mm) = least {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.colored_label(ui.visuals().warn_fg_color, format!("At its height its colors share printed layers with others: it stands clear from {mm:.2} mm"));
+                        raise = ui.button(format!("Raise to {mm:.2} mm")).accessible_name(format!("Raise {name} to {mm:.2} mm")).clicked();
+                    });
+                }
+                ui.separator();
+                let Some(library) = &self.library else {
+                    ui.weak("Reading the library…");
+                    return;
+                };
+                egui::ScrollArea::vertical().id_salt(("level filaments", id)).show(ui, |ui| {
+                    asked = choose_filaments(ui, library, &self.levels.rows[index].own, tools, None, true, &format!("{name}: "));
+                });
+            });
+        let row = &mut self.levels.rows[index];
+        if let Some(asked) = asked {
+            asked.apply(&mut row.own, tools);
+        }
+        if clear {
+            row.own = Choice::default();
+        }
+        if let Some(mm) = least.filter(|_| raise) {
+            row.height_mm = mm.clamp(0.0, MAX_LEVEL_MM);
+        }
+        if suggest {
+            self.open_level_suggestions(id);
+        }
+        if !open {
+            self.levels.choosing = None;
+        }
+    }
+
+    /// The name and mask of a level, and its own filaments, by its id.
+    pub(super) fn level_parts(&self, id: u64) -> Option<(&str, &SubjectMask, &Choice)> {
+        self.levels.position(id).map(|i| {
+            let row = &self.levels.rows[i];
+            (row.name.as_str(), &row.mask, &row.own)
+        })
+    }
+
+    /// The own filaments of the level `id`, to change.
+    pub(super) fn level_own_mut(&mut self, id: u64) -> Option<&mut Choice> {
+        self.levels.position(id).map(|i| &mut self.levels.rows[i].own)
     }
 
     /// Each level's tint over the photo while picking, in its color: all of
@@ -477,7 +820,13 @@ enum Asked {
     Add,
     Save,
     Remove,
+    Filaments,
+    /// To the least height, in mm, at which it stands clear.
+    Raise(f64),
 }
+
+/// What a level made from the subject mask is called.
+const SUBJECT_LEVEL: &str = "Subject";
 
 #[cfg(test)]
 mod tests {
@@ -533,7 +882,7 @@ mod tests {
         frame(&ctx, &mut app, 1.0);
         frame(&ctx, &mut app, 1.5);
         let job = calls.borrow().jobs.last().cloned().expect("planned");
-        assert_eq!(job.settings.levels, [Level { height_mm: 1.04, name: "leaf".into() }, Level { height_mm: 2.0, name: "frog".into() }]);
+        assert_eq!(job.settings.levels, [Level::named(1.04, "leaf"), Level::named(2.0, "frog")]);
         assert_eq!(job.maps.objects, [left.clone(), middle.clone()]);
         // The screen's own settings carry no levels: they are not saved
         // or remembered with them.
@@ -625,7 +974,7 @@ mod tests {
     #[test]
     fn levels_open_from_a_file_save_as_one_and_relief_leaves_them_out() {
         let (ctx, mut app, calls) = started();
-        let saved = |name: &str, height_mm, on: fn(usize, usize) -> bool| SavedLevel { name: name.into(), height_mm, mask: mask(60, 45, on) };
+        let saved = |name: &str, height_mm, on: fn(usize, usize) -> bool| SavedLevel::new(name, height_mm, mask(60, 45, on));
         let levels = vec![saved("leaf", 1.0, |x, _| x < 30), saved("frog", 2.0, |x, _| x >= 30)];
         app.open_levels("frog-levels.json".into());
         assert_eq!(calls.borrow().level_loads, [PathBuf::from("frog-levels.json")]);
@@ -670,7 +1019,7 @@ mod tests {
         let (ctx, mut app, calls) = started();
         frame(&ctx, &mut app, 0.0);
         assert!(app.level_cost_words().is_none());
-        let levels = (0..2).map(|i| SavedLevel { name: format!("{i}"), height_mm: 1.0, mask: mask(60, 45, |x, _| x < 30) }).collect();
+        let levels = (0..2).map(|i| SavedLevel::new(format!("{i}"), 1.0, mask(60, 45, |x, _| x < 30))).collect();
         answer(&calls, Event::Levels { path: "levels.json".into(), levels });
         frame(&ctx, &mut app, 0.1);
         // The frog's heights: 1 and 2 mm, three bands of five layers.
@@ -688,5 +1037,159 @@ mod tests {
         app.set_level(0, "leaf", 0.0);
         app.set_level(1, "frog", 0.0);
         assert!(app.level_cost_words().unwrap().0.contains("add no tool changes"));
+    }
+
+    /// A screen whose library also has red and blue, printing with cyan
+    /// and black as `started` does.
+    fn started_with_six() -> (egui::Context, App, std::rc::Rc<std::cell::RefCell<Calls>>) {
+        let (ctx, mut app, calls) = started();
+        frame(&ctx, &mut app, 0.0);
+        answer(&calls, super::super::tests::own_library(crate::report::tests::six()));
+        frame(&ctx, &mut app, 0.05);
+        (ctx, app, calls)
+    }
+
+    /// The job planned once the screen has settled after `time`.
+    fn job_after(ctx: &egui::Context, app: &mut App, calls: &std::rc::Rc<std::cell::RefCell<Calls>>, time: f64) -> crate::host::Job {
+        frame(ctx, app, time);
+        frame(ctx, app, time + 0.5);
+        calls.borrow().jobs.last().cloned().expect("planned")
+    }
+
+    #[test]
+    fn a_level_with_filaments_of_its_own_is_planned_as_simulate_plans_its_levels_file() {
+        let (ctx, mut app, calls) = started_with_six();
+        // A levels file whose level names its filaments as the command line
+        // would, by parts of their labels, red making its slab.
+        let own = SavedSet { filaments: vec!["white".into(), "Test Red".into(), "blue".into()], base: Some("red".into()), cover: Vec::new() };
+        let opened = SavedLevel { filaments: Some(own), ..SavedLevel::new("top", 0.96, crate::pictures::tests::middle(60, 45)) };
+        answer(&calls, Event::Levels { path: "own-levels.json".into(), levels: vec![opened] });
+        let job = job_after(&ctx, &mut app, &calls, 1.0);
+
+        // On screen, and saved, by whole labels.
+        let on_screen = app.levels_on_screen();
+        let labels = |names: &[&str]| names.iter().map(|n| format!("Test {n}")).collect::<Vec<_>>();
+        assert_eq!(
+            on_screen[0].filaments,
+            Some(SavedSet { filaments: labels(&["White", "Red", "Blue"]), base: Some("Test Red".into()), cover: Vec::new() })
+        );
+
+        // What `simulate --levels FILE --filaments cyan,"test black"` makes
+        // of the saved file: the print's two, then the level's three.
+        let library = Library { filaments: crate::report::tests::six() };
+        let saved = photogen_io::levels::levels_from_json(&photogen_io::levels::levels_json(&on_screen)).unwrap();
+        let mut set: Vec<_> = ["cyan", "test black"].iter().map(|q| library.filaments[library.find(q).unwrap()].clone()).collect();
+        let levels = photogen_io::levels::with_filaments(&saved, &library, &mut set).unwrap();
+        assert_eq!(job.set, set);
+        assert_eq!(job.set.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["Cyan", "Black", "White", "Red", "Blue"]);
+        assert_eq!(job.settings.levels, levels);
+        assert_eq!(job.settings.print_set, Some(2));
+        let objects: Vec<SubjectMask> = saved.into_iter().map(|l| l.mask).collect();
+        assert_eq!(job.maps.objects, objects);
+
+        // Planned, it pauses once, and the statistics say so; exported, the
+        // file is the one the same job makes beside the screen.
+        let result = planned(&job);
+        answer(&calls, result);
+        frame(&ctx, &mut app, 1.6);
+        let report = app.report().unwrap().clone();
+        assert!(report.sets[0].starts_with("Filaments of top: White, Red, Blue; "), "{:?}", report.sets);
+        assert!(report.level_errors.as_ref().unwrap().starts_with("Mean color error vs source image by level: the ground "));
+        assert_eq!(report.pauses.len(), 1, "{:?}", report.lines());
+        let outcome = app.outcome().unwrap();
+        let mine = outcome.planned.as_ref().unwrap().export(&outcome.set, "frog", false).unwrap();
+        let small = Settings { width_mm: 16.0, ..job.settings.clone() };
+        let theirs = photogen_core::job::run(&job.image, &job.maps, &set, &small).unwrap().export(&set, "frog", false).unwrap();
+        assert_eq!(mine.threemf, theirs.threemf);
+        assert!(mine.sheet.is_some());
+
+        // The same print's filaments with no level of its own make the job
+        // they always made: the print's two alone.
+        app.set_level_filaments(0, &[], None);
+        let plain = job_after(&ctx, &mut app, &calls, 3.0);
+        assert_eq!(plain.set.len(), 2);
+        assert_eq!((plain.settings.print_set, plain.settings.levels[0].filaments.clone()), (None, None));
+        assert!(app.levels_on_screen()[0].filaments.is_none());
+    }
+
+    #[test]
+    fn suggestions_for_a_level_judge_its_part_of_the_picture_and_give_it_their_set() {
+        let (ctx, mut app, calls) = started_with_six();
+        let top = crate::pictures::tests::middle(60, 45);
+        answer(&calls, Event::Levels { path: "top.png".into(), levels: vec![SavedLevel::new("top", 1.0, top.clone())] });
+        frame(&ctx, &mut app, 0.1);
+        app.set_level_filaments(0, &["Test Red"], None);
+        app.choose_level_filaments(0);
+        app.open_level_suggestions(app.level_id(0).unwrap());
+        frame(&ctx, &mut app, 0.2);
+        frame(&ctx, &mut app, 0.25 + crate::schedule::DEBOUNCE_S);
+        // Judged by the level's mask, though the print is not cut out, and
+        // with the level's own filaments, not the print's, to require.
+        let job = calls.borrow().suggestions.last().cloned().expect("ranked");
+        assert_eq!(job.options.keep.as_ref(), Some(&top));
+        app.suggesting.ask.required = vec!["Test Red".into(), "Test Cyan".into()];
+        frame(&ctx, &mut app, 0.7);
+        assert_eq!(app.suggesting.ask.required, ["Test Red"], "cyan is the print's, not the level's");
+        answer(&calls, Event::Suggested { ticket: job.ticket, result: Ok(vec![super::super::tests::suggested(&["White", "Red", "Blue"], "Red", 2.0)]), seconds: 0.1 });
+        frame(&ctx, &mut app, 0.8);
+        frame(&ctx, &mut app, 1.5);
+        let job = calls.borrow().suggestions.last().cloned().unwrap();
+        answer(&calls, Event::Suggested { ticket: job.ticket, result: Ok(vec![super::super::tests::suggested(&["White", "Red", "Blue"], "Red", 2.0)]), seconds: 0.1 });
+        frame(&ctx, &mut app, 1.6);
+        assert_eq!(app.suggestions().map(<[_]>::len), Some(1));
+        // Used, the set is the level's own; the print keeps its own.
+        app.use_suggestion(0);
+        let own = app.levels_on_screen()[0].filaments.clone().unwrap();
+        assert_eq!((own.filaments.len(), own.base.as_deref()), (3, Some("Test Red")));
+        assert_eq!(app.choice.chosen, ["Test Cyan", "Test Black"]);
+        // The print's own suggestions judge the whole picture again.
+        app.open_suggestions();
+        frame(&ctx, &mut app, 3.0);
+        frame(&ctx, &mut app, 4.0);
+        assert!(calls.borrow().suggestions.last().unwrap().options.keep.is_none());
+    }
+
+    #[test]
+    fn the_subject_stands_on_a_level_whose_least_height_is_offered() {
+        let (ctx, mut app, calls) = started_with_six();
+        assert!(app.level_count() == 0);
+        app.subject_as_level();
+        assert_eq!(app.level_count(), 0, "no subject mask, no level");
+        let subject = crate::pictures::tests::middle(60, 45);
+        answer(&calls, Event::Mask { path: "frog-mask.png".into(), mask: subject.clone() });
+        frame(&ctx, &mut app, 0.1);
+        // The print is cut out to it, and stays so once it is a level too.
+        assert!(app.settings.cutout);
+        app.subject_as_level();
+        let on_screen = app.levels_on_screen();
+        assert_eq!((on_screen[0].name.as_str(), on_screen[0].height_mm, &on_screen[0].mask), ("Subject", 1.0, &subject));
+        assert!(app.settings.cutout);
+        // Not cut out, it is still a level.
+        app.settings_mut().cutout = false;
+        app.set_level(0, "Subject", 0.24);
+        app.set_level_filaments(0, &["Test White", "Test Red", "Test Blue"], Some("Test Red"));
+        let job = job_after(&ctx, &mut app, &calls, 1.0);
+        assert!(!job.settings.cutout);
+        assert_eq!(job.maps.objects, [subject]);
+        assert_eq!(job.settings.levels[0].filaments.as_ref().map(|own| (own.filaments.clone(), own.base)), Some((vec![2, 3, 4], 3)));
+
+        // Three layers up its colors would lie among the ground's, six
+        // filaments at once: the least height that clears them is offered,
+        // as the core works it out, and taken.
+        let least = app.level_least_mm()[0].expect("a height clears it");
+        assert_eq!(Some(least), job.settings.least_level_mm(&job.set, 0));
+        assert!(least > 0.24 && app.too_low(0, least));
+        // Planned as it stands, it is refused, with the height that clears it.
+        answer(&calls, planned(&job));
+        frame(&ctx, &mut app, 1.6);
+        let refused = app.plan_error().expect("refused").to_string();
+        assert!(refused.ends_with(&format!("Subject would stand clear at {least:.2} mm")), "{refused}");
+        app.set_level(0, "Subject", least);
+        assert!(!app.too_low(0, least));
+        let raised = job_after(&ctx, &mut app, &calls, 3.0);
+        answer(&calls, planned(&raised));
+        frame(&ctx, &mut app, 3.6);
+        assert!(app.plan_error().is_none() && app.planned_and_current());
+        assert_eq!(app.report().unwrap().pauses.len(), 1);
     }
 }

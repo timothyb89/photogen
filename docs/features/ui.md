@@ -16,7 +16,12 @@ within a click's 0.05 to 0.3 s (untried with a mouse), and stands
 objects on levels of their own, each made by clicking objects, named and
 given a height in a list that says what the heights cost in tool
 changes, tinted over the picture and planned, shown and exported as the
-command line plans them from the same masks. The user has tried it
+command line plans them from the same masks. A level, the subject among
+them at one click, can have filaments of its own beyond what the
+printer holds: the list offers the height at which it stands clear, the
+statistics say each pause, and the export shows the sheet of filament
+changes (seen only in tests and the screenshot harness, untried with a
+mouse). The user has tried it
 and found it useful for experimenting; all six of their layout points are
 built, the crop being the one setting with a tool of its own. The same
 screen runs in a browser from a folder of static files, with the same
@@ -40,7 +45,8 @@ crate (with `web/models.js`) for the image models in a browser; `job.rs` (`Setti
 for files, read from paths or from bytes; `photogen-models` for the maps;
 `pick.rs` (one picking's state: clicks, undo, the model's answers and the
 guess in use) and `app/picking.rs` (its view) for picking by clicking;
-`app/levels.rs` for objects on levels.
+`app/levels.rs` for objects on levels and their own filaments; `report.rs`
+for what the statistics say, pauses included.
 
 ## How it works
 
@@ -101,7 +107,9 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
   forms, the same code the desktop reads files with. Nothing the user
   opens leaves the page.
 - **Saving** (the 3MF, settings, saved maps, a copy of the library) is a
-  download. Only the 3MF is exported, not its preview and description.
+  download. Only the 3MF is exported, not its preview and description,
+  with, for a print that pauses, its sheet of filament changes as a
+  second download.
 - **Between visits** the browser's storage for the page keeps the screen's
   settings and choices (eframe's own storage, saved every 30 s and when the
   page is closed), the user's own library (imported from an uploaded
@@ -352,13 +360,57 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
     mask, order or count as a new map does. Once the first plan with
     levels arrives, the left picture shows "Levels": the image as
     planned, each level tinted in its color over it (55%), the ground
-    as it is. The statistics carry the line `simulate` prints, naming
-    each level, and the texture line becomes "Levels and texture". The 3D
-    view, the predicted print and the export show the levels as any
-    plan's.
+    as it is. The statistics carry the lines `simulate` prints, naming
+    each level and the mean color error over each, and the texture line
+    becomes "Levels and texture". The 3D view, the predicted print and
+    the export show the levels as any plan's.
+  - **The subject as a level.** "Subject as a level" on the "Levels:" row
+    adds the subject mask, whichever of "Find", "Pick…" or "Open…" gave
+    it, as one more level called "Subject", a step above the highest,
+    whether or not the print is cut out to it; so the subject that
+    BiRefNet found can stand on a level with filaments of its own. A mask
+    found within a crop carries the "picked within a different crop" mark
+    as a picked level does.
+  - **Filaments of its own** (`Row::own`, a `Choice` as the print's
+    filaments are). Each level has a line "Filaments:", saying "the
+    print's" or showing its own with their swatches, the base marked, and
+    a button, "Its own…" or "Change…", that opens a window, "Filaments
+    of <name>", with the same list as the Filaments panel (owned
+    filaments, swatch, TD, base, never on top; `choose_filaments`, shared
+    with the panel), up to as many as the printer holds, numbered by no
+    tool since the tools they go in are worked out by the plan. Nothing
+    chosen plans the level with the print's; "Use the print's filaments"
+    clears them. Changes are planned as any setting's are. The list of
+    levels wraps within the part of the panel in view. They go to the plan as `simulate --levels`
+    gives them: `photogen_io::levels::with_filaments` finds them in the
+    library by label and appends those the print lacks after the print's
+    own, and `Settings::print_set` says how many are the print's; with
+    none added the job is exactly the one made before levels had sets.
+    Every picture, the 3D view, the layer colours and the report index
+    that whole list. They travel by label in the levels file; one opened
+    from a file written by hand, with parts of labels as the command line
+    takes them, is matched to whole labels when read. A settings file
+    never brings `print_set`, as it never brings levels.
+  - **Height help.** Where any level has filaments of its own, each level
+    standing lower than `Settings::least_level_mm` (the least height at
+    which the printer holds what every layer needs, its colors clear of
+    those below it that use other filaments), counted in whole layers,
+    gets a line in the warning colour, "Too low: it stands clear of the
+    colors below it from <height> mm", and "Raise to <height> mm", which sets it;
+    the window says the same. The planner's refusal is shown under the
+    list in full, wrapped, as well as on the status line.
+  - **Suggestions for a level.** "Suggest…" in the level's window opens
+    the suggestions for that level: the window is titled for it, the
+    ranking judges the level's mask as a cutout's subject is judged
+    (`SuggestOptions::keep`), whether or not the print is cut out, "In
+    every set" offers the level's own filaments, and "Use" makes the set
+    the level's own, leaving the print's alone. "Suggest…" in the
+    Filaments panel goes back to the print's.
   - **In a browser** the same: picking runs in the model worker, the masks
     go to the planning worker with the other maps, and saving is a
-    download.
+    download. The settings cross to the worker as the text of a settings
+    file inside the message, since postcard, reading fields by place,
+    cannot read a settings field left out when empty.
 - **The printer** (`app/printer.rs`). "Printer: <name>" in the toolbar
   opens a window, at any time, and the set-up guide's first step holds
   the same controls: the template to start from (the five of
@@ -575,11 +627,32 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
     antialiasing; nothing is set for it there.
 - **Statistics, on the right.** What `simulate` prints, in its words, in a
   panel that starts closed. The status line always carries the headline:
-  the print's size, its color error and its tool changes.
+  the print's size, its color error and its tool changes. For a print
+  with levels of their own filaments the statistics add, as `simulate`
+  does, a line for each such level's set (`Planned::sets_lines`), the mean
+  color error by level (`Planned::level_errors`), and after the total a
+  line for each pause: its height and, tool by tool, what comes out and
+  what goes in, from the same `Sheet` the export gives. The headline then
+  ends "pauses once to change filaments" (or "N times"), and its hover
+  lists the pauses. Where some layer needs more filaments at once than
+  the printer holds (`Planned::schedule` is none) the headline says so in
+  the warning colour, and the statistics say that no loading prints it:
+  choose no more for the print than the printer holds, and give a level
+  filaments of its own. The Filaments panel, with more chosen than the
+  printer holds, says to untick some, a level being able to have its own.
 - **Export.** A 3MF, framed for photographing or not, written with its
   description and preview by the same code as the CLI's. A window then
   gives the slicing instructions. A cutout cannot be framed, and the
-  screen says why.
+  screen says why. For a print that pauses, the window gives the layer
+  height and infill, says where the sheet of filament changes was
+  written (`NAME.swaps.txt` beside the 3MF, by `photogen_io::write_export`)
+  and shows it, `Sheet::text` in a scrolling box with "Copy": what to load
+  at the start, each pause with its height, layer number and changes, and
+  the slicer's and printer's notes. In a browser the worker sends the
+  sheet's text back with the 3MF (`ExportedFile::sheet`) and the page
+  downloads it as a second file, `NAME.swaps.txt`, and shows it the same
+  way. An export with no pause is shown as before, its filaments in tool
+  order.
 - **Between runs** it remembers the library, calibration, filaments,
   settings with the printer among them, the user's own printer, whether
   the statistics are open, the left column's width and the heights of
@@ -614,7 +687,13 @@ list, the tints while picking, the levels picture and the 3D view
 (`levels*.png`), and the statistics, masks, levels file and 3MF to
 `out/app/levels/` for the command line to plan from, and opens the levels
 file again to check it plans the same; with the depth map and a mask it
-does the same textured and cut out. `solid_view` needs the photo, its
+does the same textured and cut out. `own_filaments` needs the photo, its
+subject mask and HueForge's library: it makes the subject a level with
+filaments of its own, first too low and then raised to the height
+offered, and writes the list with its window and the statistics, and the
+export's sheet (`own-*.png`), with the report, levels file, 3MF and
+sheet in `out/app/own/` for `simulate --levels` to be compared with.
+`solid_view` needs the photo, its
 depth map and mask: it plans the frog cut out with a tab at 100 and 180
 mm, times the solid's building and a frame, and writes the 3D pane alone,
 whole and close on the tab and the nose (`solid-<view>-<tag>.png`, the tag
@@ -1063,7 +1142,23 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
   was not tried; their heights are kept as drawn.
 - **A printer changed under a chosen set is not trimmed to it**: the
   filaments chosen stay and the list says that more are chosen than the
-  printer holds, as the command line notes manual swaps.
+  printer holds, and to untick some. A level's own filaments are not
+  trimmed either; the planner refuses a set larger than the printer holds.
+- **Levels with filaments of their own** were made only through the
+  screen's own calls, in the stand-in tests and the screenshot harness:
+  no one has opened the window, ticked filaments, pressed "Raise to…",
+  "Subject as a level" or the level's "Suggest…" with a mouse, and none
+  of it has run in a browser beyond the worker's side, tested on the
+  desktop (the sheet's second download is untried; a browser may ask
+  before allowing a page a second download, and the window shows the
+  sheet with "Copy" either way). The height offered is the least at which
+  the level stands clear with the others where they are: raising it
+  further can bring its colors among a higher level's, which the planner
+  then refuses with a height of its own. The window's list is the
+  library's owned filaments, as the panel's is; an unowned filament named
+  in a levels file shows there once chosen. Nothing says which tool an
+  own filament goes in until the export's sheet does. A level's own set
+  is not remembered between runs, any more than the level is.
 
 ## Tasks
 
@@ -1109,6 +1204,13 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - [ ] Picking by clicking tried by hand with a mouse
 - [x] Objects on levels made in the screen by clicking them: a list with names, heights, order, colors and their cost in tool changes, tinted over the picture, planned and exported as `simulate --level` plans them, saved and opened as one levels file
 - [ ] Objects on levels made by hand with a mouse, on the desktop and in a real browser (the levels file downloaded and uploaded there)
+- [x] A level given filaments of its own in the screen, chosen from the library as the print's are, kept by label in the levels file and planned as `simulate --levels` plans that file
+- [x] The least height at which a level stands clear said beside it, with a button that sets it, and the planner's refusal shown in full under the levels
+- [x] The subject mask made a level with one click, whether or not the print is cut out
+- [x] Suggestions for a level's own filaments, judged on its part of the picture
+- [x] Each level's set, the color error by level and each pause in the statistics and the status line, and no loading said where none prints the plan
+- [x] The sheet of filament changes shown after an export that pauses, written beside the 3MF on the desktop and downloaded with it in a browser
+- [ ] Levels with filaments of their own made, raised and exported by hand with a mouse, on the desktop and in a real browser
 - [ ] Fast preview while a control moves, with reuse of palette, ramps and pieces between runs
 - [x] The planning screen running in a browser from static files, planning on the page's thread, with the desktop's numbers and 3MF
 - [x] Planning in a web worker, so the page stays live and shows stages while it plans

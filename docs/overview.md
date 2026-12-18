@@ -75,14 +75,20 @@ filament library ──► optics per filament ──► stack model ──► p
    the scene's depth, so the surface follows the scene; its steep parts
    become cliffs on the picture's edges, and its height can rise in
    terraces. **Levels** stand chosen objects each on a flat sheet of its
-   own height, as cut paper, with texture over each if asked. A **cutout**
+   own height, as cut paper, with texture over each if asked, and
+   with filaments of its own if given them: the print then pauses under
+   the level for them to be put in, so a print can use more filaments
+   than the printer holds
+   ([features/manual-swaps.md](features/manual-swaps.md)). A **cutout**
    prints only the image's subject, with its
    outline, its texture spanning the subject's own relief, and can hang by
    a hole or a loop. The depth map, subject mask and the masks of clicked
    objects come from image models the tool runs itself. See
    [features/depth-and-texture.md](features/depth-and-texture.md).
 7. **Output** is a set of preview images and a 3MF file with one part per
-   filament. See [features/export.md](features/export.md).
+   filament, or per filament and tool where tools change filament at a
+   pause, with the pauses and a sheet of what to change. See
+   [features/export.md](features/export.md).
 
 Whether the model's predictions hold for real prints is tested with a second
 printed chart of mixed stacks, which is then fitted together with the first.
@@ -128,6 +134,7 @@ See [features/validation.md](features/validation.md).
 | `cutout` | Subject masks, the outline and border made from one, and cutting a plan to it. |
 | `levels` | Objects on levels: which level each pixel stands on, from objects' masks in order, and the rise of each with its texture. |
 | `suggest` | Ranks filament sets from the library for an image. |
+| `swaps` | Prints of more filaments than the printer holds: what each level with filaments of its own stands on, which filament each tool holds from which layer, and the sheet of what to load and change. |
 | `calibration` | Chart types, the calibration chart, and the optics fit for one chart or several together. |
 | `validation` | The validation chart, the comparison of photo with model, and saved chart readings. |
 | `capture` | Reading a chart from a photo: perspective, lighting, patch values. |
@@ -144,7 +151,7 @@ See [features/validation.md](features/validation.md).
 | `filaments` | Lists a library, marking measured filaments and those with TD1S readings. |
 | `library` | Keeps the user's own library: add, change, remove, import from HueForge's, and `read` filaments with a TD1S. |
 | `td1s` | Listens to a TD1S filament meter and shows each reading, or everything it sends with `--raw`. |
-| `simulate` | Plans an image with a filament set, level or with texture from a depth map, with chosen objects on levels of their own (masks, or a levels file the app saves), whole or cut to its subject by a mask, with hard shadows lifted from a shading map; writes previews and optionally a 3MF with a frame and a description. |
+| `simulate` | Plans an image with a filament set, level or with texture from a depth map, with chosen objects on levels of their own (masks, or a levels file the app saves) and filaments of their own if given, whole or cut to its subject by a mask, with hard shadows lifted from a shading map; writes previews and optionally a 3MF with a frame and a description. |
 | `suggest` | Ranks filament sets from the library for an image (flat mode only). |
 | `calibration` | Writes a printable calibration chart. |
 | `calibrate` | Fits optics from a photo of a printed calibration chart. |

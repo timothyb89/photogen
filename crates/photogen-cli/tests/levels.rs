@@ -11,7 +11,9 @@ const LIBRARY: &str = r##"{"Filaments": [
     {"Brand": "Test", "Name": "Black", "Color": "#1c1c1c", "Transmissivity": 0.3, "Type": "PLA", "Owned": true},
     {"Brand": "Test", "Name": "White", "Color": "#e6dddb", "Transmissivity": 2.5, "Type": "PLA", "Owned": true},
     {"Brand": "Test", "Name": "Cyan", "Color": "#08abfb", "Transmissivity": 5.3, "Type": "PLA", "Owned": true},
-    {"Brand": "Test", "Name": "Yellow", "Color": "#f6ff4f", "Transmissivity": 9.2, "Type": "PLA", "Owned": true}
+    {"Brand": "Test", "Name": "Yellow", "Color": "#f6ff4f", "Transmissivity": 9.2, "Type": "PLA", "Owned": true},
+    {"Brand": "Test", "Name": "Red", "Color": "#c81e1e", "Transmissivity": 2.0, "Type": "PLA", "Owned": true},
+    {"Brand": "Test", "Name": "Navy", "Color": "#1e3cc8", "Transmissivity": 2.0, "Type": "PLA", "Owned": true}
 ]}"##;
 
 fn photogen(args: &[&str], dir: &Path) -> Output {
@@ -59,10 +61,8 @@ fn simulate_stands_each_object_on_its_own_level() {
 
     // The same levels from a levels file, as the app saves them, plan the
     // same print, named as the file names them; a mask alone is one level.
-    let saved = |name: &str, height_mm: f64| photogen_io::levels::SavedLevel {
-        name: name.into(),
-        height_mm,
-        mask: photogen_io::load_mask(&dir.join(format!("{name}.png"))).unwrap(),
+    let saved = |name: &str, height_mm: f64| {
+        photogen_io::levels::SavedLevel::new(name, height_mm, photogen_io::load_mask(&dir.join(format!("{name}.png"))).unwrap())
     };
     photogen_io::levels::save_levels(&[saved("green", 0.4), saved("blue", 0.8)], &dir.join("levels.json")).unwrap();
     let from_file = [&common[..], &["--levels", "levels.json", "--export", "from-file.3mf"]].concat();
@@ -78,6 +78,72 @@ fn simulate_stands_each_object_on_its_own_level() {
     // A level is a mask and a height.
     let bad = photogen(&[&common[..], &["--level", "green.png"]].concat(), &dir);
     assert!(!bad.status.success() && String::from_utf8_lossy(&bad.stderr).contains("--level takes a mask and a height"));
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn simulate_pauses_for_a_levels_own_filaments() {
+    let dir = std::env::temp_dir().join(format!("photogen-own-levels-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("library.json"), LIBRARY).unwrap();
+    // A ground that runs from dark green to pale yellow and toward blue,
+    // which takes all four of the print's filaments, and on it a block
+    // that runs from blue to red.
+    let block = |x: u32, y: u32| (50..110).contains(&x) && (20..60).contains(&y);
+    image::RgbImage::from_fn(120, 80, |x, y| {
+        let (x8, y8) = (x as u8, y as u8);
+        image::Rgb(if block(x, y) { [60 + 2 * (x8 - 50), 30, 200 - 2 * (x8 - 50)] } else { [40 + x8, 90 + x8, 30 + 2 * y8] })
+    })
+    .save(dir.join("image.png"))
+    .unwrap();
+    image::GrayImage::from_fn(120, 80, |x, y| image::Luma([if block(x, y) { 255 } else { 0 }])).save(dir.join("blue.png")).unwrap();
+    let common = ["simulate", "image.png", "--library", "library.json", "--filaments", "black,white,cyan,yellow", "--width-mm", "48"];
+
+    // Its own filaments, two of them not the print's: six filaments on a
+    // printer that holds four, so the print pauses under the block for
+    // them to be put in.
+    let own = [&common[..], &["--level", "blue.png:0.8", "--level-filaments", "blue=navy,white,red", "--out", "own", "--export", "own.3mf"]].concat();
+    let output = photogen(&own, &dir);
+    let report = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{report}\n{}", String::from_utf8_lossy(&output.stderr));
+    assert!(report.contains("Filaments of blue: Navy, White, Red; "), "{report}");
+    assert!(report.contains("on a 0.40 mm slab of Navy over Black"), "{report}");
+    assert!(report.contains("Mean color error vs source image by level: the ground "), "{report}");
+    assert!(report.contains("Pause 1 of 1, with the print 1.40 mm tall: tool 1 from Test Black to Test Navy; tool 2 from Test White to Test Red"), "{report}");
+    assert!(report.contains("Pause 1, with the print 1.40 mm tall, before layer 17 (the layer whose top is at 1.48 mm):"), "{report}");
+    // The sheet is kept beside the file, and the file carries the pause
+    // and parts on the printer's four tools only.
+    let sheet = std::fs::read_to_string(dir.join("own.swaps.txt")).unwrap();
+    assert!(sheet.contains("  tool 1: take out Test Black, put in Test Navy\n"), "{sheet}");
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(dir.join("own.3mf")).unwrap()).unwrap();
+    let mut read = |path: &str| {
+        let mut text = String::new();
+        std::io::Read::read_to_string(&mut archive.by_name(path).unwrap(), &mut text).unwrap();
+        text
+    };
+    assert!(read("Metadata/custom_gcode_per_layer.xml").contains(r#"<layer top_z="1.4800" type="1" "#));
+    let parts = read("Metadata/model_settings.config");
+    assert!(parts.contains(r#"value="Test Navy (tool 1, from the pause at 1.40 mm)""#), "{parts}");
+    assert!(!parts.contains(r#"key="extruder" value="5""#), "{parts}");
+    // The level by its number, and from a levels file that names its filaments.
+    let numbered = [&common[..], &["--level", "blue.png:0.8", "--level-filaments", "1=navy,white,red", "--export", "numbered.3mf"]].concat();
+    assert!(photogen(&numbered, &dir).status.success());
+    assert_eq!(std::fs::read(dir.join("numbered.3mf")).unwrap(), std::fs::read(dir.join("own.3mf")).unwrap());
+    let set = photogen_io::levels::SavedSet { filaments: vec!["Test Navy".into(), "Test White".into(), "Test Red".into()], ..Default::default() };
+    let mask = photogen_io::load_mask(&dir.join("blue.png")).unwrap();
+    let with_set = photogen_io::levels::SavedLevel { filaments: Some(set), ..photogen_io::levels::SavedLevel::new("blue", 0.8, mask) };
+    photogen_io::levels::save_levels(&[with_set], &dir.join("own-levels.json")).unwrap();
+    let from_file = [&common[..], &["--levels", "own-levels.json", "--export", "own-from-file.3mf"]].concat();
+    assert!(photogen(&from_file, &dir).status.success());
+    assert_eq!(std::fs::read(dir.join("own-from-file.3mf")).unwrap(), std::fs::read(dir.join("own.3mf")).unwrap());
+    // Too low to stand clear of the ground's colors, it is refused with
+    // the height that would do; a level that is not there, by its name.
+    let low = photogen(&[&common[..], &["--level", "blue.png:0.2", "--level-filaments", "blue=navy,white,red"]].concat(), &dir);
+    let error = String::from_utf8_lossy(&low.stderr).into_owned();
+    assert!(!low.status.success() && error.contains("blue would stand clear at 0.40 mm"), "{error}");
+    let missing = photogen(&[&common[..], &["--level", "blue.png:0.8", "--level-filaments", "frog=navy"]].concat(), &dir);
+    assert!(!missing.status.success() && String::from_utf8_lossy(&missing.stderr).contains("the levels are blue"));
 
     std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -29,13 +29,42 @@ pub struct Level {
     /// "frog"; it changes nothing in the print.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub name: String,
+    /// Filaments of the object's own to plan its colors with, in place of
+    /// the print's. The printer need not hold them beside the print's:
+    /// where the object stands clear of everything below it, the print
+    /// pauses under it for them to be put in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub filaments: Option<OwnSet>,
 }
 
 impl Level {
-    /// A level `height_mm` above the ground, with no name.
+    /// A level `height_mm` above the ground, with no name, planned with
+    /// the print's filaments.
     pub fn at(height_mm: f64) -> Self {
-        Self { height_mm, name: String::new() }
+        Self { height_mm, name: String::new(), filaments: None }
     }
+
+    /// A level `height_mm` above the ground called `name`, planned with
+    /// the print's filaments.
+    pub fn named(height_mm: f64, name: impl Into<String>) -> Self {
+        Self { height_mm, name: name.into(), filaments: None }
+    }
+}
+
+/// The filaments one level's colors are planned with, as positions among
+/// the filaments the planning job is given.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OwnSet {
+    /// The set, at most as many as the printer holds.
+    pub filaments: Vec<usize>,
+    /// Which of them makes the slab the level's colors lie on. Where it is
+    /// not the print's base, the slab is as thick as the printer can make
+    /// it under the level, and what shows through it is planned for.
+    pub base: usize,
+    /// Those of them never to be a stack's top layer.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub cover: Vec<usize>,
 }
 
 /// How many printed layers hold color on a print whose levels rise these

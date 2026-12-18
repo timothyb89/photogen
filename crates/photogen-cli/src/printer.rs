@@ -62,11 +62,13 @@ impl PrinterArgs {
     }
 }
 
-/// A note for a set of more filaments than the printer holds.
+/// A note for a set of the print's own of more filaments than the printer
+/// holds: it prints only where no layer needs more of them at once.
 pub fn note_swaps(count: usize, printer: &Printer) {
     if count > printer.filaments {
         println!(
-            "note: {count} filaments but the {} holds {}, so this needs manual swaps",
+            "note: {count} filaments but the {} holds {}: this prints only if no layer needs more than that at once \
+             (a level can have filaments of its own, changed in at a pause: --level-filaments)",
             printer.name, printer.filaments
         );
     }

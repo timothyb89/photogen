@@ -354,11 +354,23 @@ pub fn write_description(file: &PrintFile, preview: &LinearImage, path: &Path) -
 }
 
 /// Writes everything an exported print consists of: the 3MF at `path`, and
-/// its description and preview beside it. Returns the preview's and the
-/// description's paths.
+/// its description and preview beside it, and for a print that pauses for
+/// filaments to be changed or is not loaded in the order its filaments
+/// were given, the sheet that says what to load and change
+/// ([`sheet_path`]). Returns the preview's and the description's paths.
 pub fn write_export(exported: &Exported, path: &Path) -> Result<(PathBuf, PathBuf)> {
     write_3mf_file(&exported.threemf, path)?;
+    if let Some(sheet) = &exported.sheet {
+        let beside = sheet_path(path);
+        std::fs::write(&beside, sheet.text()).with_context(|| format!("writing {}", beside.display()))?;
+    }
     write_description(&exported.description, &exported.preview, path)
+}
+
+/// Where the sheet of a print's filament changes is written beside its 3MF
+/// at `path`: `NAME.swaps.txt`.
+pub fn sheet_path(path: &Path) -> PathBuf {
+    path.with_extension("swaps.txt")
 }
 
 #[cfg(test)]

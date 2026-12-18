@@ -3507,3 +3507,137 @@ each run's own fitted target; the looks are the agent's reading.
   of 21 MB for a 1536 pixel map.
 - `just check`'s commands pass: 366 tests, 16 ignored; clippy clean; the
   four browser-target checks build.
+
+## 2026-12-17: pauses for filament changes, in a 3MF and in sliced G-code
+
+What a file not written by the slicer can do to make a print pause at a
+layer, found by slicing test files from the command line (Snapmaker Orca
+2.4.2, Bambu Studio 1.9.5.51, OrcaSlicer 2.4.0-alpha, each with a data
+folder of its own and presets flattened from the installed profiles) and
+reading the G-code. Statements about the slicers' windows are read from
+the source of a fork based on Snapmaker Orca 2.3.6, for facts only, and
+were not tried.
+
+- **The file.** `Metadata/custom_gcode_per_layer.xml`, root
+  `custom_gcodes_per_layer`, one `<layer top_z=".." type="1" extruder="1"
+  color="" extra=".."/>` for each pause (`type` 1 is a pause; `top_z`,
+  `type`, `extruder`, `color` and `extra` must all be there, or the whole
+  file fails to load). A `<plate>` around them is optional.
+- **Which layer.** The pause comes at the start of the layer whose top is
+  `top_z`, after the layer-change G-code and before any move of that
+  layer: before that layer is printed. For filaments to change above a
+  height, `top_z` is that height plus one layer. The value snaps to the
+  nearest layer top (at 0.08 mm layers 1.441 to 1.52 all pause before the
+  layer topped at 1.48; 1.44 goes to 1.40).
+- **Snapmaker Orca honours it from a file that claims nothing**: with no
+  `Application` metadata, with another tool's name, and with no project
+  settings. Its log says "found 3mf from other vendor" and the pause is in
+  the G-code (`;PAUSE_PRINT`, `M600`), with the per-part extruders kept.
+  A file that claims to be the slicer's without full project settings
+  crashed the command line. In the window, by the source, the pause is
+  read when the file is opened as a project (File > Open Project, or
+  dropped on an empty plate) and dropped when it is imported as geometry;
+  with no project settings in the file the user's printer, process and
+  filament presets are left alone.
+- **Bambu Studio ignores it** in a file it did not write ("skipped" in its
+  log), and takes it only from a file that names Bambu Studio as its
+  writer and carries project settings, which would replace the user's
+  presets. OrcaSlicer took the pause from a file that claims nothing.
+- **Two parts on one extruder** slice as one tool: the slicer does not
+  know the filament changed, so the changed tool gets the same prime as
+  any other change of tool (18 mm³ on the tower with the U1's profile).
+- **At the U1**, by its firmware's published configuration (u1-klipper):
+  `M600` is its pause; every nozzle is set to 40 °C, the bed stays hot,
+  the head parks, and the pause does not time out; resuming heats the
+  nozzles again and purges only the tool last used. A user reports
+  unloading and loading tools from the screen while paused, and another
+  that "Auto Mapping Filament" can remap tools after a spool is changed.
+  Nothing was tried at a printer.
+- **At a Bambu printer**, by users' reports, loading and unloading are not
+  offered while paused, and the purge into a slot is worked out for the
+  filament the project gave it. Nothing was tried.
+- Five of the slicer runs made while finding this crashed (files that
+  claimed to be the slicer's, and one export), and Snapmaker Orca ships a
+  crash reporter: whether it sent reports, which could hold this
+  machine's paths, is not known.
+
+## 2026-12-17: levels with filaments of their own, and one pause
+
+Built: a level (`Level::filaments`) planned with its own filament set on
+a slab of its own base, the print's set over the rest; a schedule of
+what each tool holds from which layer, read from the finished print
+(`swaps::Schedule`); the 3MF with a part for each stretch a filament is in
+one tool, and the pauses; a sheet saying what to load and change
+(`swaps::Sheet`, `NAME.swaps.txt`). From the command line
+(`simulate --level-filaments`) and levels files.
+
+All numbers are the model's predictions; nothing is printed. `simulate`
+defaults at 0.4 mm on the U1, the subject's mask from `photogen mask`,
+the subject on a level 0.8 mm up, mean color error against the source.
+
+- **The amaryllis** (80 x 130 mm; the print's set Translucent Cyan as
+  base, Translucent Yellow, Charcoal Black, Cotton White, the best for the
+  whole picture by `suggest`):
+
+  | The flower's filaments | Ground | Flower | Whole | Pause |
+  |---|---|---|---|---|
+  | the print's own | 4.1 | 8.4 | 5.2 | none |
+  | Panchroma Yellow (slab), Red, Orange, Charcoal Black | 4.2 | 3.3 | 4.0 | at 1.40 mm, 3 tools |
+  | Panchroma Orange (slab), Translucent Magenta, Translucent Yellow, Cotton White | 4.2 | 6.1 | 4.7 | at 1.40 mm, 2 tools |
+  | Cotton White (slab), Translucent Magenta, Panchroma Orange, Charcoal Black | 4.2 | 8.5 | 5.2 | at 1.80 mm, 2 tools |
+
+  The second row's Yellow and Red are library values, not measured
+  optics; the third and fourth rows' filaments are all measured. Where
+  the slab's filament is one the print has too, the slab starts at the
+  base and the pause comes just under the flower's colors.
+- **The frog** is no case for it: `suggest` on the frog's own mask puts
+  the print's four first (2.2), and with Army Dark Green in place of cyan
+  on the frog (100 mm wide, the frog 0.96 mm up) the frog goes from 3.1 to
+  3.6 and the whole print from 3.5 to 3.6.
+- **A level too low is refused with the height that works**: 0.24 mm up,
+  "The layer 1.24 mm up needs 7 filaments at once ... amaryllis-mask would
+  stand clear at 0.40 mm" (five color layers).
+- **Sliced**: `out/swaps/amaryllis-own.3mf` (second row) through Snapmaker
+  Orca 2.4.2's command line with the U1's 0.4 mm profile: `;PAUSE_PRINT`
+  and `M600` at the start of the layer topped at 1.48 mm, before any of
+  its moves, as the sheet says ("before layer 17 (the layer whose top is
+  at 1.48 mm)"); the layers above change among T0 to T3 only.
+- **One black for all the sets, and whose.** The planner takes out of
+  every color the least that any stack reflects in any one channel. A
+  saturated filament is darker than black in one channel: the red set
+  alone on the amaryllis gives 1.0% where the print's own gives 4.7%, its
+  black then reads as lightness 34 of 100, and the whole picture planned
+  with it comes out at 14.3. Taking the least over both sets did the same
+  to the ground here (4.1 to 16.6 with the red set, and to 6.8 with
+  measured filaments, whose least is 3.8%). The sets now share the black
+  of whichever prints the darkest plain tone, the print's own unless a
+  level's is clearly darker, which leaves the ground as it is planned
+  alone. For one set this is as it was: a single set holding a saturated
+  filament still loses its blacks this way, which is a question for the
+  optical model.
+
+## 2026-12-17: a level's own filaments in the planning screen
+
+- The levels list gives each level a "Filaments:" line and a window to
+  choose filaments of its own, with "Suggest…" judging the level's own
+  part of the picture; "Subject as a level" adds the subject mask as a
+  level; a level too low gets "Raise to <height> mm"; the statistics
+  carry the set, the error by level and each pause; the export window
+  shows the sheet with "Copy", and the browser page downloads it as a
+  second file. Seen in pictures the test harness takes of the real
+  screen (`out/app/own-too-low.png`, `own-levels.png`, `own-export.png`);
+  nobody has used it by hand, and nothing was run in a browser beyond
+  the build check.
+- From the frog's subject mask as a level with Cotton White (slab),
+  Translucent Yellow and Army Dark Green, the screen's 3MF and sheet are
+  the same, byte for byte, as `simulate --levels` writes from the levels
+  file the screen saved (3,347,320 bytes). At 0.24 mm the level is
+  refused and 0.40 mm offered; there the plan pauses once, at 1.40 mm,
+  tool 1 from Charcoal Black to Army Dark Green, with 35 tool changes in
+  color layers against 20 without the level, and the subject at 5.9
+  against the ground's 3.5: this set does not suit the frog, as above.
+- The planning worker's messages are read by position, and settings
+  fields left out when empty (a level's name was one already) broke
+  them; settings now cross to the worker as a settings file's text.
+- `just check`'s commands pass: 384 tests, 17 ignored; clippy clean; the
+  browser-target checks build.

@@ -7,7 +7,7 @@ prints printed from it, all on the Snapmaker U1. The printer is the
 user's to describe and keep, from five templates (the U1 the default),
 in the CLI, the screen and the set-up guide; nothing has been printed on
 another printer yet. Slicer settings in the file are planned.
-**Code:** `export.rs`, `frame.rs`, `printer.rs` (`Printer`, `Kind`,
+**Code:** `export.rs` (`write_3mf`, `write_3mf_parts`), `swaps.rs`, `frame.rs`, `printer.rs` (`Printer`, `Kind`,
 `TEMPLATES`), the printer in `job::Settings`; CLI `--export`, `--frame`,
 `--crop`, `sheet`, `--printer`, `--nozzle`, `--printer-filaments`, `--bed`
 and `printers`.
@@ -28,6 +28,15 @@ and `printers`.
   were given. The archive's entries are marked as made on Unix whatever
   the machine, so one plan gives the same file, byte for byte, from
   Windows, elsewhere or the browser page.
+- **Filament changes.** A print whose tools change filament partway up,
+  or are not loaded in the order its filaments were given, is written
+  with a part for each stretch of layers a filament stays in one tool, on
+  that tool's extruder and named for it, with its pauses in
+  `Metadata/custom_gcode_per_layer.xml` and a sheet of what to load and
+  change beside the file (`NAME.swaps.txt`); see
+  [manual swaps](manual-swaps.md). A framed one shows swatches of the
+  print's own filaments only, which are in the tools of their numbers
+  from the first layer.
 - **Slicing.** The CLI prints the settings the file assumes: layer height,
   first layer height and 100% infill. It refuses a base thickness that is
   not a first layer plus whole layers.
@@ -58,8 +67,10 @@ and `printers`.
   pixel size unless one is set and the narrowest line the width warnings
   measure against, and the bed, which refuses a print too large; the
   number of filaments bounds a set in the screen and the size of
-  suggested sets, and the CLI notes a set larger than it as needing manual
-  swaps. The kind changes nothing in the plan or the file: a fed nozzle
+  suggested sets, and the CLI notes a set of the print's own larger than
+  it, which prints only if no layer needs more of them at once than the
+  printer holds; a level's own filaments are beyond that count and are
+  changed in at a pause ([manual swaps](manual-swaps.md)). The kind changes nothing in the plan or the file: a fed nozzle
   makes the same 3MF. It changes what is said: where the plan's changes of
   filament are reported (the CLI after "Total:", the screen's statistics
   and the status line's hover) a fed nozzle adds one sentence, that each

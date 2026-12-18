@@ -99,7 +99,26 @@ fn mask_data(mask: &SubjectMask) -> MapData {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PlanRequest {
     pub set: Vec<Filament>,
+    #[serde(with = "as_json")]
     pub settings: Settings,
+}
+
+/// Settings cross as the text of a settings file. Some of their fields
+/// are left out when empty, as a settings file leaves them out (how many
+/// filaments are the print's own, a level's name and own filaments), and
+/// postcard, which reads fields by their place, would read the next field
+/// in a missing one's place.
+mod as_json {
+    use photogen_core::job::Settings;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(settings: &Settings, to: S) -> Result<S::Ok, S::Error> {
+        serde_json::to_string(settings).map_err(serde::ser::Error::custom)?.serialize(to)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Settings, D::Error> {
+        serde_json::from_str(&String::deserialize(from)?).map_err(serde::de::Error::custom)
+    }
 }
 
 /// A ranking of filament sets asked for, of the image the worker holds,
@@ -158,6 +177,22 @@ pub struct ExportedFile {
     pub threemf: Vec<u8>,
     /// Width and depth of what is printed, and its height, in mm.
     pub size_mm: [f64; 3],
+    /// For a print that pauses for filaments to be changed, the sheet the
+    /// person printing it follows, as text (`Sheet::text`).
+    pub sheet: Option<String>,
+}
+
+impl ExportedFile {
+    /// What the page hands the user of `exported`.
+    pub fn of(exported: photogen_core::job::Exported) -> Self {
+        let volume = &exported.volume;
+        let [width, depth] = printed_extent(volume);
+        Self {
+            size_mm: [width as f64 * volume.pixel_mm, depth as f64 * volume.pixel_mm, volume.thickness_mm()],
+            sheet: exported.sheet.as_ref().map(photogen_core::swaps::Sheet::text),
+            threemf: exported.threemf,
+        }
+    }
 }
 
 /// What the worker is asked to do.
@@ -236,13 +271,7 @@ impl Worker {
                 };
                 let result = ready.and_then(|()| {
                     let (_, planned, set) = self.kept.as_ref().ok_or("nothing is planned to export")?;
-                    let exported = planned.export(set, &title, framed).map_err(|e| e.to_string())?;
-                    let volume = &exported.volume;
-                    let [width, depth] = printed_extent(volume);
-                    Ok(ExportedFile {
-                        size_mm: [width as f64 * volume.pixel_mm, depth as f64 * volume.pixel_mm, volume.thickness_mm()],
-                        threemf: exported.threemf,
-                    })
+                    planned.export(set, &title, framed).map(ExportedFile::of).map_err(|e| e.to_string())
                 });
                 reply(Reply::Exported { ticket, result });
             }
@@ -385,7 +414,7 @@ mod tests {
         use photogen_core::levels::Level;
         let image = image(60, 45);
         let maps = Maps { objects: vec![middle(60, 45)], ..Maps::default() };
-        let levels = vec![Level { height_mm: 0.8, name: "middle".into() }];
+        let levels = vec![Level::named(0.8, "middle")];
         let settings = Settings { width_mm: 16.0, levels, ..Settings::default() };
         let job = Job { ticket: 5, image: Arc::new(image.clone()), maps: Arc::new(maps.clone()), set: filaments(), settings };
         let here = Outcome::plan(&job, &photogen_core::watch::unwatched).unwrap();
@@ -403,6 +432,41 @@ mod tests {
         assert_eq!(there.report, here.summary.report);
         assert_eq!(there.pictures.levels, here.summary.pictures.levels);
         assert_eq!(there.cells, here.summary.cells);
+    }
+
+    #[test]
+    fn a_level_with_filaments_of_its_own_crosses_to_the_worker_and_its_sheet_comes_back() {
+        let image = image(120, 90);
+        let (maps, settings) = crate::report::tests::own_level();
+        let set = crate::report::tests::six();
+        let job = Job { ticket: 6, image: Arc::new(image.clone()), maps: Arc::new(maps.clone()), set: set.clone(), settings };
+        let here = Outcome::plan(&job, &photogen_core::watch::unwatched).unwrap();
+        assert_eq!(here.summary.report.pauses.len(), 1);
+
+        // The settings cross whole, the level's own filaments and how many
+        // are the print's among them.
+        let plan = PlanRequest { set: job.set.clone(), settings: job.settings.clone() };
+        let crossed: PlanRequest = decode(&encode(&plan)).unwrap();
+        assert_eq!(crossed, plan);
+        let mut worker = worker_with(&image, &maps);
+        let mut there = None;
+        worker.handle(Request::Plan { ticket: 6, image: 1, maps: 1, plan: crossed }, &|| 0.0, &mut |r| {
+            if let Reply::Planned { result: Ok(summary), .. } = decode::<Reply>(&encode(&r)).unwrap() {
+                there = Some(summary);
+            }
+        });
+        assert_eq!(there.expect("planned in the worker").report, here.summary.report);
+
+        // The export comes back with the sheet of its filament changes.
+        let mut exported = None;
+        worker.handle(Request::Export { ticket: 6, title: "own".into(), framed: false, again: None }, &|| 0.0, &mut |r| {
+            exported = Some(decode::<Reply>(&encode(&r)).unwrap());
+        });
+        let Some(Reply::Exported { result: Ok(file), .. }) = exported else { panic!("not exported") };
+        let direct = here.planned.unwrap().export(&set, "own", false).unwrap();
+        assert_eq!(file.threemf, direct.threemf);
+        assert_eq!(file.sheet, direct.sheet.as_ref().map(photogen_core::swaps::Sheet::text));
+        assert!(file.sheet.as_ref().is_some_and(|text| text.contains("put in Test Red")), "{:?}", file.sheet);
     }
 
     #[test]

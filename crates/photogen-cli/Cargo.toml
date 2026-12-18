@@ -17,3 +17,7 @@ anyhow = "1"
 photogen-models = { path = "../photogen-models" }
 clap = { version = "4", features = ["derive"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+
+[dev-dependencies]
+# Reading an exported 3MF back in tests.
+zip = { version = "9.9.0", default-features = false, features = ["deflate"] }

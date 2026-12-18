@@ -23,6 +23,7 @@ pub mod relief;
 pub mod segment;
 pub mod shade;
 pub mod suggest;
+pub mod swaps;
 pub mod texture;
 pub mod validation;
 pub mod watch;

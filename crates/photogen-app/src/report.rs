@@ -5,10 +5,9 @@
 use photogen_core::color::to_hex;
 use photogen_core::cutout::Part;
 use photogen_core::filament::Filament;
-use photogen_core::job::{Detail, Planned, SMALL_REGION_MM2, Settings};
+use photogen_core::job::{Detail, Planned, SMALL_REGION_MM2, Settings, border_in_force};
 use photogen_core::plan::ErrorStats;
-
-use crate::host::border_filament;
+use photogen_core::swaps::Sheet;
 
 /// One printed layer's line of the layer table.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -33,6 +32,11 @@ pub struct Report {
     /// For a print with levels, each with its share of the picture, its
     /// height and the texture over it.
     pub levels: Option<String>,
+    /// For each level with filaments of its own, what they are, how many
+    /// colors they print and what its slab is made of and lies on.
+    pub sets: Vec<String>,
+    /// For a print with levels, the mean color error over each.
+    pub level_errors: Option<String>,
     /// How far the base rises, when it follows a depth map or levels.
     pub texture: Option<String>,
     /// How much of the image a cutout keeps, in how many pieces, and its
@@ -57,6 +61,12 @@ pub struct Report {
     /// What the changes of filament cost beyond a toolchanger's, on a
     /// printer that feeds one nozzle.
     pub changes: Option<String>,
+    /// For a print of more filaments than the printer holds, each pause
+    /// for filaments to be changed: its height and what goes in where.
+    pub pauses: Vec<String>,
+    /// For a print that needs more filaments at once than the printer
+    /// holds, so that no loading prints it, a sentence saying so.
+    pub no_loading: Option<String>,
 }
 
 /// Errors as the command line words them.
@@ -119,8 +129,15 @@ impl Report {
             ),
             None => format!("{:.0} x {:.0}{tall} mm", size.width_mm(), size.height_mm()),
         };
+        let (pauses, no_loading) = pauses(planned, set, settings);
+        let stops = match (&planned.schedule, pauses.len()) {
+            (None, _) => format!("; more filaments at once than the {} holds", settings.printer.name),
+            (Some(_), 0) => String::new(),
+            (Some(_), 1) => "; pauses once to change filaments".into(),
+            (Some(_), n) => format!("; pauses {n} times to change filaments"),
+        };
         let headline = format!(
-            "{piece}; color error {:.1} mean, 95% under {:.1}; {} tool changes",
+            "{piece}; color error {:.1} mean, 95% under {:.1}; {} tool changes{stops}",
             stats.vs_source.mean,
             stats.vs_source.p95,
             stats.tool_changes()
@@ -147,7 +164,7 @@ impl Report {
         });
         let cutout = planned.cutout_summary().map(|(share, pieces)| {
             let edge = if settings.border_mm > 0.0 {
-                format!("with a {} mm border of {}", settings.border_mm, name(border_filament(settings, set)))
+                format!("with a {} mm border of {}", settings.border_mm, name(border_in_force(settings, set)))
             } else {
                 "with no border".to_string()
             };
@@ -231,6 +248,8 @@ impl Report {
             print,
             filaments,
             levels: planned.levels_line(&settings.levels),
+            sets: planned.sets_lines(&settings.levels, set),
+            level_errors: level_errors(planned, settings),
             texture,
             cutout,
             hang: planned.hang_words(),
@@ -251,6 +270,8 @@ impl Report {
                 stats.tool_changes()
             ),
             changes: settings.printer.changes_note(),
+            pauses,
+            no_loading,
         }
     }
 
@@ -259,6 +280,8 @@ impl Report {
         let mut lines = vec![self.print.clone(), "Filaments:".into()];
         lines.extend(self.filaments.iter().map(|f| format!("  {f}")));
         lines.extend(self.levels.clone());
+        lines.extend(self.sets.iter().cloned());
+        lines.extend(self.level_errors.clone());
         lines.extend(self.texture.clone());
         lines.extend(self.cutout.clone());
         lines.extend(self.hang.clone());
@@ -273,12 +296,70 @@ impl Report {
         );
         lines.push(self.total.clone());
         lines.extend(self.changes.clone());
+        lines.extend(self.pauses.iter().cloned());
+        lines.extend(self.no_loading.clone());
         lines
     }
 }
 
+/// For a print with levels, the mean color error over each, the ground
+/// first, as `simulate` prints it: for fewer than a dozen levels, past
+/// which the line would say little.
+fn level_errors(planned: &Planned, settings: &Settings) -> Option<String> {
+    let errors = planned.level_errors().filter(|_| settings.levels.len() < 12)?;
+    let named: Vec<String> = errors
+        .iter()
+        .enumerate()
+        .map(|(i, e)| match i.checked_sub(1).map(|l| settings.levels[l].name.as_str()) {
+            None => format!("the ground {e:.1}"),
+            Some("") => format!("level {i} {e:.1}"),
+            Some(name) => format!("{name} {e:.1}"),
+        })
+        .collect();
+    Some(format!("Mean color error vs source image by level: {}", named.join("; ")))
+}
+
+/// Each pause of a print that changes filaments partway up, as `simulate`
+/// prints it, from the sheet the export gives the person printing it; or,
+/// where no loading prints it, a sentence saying so.
+fn pauses(planned: &Planned, set: &[Filament], settings: &Settings) -> (Vec<String>, Option<String>) {
+    match &planned.schedule {
+        Some(schedule) if schedule.pauses() > 0 => {
+            let labels: Vec<String> = set.iter().map(Filament::label).collect();
+            let sheet = Sheet::of(schedule, &planned.volume(), &labels, &settings.printer, settings.first_layer_mm);
+            let holder = settings.printer.holder();
+            let lines = sheet
+                .pauses
+                .iter()
+                .enumerate()
+                .map(|(i, pause)| {
+                    let changes: Vec<String> = pause
+                        .changes
+                        .iter()
+                        .map(|(tool, out, put_in)| match out {
+                            Some(out) => format!("{holder} {} from {out} to {put_in}", tool + 1),
+                            None => format!("{holder} {} takes {put_in}", tool + 1),
+                        })
+                        .collect();
+                    format!("Pause {} of {}, with the print {:.2} mm tall: {}", i + 1, sheet.pauses.len(), pause.height_mm, changes.join("; "))
+                })
+                .collect();
+            (lines, None)
+        }
+        Some(_) => (Vec::new(), None),
+        None => (
+            Vec::new(),
+            Some(format!(
+                "No loading prints this: some layer needs more filaments at once than the {} holds. Choose no more for the print \
+                 than it holds, and give a level filaments of its own (\"Its own…\" on its row of the levels) to change them at a pause.",
+                settings.printer.name
+            )),
+        ),
+    }
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::pictures::tests::{filaments, image};
     use photogen_core::job::{Maps, Mode, Order, run};
@@ -345,7 +426,7 @@ mod tests {
         use photogen_core::levels::Level;
         let set = filaments();
         let maps = Maps { objects: vec![crate::pictures::tests::middle(120, 90)], ..Maps::default() };
-        let levels = vec![Level { height_mm: 1.0, name: "leaf".into() }];
+        let levels = vec![Level::named(1.0, "leaf")];
         let settings = Settings { width_mm: 32.0, levels, ..Settings::default() };
         let planned = run(&image(120, 90), &maps, &set, &settings).unwrap();
         let report = Report::of(&planned, &set, &settings);
@@ -353,14 +434,81 @@ mod tests {
         assert_eq!(Some(&line), planned.levels_line(&settings.levels).as_ref());
         assert!(line.contains("; leaf ") && line.contains(" at 1.04 mm (13 layers)"), "{line}");
         assert!(report.texture.as_ref().unwrap().starts_with("Levels and texture: the base rises up to 13 layers"));
-        // Said before the texture, as `simulate` prints them.
+        // The color error over each, by name.
+        let errors = planned.level_errors().unwrap();
+        assert_eq!(
+            report.level_errors.as_deref(),
+            Some(format!("Mean color error vs source image by level: the ground {:.1}; leaf {:.1}", errors[0], errors[1]).as_str())
+        );
+        // Said before the texture, as `simulate` prints them; with no
+        // filaments of its own, nothing of sets or pauses.
         let lines = report.lines();
         let at = |start: &str| lines.iter().position(|l| l.starts_with(start)).unwrap();
-        assert_eq!(at("Levels, bottom first") + 1, at("Levels and texture"));
+        assert_eq!(at("Levels, bottom first") + 1, at("Mean color error vs source image by level"));
+        assert_eq!(at("Mean color error vs source image by level") + 1, at("Levels and texture"));
+        assert!(report.sets.is_empty() && report.pauses.is_empty() && report.no_loading.is_none());
+        assert!(report.headline.ends_with(" tool changes"), "{}", report.headline);
         // Without levels there is no such line.
         let plain = Settings { levels: Vec::new(), ..settings };
         let planned = run(&image(120, 90), &maps, &set, &plain).unwrap();
         assert!(Report::of(&planned, &set, &plain).levels.is_none());
+        assert!(Report::of(&planned, &set, &plain).level_errors.is_none());
+    }
+
+    /// The test filaments and two more, red and blue, for a level of its own.
+    pub(crate) fn six() -> Vec<Filament> {
+        let mut set = filaments();
+        for (name, color) in [("Red", [200, 30, 30]), ("Blue", [30, 60, 200])] {
+            set.push(Filament { name: name.into(), color, td_mm: 2.0, ..set[0].clone() });
+        }
+        set
+    }
+
+    /// The middle of the picture on a level 0.96 mm up, planned with White,
+    /// Red and Blue on a slab of Red, on a print whose own filaments are
+    /// the first four, as the core's own test of such a level has it.
+    pub(crate) fn own_level() -> (Maps, Settings) {
+        use photogen_core::levels::{Level, OwnSet};
+        let maps = Maps { objects: vec![crate::pictures::tests::middle(120, 90)], ..Maps::default() };
+        let own = OwnSet { filaments: vec![1, 4, 5], base: 4, cover: Vec::new() };
+        let level = Level { filaments: Some(own), ..Level::named(0.96, "top") };
+        (maps, Settings { width_mm: 16.0, levels: vec![level], print_set: Some(4), ..Settings::default() })
+    }
+
+    #[test]
+    fn a_report_on_a_level_with_filaments_of_its_own_says_what_simulate_says_of_its_set_and_pauses() {
+        let (set, (maps, settings)) = (six(), own_level());
+        let planned = run(&image(120, 90), &maps, &set, &settings).unwrap();
+        let report = Report::of(&planned, &set, &settings);
+        assert_eq!(report.sets, planned.sets_lines(&settings.levels, &set));
+        assert!(report.sets[0].starts_with("Filaments of top: White, Red, Blue; "), "{:?}", report.sets);
+        // Every filament the job was given is listed, as `simulate` lists them.
+        assert_eq!(report.filaments.len(), 6);
+        // One pause, as the sheet the export gives says it.
+        let schedule = planned.schedule.as_ref().unwrap();
+        assert_eq!(schedule.pauses(), 1);
+        let [pause] = report.pauses.as_slice() else { panic!("one pause: {:?}", report.pauses) };
+        let labels: Vec<String> = set.iter().map(Filament::label).collect();
+        let sheet = Sheet::of(schedule, &planned.volume(), &labels, &settings.printer, settings.first_layer_mm);
+        assert!(pause.starts_with(&format!("Pause 1 of 1, with the print {:.2} mm tall: tool ", sheet.pauses[0].height_mm)), "{pause}");
+        assert!(pause.contains(" to Test Red") && pause.contains(" to Test Blue"), "{pause}");
+        assert!(report.headline.ends_with("; pauses once to change filaments"), "{}", report.headline);
+        // In `simulate`'s order: the sets and the errors by level after the
+        // levels, the pauses last.
+        let lines = report.lines();
+        let at = |start: &str| lines.iter().position(|l| l.starts_with(start)).unwrap();
+        assert_eq!(at("Levels, bottom first") + 1, at("Filaments of top"));
+        assert_eq!(at("Filaments of top") + 1, at("Mean color error vs source image by level"));
+        assert_eq!(lines.last(), Some(pause));
+
+        // Six filaments at once on four tools: no loading prints it, and
+        // the report says so instead of listing pauses.
+        let crowded = Settings { levels: Vec::new(), print_set: None, ..settings };
+        let planned = run(&image(120, 90), &Maps::default(), &set, &crowded).unwrap();
+        let report = Report::of(&planned, &set, &crowded);
+        assert!(report.pauses.is_empty());
+        assert!(report.no_loading.as_ref().unwrap().starts_with("No loading prints this: some layer needs more filaments at once than the Snapmaker U1 holds"));
+        assert!(report.headline.ends_with("; more filaments at once than the Snapmaker U1 holds"), "{}", report.headline);
     }
 
     #[test]

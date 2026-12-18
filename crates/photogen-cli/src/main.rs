@@ -13,14 +13,15 @@ use photogen_core::export::{PrintVolume, write_3mf};
 use photogen_core::filament::{Filament, Library, calibration_json};
 use photogen_core::frame::{self, FrameConfig, FrameFilaments, Panel, PrintFile, frame, sheet};
 use photogen_core::job::{self, Detail, Maps, Planned, SMALL_REGION_MM2, Settings, base_fits_layers};
-use photogen_core::levels::Level;
+use photogen_core::swaps::Sheet;
 use photogen_core::optics::{EstimateParams, Optics};
 use photogen_core::proof::{self, ColumnReading, black_level, expected, read_columns, reading_layout};
 use photogen_core::raster::LinearImage;
 use photogen_core::recipe::{EMPTY, StackConfig};
 use photogen_core::suggest::{SuggestOptions, suggest};
 use photogen_core::texture;
-use photogen_core::cutout::{BorderHeight, Hang, Part};
+use photogen_core::cutout::{BorderHeight, Hang, Part, SubjectMask};
+use photogen_io::levels::{SavedLevel, SavedSet};
 use photogen_io::{load_depth, load_image, load_mask, load_shading, save_depth, save_mask, to_rgb_image, write_3mf_file};
 use photogen_models::{ModelFile, Step};
 use std::sync::Mutex;
@@ -274,6 +275,15 @@ struct SimulateArgs {
     /// are laid down first, before any --level
     #[arg(long, value_name = "FILE")]
     levels: Option<PathBuf>,
+    /// Flat: filaments of a level's own, in place of the print's, as the
+    /// level's name (a --level's is its mask's file name without the
+    /// extension) or its number from 1, then the filaments, the first
+    /// making the level's slab: frog="cotton white,panchroma red". The
+    /// printer need not hold them beside --filaments: a level that stands
+    /// clear of everything below it is printed after a pause in which
+    /// they are put in. Repeat for more levels
+    #[arg(long, value_name = "LEVEL=NAMES")]
+    level_filaments: Vec<String>,
     /// Print only the subject, cut to its outline: a grayscale picture of
     /// the same view as the image, white where the subject is and black
     /// elsewhere. Nothing is printed outside it, not even the base
@@ -723,8 +733,10 @@ fn write_print(volume: &PrintVolume, bytes: &[u8], set: &[Filament], path: &Path
         bytes.len() as f64 / 1e6
     );
     println!(
-        "Slice with layer height {} mm, first layer height {} mm and 100% infill, and load:",
-        stack.layer_height, stack.first_layer
+        "Slice with layer height {} mm, first layer height {} mm and 100% infill{}",
+        stack.layer_height,
+        stack.first_layer,
+        if set.is_empty() { "." } else { ", and load:" }
     );
     for (i, f) in set.iter().enumerate() {
         println!("  filament {}: {}", i + 1, f.label());
@@ -741,9 +753,10 @@ fn export_print(volume: &PrintVolume, set: &[Filament], title: &str, path: &Path
 fn simulate(args: &SimulateArgs) -> Result<()> {
     let library = load_library(&args.library)?;
     let printer = args.printer.printer()?;
-    let set = select_filaments(&library, &args.filaments)?;
+    let mut set = select_filaments(&library, &args.filaments)?;
     printer::note_swaps(set.len(), &printer);
     printer::note_nozzle(&printer);
+    let own_count = set.len();
     let base = match &args.base {
         Some(query) => position_in(&library, &set, query, "--base")?,
         None => 0,
@@ -774,23 +787,43 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
     // A levels file's levels first, then each --level, a mask and a height
     // split at the last colon so that a path with a drive letter reads
     // whole, named after its file.
-    let mut levels = Vec::with_capacity(args.level.len());
-    let mut objects = Vec::with_capacity(args.level.len());
-    if let Some(path) = &args.levels {
-        for saved in photogen_io::levels::read_levels(path)? {
-            levels.push(saved.level());
-            objects.push(saved.mask);
-        }
-    }
+    let mut saved = match &args.levels {
+        Some(path) => photogen_io::levels::read_levels(path)?,
+        None => Vec::new(),
+    };
     for level in &args.level {
         let usage = || format!("--level takes a mask and a height in mm, such as frog.png:2, not {level:?}");
         let (path, mm) = level.rsplit_once(':').with_context(usage)?;
         let height_mm: f64 = mm.trim().parse().with_context(usage)?;
-        objects.push(load_mask(Path::new(path)).with_context(|| format!("reading the level mask {path}"))?);
+        let mask = load_mask(Path::new(path)).with_context(|| format!("reading the level mask {path}"))?;
         let name = Path::new(path).file_stem().map_or_else(|| path.to_string(), |n| n.to_string_lossy().into_owned());
-        levels.push(Level { height_mm, name });
+        saved.push(SavedLevel::new(name, height_mm, mask));
     }
-    let covered = args.cover.iter().map(|query| position_in(&library, &set, query, "--cover")).collect::<Result<Vec<_>>>()?;
+    // A level's own filaments, by its name or its number; the first named
+    // makes its slab, as the first of --filaments makes the print's base.
+    for own in &args.level_filaments {
+        let usage = || format!("--level-filaments takes a level and its filaments, such as frog=\"cotton white,red\", not {own:?}");
+        let (level, names) = own.split_once('=').with_context(usage)?;
+        let level = level.trim();
+        let at = match saved.iter().position(|l| l.name == level) {
+            Some(at) => at,
+            None => level.parse::<usize>().ok().and_then(|n| n.checked_sub(1)).filter(|&n| n < saved.len()).with_context(|| {
+                let names: Vec<&str> = saved.iter().map(|l| l.name.as_str()).collect();
+                format!("--level-filaments names the level {level:?}; the levels are {}, or their numbers from 1", names.join(", "))
+            })?,
+        };
+        let filaments: Vec<String> = names.split(',').map(|n| n.trim().to_string()).filter(|n| !n.is_empty()).collect();
+        if filaments.is_empty() {
+            bail!(usage());
+        }
+        saved[at].filaments = Some(SavedSet { filaments, ..SavedSet::default() });
+    }
+    // The print's own filaments first, then whatever the levels add.
+    let levels = photogen_io::levels::with_filaments(&saved, &library, &mut set)?;
+    let objects: Vec<SubjectMask> = saved.into_iter().map(|l| l.mask).collect();
+    let print_set = (set.len() > own_count).then_some(own_count);
+    let print = &set[..own_count];
+    let covered = args.cover.iter().map(|query| position_in(&library, print, query, "--cover")).collect::<Result<Vec<_>>>()?;
     if !covered.is_empty() && matches!(args.mode, Mode::Relief) {
         bail!("--cover applies to flat prints; a relief's columns stop at every height, so any layer can be on top");
     }
@@ -857,6 +890,7 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
         tab_blend_mm: args.tab_blend,
         tab_least_mm: args.tab_least,
         printer,
+        print_set,
     };
     if args.depth.is_some() && matches!(args.mode, Mode::Relief) {
         bail!("--depth applies to flat prints; a relief's height already carries its tones");
@@ -924,6 +958,21 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
         if let Some(line) = planned.levels_line(&settings.levels) {
             println!("{line}");
         }
+        for line in planned.sets_lines(&settings.levels, &set) {
+            println!("{line}");
+        }
+        if let (Some(errors), true) = (planned.level_errors(), settings.levels.len() < 12) {
+            let named: Vec<String> = errors
+                .iter()
+                .enumerate()
+                .map(|(i, e)| match i.checked_sub(1).map(|l| settings.levels[l].name.as_str()) {
+                    None => format!("the ground {e:.1}"),
+                    Some("") => format!("level {i} {e:.1}"),
+                    Some(name) => format!("{name} {e:.1}"),
+                })
+                .collect();
+            println!("Mean color error vs source image by level: {}", named.join("; "));
+        }
         println!(
             "{}: the base rises up to {tallest} layers ({:.2} mm) under the colors, {:.2} mm on average",
             if planned.levels.is_some() { "Levels and texture" } else { "Texture" },
@@ -953,10 +1002,7 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
         extra_images.push(("shaded.png", image::DynamicImage::ImageRgb8(to_rgb_image(&shaded))));
     }
     if let (Some(parts), Some((share, pieces))) = (&planned.cutout, planned.cutout_summary()) {
-        let border = match border_filament {
-            Some(f) => f,
-            None => neutral_extremes(&set)?.1,
-        };
+        let border = job::border_in_force(&settings, &set);
         let edge = if args.border > 0.0 {
             format!("with a {} mm border of {}", args.border, set[border].name)
         } else {
@@ -1103,6 +1149,31 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
     if let Some(note) = settings.printer.changes_note() {
         println!("{note}");
     }
+    match &planned.schedule {
+        Some(schedule) if schedule.pauses() > 0 => {
+            let volume = planned.volume();
+            let labels: Vec<String> = set.iter().map(Filament::label).collect();
+            let sheet = Sheet::of(schedule, &volume, &labels, &settings.printer, settings.first_layer_mm);
+            let holder = settings.printer.kind.holder();
+            for (i, pause) in sheet.pauses.iter().enumerate() {
+                let changes: Vec<String> = pause
+                    .changes
+                    .iter()
+                    .map(|(tool, out, put_in)| match out {
+                        Some(out) => format!("{holder} {} from {out} to {put_in}", tool + 1),
+                        None => format!("{holder} {} takes {put_in}", tool + 1),
+                    })
+                    .collect();
+                println!("Pause {} of {}, with the print {:.2} mm tall: {}", i + 1, sheet.pauses.len(), pause.height_mm, changes.join("; "));
+            }
+        }
+        Some(_) => {}
+        None => println!(
+            "No loading prints this: some layer needs more filaments at once than the {} holds. \
+             Give a level filaments of its own (--level-filaments) to change them at a pause.",
+            settings.printer.name
+        ),
+    }
 
     let out = match &args.out {
         Some(dir) => dir.clone(),
@@ -1157,7 +1228,23 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
         let title = args.image.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         check_base(&args.stack)?;
         let exported = planned.export(&set, &title, args.frame)?;
-        write_print(&exported.volume, &exported.threemf, &set, path, &args.stack)?;
+        match &exported.sheet {
+            // A print that pauses, or uses a level's own filaments, is
+            // loaded as its sheet says, not in the order they were given.
+            Some(sheet) => {
+                write_print(&exported.volume, &exported.threemf, &[], path, &args.stack)?;
+                let beside = photogen_io::sheet_path(path);
+                std::fs::write(&beside, sheet.text()).with_context(|| format!("writing {}", beside.display()))?;
+                println!("\n{}", sheet.text());
+                println!("Wrote this sheet to {}", beside.display());
+            }
+            // Loaded once, each filament in the tool of its number: those
+            // the printer has tools for, a level's own among them.
+            None => {
+                let held = if exported.schedule.is_some() { set.len().min(settings.printer.filaments) } else { set.len() };
+                write_print(&exported.volume, &exported.threemf, &set[..held], path, &args.stack)?
+            }
+        }
         report_description(&exported.description, &exported.preview, path)?;
     }
     Ok(())

@@ -439,12 +439,26 @@ fn exported(name: &str, result: Result<ExportedFile, String>) -> Event {
     if let Err(e) = download(name, bytes, "model/3mf") {
         return Event::Exported(Err(e));
     }
+    // A print that pauses comes with the sheet of its filament changes, a
+    // second download beside the 3MF, as the desktop writes it beside the
+    // file; the export's window shows it too, should the browser hold the
+    // second download back.
+    let sheet = file.sheet.map(|text| {
+        let beside = photogen_io::sheet_path(std::path::Path::new(name));
+        let sheet_name = beside.file_name().map_or_else(|| "swaps.txt".into(), |n| n.to_string_lossy().into_owned());
+        let said = match download(&sheet_name, text.as_bytes(), "text/plain") {
+            Ok(()) => format!("{sheet_name} (downloaded)"),
+            Err(e) => format!("{sheet_name} (not downloaded: {e})"),
+        };
+        (text, said.into())
+    });
     Event::Exported(Ok(ExportReport {
         size_mm: file.size_mm,
         megabytes: bytes.len() as f64 / 1e6,
         path: format!("{name} (downloaded)").into(),
         preview: None,
         description: None,
+        sheet,
     }))
 }
 
@@ -488,14 +502,7 @@ fn here(shared: &Rc<RefCell<Shared>>, ctx: &egui::Context, work: Work) {
                         }
                     }
                 };
-                let result = planned.export(&request.set, &request.title, request.framed).map_err(|e| e.to_string()).map(|e| {
-                    let volume = &e.volume;
-                    let [width, depth] = crate::pictures::printed_extent(volume);
-                    ExportedFile {
-                        size_mm: [width as f64 * volume.pixel_mm, depth as f64 * volume.pixel_mm, volume.thickness_mm()],
-                        threemf: e.threemf,
-                    }
-                });
+                let result = planned.export(&request.set, &request.title, request.framed).map(ExportedFile::of).map_err(|e| e.to_string());
                 exported(&name, result)
             }
         })

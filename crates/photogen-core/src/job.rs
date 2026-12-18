@@ -6,20 +6,21 @@
 use serde::{Deserialize, Serialize};
 
 use crate::Error;
-use crate::color::{Lab, linear_to_oklab};
+use crate::color::{Lab, as_viewed, linear_to_oklab};
 use crate::cutout::{self, BorderHeight, Hang, Hanging, Part, SubjectMask};
-use crate::export::{CornerShift, PrintVolume, write_3mf_with};
+use crate::export::{CornerShift, PartSpec, PrintVolume, write_3mf_parts, write_3mf_with};
 use crate::filament::Filament;
 use crate::frame::{FrameConfig, FrameFilaments, PrintFile, frame, neutral_extremes};
-use crate::levels::{self, Level, LevelMap, LevelRules};
+use crate::levels::{self, Level, LevelMap, LevelRules, OwnSet};
 use crate::optics::{EstimateParams, Optics};
 use crate::plan::{self, Plan, PlanOptions, PlanStats};
 use crate::proof;
 use crate::printer::{PrintSize, Printer};
 use crate::raster::LinearImage;
-use crate::recipe::{EMPTY, Palette, StackConfig, StackModel};
+use crate::recipe::{EMPTY, Palette, SetSpec, StackConfig, StackModel};
 use crate::relief::{ReliefOptions, plan_relief_watched};
 use crate::shade;
+use crate::swaps::{self, Band, Crowded, Schedule, Sheet, Slabs};
 use crate::texture::{self, DepthMap, Shaping, Steep, StepEdges};
 use crate::watch::{Stage, Watch, reached, unwatched};
 
@@ -218,6 +219,13 @@ pub struct Settings {
     /// largest print. A settings file without one was planned for the
     /// Snapmaker U1.
     pub printer: Printer,
+    /// How many of the filaments the job is given, from the first, are the
+    /// print's own: what the ground and every level without filaments of
+    /// its own ([`Level::filaments`]) is planned with, and what the base,
+    /// the covered filaments and a cutout's border are among. The rest are
+    /// there for the levels that name them. All of them when absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub print_set: Option<usize>,
 }
 
 impl Default for Settings {
@@ -265,6 +273,7 @@ impl Default for Settings {
             tab_blend_mm: 2.5,
             tab_least_mm: None,
             printer: Printer::default(),
+            print_set: None,
         }
     }
 }
@@ -329,6 +338,70 @@ impl Settings {
         }
     }
 
+    /// How many of `count` filaments are the print's own
+    /// ([`Settings::print_set`]).
+    pub fn print_set_of(&self, count: usize) -> usize {
+        self.print_set.unwrap_or(count).min(count)
+    }
+
+    /// Whether any level is planned with filaments of its own.
+    pub fn has_own_sets(&self) -> bool {
+        self.levels.iter().any(|level| level.filaments.is_some())
+    }
+
+    /// The layers each level's colors lie in and the filaments they are
+    /// made of, the ground first, for a print of `count` filaments whose
+    /// texture rises `texture_layers` over each level.
+    fn bands(&self, count: usize, texture_layers: usize) -> Vec<Band> {
+        let span = texture_layers + self.stack_config().color_layers;
+        let print: Vec<u8> = (0..self.print_set_of(count) as u8).collect();
+        self.level_layers()
+            .into_iter()
+            .enumerate()
+            .map(|(i, rise)| match i.checked_sub(1).and_then(|level| self.levels[level].filaments.as_ref()) {
+                Some(own) => Band { rise, top: rise + span, filaments: own.filaments.iter().map(|&f| f as u8).collect(), base: own.base as u8 },
+                None => Band { rise, top: rise + span, filaments: print.clone(), base: self.base as u8 },
+            })
+            .collect()
+    }
+
+    /// The filaments every layer of the print needs whatever its levels: a
+    /// cutout's border, which stands from the base to the subject's height.
+    fn always_needed(&self, filaments: &[Filament]) -> Vec<u8> {
+        if self.cutout && self.border_mm > 0.0 { vec![border_in_force(self, filaments) as u8] } else { Vec::new() }
+    }
+
+    /// The least height in mm at which level `level` (0 for the first of
+    /// [`Settings::levels`]) can stand, the other levels left where they
+    /// are, for the printer to hold the filaments every layer needs: clear
+    /// of the colors of every level below it that it does not share its
+    /// filaments with. `None` when no height does, or there is no such
+    /// level. Texture counts as these settings ask for it.
+    pub fn least_level_mm(&self, filaments: &[Filament], level: usize) -> Option<f64> {
+        if level >= self.levels.len() || self.levels.len() > levels::MAX_LEVELS || !self.owns_are_sound(filaments.len()) {
+            return None;
+        }
+        let texture = self.texture_shaping(self.pixel_in_force()).top_layers();
+        let bands = self.bands(filaments.len(), texture);
+        let limit = usize::from(EMPTY).saturating_sub(texture + self.stack_config().color_layers + 1);
+        let always = self.always_needed(filaments);
+        let rise = swaps::least_rise(&bands, level + 1, &always, self.printer.filaments, 0, limit)?;
+        Some(rise as f64 * self.layer_height_mm)
+    }
+
+    /// Whether every level's own filaments, the base and the border are
+    /// positions among `count` filaments, so that the rest can be worked out.
+    fn owns_are_sound(&self, count: usize) -> bool {
+        let shared = self.print_set_of(count);
+        let own = |own: &OwnSet| {
+            !own.filaments.is_empty() && own.filaments.iter().all(|&f| f < count) && own.filaments.contains(&own.base)
+        };
+        shared > 0
+            && self.base < shared
+            && self.border_filament.is_none_or(|f| f < count)
+            && self.levels.iter().filter_map(|level| level.filaments.as_ref()).all(own)
+    }
+
     /// The geometry of the stacks these settings ask for.
     pub fn stack_config(&self) -> StackConfig {
         let default_layers = match self.mode {
@@ -342,6 +415,24 @@ impl Settings {
             ..StackConfig::default()
         }
     }
+}
+
+/// Which of `filaments` makes a cutout's border under `settings`: the one
+/// asked for, or the lightest neutral one of the print's own filaments,
+/// among those every level with filaments of its own also has where there
+/// are any, so that it can stay in its tool from the base to the top.
+pub fn border_in_force(settings: &Settings, filaments: &[Filament]) -> usize {
+    if let Some(filament) = settings.border_filament {
+        return filament;
+    }
+    let shared = settings.print_set_of(filaments.len());
+    let in_every = |f: usize| settings.levels.iter().filter_map(|level| level.filaments.as_ref()).all(|own| own.filaments.contains(&f));
+    let mut candidates: Vec<usize> = (0..shared).filter(|&f| in_every(f)).collect();
+    if candidates.is_empty() {
+        candidates = (0..shared).collect();
+    }
+    let of: Vec<Filament> = candidates.iter().map(|&f| filaments[f].clone()).collect();
+    neutral_extremes(&of).map_or(settings.base, |(_, light)| candidates[light])
 }
 
 /// What is known about the scene besides its colors, each as a map that
@@ -374,6 +465,15 @@ pub struct Exported {
     pub description: PrintFile,
     /// How the print should look from above, frame and all.
     pub preview: LinearImage,
+    /// Which filament each tool holds through the print, frame included:
+    /// more than one stage when it pauses for filaments to be changed.
+    /// `None` when some layer needs more filaments at once than the printer
+    /// holds, and no loading can print it.
+    pub schedule: Option<Schedule>,
+    /// For a print that pauses for filaments to be changed, or whose
+    /// filaments are not loaded in the order given, what to load and what
+    /// to change at each pause.
+    pub sheet: Option<Sheet>,
 }
 
 /// Whether a base slab ends on one of the slicer's layer boundaries: a
@@ -525,6 +625,35 @@ pub struct LevelUse {
     pub texture: usize,
 }
 
+/// How one level with filaments of its own was planned.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SetUse {
+    /// The level, as a [`LevelMap`] numbers it: 1 for the first object.
+    pub level: usize,
+    /// Its filaments, among those the job was given.
+    pub filaments: Vec<usize>,
+    /// Which of them its slab is made of.
+    pub base: usize,
+    /// Distinct colors its filaments can print on its slab.
+    pub colors: usize,
+    /// The darkest and lightest of them, as seen, 0 to 1.
+    pub lightness: [f32; 2],
+    /// With [`Order::Slabs`], its filaments bottom to top.
+    pub slab_order: Option<Vec<usize>>,
+    /// Layers of its own base directly under its colors, before any
+    /// texture: its slab. Its whole rise where its base is the print's.
+    pub slab_layers: usize,
+    /// The filament its slab lies on, where that is not its own base's:
+    /// what shows through a slab too thin to hide it.
+    pub stands_on: Option<usize>,
+    /// How light its bare slab is, as seen, 0 to 1, and how light a whole
+    /// base of the same filament would be: the further apart, the more of
+    /// what is under the slab shows, and the less of the filaments' range
+    /// the level has.
+    pub slab_lightness: f32,
+    pub base_lightness: f32,
+}
+
 /// A planned print and what is needed to show, judge and export it.
 #[derive(Clone, Debug)]
 pub struct Planned {
@@ -556,6 +685,16 @@ pub struct Planned {
     pub outline: Option<CornerShift>,
     /// For a cutout with a hole or loop to hang it by, where that is.
     pub hang: Option<Hanging>,
+    /// How each level with filaments of its own was planned, in order.
+    pub sets: Vec<SetUse>,
+    /// How many of the job's filaments are the print's own.
+    pub print_set: usize,
+    /// The printer it was planned for.
+    pub printer: Printer,
+    /// Which filament each tool holds through the print, with a pause
+    /// between each stage and the next for filaments to be changed. `None`
+    /// when some layer needs more filaments at once than the printer holds.
+    pub schedule: Option<Schedule>,
 }
 
 impl Planned {
@@ -720,6 +859,24 @@ impl Planned {
         Some(uses)
     }
 
+    /// For a print with levels, the mean color error against the source
+    /// image over each, the ground first, as [`delta_e`](crate::color::delta_e),
+    /// counting only the pixels that carry the image; 0 for a level nothing
+    /// stands on. It says how well each level's filaments suit its part of
+    /// the picture.
+    pub fn level_errors(&self) -> Option<Vec<f32>> {
+        let levels = self.levels.as_ref()?;
+        let errors = self.errors();
+        let mut sums = vec![(0.0f64, 0usize); levels.layers.len()];
+        for p in (0..levels.labels.len()).filter(|&p| self.is_image(p)) {
+            if let Some((sum, count)) = sums.get_mut(usize::from(levels.labels[p])) {
+                *sum += f64::from(errors[p]);
+                *count += 1;
+            }
+        }
+        Some(sums.into_iter().map(|(sum, count)| (sum / count.max(1) as f64) as f32).collect())
+    }
+
     /// For a print with levels, a line naming each, the ground first, with
     /// its share of the picture (of the subject in a cutout), its height and
     /// the texture over it, as `simulate` prints it. `levels` are those it
@@ -799,19 +956,124 @@ impl Planned {
         let base_layers = usize::from(self.config.base_thickness_mm > 0.0);
         let mut image_px = [0, 0, volume.width, volume.height];
         let mut swatches_px = Vec::new();
+        let mut schedule = self.schedule.clone();
         if framed {
-            let (dark, light) = neutral_extremes(filaments)
+            // The frame is drawn with the print's own filaments, which are
+            // in the tools of their own numbers from the first layer, and
+            // shows those; a print no loading can print shows them all.
+            let count = match &schedule {
+                Some(_) => self.print_set.min(self.printer.filaments).min(filaments.len()),
+                None => filaments.len(),
+            };
+            let (dark, light) = neutral_extremes(&filaments[..count])
                 .ok_or_else(|| Error::InvalidPrint("a frame needs filaments to draw it with".into()))?;
-            let with = FrameFilaments { base: self.base, dark, light, count: filaments.len() };
+            let with = FrameFilaments { base: self.base, dark, light, count };
             let framed = frame(&volume, base_layers, with, &FrameConfig::default())?;
             (volume, image_px, swatches_px) = (framed.volume, framed.image_px, framed.swatches_px);
+            if schedule.is_some() {
+                let with_frame = Schedule::plan(&swaps::used(&volume), self.printer.filaments).map_err(|crowded| {
+                    let names: Vec<&str> =
+                        crowded.filaments.iter().filter_map(|&f| filaments.get(usize::from(f))).map(|f| f.name.as_str()).collect();
+                    Error::InvalidPrint(format!(
+                        "with its frame, which shows each of the print's own filaments, one layer needs {} filaments at once ({}) and the {} holds {}",
+                        crowded.filaments.len(),
+                        names.join(", "),
+                        self.printer.name,
+                        self.printer.filaments
+                    ))
+                })?;
+                schedule = Some(with_frame);
+            }
         }
         let labels: Vec<String> = filaments.iter().map(Filament::label).collect();
-        let threemf = write_3mf_with(&volume, &labels, title, self.outline.as_ref())?;
+        let mut sheet = None;
+        let threemf = match &schedule {
+            // Loaded once, each filament in the tool of its number: one
+            // part a filament, as every print without a pause is written.
+            Some(schedule) if !schedule.as_given() => {
+                let parts = self.parts(schedule, &volume, &labels);
+                let made = Sheet::of(schedule, &volume, &labels, &self.printer, self.first_layer_mm);
+                // The pauses go in the file, for the slicers that read them.
+                let pauses = made.pauses_xml();
+                let extras: &[(&str, &str)] = if made.pauses.is_empty() { &[] } else { &[(swaps::PAUSES_PATH, &pauses)] };
+                let threemf = write_3mf_parts(&volume, &parts, title, self.outline.as_ref(), extras)?;
+                sheet = Some(made);
+                threemf
+            }
+            _ => write_3mf_with(&volume, &labels, title, self.outline.as_ref())?,
+        };
         let description = PrintFile::new(labels, &volume, base_layers, self.base, image_px, swatches_px);
         let optics: Vec<Optics> = filaments.iter().map(|f| f.optics(&EstimateParams::default())).collect();
         let preview = proof::preview(&description, &optics);
-        Ok(Exported { volume, threemf, description, preview })
+        Ok(Exported { volume, threemf, description, preview, schedule, sheet })
+    }
+
+    /// The parts a print whose tools change filament is exported as: one
+    /// for each stretch of layers a filament stays in one tool, named for
+    /// the filament, the tool and the pauses it lies between.
+    fn parts(&self, schedule: &Schedule, volume: &PrintVolume, labels: &[String]) -> Vec<PartSpec> {
+        let mut heights = vec![0.0];
+        for layer in &volume.layers {
+            heights.push(heights[heights.len() - 1] + layer.thickness_mm);
+        }
+        let holder = self.printer.kind.holder();
+        schedule
+            .holdings()
+            .into_iter()
+            .map(|holding| {
+                let (from, until) = (holding.layers.start, holding.layers.end);
+                let when = match (from > 0, until < volume.layers.len()) {
+                    (false, false) => String::new(),
+                    (true, false) => format!(", from the pause at {:.2} mm", heights[from]),
+                    (false, true) => format!(", until the pause at {:.2} mm", heights[until]),
+                    (true, true) => format!(", between the pauses at {:.2} and {:.2} mm", heights[from], heights[until]),
+                };
+                let label = labels.get(usize::from(holding.filament)).map_or("", String::as_str);
+                PartSpec {
+                    filament: holding.filament,
+                    layers: holding.layers,
+                    name: format!("{label} ({holder} {}{when})", holding.tool + 1),
+                    extruder: holding.tool + 1,
+                }
+            })
+            .collect()
+    }
+
+    /// For a print whose levels have filaments of their own, a line for
+    /// each such level: its filaments, how many colors they print on its
+    /// slab, and what the slab is made of and lies on. `levels` and
+    /// `filaments` are those it was planned with.
+    pub fn sets_lines(&self, levels: &[Level], filaments: &[Filament]) -> Vec<String> {
+        let name = |f: usize| filaments.get(f).map_or("?", |f| f.name.as_str());
+        self.sets
+            .iter()
+            .map(|set| {
+                let names: Vec<&str> = set.filaments.iter().map(|&f| name(f)).collect();
+                let slab_mm = set.slab_layers as f64 * self.config.layer_height_mm;
+                let slab = match set.stands_on {
+                    Some(below) => format!(
+                        "on a {slab_mm:.2} mm slab of {} over {}, lightness {:.0} of 100 as seen where a whole base of it is {:.0}",
+                        name(set.base),
+                        name(below),
+                        100.0 * set.slab_lightness,
+                        100.0 * set.base_lightness
+                    ),
+                    None => format!("on the print's base of {}", name(set.base)),
+                };
+                let order = match &set.slab_order {
+                    Some(order) => format!("; slab order, bottom to top: {}", order.iter().map(|&f| name(f)).collect::<Vec<_>>().join(", ")),
+                    None => String::new(),
+                };
+                format!(
+                    "Filaments of {}: {}; {} colors, lightness {:.0}-{:.0} of 100 as seen, {slab}{order}",
+                    level_name(levels, set.level),
+                    names.join(", "),
+                    set.colors,
+                    100.0 * set.lightness[0],
+                    100.0 * set.lightness[1]
+                )
+            })
+            .collect()
     }
 
     /// The print as a grid of filament choices, base slab included. What a
@@ -890,6 +1152,14 @@ pub fn run_watched(
                 .into(),
         ));
     }
+    if settings.print_set.is_some_and(|shared| shared == 0 || shared > filaments.len()) {
+        return Err(Error::InvalidStack("the print's own filaments are the first of those given, and at least one".into()));
+    }
+    let shared = settings.print_set_of(filaments.len());
+    if settings.base >= shared || settings.cover.iter().any(|&f| f >= shared) {
+        return Err(Error::InvalidStack("the base and the covered filaments must be among the print's own filaments".into()));
+    }
+    let print_filaments = &filaments[..shared];
 
     let shaping = settings.texture_shaping(settings.pixel_in_force());
     let rise = shaping.top_layers();
@@ -934,6 +1204,28 @@ pub fn run_watched(
             Some(&maps.objects)
         }
     };
+    let own_sets = objects.is_some() && settings.has_own_sets();
+    if own_sets {
+        for (i, level) in settings.levels.iter().enumerate() {
+            let Some(own) = &level.filaments else { continue };
+            let name = level_name(&settings.levels, i + 1);
+            let listed_once = own.filaments.iter().enumerate().all(|(n, f)| !own.filaments[..n].contains(f));
+            if own.filaments.is_empty() || own.filaments.iter().any(|&f| f >= filaments.len()) || !listed_once {
+                return Err(Error::InvalidStack(format!("the filaments of {name} must each be one of the print's, listed once")));
+            }
+            if !own.filaments.contains(&own.base) || own.cover.iter().any(|f| !own.filaments.contains(f)) {
+                return Err(Error::InvalidStack(format!("the base and the covered filaments of {name} must be among its own filaments")));
+            }
+            if own.filaments.len() > printer.filaments {
+                return Err(Error::InvalidStack(format!(
+                    "{name} has {} filaments of its own and the {} holds {} at once",
+                    own.filaments.len(),
+                    printer.name,
+                    printer.filaments
+                )));
+            }
+        }
+    }
     let lift = if objects.is_some() { settings.level_layers().into_iter().max().unwrap_or(0) } else { 0 };
     if rise + lift + settings.stack_config().color_layers >= usize::from(EMPTY) {
         return Err(Error::InvalidStack(format!("a column can be at most {} layers tall", EMPTY - 1)));
@@ -989,12 +1281,36 @@ pub fn run_watched(
     if settings.fit_to_subject && keep.is_none() {
         return Err(Error::InvalidPrint("fitting the print to its subject needs a cutout".into()));
     }
-    let border_filament = match settings.border_filament {
-        Some(f) if f >= filaments.len() => {
-            return Err(Error::InvalidStack("the border must be one of the print's filaments".into()));
+    if settings.border_filament.is_some_and(|f| f >= filaments.len()) {
+        return Err(Error::InvalidStack("the border must be one of the print's filaments".into()));
+    }
+    let border_filament = border_in_force(settings, filaments);
+    if !own_sets && border_filament >= shared {
+        return Err(Error::InvalidStack("the border must be one of the print's own filaments, or of a level's".into()));
+    }
+    // What each level with filaments of its own stands on, and whether the
+    // printer can hold what every layer then needs.
+    let slabs = match own_sets {
+        true => {
+            let bands = settings.bands(filaments.len(), rise);
+            let always = settings.always_needed(filaments);
+            let slabs = swaps::slabs(&bands, &always, printer.filaments).map_err(|crowded| {
+                // The level to raise: the highest of those whose colors the
+                // crowded layer lies in.
+                let layer = crowded.layer.unwrap_or(0);
+                let raise = (1..bands.len()).filter(|&i| bands[i].rise <= layer && layer < bands[i].top).max_by_key(|&i| bands[i].rise);
+                let advice = match raise.and_then(|i| settings.least_level_mm(filaments, i - 1).map(|mm| (i, mm))) {
+                    Some((i, mm)) => format!(
+                        ": levels whose colors share layers must share filaments, or stand clear of each other; {} would stand clear at {mm:.2} mm",
+                        level_name(&settings.levels, i)
+                    ),
+                    None => ": levels whose colors share layers must share filaments".to_string(),
+                };
+                Error::InvalidPrint(format!("{}{advice}", crowded_words(&crowded, filaments, settings)))
+            })?;
+            Some((bands, slabs))
         }
-        Some(f) => f,
-        None => neutral_extremes(filaments).map_or(settings.base, |(_, light)| light),
+        false => None,
     };
 
     reached(watch, Stage::Sizing)?;
@@ -1115,9 +1431,33 @@ pub fn run_watched(
         None => &source,
     };
 
-    let (plan, model, mut detail) = match settings.mode {
-        Mode::Flat => {
+    let options = PlanOptions {
+        fit_lightness: settings.fit_lightness,
+        dither: settings.dither,
+        smoothness: settings.smoothness_in_force(),
+        min_region_px: area_px(settings.min_region_in_force()),
+    };
+    // With filaments of their own, levels are told apart before anything is
+    // planned, by the picture itself, and each set plans its own.
+    let mut own_labels = None;
+    let mut sets = Vec::new();
+    let (plan, model, mut detail) = match (settings.mode, objects, &slabs) {
+        (Mode::Flat, Some(objects), Some((bands, slabs))) => {
             reached(watch, Stage::Colors)?;
+            let (width, height) = (size.width_px, size.height_px);
+            let guide: Vec<Lab> = planning.pixels.iter().map(|&p| linear_to_oklab(p)).collect();
+            let rules = LevelRules { min_width_px: px(levels::MIN_WIDTH_MM), speck_px: area_px(cutout::SPECK_MM2) };
+            let masks: Vec<SubjectMask> = objects.iter().map(|mask| mask.fitted(crop, width, height)).collect();
+            let labels = levels::assign(&masks, width, height, kept.as_deref(), Some(&guide), &rules);
+            let job = SetsJob { source: &source, labels: &labels, filaments, settings, shared, config: &config, params: &params, bands, slabs, options: &options };
+            let planned = plan_sets(&job, watch)?;
+            own_labels = Some(labels);
+            sets = planned.sets;
+            (planned.plan, planned.model, planned.detail)
+        }
+        (Mode::Flat, ..) => {
+            reached(watch, Stage::Colors)?;
+            let filaments = print_filaments;
             let (palette, slab_order) = match settings.order {
                 Order::Free => {
                     (Palette::build_limited(filaments, settings.base, &config, &params, None, &settings.cover)?, None)
@@ -1142,17 +1482,12 @@ pub fn run_watched(
                     (palette, Some(order))
                 }
             };
-            let options = PlanOptions {
-                fit_lightness: settings.fit_lightness,
-                dither: settings.dither,
-                smoothness: settings.smoothness_in_force(),
-                min_region_px: area_px(settings.min_region_in_force()),
-            };
             let plan = plan::plan_watched(planning, &palette, &options, watch)?;
             let detail = Detail::Flat { colors: palette.len(), lightness: palette.lightness_range(), slab_order };
             (plan, palette.model, detail)
         }
-        Mode::Relief => {
+        (Mode::Relief, ..) => {
+            let filaments = print_filaments;
             let defaults = ReliefOptions::default();
             let options = ReliefOptions {
                 ramps: settings.ramps,
@@ -1178,14 +1513,28 @@ pub fn run_watched(
             // Lines between levels, and texture's steps within each, keep
             // to the edges between the colors the level print gives.
             let guide = plan.predicted_lab(&model);
-            let rules = LevelRules { min_width_px: px(levels::MIN_WIDTH_MM), speck_px: area_px(cutout::SPECK_MM2) };
-            let masks: Vec<SubjectMask> = objects.iter().map(|mask| mask.fitted(crop, width, height)).collect();
-            let labels = levels::assign(&masks, width, height, kept.as_deref(), Some(&guide), &rules);
+            let labels = match own_labels.take() {
+                Some(labels) => labels,
+                None => {
+                    let rules = LevelRules { min_width_px: px(levels::MIN_WIDTH_MM), speck_px: area_px(cutout::SPECK_MM2) };
+                    let masks: Vec<SubjectMask> = objects.iter().map(|mask| mask.fitted(crop, width, height)).collect();
+                    levels::assign(&masks, width, height, kept.as_deref(), Some(&guide), &rules)
+                }
+            };
             let layers = settings.level_layers();
             let map = depth.map(|depth| depth.fitted(crop, width, height));
             let heights = levels::rise(&labels, &layers, width, height, map.as_ref(), Some(&guide), &shaping);
+            let raised = match &slabs {
+                // Each level stands on what was decided for it, and its
+                // texture on more of its own base.
+                Some((bands, slabs)) => texture::raise_on(&plan, &heights, &|p, z| match usize::from(labels[p]) {
+                    level if level < bands.len() => slabs.under[level].get(z).copied().unwrap_or(bands[level].base),
+                    _ => settings.base as u8,
+                }),
+                None => texture::raise(&plan, &heights, settings.base as u8),
+            };
             level_map = Some(LevelMap { labels, layers });
-            (texture::raise(&plan, &heights, settings.base as u8), Some(heights))
+            (raised, Some(heights))
         }
         (None, Some(depth)) => {
             reached(watch, Stage::Texture)?;
@@ -1386,7 +1735,7 @@ pub fn run_watched(
         Some(cut) => plan::stats_within(&plan, &model, &source, area_px(SMALL_REGION_MM2), cut),
         None => plan::stats(&plan, &model, &source, area_px(SMALL_REGION_MM2)),
     };
-    Ok(Planned {
+    let mut planned = Planned {
         size,
         config,
         first_layer_mm: settings.first_layer_mm,
@@ -1407,7 +1756,183 @@ pub fn run_watched(
         }),
         cutout: parts,
         hang,
-    })
+        sets,
+        print_set: shared,
+        printer: printer.clone(),
+        schedule: None,
+    };
+    match Schedule::plan(&swaps::used(&planned.volume()), printer.filaments) {
+        Ok(schedule) => planned.schedule = Some(schedule),
+        // A plain print of more filaments than the printer holds is still
+        // planned, to be looked at; one made for changing filaments has to
+        // be printable.
+        Err(crowded) if own_sets => return Err(Error::InvalidPrint(crowded_words(&crowded, filaments, settings))),
+        Err(_) => {}
+    }
+    Ok(planned)
+}
+
+/// What a level is called in a message: its name, or its place among the
+/// levels, the ground being 0.
+fn level_name(levels: &[Level], level: usize) -> String {
+    match level.checked_sub(1).and_then(|i| levels.get(i)) {
+        None => "the ground".to_string(),
+        Some(named) if !named.name.is_empty() => named.name.clone(),
+        Some(_) => format!("level {level}"),
+    }
+}
+
+/// A sentence saying which layer needs more filaments than the printer
+/// holds, and which.
+pub fn crowded_words(crowded: &Crowded, filaments: &[Filament], settings: &Settings) -> String {
+    let names: Vec<&str> = crowded.filaments.iter().filter_map(|&f| filaments.get(usize::from(f))).map(|f| f.name.as_str()).collect();
+    let at = match crowded.layer {
+        None => "The base".to_string(),
+        Some(layer) => format!("The layer {:.2} mm up", settings.base_thickness_mm + layer as f64 * settings.layer_height_mm),
+    };
+    format!(
+        "{at} needs {} filaments at once ({}) and the {} holds {}",
+        crowded.filaments.len(),
+        names.join(", "),
+        settings.printer.name,
+        settings.printer.filaments
+    )
+}
+
+/// How much less light a level's darkest tone must reflect than the
+/// print's, as a share of it, for the level's to be what is taken for
+/// black: the same black filament on another slab differs by less.
+const SAME_BLACK: f64 = 0.9;
+
+/// What planning each filament set of a print on levels needs.
+struct SetsJob<'a> {
+    /// The picture at the print's size.
+    source: &'a LinearImage,
+    /// The level each pixel stands on.
+    labels: &'a [u8],
+    filaments: &'a [Filament],
+    settings: &'a Settings,
+    /// How many of the filaments are the print's own.
+    shared: usize,
+    config: &'a StackConfig,
+    params: &'a EstimateParams,
+    bands: &'a [Band],
+    slabs: &'a Slabs,
+    options: &'a PlanOptions,
+}
+
+struct SetsPlanned {
+    plan: Plan,
+    model: StackModel,
+    detail: Detail,
+    sets: Vec<SetUse>,
+}
+
+/// Plans a print whose levels have filaments of their own: the print's own
+/// set over the ground and the levels without, and each other level with
+/// its set on its slab, every one from the picture with the rest of it
+/// filled in with its own mean color, as a cutout is planned, so that each
+/// set's tones are fitted to its own part. All of them are seen against one
+/// black, that of the set that prints the darkest tone, since they are seen
+/// together.
+fn plan_sets(job: &SetsJob, watch: Watch) -> Result<SetsPlanned, Error> {
+    let SetsJob { source, labels, filaments, settings, config, params, bands, slabs, .. } = *job;
+    let depth = config.color_layers;
+    let on_base = StackModel::new(filaments, settings.base, config, params);
+    let print: Vec<usize> = (0..job.shared).collect();
+    struct Group<'a> {
+        /// The level it is the set of; 0 for the print's own.
+        level: usize,
+        allowed: &'a [usize],
+        base: usize,
+        cover: &'a [usize],
+        /// What its colors lie on reflects.
+        under: [f64; 3],
+    }
+    let mut groups = vec![Group { level: 0, allowed: &print, base: settings.base, cover: &settings.cover, under: on_base.base_reflectance() }];
+    for (i, level) in settings.levels.iter().enumerate() {
+        if let Some(own) = &level.filaments {
+            let under = on_base.under(&slabs.under[i + 1]);
+            groups.push(Group { level: i + 1, allowed: &own.filaments, base: own.base, cover: &own.cover, under });
+        }
+    }
+    // Seen together, the sets share one black: that of whichever prints
+    // the darkest tone, the print's own unless a level's is clearly darker.
+    // (The least any of them reflects in any one channel would let a
+    // saturated filament of one set, dark in one channel only, turn
+    // another set's black to gray.)
+    let mut darkest = &groups[0];
+    for group in &groups[1..] {
+        let tone = |g: &Group| on_base.darkest_tone(g.allowed, g.under, depth);
+        if tone(group) < SAME_BLACK * tone(darkest) {
+            darkest = group;
+        }
+    }
+    let model = on_base.with_black_level(on_base.darkest(darkest.allowed, darkest.under, depth));
+    let group_of = |label: u8| groups.iter().position(|g| g.level > 0 && g.level == usize::from(label)).unwrap_or(0);
+    let lightness = |reflectance: [f64; 3]| linear_to_oklab(as_viewed(reflectance, model.black_level()))[0];
+
+    let mut whole: Option<Plan> = None;
+    let mut detail = None;
+    let mut sets = Vec::new();
+    for (g, group) in groups.iter().enumerate() {
+        let region: Vec<bool> = labels.iter().map(|&l| l != levels::OUTSIDE && group_of(l) == g).collect();
+        let any = region.contains(&true);
+        let spec = SetSpec { allowed: group.allowed, base: group.base, order: None, covered: group.cover };
+        let on = model.standing_on(group.under);
+        let (palette, slab_order) = match settings.order {
+            Order::Free => (Palette::build_on(filaments, on, config, &spec)?, None),
+            Order::Slabs => {
+                let colors: Vec<Lab> =
+                    source.pixels.iter().zip(&region).filter(|(_, r)| **r || !any).map(|(&p, _)| linear_to_oklab(p)).collect();
+                let stride = (colors.len() / ORDER_SEARCH_SAMPLES).max(1);
+                let sample: Vec<Lab> = colors.into_iter().step_by(stride).collect();
+                let (palette, order) = Palette::build_best_ordered_on(filaments, on, config, &spec, &sample)?;
+                (palette, Some(order))
+            }
+        };
+        if g == 0 {
+            detail = Some(Detail::Flat { colors: palette.len(), lightness: palette.lightness_range(), slab_order: slab_order.clone() });
+        } else {
+            let (level, band) = (group.level, &bands[group.level]);
+            let from = slabs.from[level];
+            let stands_on = match from.checked_sub(1) {
+                Some(below) => Some(usize::from(slabs.under[level][below])),
+                None => Some(settings.base),
+            }
+            .filter(|&f| f != group.base);
+            let whole_base = filaments[group.base].optics(params).layer(config.base_thickness_mm).over([config.backing_reflectance; 3]);
+            sets.push(SetUse {
+                level,
+                filaments: group.allowed.to_vec(),
+                base: group.base,
+                colors: palette.len(),
+                lightness: palette.lightness_range(),
+                slab_order,
+                slab_layers: band.rise - from,
+                stands_on,
+                slab_lightness: lightness(group.under),
+                base_lightness: lightness(whole_base),
+            });
+        }
+        // A level nothing stands on has nothing to plan.
+        if !any && g > 0 {
+            continue;
+        }
+        let picture = if any { cutout::fill_outside(source, &region) } else { source.clone() };
+        let plan = plan::plan_watched(&picture, &palette, job.options, watch)?;
+        match &mut whole {
+            None => whole = Some(plan),
+            Some(whole) => {
+                for p in (0..region.len()).filter(|&p| region[p]) {
+                    whole.stacks[p * depth..(p + 1) * depth].copy_from_slice(&plan.stacks[p * depth..(p + 1) * depth]);
+                    whole.target[p] = plan.target[p];
+                }
+            }
+        }
+    }
+    let (Some(plan), Some(detail)) = (whole, detail) else { unreachable!("the print's own set is always planned") };
+    Ok(SetsPlanned { plan, model, detail, sets })
 }
 
 /// `values`, `width` by `height` pixels of `chunk` values each, with
@@ -2771,5 +3296,205 @@ mod tests {
         assert!(refused(Settings { mode: Mode::Relief, cover: vec![1], ..small() }));
         assert!(refused(Settings { width_mm: 400.0, ..small() }));
         assert!(!refused(Settings { cover: vec![1], order: Order::Slabs, ..small() }));
+    }
+
+    /// The four filaments and two more, for a level of its own.
+    fn six() -> Vec<Filament> {
+        let mut set = filaments();
+        for (name, color) in [("Red", [200, 30, 30]), ("Blue", [30, 60, 200])] {
+            set.push(Filament { name: name.into(), color, td_mm: 2.0, ..set[0].clone() });
+        }
+        set
+    }
+
+    /// The small object over the top of the picture on a level 0.96 mm up,
+    /// planned with White, Red and Blue on a slab of Red, on a print
+    /// whose own filaments are the first four.
+    fn own_level() -> (Maps, Settings) {
+        let maps = Maps { objects: vec![block(45..75, 21..54)], ..Maps::default() };
+        let own = OwnSet { filaments: vec![1, 4, 5], base: 4, cover: Vec::new() };
+        let level = Level { height_mm: 0.96, name: "top".into(), filaments: Some(own) };
+        (maps, Settings { levels: vec![level], print_set: Some(4), ..small() })
+    }
+
+    #[test]
+    fn a_level_with_filaments_of_its_own_is_planned_with_them_on_a_slab_of_its_base() {
+        let (image, filaments) = (image(120, 90), six());
+        let (maps, settings) = own_level();
+        let planned = run(&image, &maps, &filaments, &settings).unwrap();
+        let labels = &planned.levels.as_ref().unwrap().labels;
+        let depth = planned.plan.depth;
+        assert_eq!(depth, 12 + 5);
+        for (p, &label) in labels.iter().enumerate() {
+            let column = &planned.plan.stacks[p * depth..(p + 1) * depth];
+            if label == 1 {
+                // The print's base as high as the ground's colors, whose
+                // filaments fill the printer, then its own base, then its
+                // colors of its own filaments.
+                assert_eq!(column[..5], [0; 5]);
+                assert_eq!(column[5..12], [4; 7]);
+                assert!(column[12..].iter().all(|f| [1, 4, 5].contains(f)), "{column:?}");
+            } else {
+                assert!(column[..5].iter().all(|&f| f < 4), "{column:?}");
+                assert!(column[5..].iter().all(|&f| f == EMPTY));
+            }
+        }
+        assert!(labels.iter().filter(|&&l| l == 1).count() > 80);
+        // What is said of the set: a slab of seven layers over the print's
+        // black, darker than a whole base of red would be.
+        let [set] = planned.sets.as_slice() else { panic!("one set: {:?}", planned.sets) };
+        assert_eq!((set.level, set.slab_layers, set.stands_on, set.base), (1, 7, Some(0), 4));
+        assert!(set.slab_lightness < set.base_lightness && set.slab_lightness > 0.2, "{set:?}");
+        let lines = planned.sets_lines(&settings.levels, &filaments);
+        assert!(lines[0].starts_with("Filaments of top: White, Red, Blue; ") && lines[0].contains("on a 0.56 mm slab of Red over Black"), "{lines:?}");
+        // The colors are predicted from the columns as they are printed,
+        // slab and all, and the level's are judged with the rest.
+        assert_eq!(planned.errors().len(), labels.len());
+        assert!(planned.stats.vs_source.mean < 15.0, "{}", planned.stats.vs_source.mean);
+
+        // One pause, before the first layer of the slab: red and blue go
+        // in where black and yellow were, and the white stays.
+        let errors = planned.level_errors().unwrap();
+        assert!(errors.len() == 2 && errors.iter().all(|&e| e > 0.0 && e < 40.0), "{errors:?}");
+        let schedule = planned.schedule.as_ref().unwrap();
+        assert_eq!(schedule.pauses(), 1);
+        assert_eq!(schedule.stages[1].from_layer, 6);
+        assert_eq!(schedule.stages[0].holds, [Some(0), Some(1), Some(2), Some(3)]);
+        assert_eq!(schedule.stages[1].holds[1], Some(1));
+        let put_in: Vec<u8> = schedule.changes(1).iter().map(|c| c.put_in).collect();
+        assert_eq!(put_in, [4, 5]);
+
+        // Exported, each filament is a part for each tool it is in, on one
+        // of the printer's four extruders, named for where it pauses.
+        let exported = planned.export(&filaments, "own", false).unwrap();
+        assert_eq!(exported.schedule.as_ref(), Some(schedule));
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(exported.threemf)).unwrap();
+        let mut config = String::new();
+        std::io::Read::read_to_string(&mut archive.by_name("Metadata/model_settings.config").unwrap(), &mut config).unwrap();
+        assert_eq!(config.matches("<part ").count(), 6, "{config}");
+        assert!(config.contains(r#"value="Test White (tool 2)""#), "{config}");
+        assert!(config.contains(r#"value="Test Yellow (tool 3, until the pause at 1.40 mm)""#), "{config}");
+        assert!(config.contains(r#"value="Test Red (tool 1, from the pause at 1.40 mm)""#), "{config}");
+        assert!(config.contains(r#"value="Test Cyan (tool 4)""#), "{config}");
+        assert!(!config.contains(r#"key="extruder" value="5""#) && !config.contains(r#"key="extruder" value="6""#));
+        // The file carries the pause where the slicer reads it, at the top
+        // of the first layer printed after it, and the sheet says the same.
+        let mut pauses = String::new();
+        std::io::Read::read_to_string(&mut archive.by_name(swaps::PAUSES_PATH).unwrap(), &mut pauses).unwrap();
+        assert!(pauses.contains(r#"<layer top_z="1.4800" type="1" "#) && pauses.matches("<layer ").count() == 1, "{pauses}");
+        let sheet = exported.sheet.as_ref().unwrap();
+        assert_eq!((sheet.pauses.len(), sheet.pauses[0].layer_number, sheet.filaments), (1, 17, 6));
+        // With a frame, which shows the print's own four, it is the same
+        // pause, on a print wide enough for the strip.
+        let wide = run(&image, &maps, &filaments, &Settings { width_mm: 80.0, ..settings }).unwrap();
+        let framed = wide.export(&filaments, "own", true).unwrap();
+        assert_eq!(framed.description.swatches_px.len(), 4);
+        assert_eq!(framed.schedule.as_ref().map(Schedule::pauses), Some(1));
+    }
+
+    #[test]
+    fn a_level_among_another_sets_colors_must_share_its_filaments() {
+        let (image, filaments) = (image(120, 90), six());
+        let (maps, settings) = own_level();
+        // Three layers up, its colors would lie among the ground's.
+        let low = |settings: &Settings| {
+            let mut low = settings.clone();
+            low.levels[0].height_mm = 0.24;
+            low
+        };
+        let error = run(&image, &maps, &filaments, &low(&settings)).unwrap_err().to_string();
+        assert!(error.starts_with("The layer 1.24 mm up needs 6 filaments at once (Black, White, Yellow, Cyan, Red, Blue) and the Snapmaker U1 holds 4"), "{error}");
+        assert!(error.ends_with("top would stand clear at 0.40 mm"), "{error}");
+        assert_eq!(settings.least_level_mm(&filaments, 0), Some(0.4));
+        assert_eq!(settings.least_level_mm(&filaments, 1), None);
+        // With texture over the ground, clear of that too.
+        let textured = Settings { texture_mm: 0.8, ..settings.clone() };
+        assert_eq!(textured.least_level_mm(&filaments, 0), Some(1.2));
+        // A printer that holds six prints it at any height, with no pause.
+        let roomy = Settings { printer: Printer { filaments: 6, ..SNAPMAKER_U1 }, ..low(&settings) };
+        let planned = run(&image, &maps, &filaments, &roomy).unwrap();
+        assert_eq!(planned.schedule.as_ref().map(Schedule::pauses), Some(0));
+        assert_eq!(planned.sets[0].slab_layers, 3, "its base from the first layer");
+        // And a level that shares all but one filament with a print of
+        // three fits the printer's four beside it.
+        let mut sharing = low(&settings);
+        sharing.print_set = Some(3);
+        sharing.levels[0].filaments = Some(OwnSet { filaments: vec![0, 1, 4], base: 0, cover: Vec::new() });
+        let planned = run(&image, &maps, &filaments, &sharing).unwrap();
+        assert_eq!(planned.schedule.as_ref().map(Schedule::pauses), Some(0));
+        assert_eq!(planned.sets[0].stands_on, None);
+        // A base the print has too is the level's slab from the first
+        // layer, on the print's own base slab.
+        let mut white = settings.clone();
+        white.levels[0].filaments = Some(OwnSet { filaments: vec![1, 4, 5], base: 1, cover: Vec::new() });
+        let planned = run(&image, &maps, &filaments, &white).unwrap();
+        assert_eq!((planned.sets[0].slab_layers, planned.sets[0].stands_on), (12, Some(0)));
+        assert_eq!(planned.schedule.as_ref().map(|s| s.stages[1].from_layer), Some(13));
+        // A set that names a filament the job was not given, twice, or no
+        // base among them, or more than the printer holds, is refused.
+        for own in [
+            OwnSet { filaments: vec![1, 9], base: 1, cover: Vec::new() },
+            OwnSet { filaments: vec![1, 4, 4], base: 1, cover: Vec::new() },
+            OwnSet { filaments: vec![4, 5], base: 1, cover: Vec::new() },
+            OwnSet { filaments: vec![1, 4], base: 1, cover: vec![5] },
+            OwnSet { filaments: vec![0, 1, 2, 4, 5], base: 1, cover: Vec::new() },
+            OwnSet::default(),
+        ] {
+            let mut bad = settings.clone();
+            bad.levels[0].filaments = Some(own.clone());
+            assert!(run(&image, &maps, &filaments, &bad).is_err(), "{own:?}");
+        }
+        assert!(run(&image, &maps, &filaments, &Settings { print_set: Some(0), ..settings.clone() }).is_err());
+        assert!(run(&image, &maps, &filaments, &Settings { print_set: Some(7), ..settings.clone() }).is_err());
+        assert!(run(&image, &maps, &filaments, &Settings { base: 4, ..settings.clone() }).is_err());
+        // A border of a filament no part of the print is planned with.
+        let mut plain = Settings { cutout: true, border_mm: 0.8, border_filament: Some(5), ..settings };
+        plain.levels[0].filaments = None;
+        assert!(run(&image, &with_subject(maps), &filaments, &plain).is_err());
+    }
+
+    #[test]
+    fn filaments_beyond_the_prints_own_change_nothing_until_a_level_names_them() {
+        let (image, filaments) = (image(120, 90), six());
+        let four = run(&image, &Maps::default(), &filaments[..4], &small()).unwrap();
+        let six = run(&image, &Maps::default(), &filaments, &Settings { print_set: Some(4), ..small() }).unwrap();
+        assert_eq!((&six.plan, &six.stats, &six.detail), (&four.plan, &four.stats, &four.detail));
+        assert!(six.sets.is_empty() && four.sets.is_empty());
+        // Loaded once, as given: the file is the one a print with no
+        // schedule is written as.
+        let schedule = four.schedule.as_ref().unwrap();
+        assert!(schedule.as_given() && schedule.pauses() == 0);
+        let labels: Vec<String> = filaments[..4].iter().map(Filament::label).collect();
+        assert_eq!(four.export(&filaments[..4], "plain", false).unwrap().threemf, write_3mf(&four.volume(), &labels, "plain").unwrap());
+        // Six at once on four tools: planned to be looked at, with no
+        // loading that prints it.
+        let crowded = run(&image, &Maps::default(), &filaments, &small()).unwrap();
+        assert!(crowded.schedule.is_none());
+        // Levels without filaments of their own are planned as before
+        // whatever else the job was given.
+        let (maps, mut settings) = own_level();
+        settings.levels[0].filaments = None;
+        let with = run(&image, &maps, &filaments, &settings).unwrap();
+        let without = run(&image, &maps, &filaments[..4], &Settings { print_set: None, ..settings }).unwrap();
+        assert_eq!(with.plan, without.plan);
+    }
+
+    #[test]
+    fn a_cutouts_border_is_of_a_filament_every_set_has() {
+        let (image, filaments) = (image(120, 90), six());
+        let (maps, settings) = own_level();
+        let settings = Settings { cutout: true, border_mm: 0.8, ..settings };
+        // White is the lightest the print and the level both have; without
+        // the level's set the lightest of the print's four is still white.
+        assert_eq!(border_in_force(&settings, &filaments), 1);
+        let planned = run(&image, &with_subject(maps.clone()), &filaments, &settings).unwrap();
+        assert_eq!(planned.schedule.as_ref().map(Schedule::pauses), Some(1));
+        // A border of a filament the level does not have is needed in every
+        // layer beside the level's own, which is one more than fits.
+        let mut full = settings.clone();
+        full.levels[0].filaments = Some(OwnSet { filaments: vec![1, 2, 4, 5], base: 1, cover: Vec::new() });
+        full.border_filament = Some(3);
+        let error = run(&image, &with_subject(maps), &filaments, &full).unwrap_err().to_string();
+        assert!(error.contains("needs 5 filaments at once"), "{error}");
     }
 }

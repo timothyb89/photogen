@@ -82,6 +82,15 @@ From [findings](../findings.md), 2026-12-07:
   seen? The user finds it substantially closer than measured color, with
   surface sheen the remaining difference. See
   [tone and detail](tone-and-detail.md).
+- What should be taken for black when a set holds a saturated filament?
+  The black level is the least that any stack reflects in any one
+  channel, and a red or orange filament is darker than black in one
+  channel: Panchroma Yellow, Red, Orange and Charcoal Black give 1.0%
+  where the charted four give 4.7%, black then reads as lightness 34 of
+  100, and a picture with shadows plans at 14.3 ([findings](../findings.md),
+  2026-12-17). Part of it is that optics estimated from color and TD have
+  no surface reflection where measured ones do. Prints with several
+  filament sets avoid it between sets; one set does not.
 - Three-channel mixing was good enough for greens from cyan and yellow on
   this chart. Whether it holds for magenta and for more saturated sets is
   untested.

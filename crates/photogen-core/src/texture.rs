@@ -345,6 +345,13 @@ fn split_steep(level: &[f32], width: usize, height: usize, rise: f32, guide: Opt
 /// filament and is otherwise unchanged. The plan is as deep as its tallest
 /// column, with empty space above the shorter ones.
 pub fn raise(plan: &Plan, heights: &[u8], base: u8) -> Plan {
+    raise_on(plan, heights, &|_, _| base)
+}
+
+/// As [`raise`], with what each pixel is raised on given by `under`: the
+/// filament of pixel `p`'s layer `z`, counted from the base slab. A level
+/// with filaments of its own stands on a slab of its own base.
+pub fn raise_on(plan: &Plan, heights: &[u8], under: &dyn Fn(usize, usize) -> u8) -> Plan {
     assert_eq!(heights.len(), plan.width * plan.height, "one height per pixel");
     let depth = plan.depth + usize::from(heights.iter().copied().max().unwrap_or(0));
     assert!(depth < usize::from(EMPTY), "a column can be at most {} layers tall", EMPTY - 1);
@@ -352,7 +359,9 @@ pub fn raise(plan: &Plan, heights: &[u8], base: u8) -> Plan {
     for (p, &h) in heights.iter().enumerate() {
         let column = &mut stacks[p * depth..(p + 1) * depth];
         let rise = usize::from(h);
-        column[..rise].fill(base);
+        for (z, cell) in column[..rise].iter_mut().enumerate() {
+            *cell = under(p, z);
+        }
         column[rise..rise + plan.depth].copy_from_slice(&plan.stacks[p * plan.depth..(p + 1) * plan.depth]);
     }
     Plan { width: plan.width, height: plan.height, depth, stacks, target: plan.target.clone() }

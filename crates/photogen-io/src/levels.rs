@@ -13,7 +13,8 @@ use anyhow::{Context, Result, bail};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use photogen_core::cutout::SubjectMask;
-use photogen_core::levels::Level;
+use photogen_core::filament::{Filament, Library};
+use photogen_core::levels::{Level, OwnSet};
 use serde::{Deserialize, Serialize};
 
 /// What a levels file says it is.
@@ -23,19 +24,78 @@ const FORMAT: &str = "photogen levels";
 /// with nothing to say how high it stands.
 pub const NEW_LEVEL_MM: f64 = 1.0;
 
-/// One object on a level of its own: its name, its height and its mask.
+/// One object on a level of its own: its name, its height and its mask,
+/// and its own filaments if it has any.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SavedLevel {
     pub name: String,
     pub height_mm: f64,
     pub mask: SubjectMask,
+    /// The filaments its colors are planned with, in place of the print's.
+    pub filaments: Option<SavedSet>,
+}
+
+/// A level's own filaments, by label ("Brand Name"), as a levels file
+/// holds them: whatever library the file is opened with, the names say
+/// which they are.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SavedSet {
+    pub filaments: Vec<String>,
+    /// Which of them makes the level's slab; the first when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+    /// Those of them never to be a stack's top layer.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cover: Vec<String>,
 }
 
 impl SavedLevel {
-    /// The level as the planning job takes it.
-    pub fn level(&self) -> Level {
-        Level { height_mm: self.height_mm, name: self.name.clone() }
+    /// A level with no filaments of its own.
+    pub fn new(name: impl Into<String>, height_mm: f64, mask: SubjectMask) -> Self {
+        Self { name: name.into(), height_mm, mask, filaments: None }
     }
+
+    /// The level as the planning job takes it, without its own filaments,
+    /// which [`with_filaments`] finds.
+    pub fn level(&self) -> Level {
+        Level::named(self.height_mm, self.name.clone())
+    }
+}
+
+/// The levels as the planning job takes them, each with its own filaments
+/// as positions in `set`: the print's own filaments to start with, to
+/// which every filament a level names and the print does not have is
+/// added from `library`. Names are matched as the command line matches
+/// them: a whole label, or a part of exactly one.
+pub fn with_filaments(levels: &[SavedLevel], library: &Library, set: &mut Vec<Filament>) -> Result<Vec<Level>> {
+    levels
+        .iter()
+        .map(|saved| {
+            let Some(own) = &saved.filaments else { return Ok(saved.level()) };
+            let what = || format!("the filaments of level {:?}", saved.name);
+            if own.filaments.is_empty() {
+                bail!("{} are none: a level with filaments of its own names at least one", what());
+            }
+            let mut position = |query: &str| -> Result<usize> {
+                let filament = &library.filaments[library.find(query).with_context(what)?];
+                Ok(set.iter().position(|f| f == filament).unwrap_or_else(|| {
+                    set.push(filament.clone());
+                    set.len() - 1
+                }))
+            };
+            let filaments = own.filaments.iter().map(|query| position(query)).collect::<Result<Vec<_>>>()?;
+            let among = |at: usize, which: &str| match filaments.contains(&at) {
+                true => Ok(at),
+                false => Err(anyhow::anyhow!("{which} of level {:?} must be one of its own filaments", saved.name)),
+            };
+            let base = match &own.base {
+                Some(query) => among(position(query)?, "the base")?,
+                None => filaments[0],
+            };
+            let cover = own.cover.iter().map(|query| among(position(query)?, "a covered filament")).collect::<Result<Vec<_>>>()?;
+            Ok(Level { filaments: Some(OwnSet { filaments, base, cover }), ..saved.level() })
+        })
+        .collect()
 }
 
 #[derive(Serialize, Deserialize)]
@@ -53,6 +113,8 @@ struct Entry {
     height_mm: f64,
     /// The mask as an 8-bit grayscale PNG, in base64.
     mask_png: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    filaments: Option<SavedSet>,
 }
 
 /// The text of a levels file holding `levels`, bottom first.
@@ -62,7 +124,12 @@ pub fn levels_json(levels: &[SavedLevel]) -> String {
         version: 1,
         levels: levels
             .iter()
-            .map(|l| Entry { name: l.name.clone(), height_mm: l.height_mm, mask_png: STANDARD.encode(crate::mask_png(&l.mask)) })
+            .map(|l| Entry {
+                name: l.name.clone(),
+                height_mm: l.height_mm,
+                mask_png: STANDARD.encode(crate::mask_png(&l.mask)),
+                filaments: l.filaments.clone(),
+            })
             .collect(),
     };
     serde_json::to_string_pretty(&file).expect("a levels file is plain data")
@@ -87,7 +154,7 @@ pub fn levels_from_json(json: &str) -> Result<Vec<SavedLevel>> {
             if !(entry.height_mm.is_finite() && entry.height_mm >= 0.0) {
                 bail!("level {} ({:?}) stands {} mm high; a level stands 0 mm or more above the ground", i + 1, entry.name, entry.height_mm);
             }
-            Ok(SavedLevel { name: entry.name, height_mm: entry.height_mm, mask })
+            Ok(SavedLevel { name: entry.name, height_mm: entry.height_mm, mask, filaments: entry.filaments })
         })
         .collect()
 }
@@ -99,7 +166,7 @@ pub fn levels_from_bytes(bytes: &[u8], name: &str) -> Result<Vec<SavedLevel>> {
     if image::guess_format(bytes).is_ok() {
         let mask = crate::mask_from_bytes(bytes).with_context(|| format!("reading the mask {name}"))?;
         let stem = Path::new(name).file_stem().map_or_else(|| name.to_string(), |s| s.to_string_lossy().into_owned());
-        return Ok(vec![SavedLevel { name: stem, height_mm: NEW_LEVEL_MM, mask }]);
+        return Ok(vec![SavedLevel::new(stem, NEW_LEVEL_MM, mask)]);
     }
     levels_from_json(&String::from_utf8_lossy(bytes)).with_context(|| format!("reading {name}"))
 }
@@ -126,15 +193,16 @@ mod tests {
 
     #[test]
     fn a_levels_file_keeps_names_heights_masks_and_order() {
-        let leaf = SavedLevel { name: "leaf".into(), height_mm: 1.0, mask: mask(30, 20, |x, _| x < 20) };
+        let leaf = SavedLevel::new("leaf", 1.0, mask(30, 20, |x, _| x < 20));
         // A soft edge, as the click model gives, kept to the PNG's levels.
         let soft = SubjectMask::new(30, 20, (0..600).map(|i| (i % 30) as f32 / 29.0).collect()).unwrap();
-        let frog = SavedLevel { name: "frog".into(), height_mm: 2.04, mask: crate::mask_as_saved(&soft) };
+        let frog = SavedLevel::new("frog", 2.04, crate::mask_as_saved(&soft));
         let json = levels_json(&[leaf.clone(), frog.clone()]);
         assert!(json.contains(r#""format": "photogen levels""#), "{json}");
+        assert!(!json.contains("filaments"), "a level with the print's filaments says nothing of them: {json}");
         let read = levels_from_json(&json).unwrap();
         assert_eq!(read, [leaf.clone(), frog]);
-        assert_eq!(read[1].level(), Level { height_mm: 2.04, name: "frog".into() });
+        assert_eq!(read[1].level(), Level::named(2.04, "frog"));
 
         // Written and read as a file, and from its bytes.
         let path = std::env::temp_dir().join(format!("photogen-io-{}-levels.json", std::process::id()));
@@ -147,7 +215,48 @@ mod tests {
     fn a_mask_alone_is_one_level_named_after_its_file() {
         let leaf = mask(30, 20, |x, _| x < 20);
         let read = levels_from_bytes(&crate::mask_png(&leaf), "masks/leaf.png").unwrap();
-        assert_eq!(read, [SavedLevel { name: "leaf".into(), height_mm: NEW_LEVEL_MM, mask: leaf }]);
+        assert_eq!(read, [SavedLevel::new("leaf", NEW_LEVEL_MM, leaf)]);
+    }
+
+    #[test]
+    fn a_levels_own_filaments_travel_by_name_and_join_the_prints() {
+        let filament = |name: &str| Filament {
+            brand: "Acme".into(),
+            name: name.into(),
+            material: "PLA".into(),
+            color: [128, 128, 128],
+            td_mm: 1.0,
+            owned: true,
+            measured: None,
+            readings: Vec::new(),
+        };
+        let library = Library { filaments: ["Black", "White", "Yellow", "Red", "Blue"].map(filament).to_vec() };
+        let own = SavedSet { filaments: vec!["Acme Red".into(), "Acme White".into(), "Acme Blue".into()], base: Some("Acme White".into()), cover: vec!["Acme Blue".into()] };
+        let frog = SavedLevel { filaments: Some(own.clone()), ..SavedLevel::new("frog", 2.0, mask(30, 20, |x, _| x < 20)) };
+        let leaf = SavedLevel::new("leaf", 1.0, mask(30, 20, |x, _| x > 10));
+        let read = levels_from_json(&levels_json(&[leaf.clone(), frog.clone()])).unwrap();
+        assert_eq!(read[1].filaments, Some(own));
+
+        // The print has black, white and yellow: red and blue are added
+        // after them, and the level's set is positions among all five.
+        let mut set: Vec<Filament> = library.filaments[..3].to_vec();
+        let levels = with_filaments(&read, &library, &mut set).unwrap();
+        assert_eq!(set.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["Black", "White", "Yellow", "Red", "Blue"]);
+        assert_eq!(levels[0], Level::named(1.0, "leaf"));
+        assert_eq!(levels[1].filaments, Some(OwnSet { filaments: vec![3, 1, 4], base: 1, cover: vec![4] }));
+        // Without a base named, the first is the base, as with the print's.
+        let first = SavedLevel { filaments: Some(SavedSet { filaments: vec!["red".into(), "white".into()], ..SavedSet::default() }), ..leaf.clone() };
+        let levels = with_filaments(&[first], &library, &mut set).unwrap();
+        assert_eq!(levels[0].filaments.as_ref().map(|own| own.base), Some(3));
+        // A name the library does not have, or a base outside the set, is
+        // refused with the level's name.
+        let refused = |own: SavedSet| {
+            let level = SavedLevel { filaments: Some(own), ..leaf.clone() };
+            format!("{:#}", with_filaments(&[level], &library, &mut library.filaments[..3].to_vec()).unwrap_err())
+        };
+        assert!(refused(SavedSet { filaments: vec!["teal".into()], ..SavedSet::default() }).contains(r#"level "leaf""#));
+        assert!(refused(SavedSet { filaments: vec!["red".into()], base: Some("white".into()), cover: Vec::new() }).contains("the base of level"));
+        assert!(refused(SavedSet::default()).contains("at least one"));
     }
 
     #[test]

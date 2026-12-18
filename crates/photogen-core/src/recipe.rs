@@ -62,19 +62,57 @@ impl StackModel {
         let optics: Vec<_> = filaments.iter().map(|f| f.optics(params)).collect();
         let layers: Vec<LayerRt> = optics.iter().map(|o| o.layer(config.layer_height_mm)).collect();
         let base_reflectance = optics[base].layer(config.base_thickness_mm).over([config.backing_reflectance; 3]);
-        // The least any stack of up to `color_layers` layers reflects in any
-        // channel. A layer reflects less the darker what lies under it, so
-        // in each channel the darkest stack of one height is a layer on the
-        // darkest of the height below.
-        let least = |reflectance: [f64; 3]| reflectance.into_iter().fold(f64::INFINITY, f64::min);
-        let mut darkest = base_reflectance;
-        let mut black_level = least(darkest);
-        for _ in 0..config.color_layers {
-            let over: Vec<[f64; 3]> = layers.iter().map(|layer| layer.over(darkest)).collect();
-            darkest = std::array::from_fn(|c| over.iter().map(|r| r[c]).fold(f64::INFINITY, f64::min));
-            black_level = black_level.min(least(darkest));
-        }
+        let all: Vec<usize> = (0..layers.len()).collect();
+        let black_level = least_reflectance(&layers, &all, base_reflectance, config.color_layers);
         Self { layers, base_reflectance, black_level: black_level.clamp(0.0, MAX_BLACK_LEVEL) }
+    }
+
+    /// The least that any stack of up to `depth` layers of the filaments
+    /// `allowed` reflects, in any channel, standing on something that
+    /// reflects `under`: what a set of filaments on a slab of its own can
+    /// print darkest.
+    pub fn darkest(&self, allowed: &[usize], under: [f64; 3], depth: usize) -> f64 {
+        least_reflectance(&self.layers, allowed, under, depth)
+    }
+
+    /// How much light the darkest plain tone of the filaments `allowed`
+    /// reflects, standing `depth` layers deep on something that reflects
+    /// `under`: the luminance of the darkest stack of one filament. Of
+    /// several sets seen together, the one for which this is least prints
+    /// what is taken for black.
+    pub fn darkest_tone(&self, allowed: &[usize], under: [f64; 3], depth: usize) -> f64 {
+        allowed
+            .iter()
+            .map(|&f| {
+                let [r, g, b] = (0..depth).fold(under, |below, _| self.layers[f].over(below));
+                0.2126 * r + 0.7152 * g + 0.0722 * b
+            })
+            .fold(f64::INFINITY, f64::min)
+    }
+
+    /// What the base slab reflects, under every stack.
+    pub fn base_reflectance(&self) -> [f64; 3] {
+        self.base_reflectance
+    }
+
+    /// What `stack` reflects standing on the base slab, as
+    /// [`reflectance`](Self::reflectance) gives it, in full precision: what
+    /// lies under whatever is printed on top of it.
+    pub fn under(&self, stack: &[u8]) -> [f64; 3] {
+        self.stack_reflectance(stack)
+    }
+
+    /// The same filaments standing on something that reflects `under`
+    /// instead of on the base slab, seen against the same black: a level's
+    /// colors on a slab of its own filament.
+    pub fn standing_on(&self, under: [f64; 3]) -> Self {
+        Self { base_reflectance: under, ..self.clone() }
+    }
+
+    /// The same model with `level` taken for black, for a print whose
+    /// darkest tone is another set's.
+    pub fn with_black_level(&self, level: f64) -> Self {
+        Self { black_level: level.clamp(0.0, MAX_BLACK_LEVEL), ..self.clone() }
     }
 
     /// The reflectance every stack shares, in every channel: what the
@@ -119,11 +157,42 @@ impl StackModel {
     }
 }
 
+/// The least any stack of up to `depth` layers of the `allowed` layers
+/// reflects in any channel, over `under`. A layer reflects less the darker
+/// what lies under it, so in each channel the darkest stack of one height
+/// is a layer on the darkest of the height below.
+fn least_reflectance(layers: &[LayerRt], allowed: &[usize], under: [f64; 3], depth: usize) -> f64 {
+    let least = |reflectance: [f64; 3]| reflectance.into_iter().fold(f64::INFINITY, f64::min);
+    let mut darkest = under;
+    let mut level = least(darkest);
+    for _ in 0..depth {
+        let over: Vec<[f64; 3]> = allowed.iter().map(|&f| layers[f].over(darkest)).collect();
+        darkest = std::array::from_fn(|c| over.iter().map(|r| r[c]).fold(f64::INFINITY, f64::min));
+        level = level.min(least(darkest));
+    }
+    level
+}
+
 /// Upper bound on stacks enumerated for one palette.
 const MAX_STACKS: u64 = 1 << 24;
 
 /// Largest filament set for which every stacking order is tried.
 const MAX_ORDERED_FILAMENTS: usize = 6;
+
+/// One filament set among those a model knows: what its stacks may hold.
+#[derive(Clone, Copy, Debug)]
+pub struct SetSpec<'a> {
+    /// The set's filaments, as the model numbers them.
+    pub allowed: &'a [usize],
+    /// The filament directly under the set's stacks, of its base or slab:
+    /// a stack that starts with it starts without a change of filament.
+    pub base: usize,
+    /// The set's filaments bottom to top, each as one contiguous slab of
+    /// zero or more layers, when an order is imposed.
+    pub order: Option<&'a [usize]>,
+    /// Filaments that are never a stack's top layer.
+    pub covered: &'a [usize],
+}
 
 /// The printable colors of one filament set, each with the stack that makes it.
 #[derive(Clone, Debug)]
@@ -148,6 +217,8 @@ struct Builder<'a> {
     rank: Option<&'a [u8]>,
     /// Filaments that may not be a stack's top layer.
     covered: &'a [bool],
+    /// Filaments a stack may hold at all.
+    allowed: &'a [bool],
     cell: f32,
     cells: HashMap<[i32; 3], (u32, u8)>,
     recipes: Vec<u8>,
@@ -164,7 +235,7 @@ impl Builder<'_> {
         }
         let under = self.stack.last().copied();
         let top = self.stack.len() + 1 == self.depth;
-        for f in 0..self.layers.len() as u8 {
+        for f in (0..self.layers.len() as u8).filter(|&f| self.allowed[f as usize]) {
             if let (Some(rank), Some(under)) = (self.rank, under)
                 && rank[f as usize] < rank[under as usize]
             {
@@ -273,31 +344,56 @@ impl Palette {
         order: Option<&[usize]>,
         covered: &[usize],
     ) -> Result<Self, Error> {
-        let rank = match order {
+        if filaments.is_empty() || base >= filaments.len() || filaments.len() >= u8::MAX as usize {
+            return Err(Error::InvalidStack("need 1-254 filaments and a base among them".into()));
+        }
+        let model = StackModel::new(filaments, base, config, params);
+        let all: Vec<usize> = (0..filaments.len()).collect();
+        Self::build_on(filaments, model, config, &SetSpec { allowed: &all, base, order, covered })
+    }
+
+    /// The stacks of the filaments `set` allows, of those `model` knows,
+    /// standing on whatever the model takes for its base: the palette of
+    /// one set among several in a print, on a slab of its own. Stacks are
+    /// numbered as the model numbers its filaments, so that plans made with
+    /// different sets of one model can be put together.
+    pub fn build_on(filaments: &[Filament], model: StackModel, config: &StackConfig, set: &SetSpec) -> Result<Self, Error> {
+        let count = model.filament_count();
+        let invalid = |why: &str| Error::InvalidStack(why.to_string());
+        if filaments.len() != count || count == 0 || count >= u8::MAX as usize || set.base >= count {
+            return Err(invalid("need 1-254 filaments and a base among them"));
+        }
+        let mut allowed = vec![false; count];
+        for &f in set.allowed {
+            *allowed.get_mut(f).ok_or_else(|| invalid("a set's filament is not one of the print's"))? = true;
+        }
+        let allowed_count = allowed.iter().filter(|&&a| a).count();
+        if allowed_count == 0 {
+            return Err(invalid("a set needs at least one filament"));
+        }
+        let rank = match set.order {
             Some(order) => {
-                let mut rank = vec![u8::MAX; filaments.len()];
+                let mut rank = vec![u8::MAX; count];
                 for (position, &f) in order.iter().enumerate() {
-                    if f >= filaments.len() || rank[f] != u8::MAX {
-                        return Err(Error::InvalidStack("order must list every filament once".into()));
+                    if f >= count || !allowed[f] || rank[f] != u8::MAX {
+                        return Err(invalid("order must list every filament once"));
                     }
                     rank[f] = position as u8;
                 }
-                if order.len() != filaments.len() {
-                    return Err(Error::InvalidStack("order must list every filament once".into()));
+                if order.len() != allowed_count {
+                    return Err(invalid("order must list every filament once"));
                 }
                 Some(rank)
             }
             None => None,
         };
-        let mut is_covered = vec![false; filaments.len()];
-        for &f in covered {
-            *is_covered
-                .get_mut(f)
-                .ok_or_else(|| Error::InvalidStack("a covered filament is not one of the set".into()))? = true;
+        let mut is_covered = vec![false; count];
+        for &f in set.covered {
+            *is_covered.get_mut(f).ok_or_else(|| invalid("a covered filament is not one of the set"))? = true;
         }
-        let palette = Self::build_inner(filaments, base, config, params, rank.as_deref(), &is_covered)?;
+        let palette = Self::build_inner(filaments, set.base, config, model, &allowed, rank.as_deref(), &is_covered)?;
         if palette.is_empty() {
-            return Err(Error::InvalidStack("no stack is left once those filaments are kept off the top".into()));
+            return Err(invalid("no stack is left once those filaments are kept off the top"));
         }
         Ok(palette)
     }
@@ -313,17 +409,36 @@ impl Palette {
         targets: &[Lab],
         covered: &[usize],
     ) -> Result<(Self, Vec<usize>), Error> {
-        if filaments.len() > MAX_ORDERED_FILAMENTS {
+        if filaments.is_empty() || base >= filaments.len() || filaments.len() >= u8::MAX as usize {
+            return Err(Error::InvalidStack("need 1-254 filaments and a base among them".into()));
+        }
+        let model = StackModel::new(filaments, base, config, params);
+        let all: Vec<usize> = (0..filaments.len()).collect();
+        Self::build_best_ordered_on(filaments, model, config, &SetSpec { allowed: &all, base, order: None, covered }, targets)
+    }
+
+    /// As [`build_on`](Self::build_on), trying every stacking order of the
+    /// set's filaments and returning the palette, with its order, that
+    /// reproduces `targets` with the lowest mean color error.
+    pub fn build_best_ordered_on(
+        filaments: &[Filament],
+        model: StackModel,
+        config: &StackConfig,
+        set: &SetSpec,
+        targets: &[Lab],
+    ) -> Result<(Self, Vec<usize>), Error> {
+        if set.allowed.len() > MAX_ORDERED_FILAMENTS {
             return Err(Error::InvalidStack(format!(
                 "searching stacking orders supports at most {MAX_ORDERED_FILAMENTS} filaments"
             )));
         }
-        let orders = permutations(filaments.len());
+        let orders: Vec<Vec<usize>> =
+            permutations(set.allowed.len()).into_iter().map(|order| order.into_iter().map(|i| set.allowed[i]).collect()).collect();
         let scored = map_range(orders.len(), |i| {
-            let palette = match Self::build_limited(filaments, base, config, params, Some(&orders[i]), covered) {
+            let palette = match Self::build_on(filaments, model.clone(), config, &SetSpec { order: Some(&orders[i]), ..*set }) {
                 Ok(palette) => palette,
                 // An order that ends on a covered filament may leave nothing.
-                Err(_) if !covered.is_empty() => return Ok(None),
+                Err(_) if !set.covered.is_empty() => return Ok(None),
                 Err(error) => return Err(error),
             };
             let total: f32 =
@@ -345,26 +460,24 @@ impl Palette {
         filaments: &[Filament],
         base: usize,
         config: &StackConfig,
-        params: &EstimateParams,
+        model: StackModel,
+        allowed: &[bool],
         rank: Option<&[u8]>,
         covered: &[bool],
     ) -> Result<Self, Error> {
-        if filaments.is_empty() || base >= filaments.len() || filaments.len() >= u8::MAX as usize {
-            return Err(Error::InvalidStack("need 1-254 filaments and a base among them".into()));
-        }
         if !(config.layer_height_mm > 0.0 && config.base_thickness_mm >= 0.0) {
             return Err(Error::InvalidStack("layer height must be positive".into()));
         }
-        let stacks = stack_count(filaments.len(), config.color_layers, rank.is_some());
+        let allowed_count = allowed.iter().filter(|&&a| a).count();
+        let stacks = stack_count(allowed_count, config.color_layers, rank.is_some());
         if config.color_layers == 0 || config.color_layers > u8::MAX as usize || stacks > MAX_STACKS {
             return Err(Error::InvalidStack(format!(
                 "{} filaments over {} layers is outside the supported 1 to {MAX_STACKS} stacks",
-                filaments.len(),
+                allowed_count,
                 config.color_layers
             )));
         }
 
-        let model = StackModel::new(filaments, base, config, params);
         let mut builder = Builder {
             layers: &model.layers,
             black_level: model.black_level,
@@ -372,6 +485,7 @@ impl Palette {
             depth: config.color_layers,
             rank,
             covered,
+            allowed,
             cell: config.merge_distance.max(1e-6),
             cells: HashMap::new(),
             recipes: Vec::new(),

@@ -1,46 +1,156 @@
 # Manual filament swaps
 
-Using more filaments than the printer has toolheads, by planning orderly
-manual swaps during the print.
+Using more filaments than the printer holds, by changing the filament in
+some of its tools at planned pauses.
 
-**Status:** planned; nothing built.
+**Status:** a level can be planned with filaments of its own; the plan
+says which tool holds what from which layer and where it pauses, and the
+export carries the parts by tool, the pauses, and a sheet of what to load
+and change. From the command line and levels files; the screen's part is
+in [UI](ui.md). One export sliced in Snapmaker Orca from the command
+line, the pause where planned. Nothing printed, and nothing tried at a
+printer or in a slicer's window.
+**Code:** `swaps.rs` (`slabs`, `Schedule`, `Sheet`), `levels::OwnSet`,
+`job.rs` (`Settings::print_set`, `plan_sets`, `SetUse`,
+`Settings::least_level_mm`), `recipe.rs` (`SetSpec`, `Palette::build_on`),
+`export::write_3mf_parts`; `photogen_io::levels` (`SavedSet`,
+`with_filaments`); CLI `simulate --level-filaments`.
 
-## Idea
+## How it works
 
-Four toolheads limit a print to four filaments at any one height, not to four
-in total. A tool can be reloaded with a different filament between layers.
-The planner would decide which filament each tool holds over which range of
-layers, so that:
+A printer holds a few filaments at any one height, not in total. Where
+the layers that need one set lie wholly below the layers that need
+another, the print can pause between them while other filaments are put
+in. Objects on levels ([depth and texture](depth-and-texture.md)) give
+such prints: each level's colors lie in the few layers just above its own
+height.
 
-- swaps are few and happen at layer boundaries, with a pause;
-- each swap is announced clearly (which tool, which filament, at what
-  height);
-- the plan takes advantage of what is loaded at each height. In relief mode
-  this fits naturally, because ramps already use different filaments at
-  different heights.
+- **A level's own filaments.** A level may name filaments of its own
+  (`Level::filaments`: the set, which of them is its base, and any never
+  to be on top), in place of the print's. The job is given every filament
+  it uses in one list, the print's own first (`Settings::print_set` says
+  how many those are): the ground and every level without filaments of
+  its own are planned with the print's.
+- **Each set plans its own part.** Levels are told apart first, by the
+  objects' masks settled onto the picture's own edges. Then each set
+  plans the whole picture with everything outside its part filled in with
+  its part's mean color, as a cutout is planned, so its tones are fitted
+  to its own part; the plans are put together by level.
+- **The slab.** A level's colors lie on its base filament. Where that is
+  not the print's base, the level stands on what the level below it
+  stands on, and then on a slab of its own base from as low as the
+  printer can hold that filament beside what those layers already need:
+  from the first layer when the print has that filament too, otherwise
+  from just above the colors of everything below. The level's colors are
+  planned for what the slab, as thick as it is, reflects over what is
+  under it, and the plan says how light the bare slab is beside a whole
+  base of the same filament.
+- **One black.** The sets are seen together, so every color is judged
+  against one black: that of the set that prints the darkest plain tone,
+  the print's own unless a level's is clearly darker
+  ([findings](../findings.md), 2026-12-17).
+- **What must hold.** In every layer the filaments needed, colors, slabs
+  and a cutout's border, are at most what the printer holds. Levels whose
+  colors share layers must therefore share filaments or fit the printer
+  together; otherwise the plan is refused, naming the layer, the
+  filaments, and the height at which the level would stand clear
+  (`Settings::least_level_mm`): above the colors, texture included, of
+  everything below it. A border defaults to the lightest filament that
+  every set has, so that it stays in its tool from the base to the top.
+- **The schedule** (`Schedule::plan`) is read from the finished print,
+  whatever planned it: which filaments each layer holds. Each stage runs
+  from its pause up through as many layers as the tools can hold the
+  filaments of together, so no schedule has fewer pauses, and a pause
+  comes as late as it can. A filament numbered below the tool count goes
+  in the tool of its number where that is free, so a print of no more
+  filaments than tools is loaded in the order given and exports byte for
+  byte as before. At a pause the filament that leaves is one the stage
+  does not use, the one needed again latest.
+- **The export.** A print whose tools change filament is written with one
+  part for each stretch of layers a filament stays in one tool, on that
+  tool's extruder, named for the filament, the tool and the pause
+  ("Panchroma Red (tool 2, from the pause at 1.40 mm)"), so the slicer is
+  given no more extruders than the printer has. The pauses go in the
+  file where Bambu Studio's family of slicers keeps them
+  (`Metadata/custom_gcode_per_layer.xml`), each at the top of the first
+  layer printed after it, since the slicer pauses before the layer whose
+  top it is given. The file claims to be nobody's but photogen's.
+- **The sheet** (`Sheet`, printed by `simulate --export` and written
+  beside the file as `NAME.swaps.txt`): what each tool starts with; for
+  each pause the print's height, the slicer's layer number and the layer's
+  top as the slicer's preview shows it, and which tool changes from what
+  to what; how to open the file so that the pause is read, how to check
+  for it and add it by hand; and what is known of pausing at the printer.
+- **A plain print of more filaments than tools** is still planned, to be
+  looked at, and says that no loading prints it; if its layers happen to
+  allow a schedule (a relief's ramps could) it gets one.
 
-This connects to objects on planes
-([depth and texture](depth-and-texture.md)): each plane starts from a slab
-that hides what is beneath it, so planes that do not overlap in height can
-each have a filament set of their own, with the swaps at the heights between
-them.
+## Results
 
-## Dependencies
+Predictions only ([findings](../findings.md), 2026-12-17):
 
-- A trustworthy [optical model](optical-model.md), since more filaments mean
-  more predictions that cannot all be charted.
-- Measured or TD1S values for more of the library
-  ([filament library](filament-library.md)).
-- Filament identity carried into the slicer ([export](export.md)), because a
-  swap plan is useless if the slicer cannot say which tool is which.
+- The amaryllis, its flower on a level 0.8 mm up: with the print's own
+  four the flower's mean color error is 8.4 and the whole picture's 5.2;
+  with Panchroma Yellow, Red, Orange and Charcoal Black on the flower
+  (Yellow and Red from library values) 3.3 and 4.0, for one pause at
+  1.40 mm and three tools changed; with four measured filaments 6.1 and
+  4.7, two tools changed. The ground stays at 4.1 to 4.2.
+- The frog gains nothing: the print's own four suit the frog best.
+- That export, sliced by Snapmaker Orca 2.4.2 from the command line with
+  the U1's profile, pauses (`M600`) at the start of the layer topped at
+  1.48 mm, as its sheet says, and uses four tools.
+
+## Known limits
+
+- **Nothing is printed and nothing was tried at a printer.** What the
+  sheet says of the U1 during a pause comes from its firmware's published
+  configuration and users' reports.
+- **The slicer's window is untried.** That Snapmaker Orca reads the pause
+  when the file is opened as a project, and drops it on an import as
+  geometry, is read from a fork's source, for an older version.
+- **Bambu Studio does not read the pause** from a file it did not write;
+  the sheet says how to add it by hand. Bambu's printers are reported not
+  to offer loading and unloading while paused.
+- **The slicer does not know a tool's filament changed.** It shows the
+  first filament's color for both, uses its profile's temperatures, and
+  primes the changed tool as for any change of tool. Sets are not checked
+  for printing alike.
+- **Filament sets go with levels only.** A print without levels, or the
+  bands of height of a textured print, cannot be given sets by height.
+- **Nothing chooses the sets.** `suggest --keep MASK` ranks sets for an
+  object's part of the picture; nothing proposes sets for several levels
+  together, or prefers sets that share filaments so that fewer tools
+  change.
+- **A thin slab lets what is under it show.** The plan accounts for it
+  and says how light the slab is; nothing advises a height from it.
+- **A set with a saturated, unmeasured filament can lose its blacks**,
+  with or without levels: see the last entry of
+  [findings](../findings.md) for 2026-12-17 and
+  [optical model](optical-model.md).
+- **The pause comes as late as it can**, just under the first layer that
+  needs a new filament. Whether a pause there marks the print, and
+  whether earlier would be better, waits on a print.
 
 ## Tasks
 
-- [ ] Design: how swaps are represented, what limits them, how they are scored
-- [ ] Planner that assigns filaments to tools over layer ranges, for relief and flat modes
-- [ ] Output: pause points in the print file and a swap sheet for the user
+- [x] Design: swaps as what each tool holds from which layer, limited by what the printer holds in every layer, with the fewest pauses
+- [x] A level planned with filaments of its own, on a slab of its own base, with the print's set over the rest
+- [x] A schedule of what each tool holds, read from any finished plan, and a plan refused where no loading prints a level's own filaments
+- [x] Output: one part for each stretch a filament is in a tool, the pauses in the print file, and a sheet of what to load and change
+- [x] The pause found where planned in G-code sliced from an export by Snapmaker Orca's command line
+- [ ] The exported file opened as a project in Snapmaker Orca's window, to see that the pause arrives and the user's presets stay
+- [ ] A print with one pause on the U1: whether tools can be unloaded and loaded while paused, what the pause leaves on the print, and whether the level's colors match their prediction
+- [ ] A way for Bambu Studio to take the pause, or the by-hand route checked there
+- [ ] Sets suggested for each level together, preferring shared filaments
+- [ ] Filament sets by height for prints without levels: bands of a textured print, and a relief's ramps planned to fit a schedule
+- [ ] A slab height advised from measured optics where what is under it shows
+- [ ] Sets checked for printing alike (material and temperatures), or the sheet saying what to set at each pause
 
 ## Open questions
 
-- How are pauses expressed for the U1 through Snapmaker Orca?
-- Does a purge after a manual swap need planning for?
+- Where should a pause fall when there is a choice: as late as possible,
+  as now, or as early, so that the first layers after it are slab?
+- Is the tower's ordinary prime enough after a tool's filament is changed
+  by hand, on top of what loading at the screen purges?
+- Should a level's slab reach lower by lowering the ground's colors, or
+  by giving up a filament of the ground's set?

@@ -18,6 +18,9 @@ pub(super) struct SuggestKey {
     loads: [u64; 3],
     crop: Option<[f64; 4]>,
     cutout: bool,
+    /// The level, by id, whose part of the picture is judged, for its own
+    /// filaments; the print's subject or whole picture when none.
+    level: Option<u64>,
     config: StackConfig,
     ask: Ask,
 }
@@ -351,18 +354,30 @@ impl App {
     fn suggest_key(&self) -> Option<SuggestKey> {
         self.image.as_ref()?;
         self.library.as_ref()?;
+        let level = self.suggest_for.filter(|&id| self.level_parts(id).is_some());
         Some(SuggestKey {
             loads: self.loads,
             crop: self.settings.crop,
-            cutout: self.is_cutout(),
+            cutout: level.is_none() && self.is_cutout(),
+            level,
             config: Settings { mode: Mode::Flat, ..self.settings.clone() }.stack_config(),
             ask: self.suggesting.ask.clone(),
         })
     }
 
+    /// What suggestions are for: a level's own filaments, by its id and
+    /// name, while that level is there, or the print's.
+    fn suggest_target(&self) -> (Option<(u64, &str)>, &Choice) {
+        match self.suggest_for.and_then(|id| self.level_parts(id).map(|(name, _, own)| (id, name, own))) {
+            Some((id, name, own)) => (Some((id, name)), own),
+            None => (None, &self.choice),
+        }
+    }
+
     /// Starts a ranking of filament sets when one is due.
     pub(super) fn step_suggestions(&mut self, ctx: &egui::Context, now: f64) {
-        self.suggesting.ask.required.retain(|label| self.choice.is_chosen(label));
+        let chosen = self.suggest_target().1.chosen.clone();
+        self.suggesting.ask.required.retain(|label| chosen.contains(label));
         self.suggesting.ask.set_size = self.suggesting.ask.set_size.clamp(1, self.settings.printer.filaments);
         let key = self.suggest_key();
         self.suggesting.want(key, now);
@@ -370,8 +385,10 @@ impl App {
             self.suggest_tickets += 1;
             let ticket = self.suggest_tickets;
             self.suggesting.start(ticket, key.clone());
-            let settings = Settings { cutout: key.cutout, ..self.settings.clone() };
-            let mask = self.mask.as_ref().map(|(_, m)| m);
+            // A level's part of the picture is judged as a cutout's subject is.
+            let level = key.level.and_then(|id| self.level_parts(id)).map(|(_, mask, _)| mask);
+            let settings = Settings { cutout: key.cutout || level.is_some(), ..self.settings.clone() };
+            let mask = level.or(self.mask.as_ref().map(|(_, m)| m));
             match SuggestJob::new(library, &key.ask, image.clone(), &settings, mask) {
                 Ok(job) => self.host.suggest(SuggestJob { ticket, ..job }),
                 // Nothing to rank: said at once, as a ranking's error would be.
@@ -383,8 +400,17 @@ impl App {
         }
     }
 
-    /// Opens the suggestions, which rank sets for the image at once.
+    /// Opens the suggestions for the print's filaments, which rank sets for
+    /// the image at once.
     pub fn open_suggestions(&mut self) {
+        self.suggest_for = None;
+        self.suggesting.open();
+    }
+
+    /// Opens the suggestions for the own filaments of the level `id`, which
+    /// rank sets for its part of the picture at once.
+    pub fn open_level_suggestions(&mut self, id: u64) {
+        self.suggest_for = Some(id);
         self.suggesting.open();
     }
 
@@ -398,19 +424,28 @@ impl App {
         self.suggesting.shown().filter(|_| !self.suggesting.stale()).map(|r| r.seconds)
     }
 
-    /// Closes the suggestions and the library window.
+    /// Closes the suggestions, the library window and that of a level's
+    /// own filaments.
     pub fn close_windows(&mut self) {
         self.suggesting.close();
         self.manage.open = false;
         self.manage.form = None;
         self.manage.removing = None;
+        self.close_level_filaments();
     }
 
     /// Prints with the suggested set at `at`: its filaments, in library
     /// order, with its base.
     pub fn use_suggestion(&mut self, at: usize) {
-        if let Some(s) = self.suggestions().and_then(|list| list.get(at)) {
-            self.choice = Choice::of_set(s.set.iter().map(|m| m.label.clone()).collect(), s.base.clone());
+        let Some(s) = self.suggestions().and_then(|list| list.get(at)) else { return };
+        let choice = Choice::of_set(s.set.iter().map(|m| m.label.clone()).collect(), s.base.clone());
+        match self.suggest_target().0.map(|(id, _)| id) {
+            Some(id) => {
+                if let Some(own) = self.level_own_mut(id) {
+                    *own = choice;
+                }
+            }
+            None => self.choice = choice,
         }
     }
 
@@ -418,7 +453,12 @@ impl App {
     pub(super) fn suggestions_window(&mut self, ctx: &egui::Context) {
         let mut open = self.suggesting.is_open();
         let mut used = None;
-        egui::Window::new("Suggested filaments")
+        let title = match self.suggest_target().0 {
+            Some((_, name)) => format!("Suggested filaments for {name}"),
+            None => "Suggested filaments".to_string(),
+        };
+        egui::Window::new(title)
+            .id(egui::Id::unique("suggested filaments"))
             .open(&mut open)
             .default_width(900.0)
             .max_height(ctx.content_rect().height() - 140.0)
@@ -438,17 +478,26 @@ impl App {
         let pool = self.library.as_ref().map_or(0, |l| {
             l.filaments.iter().filter(|f| !owned_only || f.owned || self.suggesting.ask.required.contains(&f.label())).count()
         });
-        let judged = match (self.is_cutout(), self.settings.crop.is_some()) {
-            (true, true) => "the subject within the crop",
-            (true, false) => "the subject, as the cutout prints it",
-            (false, true) => "the crop",
-            (false, false) => "the whole image",
+        let (level, target) = self.suggest_target();
+        let judged = match (level, self.is_cutout(), self.settings.crop.is_some()) {
+            (Some((_, name)), _, true) => format!("{name}'s part of the picture within the crop"),
+            (Some((_, name)), _, false) => format!("{name}'s part of the picture"),
+            (None, true, true) => "the subject within the crop".into(),
+            (None, true, false) => "the subject, as the cutout prints it".into(),
+            (None, false, true) => "the crop".into(),
+            (None, false, false) => "the whole image".into(),
         };
-        ui.label(format!(
-            "Sets of {} from {pool} filaments, ranked by how closely they print {judged}, as a flat print of {} layers.",
-            self.suggesting.ask.set_size,
-            self.suggest_key().map_or(5, |k| k.config.color_layers),
-        ));
+        let target = target.clone();
+        let for_level = level.is_some();
+        ui.add(
+            egui::Label::new(format!(
+                "Sets of {} from {pool} filaments, ranked by how closely they print {judged}, as a flat print of {} layers.{}",
+                self.suggesting.ask.set_size,
+                self.suggest_key().map_or(5, |k| k.config.color_layers),
+                if for_level { " \"Use\" gives the level these filaments of its own." } else { "" },
+            ))
+            .wrap(),
+        );
         ui.horizontal(|ui| {
             let ask = &mut self.suggesting.ask;
             ui.checkbox(&mut ask.owned_only, "Owned only")
@@ -459,10 +508,10 @@ impl App {
                 .on_hover_text(format!("Normally as many as the printer holds; the {} holds {tools}", self.settings.printer.name))
                 .accessible_name("Filaments per set");
         });
-        if !self.choice.chosen.is_empty() {
+        if !target.chosen.is_empty() {
             ui.horizontal_wrapped(|ui| {
                 ui.label("In every set:").on_hover_text("Filaments every suggested set must hold, from those chosen now");
-                for label in self.choice.chosen.clone() {
+                for label in target.chosen.clone() {
                     let ask = &mut self.suggesting.ask;
                     let mut on = ask.required.contains(&label);
                     if ui.checkbox(&mut on, &label).accessible_name(format!("{label} in every set")).changed() {
@@ -520,12 +569,15 @@ impl App {
                             ui.weak("Filaments, the base marked");
                             ui.end_row();
                             for (at, s) in list.iter().enumerate() {
-                                let in_use = self.choice.chosen.len() == s.set.len()
-                                    && s.set.iter().all(|m| self.choice.is_chosen(&m.label))
-                                    && self.choice.is_base(&s.base);
+                                let in_use = target.chosen.len() == s.set.len()
+                                    && s.set.iter().all(|m| target.is_chosen(&m.label))
+                                    && target.is_base(&s.base);
                                 let button = ui
                                     .add_enabled(!in_use, egui::Button::new(if in_use { "In use" } else { "Use" }))
-                                    .on_hover_text("Print with these filaments and this base")
+                                    .on_hover_text(match for_level {
+                                        true => "Give the level these filaments of its own, and this base",
+                                        false => "Print with these filaments and this base",
+                                    })
                                     .accessible_name(format!("Use set {}", at + 1));
                                 if button.clicked() {
                                     used = Some(at);
