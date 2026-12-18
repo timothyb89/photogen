@@ -109,8 +109,24 @@ slots.
 The front-lit reader cannot read a card in the jig: it takes its white
 balance, exposure, lighting and the card's corners from white paper around
 the card. The backlit reader is to be written for the jig: a lit card in a
-black surround, its corners where light meets black, scaled by the white
+black surround, its corners from a ring-lit frame, scaled by the white
 card's frame.
+
+The cards leave a gap in their windows, which the user covers with tape.
+Opaque tape on the LED side keeps the card's face clear; lit from behind
+the taped edge is dark either way, so the card's corners come from one
+more frame with the ring light on and the panel off, the camera unmoved:
+a white-edged card against the black jig.
+
+Of the four printed cards three have a white edge. The step chart of
+Translucent Cyan and Translucent Yellow was printed on black and passes
+nothing: it serves as a reading of stray light. Those two filaments are
+read from behind only in the 112 x 74 mm card's mixes until a chart is
+printed for the purpose.
+
+The panels draw about 2.3 W at full brightness (the user's measurement),
+over an area large enough that heat is not expected to matter for a
+photo. Prints meant to stay lit get ventilation holes in their holder.
 
 The existing step charts can be photographed this way at once. Their
 white-backed rows are 2.6 mm thick and predicted to pass 0 to 11% per
@@ -165,7 +181,7 @@ wide to cover a panel edge to edge.
 ## Tasks
 
 - [ ] Predict what a stack passes, and what it reflects from its back, beside what it reflects from its front
-- [ ] Read a card photographed in the black jig: corners from the lit card against black, patches scaled by a plain white card's frame, joined from bracketed exposures
+- [ ] Read a card photographed in the black jig: corners from a ring-lit frame of the white-edged card against black, patches scaled by a plain white card's frame, joined from bracketed exposures
 - [ ] Photograph the printed step charts in the jig and read them
 - [ ] Compare those readings with the transmission predicted from the present optics, and record how far the extrapolation holds
 - [ ] Measure the panel: its color from the white card's frame and its reflectance from a photo of it switched off
