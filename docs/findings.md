@@ -3641,3 +3641,23 @@ the subject on a level 0.8 mm up, mean color error against the source.
   them; settings now cross to the worker as a settings file's text.
 - `just check`'s commands pass: 384 tests, 17 ignored; clippy clean; the
   browser-target checks build.
+
+## 2026-12-17: the first print with a pause is sent, and numbers are the slicer's
+
+- The user's report: `out/swaps/amaryllis-own.3mf` opened in the slicer,
+  its objects and their names agreeing with the written sheet for after
+  the change; the print queued on the U1 with the slicer's filaments
+  matched to other toolheads than those of their numbers, set when
+  queuing. Whether the pause showed in the slicer's preview was not
+  said, and the print's result is awaited.
+- Their point, and the agent's reasoning, untested until that print is
+  back: the slicer's extruder number is a slot, and both parts on one
+  number print from whichever toolhead it was matched to, so the plan
+  holds for any match as long as the printer keeps it through the pause.
+- The sheet, the part names ("Panchroma Red (filament 2, from the pause
+  at 1.40 mm)"), the pause's message and the plan's pause lines now say
+  "filament N", the slicer's number, where they said "tool N", and the
+  sheet says that any toolhead will do for any number, to note the match
+  and to make each change at the toolhead its number was given. The file
+  the user sent was written before this and says "tool N" for the same
+  numbers.

@@ -31,7 +31,7 @@ and `printers`.
 - **Filament changes.** A print whose tools change filament partway up,
   or are not loaded in the order its filaments were given, is written
   with a part for each stretch of layers a filament stays in one tool, on
-  that tool's extruder and named for it, with its pauses in
+  that tool's extruder and named for its number in the slicer, with its pauses in
   `Metadata/custom_gcode_per_layer.xml` and a sheet of what to load and
   change beside the file (`NAME.swaps.txt`); see
   [manual swaps](manual-swaps.md). A framed one shows swatches of the

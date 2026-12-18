@@ -1010,13 +1010,14 @@ impl Planned {
 
     /// The parts a print whose tools change filament is exported as: one
     /// for each stretch of layers a filament stays in one tool, named for
-    /// the filament, the tool and the pauses it lies between.
+    /// the filament, the slicer's number for it (its extruder there; which
+    /// toolhead that is on the printer is chosen when the print is sent)
+    /// and the pauses it lies between.
     fn parts(&self, schedule: &Schedule, volume: &PrintVolume, labels: &[String]) -> Vec<PartSpec> {
         let mut heights = vec![0.0];
         for layer in &volume.layers {
             heights.push(heights[heights.len() - 1] + layer.thickness_mm);
         }
-        let holder = self.printer.kind.holder();
         schedule
             .holdings()
             .into_iter()
@@ -1032,7 +1033,7 @@ impl Planned {
                 PartSpec {
                     filament: holding.filament,
                     layers: holding.layers,
-                    name: format!("{label} ({holder} {}{when})", holding.tool + 1),
+                    name: format!("{label} (filament {}{when})", holding.tool + 1),
                     extruder: holding.tool + 1,
                 }
             })
@@ -3372,10 +3373,10 @@ mod tests {
         let mut config = String::new();
         std::io::Read::read_to_string(&mut archive.by_name("Metadata/model_settings.config").unwrap(), &mut config).unwrap();
         assert_eq!(config.matches("<part ").count(), 6, "{config}");
-        assert!(config.contains(r#"value="Test White (tool 2)""#), "{config}");
-        assert!(config.contains(r#"value="Test Yellow (tool 3, until the pause at 1.40 mm)""#), "{config}");
-        assert!(config.contains(r#"value="Test Red (tool 1, from the pause at 1.40 mm)""#), "{config}");
-        assert!(config.contains(r#"value="Test Cyan (tool 4)""#), "{config}");
+        assert!(config.contains(r#"value="Test White (filament 2)""#), "{config}");
+        assert!(config.contains(r#"value="Test Yellow (filament 3, until the pause at 1.40 mm)""#), "{config}");
+        assert!(config.contains(r#"value="Test Red (filament 1, from the pause at 1.40 mm)""#), "{config}");
+        assert!(config.contains(r#"value="Test Cyan (filament 4)""#), "{config}");
         assert!(!config.contains(r#"key="extruder" value="5""#) && !config.contains(r#"key="extruder" value="6""#));
         // The file carries the pause where the slicer reads it, at the top
         // of the first layer printed after it, and the sheet says the same.

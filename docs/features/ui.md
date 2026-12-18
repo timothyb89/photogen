@@ -631,7 +631,7 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
   with levels of their own filaments the statistics add, as `simulate`
   does, a line for each such level's set (`Planned::sets_lines`), the mean
   color error by level (`Planned::level_errors`), and after the total a
-  line for each pause: its height and, tool by tool, what comes out and
+  line for each pause: its height and, by the slicer's filament numbers, what comes out and
   what goes in, from the same `Sheet` the export gives. The headline then
   ends "pauses once to change filaments" (or "N times"), and its hover
   lists the pauses. Where some layer needs more filaments at once than

@@ -388,15 +388,22 @@ impl Sheet {
         Self { printer: printer.clone(), start, pauses, filaments: used.len() }
     }
 
+    /// What holds a filament on this printer, in the sheet's words.
+    fn place(&self) -> &'static str {
+        match self.printer.kind {
+            Kind::Toolchanger => "toolhead",
+            Kind::FedNozzle => "slot",
+        }
+    }
+
     /// The pauses as the slicer reads them from a 3MF ([`PAUSES_PATH`]):
     /// each at the top of the first layer printed after it, since the
     /// slicer pauses before the layer whose top it is given.
     pub fn pauses_xml(&self) -> String {
-        let holder = self.printer.kind.holder();
         let mut xml = String::from("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<custom_gcodes_per_layer>\n<plate>\n<plate_info id=\"1\"/>\n");
         for pause in &self.pauses {
-            let what: Vec<String> = pause.changes.iter().map(|(tool, _, put_in)| format!("{holder} {}: {put_in}", tool + 1)).collect();
-            let message = format!("Change filament. {}", what.join("; "))
+            let what: Vec<String> = pause.changes.iter().map(|(tool, _, put_in)| format!("{}: {put_in}", tool + 1)).collect();
+            let message = format!("Change filament, by the slicer's filament numbers. {}", what.join("; "))
                 .replace('&', "&amp;")
                 .replace('<', "&lt;")
                 .replace('>', "&gt;")
@@ -410,21 +417,57 @@ impl Sheet {
         xml
     }
 
+    /// One line for each pause, as a plan's report gives them: its height
+    /// and what changes, by the slicer's filament numbers.
+    pub fn pause_lines(&self) -> Vec<String> {
+        self.pauses
+            .iter()
+            .enumerate()
+            .map(|(i, pause)| {
+                let changes: Vec<String> = pause
+                    .changes
+                    .iter()
+                    .map(|(tool, out, put_in)| match out {
+                        Some(out) => format!("{} from {out} to {put_in}", tool + 1),
+                        None => format!("{} takes {put_in}", tool + 1),
+                    })
+                    .collect();
+                format!(
+                    "Pause {} of {}, with the print {:.2} mm tall, by the slicer's filament numbers: {}",
+                    i + 1,
+                    self.pauses.len(),
+                    pause.height_mm,
+                    changes.join("; ")
+                )
+            })
+            .collect()
+    }
+
     /// The sheet as plain text, to print with the plan and to keep beside
-    /// the exported file.
+    /// the exported file. Filaments are called by the slicer's numbers for
+    /// them, which each part's name carries too: which toolhead or slot
+    /// each number prints from is chosen when the print is sent, and need
+    /// not be the one of the same number.
     pub fn text(&self) -> String {
-        let holder = self.printer.kind.holder();
+        let place = self.place();
         let times = |n: usize| if n == 1 { "once".to_string() } else { format!("{n} times") };
+        let mapping = format!(
+            "The numbers below are the slicer's filament numbers, which each part's name carries too. Which {place} each \
+             one prints from is yours to choose when you send the print, where the printer has you match the slicer's \
+             filaments to its {place}s: any {place} will do for any number"
+        );
         let mut text = match self.pauses.len() {
             0 => format!(
                 "Loading this print\n\n\
-                 Its filaments do not go in the {holder}s in the order they were given. \
-                 Load, and give each {holder} its filament's profile in the slicer:\n"
+                 Its filaments are not numbered in the slicer in the order they were given. {mapping}.\n\n\
+                 In the slicer, each with its filament's profile:\n"
             ),
             pauses => format!(
                 "Changing filaments during this print\n\n\
-                 It uses {} filaments and the {} holds {}, so it pauses {} for you to change the filament in some {holder}s.\n\n\
-                 Load before starting, and give each {holder} its filament's profile in the slicer:\n",
+                 It uses {} filaments and the {} holds {}, so it pauses {} for you to change some of them.\n\n\
+                 {mapping}. Note which {place} you gave each, since every change below is made at the {place} its \
+                 number was given.\n\n\
+                 To start with, in the slicer, each with its filament's profile, and loaded in the {place} you give it:\n",
                 self.filaments,
                 self.printer.name,
                 self.printer.filaments,
@@ -432,10 +475,10 @@ impl Sheet {
             ),
         };
         for (tool, label) in &self.start {
-            text.push_str(&format!("  {holder} {}: {label}\n", tool + 1));
+            text.push_str(&format!("  filament {}: {label}\n", tool + 1));
         }
         if self.pauses.is_empty() {
-            text.push_str(&format!("\nEach part of the file is named for its filament and its {holder}.\n"));
+            text.push_str("\nEach part of the file is named for its filament and its number in the slicer.\n");
             return text;
         }
         for (i, pause) in self.pauses.iter().enumerate() {
@@ -448,11 +491,11 @@ impl Sheet {
             ));
             for (tool, out, put_in) in &pause.changes {
                 match out {
-                    Some(out) => text.push_str(&format!("  {holder} {}: take out {out}, put in {put_in}\n", tool + 1)),
-                    None => text.push_str(&format!("  {holder} {}: put in {put_in}\n", tool + 1)),
+                    Some(out) => text.push_str(&format!("  filament {}: take out {out}, put in {put_in}\n", tool + 1)),
+                    None => text.push_str(&format!("  filament {}: put in {put_in}\n", tool + 1)),
                 }
             }
-            text.push_str(&format!("  Leave the other {holder}s as they are, then resume.\n"));
+            text.push_str(&format!("  Each at the {place} its number was given. Leave the others as they are, then resume.\n"));
         }
         text.push_str(
             "\nIn the slicer:\n\
@@ -462,28 +505,31 @@ impl Sheet {
              - After slicing, look for each pause on the preview's vertical layer slider. Where one is missing, move the \
              slider to the layer whose height is given above as its top, right-click the slider's handle (or its +) and \
              choose \"Add pause\". The print pauses before that layer.\n\
-             - Each part is named for its filament, its tool and the pause it starts or ends at. Two parts of one tool \
-             are the filaments it holds before and after a pause.\n\
-             - Keep the prime tower on: a tool's first lines after a change go there.\n",
+             - Each part is named for its filament, its number in the slicer and the pause it starts or ends at. Two \
+             parts with one number are what is printed with it before and after a pause.\n\
+             - Keep the prime tower on: the first lines printed after a change go there.\n",
         );
         text.push_str(match self.printer.kind {
             Kind::Toolchanger => {
                 "\nAt the printer:\n\
-                 - At each pause, unload and load the tools named, from the printer's own screen, and let the loading \
-                 run until the new color comes out clean. Then resume.\n\
-                 - The slicer does not know a tool's filament changed, so it shows the first filament's color for both, \
-                 and uses its temperatures: change between filaments that print alike.\n\
+                 - At each pause, unload and load the toolheads those numbers were given, from the printer's own \
+                 screen, and let the loading run until the new color comes out clean. Then resume.\n\
+                 - The printer has to keep the match between the slicer's numbers and its toolheads through the pause. \
+                 On the Snapmaker U1, users report that \"Auto Mapping Filament\" should be off so that toolheads are \
+                 not matched again when a spool changes.\n\
+                 - The slicer does not know a filament was changed, so it shows the first one's color for both, and \
+                 uses its temperatures: change between filaments that print alike.\n\
                  - On the Snapmaker U1, by its firmware's configuration, a pause parks the head, keeps the bed hot and \
                  lets the nozzles cool, and resuming heats them again; users report unloading and loading while paused \
-                 from the screen's filament page, and that \"Auto Mapping Filament\" should be off so that tools are \
-                 not remapped. None of this has been tried by this project yet.\n"
+                 from the screen's filament page. None of this has been tried by this project yet.\n"
             }
             Kind::FedNozzle => {
                 "\nAt the printer:\n\
                  - A printer that feeds one nozzle from a filament changer has to let you change the spool in a slot \
-                 while it is paused. Users of Bambu Lab's printers report that loading and unloading are not offered \
-                 during a pause, and that the amount purged at the next change is the one worked out for the slot's \
-                 first filament. This has not been tried by this project: try it on a small print first.\n"
+                 while it is paused, and keep the match between the slicer's numbers and its slots. Users of Bambu \
+                 Lab's printers report that loading and unloading are not offered during a pause, and that the amount \
+                 purged at the next change is the one worked out for the slot's first filament. This has not been \
+                 tried by this project: try it on a small print first.\n"
             }
         });
         text
@@ -601,11 +647,18 @@ mod tests {
         assert_eq!(pause.layer_number, 17);
         assert_eq!(pause.changes[0], (0, Some("Black".to_string()), "Red <1>".to_string()));
         let xml = sheet.pauses_xml();
-        assert!(xml.contains(r#"<layer top_z="1.4800" type="1" extruder="1" color="" extra="Change filament. tool 1: Red &lt;1&gt;; tool 3: Blue; tool 4: Green" gcode=""/>"#), "{xml}");
+        assert!(xml.contains(r#"<layer top_z="1.4800" type="1" extruder="1" color="" extra="Change filament, by the slicer's filament numbers. 1: Red &lt;1&gt;; 3: Blue; 4: Green" gcode=""/>"#), "{xml}");
         let text = sheet.text();
         assert!(text.contains("It uses 7 filaments and the Snapmaker U1 holds 4, so it pauses once"), "{text}");
-        assert!(text.contains("  tool 2: White\n"));
-        assert!(text.contains("Pause 1, with the print 1.40 mm tall, before layer 17 (the layer whose top is at 1.48 mm):\n  tool 1: take out Black, put in Red <1>\n"));
+        assert!(text.contains("  filament 2: White\n"));
+        assert!(text.contains("Pause 1, with the print 1.40 mm tall, before layer 17 (the layer whose top is at 1.48 mm):\n  filament 1: take out Black, put in Red <1>\n"));
+        // The numbers are the slicer's, and the toolhead for each is the
+        // user's to choose when sending the print.
+        assert!(text.contains("Which toolhead each one prints from is yours to choose when you send the print"), "{text}");
+        assert!(text.contains("  Each at the toolhead its number was given. Leave the others as they are, then resume.\n"), "{text}");
+        assert_eq!(sheet.pause_lines(), ["Pause 1 of 1, with the print 1.40 mm tall, by the slicer's filament numbers: 1 from Black to Red <1>; 3 from Yellow to Blue; 4 from Cyan to Green"]);
+        let fed = Sheet { printer: Printer { kind: Kind::FedNozzle, ..Printer::default() }, ..sheet.clone() };
+        assert!(fed.text().contains("Each at the slot its number was given."));
 
         // A print that never pauses, with a filament in a tool that is not
         // of its number, still has to be loaded as its sheet says.
@@ -615,7 +668,7 @@ mod tests {
         let volume = PrintVolume { layers: volume.layers[..2].to_vec(), ..volume };
         let text = Sheet::of(&once, &volume, &labels, &Printer::default(), 0.2).text();
         assert!(text.starts_with("Loading this print") && !text.contains("Pause") && !text.contains("At the printer"), "{text}");
-        assert!(text.contains("  tool 3: Blue\n"), "{text}");
+        assert!(text.contains("  filament 3: Blue\n"), "{text}");
         assert_eq!(schedule.tool_of(2, 7), None);
     }
 

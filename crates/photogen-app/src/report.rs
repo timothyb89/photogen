@@ -327,24 +327,7 @@ fn pauses(planned: &Planned, set: &[Filament], settings: &Settings) -> (Vec<Stri
         Some(schedule) if schedule.pauses() > 0 => {
             let labels: Vec<String> = set.iter().map(Filament::label).collect();
             let sheet = Sheet::of(schedule, &planned.volume(), &labels, &settings.printer, settings.first_layer_mm);
-            let holder = settings.printer.holder();
-            let lines = sheet
-                .pauses
-                .iter()
-                .enumerate()
-                .map(|(i, pause)| {
-                    let changes: Vec<String> = pause
-                        .changes
-                        .iter()
-                        .map(|(tool, out, put_in)| match out {
-                            Some(out) => format!("{holder} {} from {out} to {put_in}", tool + 1),
-                            None => format!("{holder} {} takes {put_in}", tool + 1),
-                        })
-                        .collect();
-                    format!("Pause {} of {}, with the print {:.2} mm tall: {}", i + 1, sheet.pauses.len(), pause.height_mm, changes.join("; "))
-                })
-                .collect();
-            (lines, None)
+            (sheet.pause_lines(), None)
         }
         Some(_) => (Vec::new(), None),
         None => (
@@ -490,7 +473,8 @@ pub(crate) mod tests {
         let [pause] = report.pauses.as_slice() else { panic!("one pause: {:?}", report.pauses) };
         let labels: Vec<String> = set.iter().map(Filament::label).collect();
         let sheet = Sheet::of(schedule, &planned.volume(), &labels, &settings.printer, settings.first_layer_mm);
-        assert!(pause.starts_with(&format!("Pause 1 of 1, with the print {:.2} mm tall: tool ", sheet.pauses[0].height_mm)), "{pause}");
+        assert_eq!(std::slice::from_ref(pause), sheet.pause_lines());
+        assert!(pause.starts_with("Pause 1 of 1, with the print 1.40 mm tall, by the slicer's filament numbers: 1 from "), "{pause}");
         assert!(pause.contains(" to Test Red") && pause.contains(" to Test Blue"), "{pause}");
         assert!(report.headline.ends_with("; pauses once to change filaments"), "{}", report.headline);
         // In `simulate`'s order: the sets and the errors by level after the

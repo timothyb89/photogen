@@ -110,12 +110,12 @@ fn simulate_pauses_for_a_levels_own_filaments() {
     assert!(report.contains("Filaments of blue: Navy, White, Red; "), "{report}");
     assert!(report.contains("on a 0.40 mm slab of Navy over Black"), "{report}");
     assert!(report.contains("Mean color error vs source image by level: the ground "), "{report}");
-    assert!(report.contains("Pause 1 of 1, with the print 1.40 mm tall: tool 1 from Test Black to Test Navy; tool 2 from Test White to Test Red"), "{report}");
+    assert!(report.contains("Pause 1 of 1, with the print 1.40 mm tall, by the slicer's filament numbers: 1 from Test Black to Test Navy; 2 from Test White to Test Red"), "{report}");
     assert!(report.contains("Pause 1, with the print 1.40 mm tall, before layer 17 (the layer whose top is at 1.48 mm):"), "{report}");
     // The sheet is kept beside the file, and the file carries the pause
     // and parts on the printer's four tools only.
     let sheet = std::fs::read_to_string(dir.join("own.swaps.txt")).unwrap();
-    assert!(sheet.contains("  tool 1: take out Test Black, put in Test Navy\n"), "{sheet}");
+    assert!(sheet.contains("  filament 1: take out Test Black, put in Test Navy\n"), "{sheet}");
     let mut archive = zip::ZipArchive::new(std::fs::File::open(dir.join("own.3mf")).unwrap()).unwrap();
     let mut read = |path: &str| {
         let mut text = String::new();
@@ -124,7 +124,7 @@ fn simulate_pauses_for_a_levels_own_filaments() {
     };
     assert!(read("Metadata/custom_gcode_per_layer.xml").contains(r#"<layer top_z="1.4800" type="1" "#));
     let parts = read("Metadata/model_settings.config");
-    assert!(parts.contains(r#"value="Test Navy (tool 1, from the pause at 1.40 mm)""#), "{parts}");
+    assert!(parts.contains(r#"value="Test Navy (filament 1, from the pause at 1.40 mm)""#), "{parts}");
     assert!(!parts.contains(r#"key="extruder" value="5""#), "{parts}");
     // The level by its number, and from a levels file that names its filaments.
     let numbered = [&common[..], &["--level", "blue.png:0.8", "--level-filaments", "1=navy,white,red", "--export", "numbered.3mf"]].concat();

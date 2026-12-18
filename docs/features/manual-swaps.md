@@ -68,19 +68,30 @@ height.
   does not use, the one needed again latest.
 - **The export.** A print whose tools change filament is written with one
   part for each stretch of layers a filament stays in one tool, on that
-  tool's extruder, named for the filament, the tool and the pause
-  ("Panchroma Red (tool 2, from the pause at 1.40 mm)"), so the slicer is
-  given no more extruders than the printer has. The pauses go in the
+  tool's extruder, named for the filament, the slicer's number for it
+  and the pause ("Panchroma Red (filament 2, from the pause at 1.40
+  mm)"), so the slicer is given no more extruders than the printer has. The pauses go in the
   file where Bambu Studio's family of slicers keeps them
   (`Metadata/custom_gcode_per_layer.xml`), each at the top of the first
   layer printed after it, since the slicer pauses before the layer whose
   top it is given. The file claims to be nobody's but photogen's.
 - **The sheet** (`Sheet`, printed by `simulate --export` and written
-  beside the file as `NAME.swaps.txt`): what each tool starts with; for
-  each pause the print's height, the slicer's layer number and the layer's
-  top as the slicer's preview shows it, and which tool changes from what
-  to what; how to open the file so that the pause is read, how to check
-  for it and add it by hand; and what is known of pausing at the printer.
+  beside the file as `NAME.swaps.txt`): what each of the slicer's
+  filament numbers starts with; for each pause the print's height, the
+  slicer's layer number and the layer's top as the slicer's preview shows
+  it, and which number changes from what to what; how to open the file so
+  that the pause is read, how to check for it and add it by hand; and
+  what is known of pausing at the printer.
+- **Numbers are the slicer's, toolheads the user's.** A tool in the
+  schedule is one of the slicer's filament numbers. Which toolhead or
+  slot of the printer each prints from is chosen when the print is sent,
+  where the printer has the slicer's filaments matched to its own, and
+  need not be the one of the same number: both parts of a number go
+  wherever it was matched, so the plan holds for any match. The sheet,
+  the part names, the pause's message and the plan's pause lines
+  therefore speak of filament numbers, and the sheet says to note the
+  match and make each change at the toolhead its number was given. The
+  printer has to keep the match through the pause.
 - **A plain print of more filaments than tools** is still planned, to be
   looked at, and says that no loading prints it; if its layers happen to
   allow a schedule (a relief's ramps could) it gets one.
@@ -99,6 +110,10 @@ Predictions only ([findings](../findings.md), 2026-12-17):
 - That export, sliced by Snapmaker Orca 2.4.2 from the command line with
   the U1's profile, pauses (`M600`) at the start of the layer topped at
   1.48 mm, as its sheet says, and uses four tools.
+- The user opened it in the slicer, found its parts and their names to
+  agree with the sheet, and sent it to the U1 with the slicer's filaments
+  matched to other toolheads than those of their numbers; the print's
+  result is awaited.
 
 ## Known limits
 

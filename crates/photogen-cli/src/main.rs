@@ -1154,17 +1154,8 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
             let volume = planned.volume();
             let labels: Vec<String> = set.iter().map(Filament::label).collect();
             let sheet = Sheet::of(schedule, &volume, &labels, &settings.printer, settings.first_layer_mm);
-            let holder = settings.printer.kind.holder();
-            for (i, pause) in sheet.pauses.iter().enumerate() {
-                let changes: Vec<String> = pause
-                    .changes
-                    .iter()
-                    .map(|(tool, out, put_in)| match out {
-                        Some(out) => format!("{holder} {} from {out} to {put_in}", tool + 1),
-                        None => format!("{holder} {} takes {put_in}", tool + 1),
-                    })
-                    .collect();
-                println!("Pause {} of {}, with the print {:.2} mm tall: {}", i + 1, sheet.pauses.len(), pause.height_mm, changes.join("; "));
+            for line in sheet.pause_lines() {
+                println!("{line}");
             }
         }
         Some(_) => {}
