@@ -7,7 +7,7 @@
 
 use std::collections::VecDeque;
 
-use photogen_core::filament::{Agreement, Reading};
+use photogen_core::filament::{Agreement, Reading, Taken};
 
 use super::*;
 use crate::host::{Found, MeterNews};
@@ -129,13 +129,13 @@ impl App {
     }
 
     /// Takes the settled value of the last reading's filament, the median
-    /// of its readings that agree, as its color and TD. Refused, and said,
-    /// until enough agree.
-    pub fn use_settled(&mut self) {
+    /// of its readings that agree, as its TD, or as its color and TD.
+    /// Refused, and said, until enough agree.
+    pub fn use_settled(&mut self, taken: Taken) {
         let Some((_, Some((brand, name)))) = self.meter.last.clone() else {
             return;
         };
-        if let Err(e) = self.change_library(Change::UseSettled { brand, name }) {
+        if let Err(e) = self.change_library(Change::UseSettled { brand, name, taken }) {
             self.manage.said = Some((true, e));
         }
     }
@@ -217,7 +217,7 @@ impl App {
         // How the filament's kept readings agree, once this one is kept
         // with them.
         let agreed = now.as_ref().and_then(|f| f.agreement().map(|a| (a, f.readings.iter().position(|r| *r == reading))));
-        let mut used = false;
+        let mut used = None;
         ui.horizontal_wrapped(|ui| {
             ui.label("Last reading:");
             filaments::swatch(ui, reading.color);
@@ -264,28 +264,47 @@ impl App {
             } else {
                 ui.weak("Push it through again.");
             }
-            let in_use = agreed.settled() && f.color == agreed.color && f.td_mm == agreed.td_mm;
-            // With its form open, the form's own Use puts it there.
-            let free = editable && !busy && agreed.settled() && !in_use && self.manage.form.is_none();
-            let why_not = match (agreed.settled(), self.manage.form.is_some()) {
+            let has_td = agreed.settled() && f.td_mm == agreed.td_mm;
+            let has_both = has_td && f.color == agreed.color;
+            // With its form open, the form's own buttons put it there.
+            let free = editable && !busy && agreed.settled() && self.manage.form.is_none();
+            let why_not = |has: bool, what: &str| match (agreed.settled(), self.manage.form.is_some()) {
                 (false, _) => format!("Not settled: {} readings must agree, and {} do", agreed.needed, agreed.agreeing.len()),
-                (true, true) => "Use it in the open form, or close the form first".into(),
-                (true, false) => "Its color and TD are the settled value already".into(),
+                (true, true) => "Use it in the open form, or close the form first".to_string(),
+                (true, false) if has => format!("Its {what} the settled value already"),
+                (true, false) => "The library is being written".to_string(),
             };
-            let button = ui
-                .add_enabled(free, egui::Button::new(if in_use { "In use" } else { "Use the settled value as its color and TD" }))
-                .on_disabled_hover_text(why_not)
-                .on_hover_text(match f.measured.is_some() {
-                    true => "Take the median of the readings that agree as the filament's color and TD. It is measured \
-                             from a chart, and planning keeps using its measured optics either way",
-                    false => "Take the median of the readings that agree as the filament's color and TD, which planning \
-                              estimates its optics from",
-                })
+            let charted = match f.measured.is_some() {
+                true => " It is measured from a chart, and planning keeps using its measured optics either way.",
+                false => "",
+            };
+            // The TD is the meter's sound number; its color is of light
+            // through the strand, and is for a filament with none better.
+            let td = ui
+                .add_enabled(free && !has_td, egui::Button::new(if has_td { "TD in use" } else { "Use its TD" }))
+                .on_disabled_hover_text(why_not(has_td, "TD is"))
+                .on_hover_text(format!(
+                    "Take the median TD of the readings that agree as the filament's TD, and leave its color as it is. \
+                     The meter's TD agrees with filaments measured from charts.{charted}"
+                ))
+                .accessible_name(format!("Use the settled TD1S value as {}'s TD", f.label()));
+            let both = ui
+                .add_enabled(free && !has_both, egui::Button::new(if has_both { "Color and TD in use" } else { "Use its color and TD" }))
+                .on_disabled_hover_text(why_not(has_both, "color and TD are"))
+                .on_hover_text(format!(
+                    "Take the meter's color as well as its TD. The meter gives the color of light through the strand, which is \
+                     paler or bluer than the filament looks when printed: worth taking only where the filament has no \
+                     published color.{charted}"
+                ))
                 .accessible_name(format!("Use the settled TD1S value as {}'s color and TD", f.label()));
-            used = button.clicked();
+            used = match (td.clicked(), both.clicked()) {
+                (true, _) => Some(Taken::Td),
+                (_, true) => Some(Taken::ColorAndTd),
+                _ => None,
+            };
         });
-        if used {
-            self.use_settled();
+        if let Some(taken) = used {
+            self.use_settled(taken);
         }
     }
 }

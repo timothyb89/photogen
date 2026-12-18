@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 
 use photogen_core::color::{parse_hex, to_hex};
-use photogen_core::filament::{Agreement, Filament, Library, READINGS_TO_AGREE, Reading, agreement};
+use photogen_core::filament::{Agreement, Filament, Library, READINGS_TO_AGREE, Reading, Taken, agreement};
 
 /// Where the library on screen came from.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -75,8 +75,9 @@ pub enum Change {
     /// Keeps a TD1S reading with the filament, its color and TD as they are.
     Record { brand: String, name: String, reading: Reading },
     /// Takes the settled value of the filament's TD1S readings, the median
-    /// of those that agree, as its color and TD; refused until enough agree.
-    UseSettled { brand: String, name: String },
+    /// of those that agree, as its TD, or as its color and TD; refused
+    /// until enough agree.
+    UseSettled { brand: String, name: String, taken: Taken },
 }
 
 /// `library` after `change`, or why the change is refused.
@@ -108,8 +109,8 @@ pub fn apply(library: &Library, change: &Change) -> Result<Library, String> {
         }
         Change::SetOwned { brand, name, owned } => changed.filaments[find(brand, name)?].owned = *owned,
         Change::Record { brand, name, reading } => changed.filaments[find(brand, name)?].record(reading.clone()),
-        Change::UseSettled { brand, name } => {
-            changed.filaments[find(brand, name)?].use_settled(READINGS_TO_AGREE).map_err(|e| e.to_string())?;
+        Change::UseSettled { brand, name, taken } => {
+            changed.filaments[find(brand, name)?].use_settled(READINGS_TO_AGREE, *taken).map_err(|e| e.to_string())?;
         }
     }
     Ok(changed)
@@ -194,10 +195,13 @@ impl Form {
         }
     }
 
-    /// Fills the color and TD from the settled value of TD1S readings.
-    pub fn fill_from(&mut self, settled: &Agreement) {
-        self.color = settled.color;
-        self.hex = to_hex(settled.color);
+    /// Fills the TD, and the color too when `taken` says so, from the
+    /// settled value of TD1S readings.
+    pub fn fill_from(&mut self, settled: &Agreement, taken: Taken) {
+        if taken == Taken::ColorAndTd {
+            self.color = settled.color;
+            self.hex = to_hex(settled.color);
+        }
         self.td_mm = settled.td_mm;
     }
 
@@ -209,7 +213,7 @@ impl Form {
         if self.editing.is_none() {
             self.readings.push(reading.clone());
             if let Some(settled) = agreement(&self.readings, READINGS_TO_AGREE).filter(Agreement::settled) {
-                self.fill_from(&settled);
+                self.fill_from(&settled, Taken::ColorAndTd);
             }
         }
         self.offered = Some(reading);
@@ -325,12 +329,15 @@ mod tests {
         assert_eq!((kept.filaments[1].color, kept.filaments[1].readings.len()), ([10, 20, 30], 1));
         assert!(kept.same_for_planning(&library));
         // One reading is not enough to use; three that agree are.
-        let use_it = Change::UseSettled { brand: brand.clone(), name: name.clone() };
-        assert!(apply(&kept, &use_it).is_err());
+        let use_it = Change::UseSettled { brand: brand.clone(), name: name.clone(), taken: Taken::ColorAndTd };
+        let use_td = Change::UseSettled { brand: brand.clone(), name: name.clone(), taken: Taken::Td };
+        assert!(apply(&kept, &use_it).is_err() && apply(&kept, &use_td).is_err());
         let mut more = kept.clone();
         for (td_mm, color) in [(3.8, [0x7b, 0x29, 0x38]), (11.1, [0x66, 0x5e, 0x96]), (3.7, [0x7a, 0x2a, 0x39])] {
             more.filaments[1].record(Reading { td_mm, color, ..reading.clone() });
         }
+        let used = apply(&more, &use_td).unwrap();
+        assert_eq!((used.filaments[1].color, used.filaments[1].td_mm, used.filaments[1].readings.len()), ([10, 20, 30], 3.7, 4));
         let used = apply(&more, &use_it).unwrap();
         assert_eq!((used.filaments[1].color, used.filaments[1].td_mm, used.filaments[1].readings.len()), ([0x7a, 0x29, 0x38], 3.7, 4));
         assert!(apply(&kept, &Change::Record { brand: "Acme".into(), name: "Teal".into(), reading: reading.clone() }).is_err());

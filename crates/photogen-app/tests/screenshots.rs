@@ -33,7 +33,7 @@ use photogen_app::solid::{Camera, Orbit, Projection, Solid};
 use photogen_app::suggestions::SuggestJob;
 use photogen_app::view::View;
 use photogen_core::export::{CornerShift, EMPTY, PrintVolume, VolumeLayer};
-use photogen_core::filament::Library;
+use photogen_core::filament::{Library, Taken};
 use photogen_core::job::{Mode, Settings};
 use photogen_core::raster::LinearImage;
 use photogen_core::cutout::{BorderHeight, Hang};
@@ -1327,8 +1327,8 @@ fn library_with_td1s() {
     println!("kept with {}: {:?}; its color {:?} and TD {}", kept.label(), kept.agreement(), kept.color, kept.td_mm);
     save(&mut harness, "library-td1s");
 
-    // The settled value used as its color and TD, with one click.
-    harness.state_mut().use_settled();
+    // The settled TD used with one click, the color left as it is.
+    harness.state_mut().use_settled(Taken::Td);
     step_until(&mut harness, Duration::from_secs(20), |app| white(app).td_mm == 3.9);
     save(&mut harness, "library-td1s-used");
 

@@ -44,6 +44,18 @@ pub struct Reading {
     pub line: String,
 }
 
+/// What a filament takes of its readings' settled value. The meter's TD
+/// agrees with charted filaments' measured optics; its color is that of
+/// light through the strand, not of a thick sample, and is worth taking
+/// only where a filament has no published color (docs/findings.md,
+/// 2026-12-17).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Taken {
+    /// The TD alone, the color left as it is.
+    Td,
+    ColorAndTd,
+}
+
 /// How many readings of a filament must agree before their value is
 /// settled and may become its color and TD. One spool's first eight
 /// readings held two far-off ones (docs/findings.md, 2026-12-10); with
@@ -180,12 +192,13 @@ impl Filament {
     }
 
     /// Takes the settled value of its readings, the median of those that
-    /// agree, as the filament's color and TD. Refused, with the filament
+    /// agree, as the filament's TD, and as its color too when `taken` says
+    /// so. Refused, with the filament
     /// unchanged, while fewer than `needed` agree, or when the settled TD
     /// could not be planned with. A lone reading is never taken: two of the
     /// first eight readings of one spool were far off (docs/findings.md,
     /// 2026-12-10).
-    pub fn use_settled(&mut self, needed: usize) -> Result<Agreement, Error> {
+    pub fn use_settled(&mut self, needed: usize, taken: Taken) -> Result<Agreement, Error> {
         let Some(agreed) = agreement(&self.readings, needed) else {
             return Err(Error::InvalidLibrary(format!("{} has no TD1S readings", self.label())));
         };
@@ -197,9 +210,12 @@ impl Filament {
                 self.readings.len()
             )));
         }
-        let taken = Filament { color: agreed.color, td_mm: agreed.td_mm, ..self.clone() };
-        taken.check()?;
-        (self.color, self.td_mm) = (agreed.color, agreed.td_mm);
+        let color = match taken {
+            Taken::Td => self.color,
+            Taken::ColorAndTd => agreed.color,
+        };
+        Filament { color, td_mm: agreed.td_mm, ..self.clone() }.check()?;
+        (self.color, self.td_mm) = (color, agreed.td_mm);
         Ok(agreed)
     }
 
@@ -712,18 +728,22 @@ mod tests {
         // Taken as the filament's own only when asked, and only once enough
         // readings agree.
         let white = &mut lib.filaments[0];
-        assert!(white.use_settled(3).is_err(), "two readings that differ settle nothing");
+        assert!(white.use_settled(3, Taken::ColorAndTd).is_err(), "two readings that differ settle nothing");
+        assert!(white.use_settled(3, Taken::Td).is_err());
         assert_eq!((white.color, white.td_mm), ([0xe6, 0xe1, 0xd7], 3.6));
         white.record(reading(3.95, [0xe1, 0xe0, 0xd0]));
-        let settled = white.use_settled(2).unwrap();
+        // The TD alone leaves the color as it was.
+        let settled = white.use_settled(2, Taken::Td).unwrap();
         assert_eq!((settled.agreeing.as_slice(), settled.set_aside.as_slice()), (&[1, 2][..], &[0][..]));
+        assert_eq!((white.color, white.td_mm, white.readings.len()), ([0xe6, 0xe1, 0xd7], 3.9, 3));
+        assert_eq!(white.use_settled(2, Taken::ColorAndTd).unwrap(), settled);
         assert_eq!((white.color, white.td_mm, white.readings.len()), ([0xe0, 0xe0, 0xd0], 3.9, 3));
         assert!(!lib.same_for_planning(&before));
 
         // A settled TD that could not be planned with is refused.
         let mut clear = lib.filaments[0].clone();
         clear.readings = vec![reading(0.0, [1, 2, 3]); 3];
-        assert!(clear.use_settled(3).is_err());
+        assert!(clear.use_settled(3, Taken::Td).is_err() && clear.use_settled(3, Taken::ColorAndTd).is_err());
     }
 
     /// The first eight readings of one spool (Panchroma Translucent Cyan,

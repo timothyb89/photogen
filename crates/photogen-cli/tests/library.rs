@@ -170,6 +170,10 @@ fn readings_from_the_meter_are_kept_and_taken_only_when_asked() {
     // Taken with --use: the settled value, not the latest reading (11.1).
     let used = said(&photogen(&["library", "read", "cyan", "--use", "--replay", "cyan.txt"], &dir));
     assert!(used.contains("now Test Cyan  #2b72f5  TD 5.3"), "{used}");
+    // With --use-td the TD alone: the white keeps its own color.
+    let used = said(&photogen(&["library", "read", "white", "--use-td", "--replay", "cyan.txt"], &dir));
+    assert!(used.contains("now Test White  #e6dddb  TD 5.3") && used.contains("settled and taken as their TD"), "{used}");
+    refused_with(&photogen(&["library", "read", "white", "--use-td", "--use", "--replay", "cyan.txt"], &dir), "cannot be used with");
 
     // Readings that run out before settling are kept, and it says so.
     refused_with(&photogen(&["library", "read", "black", "--replay", "meter.txt"], &dir), "no more readings");

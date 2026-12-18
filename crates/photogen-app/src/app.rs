@@ -2280,7 +2280,7 @@ mod tests {
     use photogen_models::Step;
     use crate::pictures::tests::{filaments, image, middle};
     use crate::suggestions::{Member, SuggestJob, Suggested};
-    use photogen_core::filament::{Filament, Imported};
+    use photogen_core::filament::{Filament, Imported, Taken};
     use photogen_core::printer::SNAPMAKER_U1;
 
     /// What the screen asked of the machine, and answers waiting for it.
@@ -3110,7 +3110,8 @@ mod tests {
 
         // Two that agree are not enough to use: refused, and nothing written.
         let writes = calls.borrow().saved.len();
-        app.use_settled();
+        app.use_settled(Taken::Td);
+        app.use_settled(Taken::ColorAndTd);
         assert_eq!(calls.borrow().saved.len(), writes);
         assert!(app.manage.said.as_ref().is_some_and(|(error, said)| *error && said.contains("only 2 of its 2")), "{:?}", app.manage.said);
 
@@ -3126,13 +3127,19 @@ mod tests {
         let agreed = white(app.library().unwrap()).agreement().unwrap();
         assert_eq!((agreed.agreeing.as_slice(), agreed.set_aside.as_slice(), agreed.settled()), (&[0, 1, 3][..], &[2][..], true));
 
-        // One click takes the settled value, the median, not the latest reading.
-        app.use_settled();
+        // One click takes the settled TD, the median and not the latest
+        // reading, and leaves the color; another takes the color too.
+        let color = white(app.library().unwrap()).color;
+        app.use_settled(Taken::Td);
+        let saved = written_and_read(&calls);
+        assert_eq!((white(&saved).color, white(&saved).td_mm, white(&saved).readings.len()), (color, 4.1, 4));
+        frame(&ctx, &mut app, 2.25);
+        frame(&ctx, &mut app, 2.95);
+        assert_eq!(calls.borrow().jobs.len(), planned + 1, "a new TD is planned with");
+        app.use_settled(Taken::ColorAndTd);
         let saved = written_and_read(&calls);
         assert_eq!((white(&saved).color, white(&saved).td_mm, white(&saved).readings.len()), ([0xf0, 0xf1, 0xe8], 4.1, 4));
-        frame(&ctx, &mut app, 2.3);
-        frame(&ctx, &mut app, 3.0);
-        assert_eq!(calls.borrow().jobs.len(), planned + 1, "a new color and TD are planned with");
+        frame(&ctx, &mut app, 2.96);
 
         // A new filament's form keeps every reading, and is filled only once
         // three agree.

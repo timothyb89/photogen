@@ -495,8 +495,12 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
   "the meter's ceiling: suspect" when it is, then how many agree: "2 of 3
   readings agree; 1 set aside. Push it through again", or once settled,
   the median with its swatch beside the filament's current TD and color.
-  "Use the settled value as its color and TD" takes the median with one
-  click; it is disabled, saying why, until three agree. Agreement follows
+  "Use its TD" takes the median TD with one click and leaves the color;
+  "Use its color and TD" takes both, and says on hovering that the
+  meter's color is of light through the strand, for a filament with no
+  published color. Each is disabled, saying why, until three agree or
+  once the filament has that value. A filament's open form has the same
+  two. Agreement follows
   the rule in [filament library](filament-library.md#td1s). So reading a
   spool is one click to choose it, three or more pushes of the strand, and
   one click to use the value. In the add-a-filament form every reading is

@@ -3915,3 +3915,98 @@ layers of 0.08 mm on the charted black and on the charted white.
   charts' photos patch by patch (the comparison is with the optics fitted
   from them); the estimate's two constants tuned, which the color would
   swamp.
+
+## 2026-12-17: Polymaker's published values against the meter and the charts; taking a reading's TD alone
+
+The user read more spools: 20 filaments now have settled TD1S readings,
+all eight charted filaments among them (Army Dark Green reads TD 0.1,
+#455856). This entry's tables take the place of the one above for the
+charted filaments, now eight.
+
+**The user's judgments.** The meter's colors being so far off is
+disappointing, and a reading is still better than nothing for a filament
+with no published color: the button should be split, color and TD, or TD
+alone. They asked how the project's measurements compare with Polymaker's
+published values, and whether they are more reliable.
+
+**Three sources of a color and a TD, and the charts.** "Library" is the
+user's own, brought in from HueForge's; "Polymaker" is the maker's
+published list as the tool ships it (PolyTerra colors under their
+Panchroma Matte names); "meter" is the TD1S's settled value; "chart" is
+worked out from measured optics as in the entry above (a thick sample's
+color, and the TD at which the estimate's rule holds).
+
+| Filament | Library | Polymaker | Meter | Chart |
+|---|---|---|---|---|
+| Translucent Cyan | 5.3 #08abfb | 8.0 #08abfb | 5.3 #317eff | 8.3 #3d84c0 |
+| Translucent Yellow | 9.2 #f6ff4f | 14.0 #f9ed3d | 9.8 #b1b271 | 20.9 #e3b644 |
+| Translucent Magenta | 7.8 #d93b90 | 7.8 #d93b90 | 5.7 #6e3c8f | 6.8 #a55672 |
+| Army Dark Green | 1.8 #515234 | 0.1 #5f6244 | 0.1 #455856 | 0.6 #656b52 |
+| Charcoal Black | 0.3 #1c1c1c | 0.1 #2f2e30 | 0.1 #141c26 | 0.1 #3f3f41 |
+| Cotton White | 2.5 #e6dddb | 4.1 #f4efeb | 3.6 #ffffff | 5.4 #eeebe4 |
+| Purple | 0.1 #6c47b2 | 0.1 #6c47b2 | 0.2 #555eff | 0.7 #7864a4 |
+| Orange | 3.3 #f67405 | 3.3 #f67405 | 3.3 #ff775d | 2.1 #f78636 |
+| Army Red | 0.3 #ac1a17 | 0.3 #bf312e | 0.2 #812d45 | |
+| Forest Green | 0.5 #519f61 | 0.3 #60ad70 | 0.3 #88eddf | |
+| Muted Green | 0.3 #656d60 | 0.5 #777e71 | 0.2 #6d8baf | |
+| Pastel Ice | 1.5 #95c5d3 | 1.8 #a4d0df | 1.8 #f1ffff | |
+| Sapphire Blue | 0.3 #005aa2 | 0.5 #0163a6 | 0.1 #3d81ff | |
+| Sunrise Orange | 2.0 #f78e0e | 2.9 #f88b17 | 2.9 #ffb7a9 | |
+| Yellow | 4.3 #ffe800 | 4.3 #ffe800 | 4.3 #ffed95 | |
+| Red | 1.9 #e72f1d | 1.9 #e72f1d | 1.8 #a82334 | |
+| Matte Fossil Grey | 0.4 #8a8c94 | 0.4 #8a8c94 | 0.1 #80a2f2 | |
+| Polysonic PLA Pro Red | 1.0 #e62216 | not found | 1.8 #a3202f | |
+| Polysonic PLA Pro Grey | 1.0 #73767d | not found | 1.0 #7da0eb | |
+
+How well an estimate from each source gives what the eight charts
+measured (mean color difference over 1 to 16 layers on the charted black
+and white, as above), then the same with the chart's own thick color and
+each source's TD, then how far each source's color is from the chart's
+thick color:
+
+| | Library | Polymaker | Meter | Chart's own TD |
+|---|---|---|---|---|
+| Its color and TD | 10.2 | 8.3 | 10.0 | |
+| The chart's thick color, its TD | 4.6 | 4.1 | 4.0 | 3.7 |
+| Its color from the chart's thick color | 10.2 | 7.7 | 10.3 | |
+
+- **The charts are the measure here, and nothing published comes near
+  them.** Charted optics have predicted prints to 1.6 to 3.1 and a level
+  panel they had not seen to 2.0 (see validation). An estimate from
+  Polymaker's color and TD is 8.3 from the charted behaviour on average,
+  from the user's library values 10.2. So for the eight charted
+  filaments the project's measurements are the more reliable by a wide
+  margin, and for the rest Polymaker's values are the best there is.
+- **Polymaker's values are better than the user's library values where
+  they differ**, which is on the PolyTerra colors and two translucents
+  (the Panchroma PLA colors, Fossil Grey and Translucent Magenta are the
+  same in both): Army Dark Green 8.7 to 3.7, Charcoal Black 13.7 to 6.4,
+  Translucent Yellow 17.5 to 14.6, Cotton White 3.3 to 2.5; Translucent
+  Cyan 11.3 to 11.6. Part of the gain is that Polymaker's darks are
+  lighter (#2f2e30 for black), nearer what the photos' surface light
+  makes of them.
+- **The meter and Polymaker agree on TD more than either does with the
+  library**: over the 17 filaments with both, Polymaker's TD is a factor
+  of 1.45 from the meter's on average and the library's 1.78. They read
+  the same for Army Dark Green (0.1, the library 1.8), Charcoal Black,
+  Forest Green, Pastel Ice, Sunrise Orange, Yellow and Orange. They part
+  on the translucents (cyan 8.0 against 5.3, yellow 14.0 against 9.8,
+  magenta 7.8 against 5.7), where the charts side with Polymaker for
+  cyan and yellow and fall between for magenta, and on three very opaque
+  colors where the meter reads 0.1 or 0.2 for 0.4 or 0.5, at the bottom
+  of its scale.
+- **As TDs, the meter's and Polymaker's are as good as each other**
+  against the charts (4.0 and 4.1 with the color right, the best single
+  TD 3.7). The meter adds a TD where nothing is published (the two
+  Polysonic filaments) and a check on a suspect one.
+- **For color, Polymaker's is the best of the three** (7.7 from the
+  charts' thick color, against 10.2 and 10.3), and none is close.
+
+**Built.** A settled reading can be taken as a filament's TD alone, its
+color left as it is, or as its color and TD: "Use its TD" and "Use its
+color and TD" in the library window's TD1S row and in a filament's open
+form, `--use-td` and `--use` for `photogen library read`
+(`filament::Taken`). The second says in its hover text and help that the
+meter's color is of light through the strand. A new filament's form is
+still filled with both, there being nothing else to fill it with, and
+says to type a published color if there is one.

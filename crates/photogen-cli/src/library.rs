@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand};
 use photogen_core::color::{parse_hex, to_hex};
-use photogen_core::filament::{Agreement, Filament, Library, READINGS_TO_AGREE, Reading, agreement, color_difference};
+use photogen_core::filament::{Agreement, Filament, Library, READINGS_TO_AGREE, Reading, Taken, agreement, color_difference};
 use photogen_io::{hueforge_library_path, import_library, own_library_path, read_library, save_library};
 
 use crate::td1s::{Listener, MeterArgs, Next, typed_lines, words};
@@ -74,15 +74,22 @@ enum Action {
     /// Read filaments with a BIQU AJAX TD1S, one after another. Each spool
     /// is read until enough of its readings agree; every reading is kept,
     /// those that disagree set aside, and the median of those that agree
-    /// becomes its color and TD only with --use
+    /// becomes its TD only with --use-td, or its color and TD with --use
     Read {
         /// The filaments to read, in the order you will push them through
         /// the meter; each any unambiguous part of "Brand Name"
         #[arg(required = true)]
         filaments: Vec<String>,
-        /// Take the settled value, the median of the readings that agree,
-        /// as each filament's color and TD. Measured optics from
+        /// Take the settled TD, the median of the readings that agree, as
+        /// each filament's TD, and leave its color as it is. The meter's TD
+        /// agrees with filaments measured from charts. Measured optics from
         /// calibration.json are still used for planning
+        #[arg(long = "use-td", conflicts_with = "take")]
+        take_td: bool,
+        /// Take the settled color as well as the TD. The meter gives the
+        /// color of light through the strand, paler or bluer than the
+        /// filament looks when printed: for filaments with no published
+        /// color
         #[arg(long = "use")]
         take: bool,
         /// How many readings must agree before a filament is settled
@@ -148,7 +155,7 @@ fn line(f: &Filament) -> String {
 /// Reads each of `queries` in turn with the meter until enough of its
 /// readings agree, keeping every reading with the filament and saving
 /// after each, so that stopping part way loses nothing read.
-fn read(path: &Path, queries: &[String], take: bool, needed: usize, meter: &MeterArgs) -> Result<()> {
+fn read(path: &Path, queries: &[String], take: Option<Taken>, needed: usize, meter: &MeterArgs) -> Result<()> {
     let mut mine = open(path)?;
     // Every name is checked before the first strand goes in.
     for query in queries {
@@ -223,16 +230,20 @@ fn read(path: &Path, queries: &[String], take: bool, needed: usize, meter: &Mete
             println!("  note: TD {} is the meter's ceiling, which is suspect", agreed.td_mm);
         }
         settled += 1;
-        if take {
-            f.use_settled(agreed.needed).with_context(|| format!("taking the settled value as {label}'s color and TD"))?;
+        if let Some(taken) = take {
+            f.use_settled(agreed.needed, taken).with_context(|| format!("taking the settled value for {label}"))?;
             println!("  now {}", line(f));
             save_library(&mine, path)?;
         }
     }
-    let kept = if take { "and taken as their color and TD" } else { "and kept beside their values" };
+    let kept = match take {
+        Some(Taken::Td) => "and taken as their TD",
+        Some(Taken::ColorAndTd) => "and taken as their color and TD",
+        None => "and kept beside their values",
+    };
     println!("{settled} of {} filaments settled {kept}, in {}", queries.len(), path.display());
-    if !take && settled > 0 {
-        println!("Pass --use to take each settled value as its filament's color and TD.");
+    if take.is_none() && settled > 0 {
+        println!("Pass --use-td to take each settled TD as its filament's, or --use to take its color too (the meter's color is of light through the strand).");
     }
     Ok(())
 }
@@ -320,7 +331,14 @@ pub fn run(command: &LibraryCommand) -> Result<()> {
             save_library(&mine, &path).with_context(|| format!("removing {}", removed.label()))?;
             println!("Removed {}", removed.label());
         }
-        Action::Read { filaments, take, agree, meter } => read(&path, filaments, *take, *agree as usize, meter)?,
+        Action::Read { filaments, take_td, take, agree, meter } => {
+            let taken = match (take_td, take) {
+                (true, _) => Some(Taken::Td),
+                (_, true) => Some(Taken::ColorAndTd),
+                _ => None,
+            };
+            read(&path, filaments, taken, *agree as usize, meter)?
+        }
     }
     Ok(())
 }

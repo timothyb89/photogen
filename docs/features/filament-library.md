@@ -7,10 +7,11 @@ image.
 in from HueForge's, and flat-mode suggestions work for a whole image, a
 crop or a cutout's subject, from the command line and the desktop screen,
 which also manages the library. A TD1S meter is read into the library from
-the command line and the desktop screen; the user has read 14 filaments
+the command line and the desktop screen; the user has read 20 filaments
 with it, and since two of one spool's first eight readings were far off, a
-filament takes a value from it only once three readings agree. Its TD
-agrees with the charts; its color is not a thick sample's. Someone
+filament takes a value from it only once three readings agree, its TD
+alone or its color too. Its TD agrees with the charts and with
+Polymaker's; its color is not a thick sample's. Someone
 with no library is taken by a set-up guide to HueForge's library or to
 Polymaker's published colors and TDs for 193 filaments, which ship inside
 the tool, and ticks the ones they have.
@@ -108,17 +109,23 @@ and `suggest`; in the app, `library.rs`, `suggestions.rs`,
 ## Results
 
 - The user's library has 22 owned PLA filaments; 4 are measured.
-- Fourteen filaments are read with the TD1S, seven of them charted
-  ([findings](../findings.md), 2026-12-17). The meter's TD agrees with
-  the charts as far as one number can: with the color right, it gives
-  the charted stacks to 4.5, the library's TD to 4.8 and the best single
-  TD to 4.2, and where it differs from the library it moves toward the
-  chart. Its color is not a thick sample's (white reads #ffffff, a grey
-  reads blue) and helps no estimate (10.2 against 10.4 with the
-  library's color). The color, not the TD, is what an estimate lacks:
-  no TD does better than 10.3 with the library's color. The meter reads
-  the library's TD for Panchroma Yellow and Red, so it would not have
-  caught the colors the first print with a pause missed.
+- Twenty filaments are read with the TD1S, the eight charted ones among
+  them ([findings](../findings.md), 2026-12-17). The meter's TD agrees
+  with the charts as far as one number can: with the color right, it
+  gives the charted stacks to 4.0, Polymaker's TD to 4.1, the user's
+  library TD to 4.6 and the best single TD to 3.7. Its color is not a
+  thick sample's (white reads #ffffff, a grey reads blue) and helps no
+  estimate. The color, not the TD, is what an estimate lacks. The meter
+  reads the library's TD for Panchroma Yellow and Red, so it would not
+  have caught the colors the first print with a pause missed.
+- Polymaker's published values against the same charts: an estimate
+  from its color and TD is 8.3 from the charted behaviour on average,
+  from the user's library values (HueForge's) 10.2, from the meter's
+  10.0; charted optics have predicted prints to about 2. Polymaker's
+  differ from the user's library on the PolyTerra colors and two
+  translucents and are the better there (Army Dark Green TD 0.1 for
+  1.8). Its TD is a factor of 1.45 from the meter's on average, the
+  library's 1.78.
 - By the model on Polymaker's published values, and leaving aside a
   fluorescent yellow it cannot judge, no other plain Polymaker PLA color
   would improve the best set of four for any of the four test
@@ -162,10 +169,13 @@ and `suggest`; in the app, `library.rs`, `suggestions.rs`,
 ## Known limits
 
 - Suggestions score flat mode only, and mostly from unmeasured filaments.
-- **Taking a settled reading takes the meter's color too**, which is not
-  the color the model needs: a grey would be taken as blue (#80a2f2) and
-  white as #ffffff. Until that changes, a reading is best kept and not
-  taken, or its TD typed in by hand.
+- **The meter's color is not the color the model needs**: taken as a
+  filament's color, a grey would be blue (#80a2f2) and white #ffffff.
+  Taking the TD alone leaves the color; taking both is for a filament
+  with no published color, and says so.
+- **The user's library holds HueForge's values where Polymaker's are
+  better** (its PolyTerra colors and two translucents); nothing brings a
+  filament's values up to the maker's list once it is in the library.
 - The only maker's list that ships is Polymaker's, and only its lines
   with a published TD: its PolyLite, PolyMax, ABS, PETG, TPU and other
   lines have none in the sheet and are left out. Its figures are the
@@ -273,8 +283,9 @@ list of readings, oldest first: TD, color, when, and the line as sent.
 They sit beside its color and TD and change neither: planning reads only
 color, TD and measured optics, and a library changed only in its readings
 is not planned again on the desktop screen. The settled value becomes the
-filament's color and TD only when the user says so (`--use`, or "Use the
-settled value"). Charted filaments keep their measured optics from
+filament's TD, or its color and TD, only when the user says so
+(`filament::Taken`; `--use-td` or `--use`, "Use its TD" or "Use its color
+and TD"). Charted filaments keep their measured optics from
 `calibration.json` either way. A library without readings is written exactly as before, and
 files written before readings were kept read unchanged.
 
@@ -294,8 +305,9 @@ files written before readings were kept read unchanged.
   library's TD and color, with the TD's difference and the color
   difference. Typing `s` and Enter skips a filament, its readings kept;
   `a` and Enter accepts the largest agreeing group so far, however small.
-  `--use` takes each settled or accepted value as the filament's color and
-  TD. Every name is checked before the first reading. It works on
+  `--use-td` takes each settled or accepted TD as the filament's, its
+  color left as it is; `--use` takes the color too, and its help says
+  whose color that is. Every name is checked before the first reading. It works on
   photogen's own library; with none yet, it says to import one first.
 - `photogen filaments` and the library commands add `(N TD1S readings: K
   agree on TD … #…, J set aside)` or `(N TD1S readings, not settled: K of
@@ -305,7 +317,7 @@ files written before readings were kept read unchanged.
 says whether the meter is found and on which port, readings go to the
 filament whose form is open or to the one chosen in the list and are kept
 at once, the row says how many agree and marks a set-aside or suspect
-reading, and "Use the settled value as its color and TD" takes the median
+reading, and "Use its TD" or "Use its color and TD" takes the median
 with a click, disabled until three agree.
 
 **Planned use:**
@@ -320,7 +332,7 @@ with a click, disabled until three agree.
 Its color reads as the color of light through the strand, by what it
 gives for 14 filaments (see Results), not by anything published: it is
 not the model's thick-sample color and should not be taken as one. The
-first of these is done but for one filament. The second would gain
+first of these is done. The second would gain
 little while the color is the larger error. For the third, the meter's
 TD is worth taking where it differs from the library's; a filament's
 color still needs a chart, or a way to measure a thick sample.
@@ -344,9 +356,10 @@ color still needs a chart, or a way to measure a thick sample.
 - [x] The TD1S read by this tool on the device itself: port found by USB ids, line format confirmed
 - [x] A far-off reading never becomes a filament's value: readings settle when three agree, the rest set aside
 - [ ] The agreement tolerances checked on more spools, the very translucent and the very dark among them
-- [x] Seven of the eight charted filaments read with the TD1S and compared with their measured optics
-- [ ] Army Dark Green read with the TD1S
-- [ ] A settled reading taken as a filament's TD alone, its color left as it is unless asked for
+- [x] The eight charted filaments read with the TD1S and compared with their measured optics
+- [x] A settled reading taken as a filament's TD alone, its color left as it is unless asked for
+- [x] Polymaker's published values compared with the meter's and the charts'
+- [ ] A way to bring owned filaments' colors and TDs up to the maker's published values, the charted ones aside
 - [ ] TD1S readings per spool rather than per product, if batches turn out to differ
 - [x] Say which one filament of Polymaker's list would improve an image's best set most, and by how much
 - [x] Say what kind of filament, a color and a TD from any maker, would improve it most

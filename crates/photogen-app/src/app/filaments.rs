@@ -3,7 +3,7 @@
 //! other libraries. HueForge's files are only read; a change is written to
 //! the user's own library.
 
-use photogen_core::filament::{READINGS_TO_AGREE, agreement};
+use photogen_core::filament::{READINGS_TO_AGREE, Taken, agreement};
 use photogen_core::recipe::StackConfig;
 
 use super::*;
@@ -263,10 +263,15 @@ impl App {
             Change::Record { brand, name, reading } => {
                 (format!("Kept the TD1S reading ({}) with {}", meter::reading_words(reading), named(brand, name)), None)
             }
-            Change::UseSettled { brand, name } => {
+            Change::UseSettled { brand, name, taken } => {
                 let settled = changed.filaments.iter().find(|f| f.brand == *brand && f.name == *name);
-                let value = settled.map_or_else(String::new, |f| format!(" (TD {} mm, {})", f.td_mm, to_hex(f.color)));
-                (format!("{} now has the settled TD1S value{value}", named(brand, name)), None)
+                let said = match (taken, settled) {
+                    (Taken::Td, Some(f)) => format!("TD (TD {} mm), its color as it was", f.td_mm),
+                    (Taken::ColorAndTd, Some(f)) => format!("color and TD (TD {} mm, {})", f.td_mm, to_hex(f.color)),
+                    (Taken::Td, None) => "TD".to_string(),
+                    (Taken::ColorAndTd, None) => "color and TD".to_string(),
+                };
+                (format!("{} now has the settled TD1S {said}", named(brand, name)), None)
             }
         };
         let from_form = self.manage.form.is_some() && matches!(change, Change::Add(_) | Change::Replace { .. });
@@ -1280,17 +1285,29 @@ impl App {
                             }
                             swatch(ui, agreed.color);
                             ui.label(format!("TD {} mm, {}.", agreed.td_mm, to_hex(agreed.color)));
-                            let in_form = form.color == agreed.color && form.td_mm == agreed.td_mm;
+                            let td_in_form = form.td_mm == agreed.td_mm;
+                            let both_in_form = td_in_form && form.color == agreed.color;
                             if form.editing.is_some() {
-                                let button = ui
-                                    .add_enabled(!in_form, egui::Button::new("Use"))
-                                    .on_hover_text("Put the settled color and TD in the form; Save keeps them")
-                                    .accessible_name("Use the settled TD1S value in the form");
-                                if button.clicked() {
-                                    form.fill_from(&agreed);
+                                let td = ui
+                                    .add_enabled(!td_in_form, egui::Button::new("Use its TD"))
+                                    .on_hover_text("Put the settled TD in the form, the color as it is; Save keeps it")
+                                    .accessible_name("Use the settled TD1S value's TD in the form");
+                                if td.clicked() {
+                                    form.fill_from(&agreed, Taken::Td);
+                                }
+                                let both = ui
+                                    .add_enabled(!both_in_form, egui::Button::new("Use its color and TD"))
+                                    .on_hover_text(
+                                        "Put the settled color and TD in the form; Save keeps them. The meter gives the color of light \
+                                         through the strand, paler or bluer than the filament looks when printed: worth taking only \
+                                         where there is no published color",
+                                    )
+                                    .accessible_name("Use the settled TD1S value's color and TD in the form");
+                                if both.clicked() {
+                                    form.fill_from(&agreed, Taken::ColorAndTd);
                                 }
                             } else {
-                                ui.weak("Filled in above.");
+                                ui.weak("Filled in above. The color is of light through the strand: type its published color if it has one.");
                             }
                         });
                     }

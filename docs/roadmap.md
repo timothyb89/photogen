@@ -240,6 +240,7 @@ Made by the user:
 | 2026-12-17 | A finer nozzle adds detail to a print of the same size: the frame is as wide at any nozzle, the first layer and base follow the nozzle (the slicer's first layer at 0.2 mm is 0.1 mm, with 0.08 mm layers after), and smoothing is as strong on the print at any pixel size. |
 | 2026-12-17 | The suggestions say what could be bought: one filament of Polymaker's list, and a hypothetical kind ("a high-TD red") to look for from other brands. "Nothing helps much" is a valued answer. |
 | 2026-12-17 | The sheet of filament changes speaks of the slicer's filament numbers, not the printer's toolheads: which toolhead each number prints from is chosen when the print is sent, and the sheet should tell users they have that freedom. |
+| 2026-12-17 | Taking a TD1S reading is split in two: its TD alone, or its color and TD. The meter's color is far off a filament's printed color, but a reading is better than nothing where no color is published. |
 
 Open, waiting on the user:
 
@@ -255,10 +256,11 @@ Open, waiting on the user:
   has; a framed print shows only the print's own filaments' swatches;
   the 3MF carries the pauses without claiming to be a slicer's file,
   which Snapmaker Orca and OrcaSlicer read and Bambu Studio does not.
-- Whether taking a TD1S reading for a filament should take its TD alone:
-  the meter's color is not a thick sample's color, and "Use the settled
-  value" takes both ([filament library](features/filament-library.md);
-  [findings](findings.md), 2026-12-17). Recommended: the TD alone.
+- Whether the user's library should take Polymaker's published values
+  for filaments that are not charted: it holds HueForge's, and where the
+  two differ Polymaker's are nearer the charts and the meter
+  ([filament library](features/filament-library.md);
+  [findings](findings.md), 2026-12-17). Recommended; nothing does it yet.
 - Whether a level's edge should be softened in its drop as well as its
   course: the course is a smooth curve since 2026-12-17, the drop a
   vertical wall. A bevel would put color on a slope and bring several
