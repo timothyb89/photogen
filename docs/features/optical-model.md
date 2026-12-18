@@ -64,7 +64,14 @@ From [findings](../findings.md), 2026-12-07:
   millimetre of an edge between stacks.
 - **Fluorescence.** Translucent Yellow reads brighter than the white beneath
   it. Not representable; accepted as an error of 6 to 8% on thin yellow over
-  white.
+  white. Panchroma Yellow does the same in red light, by less (0.90 at two
+  to six layers over a white of 0.82, 0.875 at sixteen).
+- **Error figures next to black are fragile.** Colors are judged as seen,
+  with the darkest tone taken for black, so a near-black area's figure
+  swings on very little: a refit that moved Charcoal Black's thick color
+  from #3f3f41 to #3d3e40 took a black ground's error from 4.2 to 7.3
+  ([findings](../findings.md), 2026-12-18). The same small differences
+  choose what is planned under an opaque top layer, where nothing shows.
 
 ## Tasks
 
@@ -74,7 +81,8 @@ From [findings](../findings.md), 2026-12-07:
 - [x] Decide from validation data whether to model surface reflection in the stack model (no: at most 0.1 better)
 - [x] Decide from validation data whether to change color space now (no: the floor is at the photos' own repeatability)
 - [ ] Account for thin first layers hiding less than the curve predicts
-- [ ] Tune the color-and-TD conversion against the charted filaments (all eight are read with the TD1S; the color is the larger error, 10.3 at best with the library's color against 4.5 with the chart's, so a better thick-sample color comes first; see [filament library](filament-library.md))
+- [ ] Tune the color-and-TD conversion against the charted filaments (all ten are read with the TD1S; the color is the larger error, 8.6 at best with a published color against 4.2 with the chart's, so a better thick-sample color comes first; see [filament library](filament-library.md))
+- [ ] Keep differences nobody can see from choosing what lies under an opaque layer, above all where the choice costs a filament change
 
 ## Open questions
 
@@ -88,9 +96,12 @@ From [findings](../findings.md), 2026-12-07:
   channel: Panchroma Yellow, Red, Orange and Charcoal Black give 1.0%
   where the charted four give 4.7%, black then reads as lightness 34 of
   100, and a picture with shadows plans at 14.3 ([findings](../findings.md),
-  2026-12-17). Part of it is that optics estimated from color and TD have
-  no surface reflection where measured ones do. Prints with several
-  filament sets avoid it between sets; one set does not.
+  2026-12-17). Most of it was that optics estimated from color and TD have
+  no surface reflection where measured ones do: with Yellow and Red
+  measured the same set gives 3.5%, black at lightness 24, and the picture
+  plans at 7.1 (2026-12-18). What is left is the red's own darkness in
+  blue. Prints with several filament sets avoid it between sets; one set
+  does not.
 - Three-channel mixing was good enough for greens from cyan and yellow on
   this chart. Whether it holds for magenta and for more saturated sets is
   untested.

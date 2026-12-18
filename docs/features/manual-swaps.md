@@ -9,8 +9,8 @@ export carries the parts by tool, the pauses, and a sheet of what to load
 and change. From the command line and levels files; the screen's part is
 in [UI](ui.md). One print made with a pause, on the U1: it paused, the
 toolheads were unloaded and loaded while paused, and the match of
-numbers to toolheads held; its unmeasured filaments printed off their
-predicted colors.
+numbers to toolheads held; its two unmeasured filaments printed off
+their predicted colors, and charting them since accounts for most of it.
 **Code:** `swaps.rs` (`slabs`, `Schedule`, `Sheet`), `levels::OwnSet`,
 `job.rs` (`Settings::print_set`, `plan_sets`, `SetUse`,
 `Settings::least_level_mm`), `recipe.rs` (`SetSpec`, `Palette::build_on`),
@@ -123,6 +123,13 @@ Predictions, then one print ([findings](../findings.md), 2026-12-17):
   values are the library's: those stacks printed darker and about half
   as colorful, the flower's sheath gray-green for yellow-green. Yellow
   by itself is off by 18.
+- With Panchroma Yellow and Red charted ([findings](../findings.md),
+  2026-12-18) the same photo is predicted to 10.4 on the flower, from
+  22.5 by the values it was planned with (both from reflectances; rough
+  measurements). Planned from the measurements, the flower's set reaches
+  6.0 to 6.6, not the 3.3 its library values promised, against 8.5 for
+  the print's own four: about the gain of the measured set tried before
+  it (6.1).
 
 ## Known limits
 
@@ -133,7 +140,14 @@ Predictions, then one print ([findings](../findings.md), 2026-12-17):
 - **A level's colors are only as good as its filaments' values.** The
   one print's level was planned with two filaments from library values,
   and its predicted gain (3.3 against 8.4 on the flower) was not seen:
-  see Results. Nothing warns that a level's own set is unmeasured.
+  measured, the set gives 6.0 to 6.6. Nothing warns that a level's own
+  set is unmeasured.
+- **A filament nobody sees can cost a change.** Under an opaque top layer
+  the plan picks among filaments by differences too small to see, and a
+  ground that so uses all four of its filaments leaves no toolhead free
+  for the level's: the amaryllis planned from the measurements changes
+  three at its pause where two would do, until Cotton White is left off
+  the ground's list ([optical model](optical-model.md)).
 - **How the pause reached the slicer's window is not known.** That
   Snapmaker Orca reads the pause when the file is opened as a project,
   and drops it on an import as geometry, is read from a fork's source,
@@ -172,7 +186,7 @@ Predictions, then one print ([findings](../findings.md), 2026-12-17):
 - [ ] The exported file opened as a project in Snapmaker Orca's window, to see that the pause arrives and the user's presets stay
 - [x] A print with one pause on the U1: toolheads unloaded and loaded while paused, the match of numbers to toolheads holding, and the level's colors compared with their prediction
 - [ ] What the pause leaves on the print, looked at on the printed amaryllis
-- [ ] The amaryllis's flower predicted again with Panchroma Yellow and Red measured from a chart, and compared with the photo of the print
+- [x] The amaryllis's flower predicted again with Panchroma Yellow and Red measured from a chart, and compared with the photo of the print
 - [ ] A warning where a level's own set holds a filament that is not measured
 - [ ] A way for Bambu Studio to take the pause, or the by-hand route checked there
 - [ ] Sets suggested for each level together, preferring shared filaments

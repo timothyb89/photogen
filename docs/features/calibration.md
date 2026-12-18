@@ -2,7 +2,7 @@
 
 Measures a filament's real optics from a photo of a printed chart.
 
-**Status:** working end to end; eight filaments measured from four charts
+**Status:** working end to end; ten filaments measured from five charts
 and a printed sheet, all photographed under one light and fitted together.
 **Code:** `calibration.rs` (chart and fit), `capture.rs` (photo reading),
 `validation.rs` (reading files), `tools/develop_raw.py`, CLI `calibration`,
@@ -57,16 +57,24 @@ on a tripod under a ring light:
   have not seen, to 1.9 on average and 95% under 3.8.
 - Photographed hand-held with side light (2026-12-07) the same charts gave
   1.9%, then 3.0 and 9.7. The tail was the photos'.
-- `calibration.json` holds one fit of five readings (2026-12-10): the
+- `calibration.json` holds one fit of six readings (2026-12-18): the
   step chart, the validation chart and the four-panel sheet, which it
-  matches to 1.4, 1.3 and 1.0 on average as before, and two more step
-  charts, matched to 0.7 and 0.8. The fit of the first three predicted the
+  matches to 1.4, 1.3 and 1.1 on average, and three more step charts,
+  matched to 0.7, 0.9 and 0.9. The fit of the first three predicted the
   first print's photo, which it had not seen and which was lit the old
   way, to 4.0 (the calibration before it: 4.7).
 - Measured filaments: Charcoal Black, Cotton White, Translucent Yellow,
   Translucent Cyan, Army Dark Green, Translucent Magenta, Panchroma Orange,
-  Panchroma Purple. The first four moved by a level or two when the last
-  four were added.
+  Panchroma Purple, Panchroma Yellow, Panchroma Red. The earlier ones
+  move by a level or two of thick-sample color each time filaments are
+  added, and a print no fit has seen (the texture sheet) is predicted to
+  2.4 before and after the last two.
+- **Panchroma Yellow and Red are not what their published values say**
+  (2026-12-18): Yellow is a golden #fdbb40 where the published color
+  implies #fae819, Red a duller #c64435 for #e72f1d and opaque in one
+  layer where its TD implied half. A print planned from the published
+  values had missed its flower's colors by 22.5 in a photo (rough
+  measurement); the charted optics predict the same photo to 10.4.
 - The three opaque newcomers hide far more per layer than their library
   TDs say (Army Dark Green 87% against 51%, Panchroma Orange 74% against
   31%), which overturned the filament sets suggested from library values
@@ -121,6 +129,16 @@ on a tripod under a ring light:
   [validation](validation.md).
 - A step chart alone does not pin down how clear filaments look over black
   or in mixes. A second chart of mixes is needed for relief-style stacks.
+- **Thin layers of a bright color are fitted least well.** One and two
+  layers of Panchroma Yellow over black are off by 3.5 and 2.7 where the
+  rest of its chart is within 2.3, and over white it reads brighter in
+  red at two to six layers than either the white or thick yellow, which
+  the model cannot follow.
+- A chart of an opaque color says little about absorption and scattering
+  separately where it is darkest, so those numbers move when charts are
+  added (Charcoal Black's in red by 5 to 10% on 2026-12-18) though the
+  colors they predict barely do. Near black that is still enough to move
+  an error figure by three units ([optical model](optical-model.md)).
 
 ## Tasks
 
@@ -133,7 +151,8 @@ on a tripod under a ring light:
 - [ ] Give the calibration chart the validation chart's frame, spread references and tool strip
 - [ ] Find chart corners in the main tool
 - [ ] Read raw files in the main tool (an LGPL decoder is accepted, behind an optional feature; see [roadmap](../roadmap.md))
-- [ ] Calibrate the remaining owned filaments (13 of 21 unmeasured)
+- [ ] Calibrate the remaining owned filaments (16 of 26 unmeasured)
+- [x] Panchroma Yellow and Red charted, fitted with the earlier readings and checked against the print that had missed with them
 - [x] Read charts printed on a white base, whose margin cannot be told from the paper
 - [ ] Give the chart an edge the corner finder can see without being told its size
 - [x] Fit one set of optics from several charts and photos together (`photogen fit`)
@@ -144,8 +163,8 @@ on a tripod under a ring light:
 
 ## Open questions
 
-- With both charts and the sheet used for fitting, what tests the optics
-  independently? Today only the first print's old photo; the next print
-  will.
+- With the charts and the sheet used for fitting, what tests the optics
+  independently? The texture sheet's photo (2.4) and, roughly, the
+  amaryllis's (10.4 on its flower); each new print is another.
 - Should a later reading get a glare offset as well as an exposure? It fits
   the step chart better and the mixes worse; one photo cannot decide.

@@ -3482,14 +3482,14 @@ mod tests {
         let (words, step) = app.next_step(true).unwrap();
         assert!(words.starts_with("No image yet") && step == Some(filaments::NextStep::OpenImage), "{words}");
 
-        // Polymaker's list, none of it ticked; the eight measured marked so.
+        // Polymaker's list, none of it ticked; the ten measured marked so.
         assert!(app.wizard_open());
         app.wizard_choose_polymaker();
         assert_eq!(app.wizard_step(), GuideStep::Owned);
         let entries = app.wizard_entries();
         assert_eq!(entries.len(), photogen_io::start::polymaker().filaments.len());
         assert!(entries.iter().all(|e| !e.owned && !e.already));
-        assert_eq!(entries.iter().filter(|e| e.filament.measured.is_some()).count(), 8);
+        assert_eq!(entries.iter().filter(|e| e.filament.measured.is_some()).count(), 10);
         frame(&ctx, &mut app, 0.2);
 
         // The user ticks four; only those are owned.

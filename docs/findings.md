@@ -4041,3 +4041,144 @@ The user's own library was not changed.
 Not measured: whether plans made from the updated values print nearer
 their predictions. The evidence is the eight charted filaments, for which
 planning does not use these values at all.
+
+## 2026-12-18: Panchroma Yellow and Red charted, and the amaryllis predicted again
+
+Measurements from a photo. `out/IMG_0834.CR3` of
+`out/calibrate-new/yellow-red-chart.3mf` (Charcoal Black, Cotton White,
+Panchroma Yellow, Panchroma Red), on the tripod with the ring light,
+developed with `tools/develop_raw.py --light-margin 2 --chart-mm 76x68`:
+paper at 16.8% of the sensor's range, nothing cut off at white. Check
+files and the reading are in `out/calibrate/0834`.
+
+**The photo read as the others did:** 72 patches, lighting evenness 95%,
+identical patches vary by 0.9% of paper white; fitted alone, 1.5% rms
+reflectance (12.5% from library values).
+
+**All six readings fit together** (`photogen fit`, the five of
+2026-12-10 and this one):
+
+| Reading | Patches | Mean | 95% under | Exposure (R / G / B) |
+|---|---|---|---|---|
+| 0824 step chart | 72 | 1.4 | 3.6 | 1.000 / 1.000 / 1.000 |
+| 0826 validation chart | 95 | 1.3 | 3.3 | 1.001 / 1.000 / 1.006 |
+| 0821 sheet | 75 | 1.1 | 4.6 | 1.007 / 1.008 / 1.001 |
+| 0832 green, magenta | 72 | 0.7 | 2.5 | 1.028 / 1.022 / 1.032 |
+| 0831 orange, purple | 72 | 0.9 | 3.5 | 1.017 / 1.022 / 1.023 |
+| 0834 yellow, red | 72 | 0.9 | 1.8 | 1.010 / 1.030 / 1.035 |
+
+Adopted as `calibration.json`, ten filaments (the earlier one is kept as
+`out/calibrate/calibration-before-0834.json`). Thick-sample color and how
+much one 0.08 mm layer hides, judged in green light:
+
+| Filament | From library values | Measured |
+|---|---|---|
+| Panchroma Yellow | #fae819, 35% | #fdbb40, 27% |
+| Panchroma Red | #e72f1d, 49% | #c64435, 99% |
+
+- **Yellow is a golden yellow in the print, not the lemon its published
+  color says**, and a little clearer: 16 layers over black reflect 0.77 /
+  0.50 / 0.05 (red / green / blue, of paper at 0.85), over white 0.88 /
+  0.52 / 0.04. Its TD by the chart is 5.0, against 4.3 published and 4.3
+  from the meter.
+- **Red is darker and duller than published, and far more opaque:** one
+  layer hides green and blue outright, and in red light one layer over
+  black already reflects 0.28 of the 0.57 that sixteen do. Its TD by the
+  chart is 0.8, against 1.9 published and 1.8 from the meter.
+- The model fits yellow least well where it is thin: one and two layers
+  over black are off by 3.5 and 2.7, everything else on the chart by 2.3
+  or less. Over white, yellow reads brighter in red at two to six layers
+  (0.90) than at sixteen (0.875) or than the white itself (0.82), which
+  the model cannot follow.
+- **The earlier eight barely move** in thick-sample color: Charcoal Black
+  #3f3f41 to #3d3e40, Cotton White #eeebe4 to #edebe4, Translucent Yellow
+  #e3b644 to #e4b744, Panchroma Orange #f78636 to #f58636, Panchroma
+  Purple #7864a4 to #7a64a4, the other three the same; each hides as
+  before. Red light is where they moved: Charcoal Black's absorption and
+  scattering in red by 5% and 10%, and Purple's and Orange's, which a
+  chart of an opaque color pins down poorly.
+- **A print neither fit has seen is predicted as well as before:** the
+  texture sheet's photo (0827, `photogen compare`) is at 2.4 on average
+  and 95% under 5.2 with both calibrations, 3.1 by area against 3.2.
+
+**The sources again, now over ten charted filaments** (replacing the
+figures over eight in the entries of 2026-12-17; mean difference from
+the charted optics over 1 to 16 layers on black and on white):
+
+| Estimating from | Color and TD | TD, with the chart's thick color | Color apart from the chart's thick color |
+|---|---|---|---|
+| HueForge library | 10.1 | 4.7 | 9.9 |
+| Polymaker's published | 8.6 | 4.2 | 7.9 |
+| TD1S | 10.2 | 4.2 | 10.4 |
+| The chart's own TD | | 3.8 | |
+
+The order of sources stands. For Yellow and Red the library and
+Polymaker hold the same values (11.6 and 8.2 from the chart); the meter's
+are 13.3 and 9.2.
+
+**The printed amaryllis predicted again** (rough measurement, CIELAB;
+the photo `out/IMG_0833.CR3` of 2026-12-17, the stacks as printed, each
+predicted lying on paper; the photo's light and dark ends set by the
+paper and the ground's commonest stack as before):
+
+| | Yellow and Red from library values | Measured |
+|---|---|---|
+| Flower, pixel by pixel | 22.5 | 10.4 |
+| Ground | 5.5 | 5.6 |
+| Black with one yellow in the top five (686 px) | 29.2 | 9.0 |
+| Black with two yellows (284 px) | 30.1 | 9.5 |
+| Five yellows (390 px) | 15.6 | 8.3 |
+| Four yellows and a red (270 px) | 28.6 | 10.1 |
+| Four yellows and an orange (1,049 px) | 10.4 | 12.1 |
+| Three yellows and two oranges (100 px) | 10.1 | 18.7 |
+| Four blacks and a red (30 px) | 20.5 | 28.2 |
+
+- **The unmeasured yellow and red were most of the miss:** the flower is
+  now predicted to 10.4, not 22.5. (The 23.9 and 7.4 of 2026-12-17 were
+  taken from the export's preview, which has the print's black taken out;
+  these are from reflectances, old and new alike.)
+- What is left: the yellow stacks print lighter than predicted by 4 to 8
+  of lightness, the stacks with orange over yellow got a little worse,
+  and the few red-topped pixels are no better. Those are areas of a few
+  dozen to a few hundred pixels beside other colors, read from a photo
+  with no frame, so they say little. Pictures:
+  `out/calibrate-new/amaryllis-photo-vs-measured-plan.png` and
+  `amaryllis-photo-vs-library-plan.png` (prediction left, photo right).
+
+**The amaryllis planned again from the measurements** (predictions; the
+flower on its level 0.8 mm up, mean color error by level):
+
+| Flower's filaments | Ground | Flower | Whole | Pause |
+|---|---|---|---|---|
+| The print's own four everywhere | 7.2 | 8.5 | 7.5 | none |
+| Yellow, Red, Orange, Charcoal Black; Yellow and Red from library values (calibration of 2026-12-10) | 4.2 | 3.3 | 4.0 | |
+| The same, measured | 7.3 | 6.6 | 7.1 | at 1.40 mm, 3 changed |
+| The same, measured, Cotton White left off the ground | 7.4 | 6.0 | 7.1 | at 1.80 mm, 2 changed |
+
+- **The flower's promised 3.3 was the library values'.** Measured, the
+  set reaches 6.0 to 6.6: the level makes 152 colors, not 210, tops out
+  at lightness 78, not 90, and the bud's greens come out mustard. That is
+  no better than the measured set tried on 2026-12-17 (Orange, Translucent
+  Magenta, Translucent Yellow, Cotton White: 6.1). It is the third time
+  library values have misled.
+- **The ground's figure moved from 4.2 to 7.3 without the ground
+  changing.** It is topped with Charcoal Black as before and should
+  photograph the same (#3d3e40 against #3f3f41). The figure is judged as
+  the print is seen, with its darkest tone taken for black, and next to
+  black about 0.3% of reflectance is three units: with the earlier eight
+  measurements held and only Yellow and Red added, the ground stays at
+  4.2 and the flower is 6.6. Error figures for near-black areas are not
+  to be read to better than that.
+- **The same hair's breadth chose a filament.** Under the ground's black
+  the plan now puts Cotton White and Translucent Yellow where it put
+  Translucent Cyan, a difference nobody can see, and with all four of
+  the ground's filaments in use the pause changes three toolheads, not
+  two. Leaving Cotton White off the ground's list gives the printed
+  plan's shape back (`out/calibrate-new/amaryllis-measured.3mf`, six
+  filaments, one pause at 1.80 mm, two changed). Not printed.
+
+**A refit keeps the names written in by hand.** `photogen fit` and
+`calibrate` used to write a calibration file without the other names
+its entries listed (`also_named`), so this refit would have lost the
+four Panchroma Matte names. They are now carried over from the file
+being replaced (`filament::calibration_json_keeping`).

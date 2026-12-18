@@ -321,7 +321,7 @@ struct CalibrationEntry {
     s: [f64; 3],
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct OtherName {
     brand: String,
     name: String,
@@ -329,18 +329,29 @@ struct OtherName {
 
 /// Serializes the measured optics of `filaments`, skipping any without.
 pub fn calibration_json(filaments: &[Filament]) -> String {
+    calibration_json_keeping(filaments, None)
+}
+
+/// As [`calibration_json`], for a file that replaces `earlier`, a
+/// calibration file's text: a filament measured again keeps the other
+/// names its earlier entry listed, which were written in by hand and which
+/// no chart can supply.
+pub fn calibration_json_keeping(filaments: &[Filament], earlier: Option<&str>) -> String {
+    let earlier: Vec<CalibrationEntry> = earlier
+        .and_then(|json| serde_json::from_str::<CalibrationFile>(json.trim_start_matches('\u{feff}')).ok())
+        .map(|file| file.filaments)
+        .unwrap_or_default();
     let file = CalibrationFile {
         filaments: filaments
             .iter()
             .filter_map(|f| {
                 let optics = f.measured?;
-                Some(CalibrationEntry {
-                    brand: f.brand.clone(),
-                    name: f.name.clone(),
-                    also_named: Vec::new(),
-                    k: optics.k,
-                    s: optics.s,
-                })
+                let also_named = earlier
+                    .iter()
+                    .find(|e| e.brand == f.brand && e.name == f.name)
+                    .map(|e| e.also_named.clone())
+                    .unwrap_or_default();
+                Some(CalibrationEntry { brand: f.brand.clone(), name: f.name.clone(), also_named, k: optics.k, s: optics.s })
             })
             .collect(),
     };
@@ -630,6 +641,31 @@ mod tests {
         assert!(acme.filaments[0].measured.is_some());
         // A file without other names is written as before.
         assert!(!calibration_json(&lib.filaments).contains("also_named"));
+    }
+
+    #[test]
+    fn a_filament_measured_again_keeps_the_other_names_written_in_by_hand() {
+        let mut lib = Library::from_hueforge_json(SAMPLE).unwrap();
+        let earlier = r#"{"filaments": [{"brand": "Other", "name": "White",
+            "also_named": [{"brand": "Acme", "name": "White"}],
+            "k": [1, 2, 3], "s": [4, 5, 6]}]}"#;
+        // Measured again, with different optics, and a second filament
+        // measured for the first time.
+        for f in &mut lib.filaments {
+            if (f.brand == "Other" && f.name == "White") || (f.brand == "Acme" && f.name == "Black") {
+                f.measured = Some(Optics { k: [7.0, 8.0, 9.0], s: [1.0, 1.0, 1.0] });
+            }
+        }
+        let written = calibration_json_keeping(&lib.filaments, Some(earlier));
+        assert_eq!(written.matches("also_named").count(), 1);
+        // The file still finds the filament under its other name, with the
+        // new measurement.
+        let mut acme = Library::from_hueforge_json(SAMPLE).unwrap();
+        acme.filaments.retain(|f| f.brand == "Acme" && f.name == "White");
+        assert!(acme.apply_calibration(&written).unwrap().iter().all(|n| n != "Other White"));
+        assert_eq!(acme.filaments[0].measured.unwrap().k, [7.0, 8.0, 9.0]);
+        // Text that is no calibration file lends no names and stops nothing.
+        assert!(!calibration_json_keeping(&lib.filaments, Some("not json")).contains("also_named"));
     }
 
     #[test]

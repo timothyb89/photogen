@@ -245,6 +245,12 @@ Made by the user:
 
 Open, waiting on the user:
 
+- The amaryllis after Panchroma Yellow and Red were charted (2026-12-18):
+  print it again from the measurements
+  (`out/calibrate-new/amaryllis-measured.3mf`, flower predicted at 6.0
+  where the library values had promised 3.3), or have a set suggested
+  for the flower from the ten measured filaments first
+  ([manual swaps](features/manual-swaps.md)).
 - Choices made by the agent in building filament changes, to keep or
   change ([manual swaps](features/manual-swaps.md)): a level's own
   filaments replace the print's for that level, the first named making
@@ -311,8 +317,8 @@ Open, waiting on the user:
 - Optional: which owned filaments to chart next. None is needed for the
   next print: the set that suits the user's photos best (Charcoal Black,
   Cotton White, Translucent Magenta, Translucent Yellow) is measured. Sets
-  just below it lean on Panchroma Yellow, Panchroma Black, Army Blue and
-  Translucent Natural
+  just below it lean on Panchroma Black, Army Blue and Translucent
+  Natural (Panchroma Yellow, which they also used, is measured now)
   ([filament library](features/filament-library.md)).
 - Optional: whether the subject model's speed is worth switching the
   runtime to ONNX Runtime (about 8 s a mask against tract's 24 s), which

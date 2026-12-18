@@ -343,8 +343,8 @@ mod tests {
 
     /// The filaments this project measured, by the names calibration.json
     /// gives them, and the entry of Polymaker's list each is: named the same
-    /// for four, listed in calibration.json as another name for the rest.
-    const MEASURED_AS: [(&str, &str); 8] = [
+    /// for six, listed in calibration.json as another name for the rest.
+    const MEASURED_AS: [(&str, &str); 10] = [
         ("Panchroma Translucent Cyan", "Panchroma Translucent Cyan"),
         ("Panchroma Translucent Yellow", "Panchroma Translucent Yellow"),
         ("PolyTerra Army Dark Green", "Panchroma Matte Army Dark Green"),
@@ -353,6 +353,8 @@ mod tests {
         ("Polymaker Translucent Magenta", "Panchroma Translucent Magenta"),
         ("Panchroma Purple", "Panchroma Purple"),
         ("Panchroma Orange", "Panchroma Orange"),
+        ("Panchroma Yellow", "Panchroma Yellow"),
+        ("Panchroma Red", "Panchroma Red"),
     ];
 
     #[test]
@@ -374,7 +376,7 @@ mod tests {
     }
 
     #[test]
-    fn the_eight_measured_filaments_are_found_in_polymakers_list_and_no_others() {
+    fn the_measured_filaments_are_found_in_polymakers_list_and_no_others() {
         let list = polymaker();
         let measured: Vec<String> =
             list.filaments.iter().filter(|f| f.filament.measured.is_some()).map(|f| f.filament.label()).collect();

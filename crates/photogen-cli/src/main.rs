@@ -10,7 +10,7 @@ use photogen_core::calibration::{
 use photogen_core::capture::{CaptureOptions, ChartReading, Corners, read_chart, rectify};
 use photogen_core::color::{as_viewed, delta_e, linear_to_oklab, linear_to_srgb8, to_hex};
 use photogen_core::export::{PrintVolume, write_3mf};
-use photogen_core::filament::{Filament, Library, calibration_json};
+use photogen_core::filament::{Filament, Library, calibration_json_keeping};
 use photogen_core::frame::{self, FrameConfig, FrameFilaments, Panel, PrintFile, frame, sheet};
 use photogen_core::job::{self, Detail, Maps, Planned, SMALL_REGION_MM2, Settings, base_fits_layers};
 use photogen_core::swaps::Sheet;
@@ -1565,7 +1565,8 @@ fn describe_measured(set: &[Filament], estimates: &[Optics], measured: &[Optics]
 }
 
 /// Records measured optics for `set` in the library and writes every
-/// measured filament to the calibration file.
+/// measured filament to the calibration file. A file already there keeps
+/// the other names its filaments were given by hand.
 fn write_calibration(library: &mut Library, set: &[Filament], optics: &[Optics], out: &Path) -> Result<()> {
     for (f, &optics) in set.iter().zip(optics) {
         for entry in library.filaments.iter_mut().filter(|e| e.brand == f.brand && e.name == f.name) {
@@ -1575,7 +1576,9 @@ fn write_calibration(library: &mut Library, set: &[Filament], optics: &[Optics],
     if let Some(dir) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     }
-    std::fs::write(out, calibration_json(&library.filaments)).with_context(|| format!("writing {}", out.display()))?;
+    let earlier = std::fs::read_to_string(out).ok();
+    std::fs::write(out, calibration_json_keeping(&library.filaments, earlier.as_deref()))
+        .with_context(|| format!("writing {}", out.display()))?;
     let measured = library.filaments.iter().filter(|f| f.measured.is_some()).count();
     println!("Wrote {} ({measured} filaments measured); pass it with --calibration", out.display());
     Ok(())

@@ -28,7 +28,7 @@ and `suggest`; in the app, `library.rs`, `suggestions.rs`,
 
 - **Which values to trust.** A filament's color and TD can come from four
   places, and what the charts showed of each ([findings](../findings.md),
-  2026-12-17, eight charted filaments) orders them:
+  2026-12-17 and 2026-12-18, ten charted filaments) orders them:
 
   | | Best | | | Last |
   |---|---|---|---|---|
@@ -80,18 +80,20 @@ and `suggest`; in the app, `library.rs`, `suggestions.rs`,
   by. None comes owned: the user ticks what they have ([UI](ui.md)). What
   is shown is the maker's figure, and the library window marks such a
   filament "maker's".
-- **The measured filaments among them.** The eight filaments in
+- **The measured filaments among them.** The ten filaments in
   `calibration.json` are Polymaker's, named there as HueForge names them.
-  Four are named the same in Polymaker's list (Panchroma Translucent Cyan,
-  Translucent Yellow, Purple, Orange); for the other four the calibration
+  Six are named the same in Polymaker's list (Panchroma Translucent Cyan,
+  Translucent Yellow, Purple, Orange, Yellow, Red); for the other four the calibration
   entry lists, by hand, the name Polymaker's list gives them
   (`also_named`): PolyTerra Charcoal Black, Cotton White and Army Dark
   Green as Panchroma Matte Charcoal Black, Matte Cotton White and Matte
   Army Dark Green, Polymaker Translucent Magenta as Panchroma Translucent
   Magenta. Measured optics attach by the entry's name or one it lists,
-  exactly, never by a near match; a test holds the eight pairs and checks
-  that no other filament of the list is marked. Those eight show the
-  maker's color and TD and plan with the measured optics.
+  exactly, never by a near match; a test holds the ten pairs and checks
+  that no other filament of the list is marked. Those ten show the
+  maker's color and TD and plan with the measured optics. A filament
+  measured again (`photogen fit`, `calibrate`) keeps the other names its
+  entry listed.
 - **Starting a library.** Making a first library writes it where the
   user's belongs, with the project's measurements beside it as
   `calibration.json`, refusing if a library is there and leaving a
@@ -144,20 +146,25 @@ and `suggest`; in the app, `library.rs`, `suggestions.rs`,
 
 ## Results
 
-- The user's library has 22 owned PLA filaments; 4 are measured.
-- Twenty filaments are read with the TD1S, the eight charted ones among
-  them ([findings](../findings.md), 2026-12-17). The meter's TD agrees
-  with the charts as far as one number can: with the color right, it
-  gives the charted stacks to 4.0, Polymaker's TD to 4.1, the user's
-  library TD to 4.6 and the best single TD to 3.7. Its color is not a
-  thick sample's (white reads #ffffff, a grey reads blue) and helps no
-  estimate. The color, not the TD, is what an estimate lacks. The meter
-  reads the library's TD for Panchroma Yellow and Red, so it would not
-  have caught the colors the first print with a pause missed.
+- The user's library has 26 owned PLA filaments; 10 are measured.
+- Twenty filaments are read with the TD1S, the ten charted ones among
+  them ([findings](../findings.md), 2026-12-17 and 2026-12-18). The
+  meter's TD agrees with the charts as far as one number can: with the
+  color right, it gives the charted stacks to 4.2, Polymaker's TD to 4.2,
+  the user's library TD to 4.7 and the best single TD to 3.8. Its color
+  is not a thick sample's (white reads #ffffff, a grey reads blue) and
+  helps no estimate. The color, not the TD, is what an estimate lacks.
+- **No source but the chart caught Panchroma Yellow and Red**
+  ([findings](../findings.md), 2026-12-18). The library, Polymaker and
+  the meter agree on their TDs (4.3 and 1.9, the meter 1.8) and the first
+  two on their colors (#ffe800, #e72f1d); charted, Yellow is a golden
+  #fdbb40 at TD 5.0 and Red a duller #c64435 at TD 0.8. A print planned
+  from the published values missed its flower's colors by 22.5 in a
+  photo; the charted optics predict that photo to 10.4.
 - Polymaker's published values against the same charts: an estimate
-  from its color and TD is 8.3 from the charted behaviour on average,
-  from the user's library values (HueForge's) 10.2, from the meter's
-  10.0; charted optics have predicted prints to about 2. Polymaker's
+  from its color and TD is 8.6 from the charted behaviour on average,
+  from the user's library values (HueForge's) 10.1, from the meter's
+  10.2; charted optics have predicted prints to about 2. Polymaker's
   differ from the user's library on the PolyTerra colors and two
   translucents and are the better there (Army Dark Green TD 0.1 for
   1.8). Its TD is a factor of 1.45 from the meter's on average, the
@@ -186,7 +193,7 @@ and `suggest`; in the app, `library.rs`, `suggestions.rs`,
 - Polymaker's list as shipped: 193 filaments in 16 product lines, from
   381 of the sheet's 1,298 rows; 914 rows had no TD (93 product lines,
   every one that is not PLA or CoPE among them) and 3 no single color
-  ([findings](../findings.md), 2026-12-11). Its eight measured filaments
+  ([findings](../findings.md), 2026-12-11). Its ten measured filaments
   are found by name and plan with their measured optics (a test plans four
   of them both ways and gets different stacks).
 - In the desktop screen, sets of four from the 22 owned filaments are
@@ -211,7 +218,7 @@ and `suggest`; in the app, `library.rs`, `suggestions.rs`,
   with no published color, and says so.
 - **Updating cannot tell a typed value from an old one**, and it knows
   one maker: a filament of another maker's gets only a meter's TD. It
-  rests on eight charted filaments, all Polymaker's.
+  rests on ten charted filaments, all Polymaker's.
 - The only maker's list that ships is Polymaker's, and only its lines
   with a published TD: its PolyLite, PolyMax, ABS, PETG, TPU and other
   lines have none in the sheet and are left out. Its figures are the
@@ -219,8 +226,8 @@ and `suggest`; in the app, `library.rs`, `suggestions.rs`,
 - Polymaker's sheet lists three colors twice with different values (Matte
   Pastel Ice at TD 1.8 and 0.1; Satin Blue and Satin Black in color); the
   row under the line's own name was kept, which may not be the right one.
-- A calibration file written by `photogen calibrate` lists no other names;
-  they are added to `calibration.json` by hand.
+- A calibration file gets a filament's other names only by hand: a
+  chart supplies none. Once written they are kept through later fits.
 - An import never updates a filament that is already there, and a
   filament's measured optics still live apart, in `calibration.json`.
 - Suggestions do not explain themselves (why this set, what it gives up).
@@ -383,7 +390,8 @@ color still needs a chart, or a way to measure a thick sample.
 - [x] photogen's own library file, so filaments can be added, changed and removed without HueForge
 - [x] HueForge's library as something to import from, never written to
 - [x] Polymaker's published colors and TDs shipped with the tool, converted from its sheet by recorded rules, none owned
-- [x] The eight measured filaments found in Polymaker's list by deliberate, tested names, planning with their measured optics
+- [x] The measured filaments (ten) found in Polymaker's list by deliberate, tested names, planning with their measured optics
+- [x] A filament measured again keeps the other names its calibration entry was given by hand
 - [ ] Other makers' published lists, where they publish TDs and may be shipped
 - [ ] Polymaker's list brought up to date when the sheet changes, by the same rules
 - [x] TD1S readings kept with a filament in photogen's library, beside its color and TD, taken as them only when asked
@@ -392,7 +400,7 @@ color still needs a chart, or a way to measure a thick sample.
 - [x] The TD1S read by this tool on the device itself: port found by USB ids, line format confirmed
 - [x] A far-off reading never becomes a filament's value: readings settle when three agree, the rest set aside
 - [ ] The agreement tolerances checked on more spools, the very translucent and the very dark among them
-- [x] The eight charted filaments read with the TD1S and compared with their measured optics
+- [x] The charted filaments (ten) read with the TD1S and compared with their measured optics
 - [x] A settled reading taken as a filament's TD alone, its color left as it is unless asked for
 - [x] Polymaker's published values compared with the meter's and the charts'
 - [x] A library's filaments brought up to the maker's published color and TD, or a meter's TD where the maker lists none, listed first and changed only when asked (`photogen library update`)
