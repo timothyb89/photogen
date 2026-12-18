@@ -123,6 +123,15 @@ pub const TEMPLATES: [Template; 5] = [
     },
 ];
 
+impl Printer {
+    /// The first layer's height, in mm, that slicers' profiles give this
+    /// nozzle: half its diameter (0.2 mm at 0.4 mm, 0.1 mm at 0.2 mm). A
+    /// layer cannot be as tall as the nozzle is wide.
+    pub fn first_layer_mm(&self) -> f64 {
+        (self.nozzle_mm * 50.0).round() / 100.0
+    }
+}
+
 /// The nozzle sizes offered first; any other can be given.
 pub const NOZZLES_MM: [f64; 4] = [0.2, 0.4, 0.6, 0.8];
 

@@ -114,6 +114,43 @@ impl Published {
         lines
     }
 
+    /// Those of its filaments worth offering someone who has `library`, to
+    /// buy for a better print: plain colors only, of the material most of
+    /// their own filaments are, and none they have already.
+    ///
+    /// Left out are the lines whose look is not a color and a TD (silk,
+    /// sparkle, marble, glow, fluorescent and the like), which the model
+    /// cannot judge. A filament of theirs is taken for one of these when it
+    /// has its brand and name, the same measured optics, or the name it
+    /// was sold under as PolyTerra.
+    pub fn to_buy(&self, library: &[Filament]) -> Vec<Filament> {
+        let owned: Vec<&Filament> = library.iter().filter(|f| f.owned).collect();
+        let mut materials: Vec<(&str, usize)> = Vec::new();
+        for f in &owned {
+            match materials.iter_mut().find(|(m, _)| *m == f.material) {
+                Some((_, count)) => *count += 1,
+                None => materials.push((&f.material, 1)),
+            }
+        }
+        let material = materials.iter().max_by_key(|(_, count)| *count).map_or("PLA", |(m, _)| m);
+        let had = |p: &Filament| {
+            owned.iter().any(|f| {
+                let renamed = f.brand == "PolyTerra"
+                    && ["Matte ", "Satin "].iter().any(|line| p.name.strip_prefix(line).is_some_and(|rest| rest.eq_ignore_ascii_case(&f.name)));
+                (f.brand == p.brand && f.name.eq_ignore_ascii_case(&p.name))
+                    || (f.measured.is_some() && f.measured == p.measured)
+                    || renamed
+            })
+        };
+        self.filaments
+            .iter()
+            .filter(|p| !EFFECT_LINES.iter().any(|word| p.line.contains(word)))
+            .map(|p| &p.filament)
+            .filter(|p| p.material == material && !had(p))
+            .cloned()
+            .collect()
+    }
+
     /// Whether `filament` is one of these, with the values the maker gives.
     pub fn holds(&self, filament: &Filament) -> bool {
         self.filaments.iter().any(|p| {
@@ -122,6 +159,11 @@ impl Published {
         })
     }
 }
+
+/// Words in the names of product lines whose look is more than a color
+/// and a TD: they shine, sparkle, glow, fluoresce or are speckled.
+const EFFECT_LINES: [&str; 10] =
+    ["Silk", "Starlight", "Celestial", "Neon", "Metallic", "Galaxy", "Luminous", "Marble", "Glow", "UV Shift"];
 
 /// Polymaker's published colors and TDs, with the filaments this project
 /// measured carrying their measured optics. Read once.
@@ -306,5 +348,39 @@ mod tests {
         assert_eq!(start_library(&library, &into).unwrap(), (calibration.clone(), false));
         assert_eq!(std::fs::read_to_string(&calibration).unwrap(), "{\"filaments\": []}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn what_is_offered_to_buy_is_plain_of_the_users_material_and_not_theirs_already() {
+        let list = polymaker();
+        let own = |brand: &str, name: &str| Filament {
+            brand: brand.into(),
+            name: name.into(),
+            material: "PLA".into(),
+            color: [0; 3],
+            td_mm: 1.0,
+            owned: true,
+            measured: None,
+            readings: Vec::new(),
+        };
+        let nothing = list.to_buy(&[]);
+        // The four plain PLA lines and the one color sold for production.
+        assert_eq!(nothing.len(), 51 + 28 + 10 + 5 + 1);
+        assert!(nothing.iter().all(|f| f.material == "PLA" && !f.owned));
+        assert!(!nothing.iter().any(|f| f.name.contains("Silk") || f.name.contains("Neon")));
+        let named = |all: &[Filament], name: &str| all.iter().any(|f| f.name == name);
+        assert!(named(&nothing, "Translucent Cyan") && named(&nothing, "Matte Cotton White"));
+
+        // Theirs under its own name, and under the name PolyTerra sold it by.
+        let theirs = [own("Panchroma", "Translucent Cyan"), own("PolyTerra", "Cotton White")];
+        let offered = list.to_buy(&theirs);
+        assert_eq!(offered.len(), nothing.len() - 2);
+        assert!(!named(&offered, "Translucent Cyan") && !named(&offered, "Matte Cotton White"));
+        // One in the library that is not theirs is still offered.
+        let seen = [Filament { owned: false, ..own("Panchroma", "Translucent Cyan") }];
+        assert_eq!(list.to_buy(&seen).len(), nothing.len());
+        // A CoPE user is offered CoPE.
+        let cope = [Filament { material: "CoPE".into(), ..own("Other", "Thing") }];
+        assert!(list.to_buy(&cope).iter().all(|f| f.material == "CoPE") && list.to_buy(&cope).len() == 27);
     }
 }

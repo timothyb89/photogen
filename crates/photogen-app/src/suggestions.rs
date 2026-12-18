@@ -10,12 +10,15 @@ use photogen_core::job::{Mode, Settings};
 use photogen_core::optics::EstimateParams;
 use photogen_core::raster::LinearImage;
 use photogen_core::recipe::StackConfig;
-use photogen_core::suggest::{SuggestOptions, suggest};
+use photogen_core::suggest::{Advice, IMAGINED, PURCHASE_SEEDS, SuggestOptions, buying, suggest};
 
 use crate::schedule::DEBOUNCE_S;
 
 /// How many of the best sets the screen lists.
 pub const SHOWN: usize = 8;
+
+/// How many of a maker's filaments the screen lists as worth buying.
+pub const BOUGHT_SHOWN: usize = 5;
 
 /// What the user asks for.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -26,12 +29,22 @@ pub struct Ask {
     pub owned_only: bool,
     /// Filaments per set.
     pub set_size: usize,
+    /// Also say what could be bought: which one filament the user does not
+    /// have would improve their best set most. Asked only of owned
+    /// filaments, since it is those a bought one joins.
+    #[serde(default)]
+    pub buy: bool,
 }
 
 impl Ask {
     /// The usual question: sets of one filament per tool, from those owned.
     pub fn new(tools: usize) -> Self {
-        Self { required: Vec::new(), owned_only: true, set_size: tools }
+        Self { required: Vec::new(), owned_only: true, set_size: tools, buy: false }
+    }
+
+    /// Whether what could be bought is asked for and can be answered.
+    pub fn buying(&self) -> bool {
+        self.buy && self.owned_only
     }
 }
 
@@ -45,6 +58,29 @@ pub struct SuggestJob {
     pub image: Arc<LinearImage>,
     pub config: StackConfig,
     pub options: SuggestOptions,
+    /// Whether to say what could be bought as well.
+    pub buy: bool,
+    /// The filaments offered to buy: a maker's published list, less what
+    /// the user has. Empty unless `buy`.
+    pub offered: Vec<Filament>,
+}
+
+/// A filament of a suggested set that the user does not have: one to buy,
+/// or a kind of filament to look for.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Bought {
+    /// Its label among the set's members.
+    pub label: String,
+    /// How much lower the set's score is than the best set of the user's
+    /// own filaments.
+    pub gain: f32,
+    /// A color and TD to look for from any maker, not a product.
+    pub imagined: bool,
+    pub color: [u8; 3],
+    pub td_mm: f64,
+    /// For an imagined one: the offered filaments most like it, each with
+    /// its TD.
+    pub like: Vec<String>,
 }
 
 /// A filament of a suggested set, as the screen shows it.
@@ -65,6 +101,10 @@ pub struct Suggested {
     pub base: String,
     /// Mean color error over the small sample the set was judged on.
     pub score: f32,
+    /// The member the user does not have, when the set is advice on what
+    /// to buy; such sets come after the sets of their own filaments.
+    #[serde(default)]
+    pub buy: Option<Bought>,
 }
 
 impl Suggested {
@@ -104,25 +144,48 @@ impl SuggestJob {
             ..SuggestOptions::default()
         };
         let config = Settings { mode: Mode::Flat, ..settings.clone() }.stack_config();
-        Ok(Self { ticket: 0, library: library.filaments.clone(), candidates, image, config, options })
+        let buy = ask.buying();
+        let offered = if buy { photogen_io::start::polymaker().to_buy(&library.filaments) } else { Vec::new() };
+        Ok(Self { ticket: 0, library: library.filaments.clone(), candidates, image, config, options, buy, offered })
     }
 
     /// Ranks the sets. This is the slow part, run off the screen's thread.
     pub fn run(&self) -> Result<Vec<Suggested>, String> {
-        let found = suggest(&self.library, &self.candidates, &self.image, &self.config, &EstimateParams::default(), &self.options)
-            .map_err(|e| e.to_string())?;
-        let member = |i: usize| {
-            let f = &self.library[i];
-            Member { label: f.label(), name: f.name.clone(), color: f.color, measured: f.measured.is_some() }
-        };
-        Ok(found
-            .into_iter()
+        let params = EstimateParams::default();
+        // What could be bought starts from more of the best sets than are shown.
+        let shown = self.options.results;
+        let options = SuggestOptions { results: if self.buy { shown.max(PURCHASE_SEEDS) } else { shown }, ..self.options.clone() };
+        let found = suggest(&self.library, &self.candidates, &self.image, &self.config, &params, &options).map_err(|e| e.to_string())?;
+        let member = |f: &Filament| Member { label: f.label(), name: f.name.clone(), color: f.color, measured: f.measured.is_some() };
+        let mut list: Vec<Suggested> = found
+            .iter()
+            .take(shown)
             .map(|s| Suggested {
-                set: s.filaments.iter().map(|&i| member(i)).collect(),
+                set: s.filaments.iter().map(|&i| member(&self.library[i])).collect(),
                 base: self.library[s.base].label(),
                 score: s.mean_error,
+                buy: None,
             })
-            .collect())
+            .collect();
+        if self.buy {
+            let advice = buying(&self.library, &self.candidates, &found, &self.offered, &self.image, &self.config, &params, &options, BOUGHT_SHOWN)
+                .map_err(|e| e.to_string())?;
+            let advised = |a: &Advice| {
+                let imagined = a.filament.brand == IMAGINED;
+                let new = match imagined {
+                    true => Member { label: format!("A {}", a.filament.name), name: format!("a {}", a.filament.name), color: a.filament.color, measured: false },
+                    false => member(&a.filament),
+                };
+                let mut set: Vec<Member> = a.purchase.with.iter().map(|&i| member(&self.library[i])).collect();
+                let base = a.purchase.base.map_or(new.label.clone(), |i| self.library[i].label());
+                let like = a.like.iter().map(|&i| format!("{} (TD {})", self.offered[i].label(), self.offered[i].td_mm)).collect();
+                let buy = Bought { label: new.label.clone(), gain: a.gain, imagined, color: a.filament.color, td_mm: a.filament.td_mm, like };
+                set.push(new);
+                Suggested { set, base, score: a.purchase.mean_error, buy: Some(buy) }
+            };
+            list.extend(advice.imagined.iter().chain(&advice.real).map(advised));
+        }
+        Ok(list)
     }
 }
 
@@ -319,5 +382,44 @@ mod tests {
         // The core's refusals come back as words, not a panic.
         let too_many = Ask { set_size: 9, ..ask };
         assert!(SuggestJob::new(&library, &too_many, image, &settings, None).unwrap().run().is_err());
+    }
+
+    #[test]
+    fn asking_what_to_buy_adds_sets_holding_one_filament_the_user_lacks() {
+        let library = Library { filaments: filaments() };
+        let image = Arc::new(image(60, 45));
+        let settings = Settings::default();
+        let plain = Ask { set_size: 2, ..Ask::new(4) };
+        let asked = Ask { buy: true, ..plain.clone() };
+        let job = SuggestJob::new(&library, &asked, image.clone(), &settings, None).unwrap();
+        assert!(job.buy && !job.offered.is_empty() && job.offered.iter().all(|f| !f.owned));
+        let list = job.run().unwrap();
+
+        // Their own sets come first and are those of the plain question.
+        let own: Vec<Suggested> = list.iter().filter(|s| s.buy.is_none()).cloned().collect();
+        let unasked = SuggestJob::new(&library, &plain, image.clone(), &settings, None).unwrap();
+        assert!(!unasked.buy && unasked.offered.is_empty());
+        assert_eq!(own, unasked.run().unwrap());
+        assert_eq!(list[..own.len()], own[..]);
+
+        // Then kinds of filament to look for, then the maker's, each set
+        // with one member that is not theirs and its gain on their best.
+        let bought: Vec<&Suggested> = list[own.len()..].iter().collect();
+        let imagined = bought.iter().take_while(|s| s.buy.as_ref().unwrap().imagined).count();
+        assert!(imagined > 0 && bought.len() == imagined + BOUGHT_SHOWN, "{} and {imagined}", bought.len());
+        assert!(bought[imagined..].iter().all(|s| !s.buy.as_ref().unwrap().imagined));
+        for s in &bought {
+            let b = s.buy.as_ref().unwrap();
+            assert_eq!(s.set.len(), 2);
+            assert_eq!(s.set.iter().filter(|m| m.label == b.label).count(), 1, "{}", b.label);
+            assert!(library.filaments.iter().all(|f| f.label() != b.label));
+            assert!((b.gain - (own[0].score - s.score)).abs() < 1e-6);
+            assert_eq!(b.imagined, !b.like.is_empty());
+        }
+        assert!(bought[imagined..].windows(2).all(|w| w[0].score <= w[1].score));
+
+        // It is asked of what they have: not with the whole library.
+        let whole = Ask { owned_only: false, ..asked };
+        assert!(!SuggestJob::new(&library, &whole, image, &settings, None).unwrap().buy);
     }
 }

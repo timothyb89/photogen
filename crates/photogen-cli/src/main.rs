@@ -18,7 +18,7 @@ use photogen_core::optics::{EstimateParams, Optics};
 use photogen_core::proof::{self, ColumnReading, black_level, expected, read_columns, reading_layout};
 use photogen_core::raster::LinearImage;
 use photogen_core::recipe::{EMPTY, StackConfig};
-use photogen_core::suggest::{SuggestOptions, suggest};
+use photogen_core::suggest::{Advice, IMAGINED, PURCHASE_SEEDS, SuggestOptions, WORTHWHILE_GAIN, buying, suggest};
 use photogen_core::texture;
 use photogen_core::cutout::{BorderHeight, Hang, Part, SubjectMask};
 use photogen_io::levels::{SavedLevel, SavedSet};
@@ -165,12 +165,14 @@ struct StackArgs {
     /// Height of each color layer in mm
     #[arg(long, default_value_t = 0.08)]
     layer_height: f64,
-    /// Thickness of the base slab in mm
-    #[arg(long, default_value_t = 1.0)]
-    base_thickness: f64,
-    /// First layer height the slicer will use, in mm
-    #[arg(long, default_value_t = 0.2)]
-    first_layer: f64,
+    /// Thickness of the base slab in mm [default: the nearest to 1 that is
+    /// the first layer plus whole layers]
+    #[arg(long)]
+    base_thickness: Option<f64>,
+    /// First layer height the slicer will use, in mm [default: half the
+    /// nozzle, as slicers' profiles have it: 0.2 at 0.4 mm, 0.1 at 0.2 mm]
+    #[arg(long)]
+    first_layer: Option<f64>,
 }
 
 impl StackArgs {
@@ -178,9 +180,31 @@ impl StackArgs {
         StackConfig {
             layer_height_mm: self.layer_height,
             color_layers: self.layers.unwrap_or(default_layers),
-            base_thickness_mm: self.base_thickness,
+            base_thickness_mm: self.base_thickness(),
             ..StackConfig::default()
         }
+    }
+
+    /// These with the first layer and base that the printer's nozzle
+    /// brings, where none was asked for.
+    fn for_printer(&self, printer: &photogen_core::printer::Printer) -> StackArgs {
+        let first_layer = self.first_layer.unwrap_or_else(|| printer.first_layer_mm());
+        StackArgs {
+            layers: self.layers,
+            layer_height: self.layer_height,
+            base_thickness: Some(self.base_thickness.unwrap_or_else(|| job::usual_base_mm(first_layer, self.layer_height))),
+            first_layer: Some(first_layer),
+        }
+    }
+
+    /// The first layer asked for, or a 0.4 mm nozzle's.
+    fn first_layer(&self) -> f64 {
+        self.first_layer.unwrap_or(0.2)
+    }
+
+    /// The base asked for, or the usual one over the first layer.
+    fn base_thickness(&self) -> f64 {
+        self.base_thickness.unwrap_or_else(|| job::usual_base_mm(self.first_layer(), self.layer_height))
     }
 }
 
@@ -611,6 +635,11 @@ struct SuggestArgs {
     /// grayscale image, white where the subject is
     #[arg(long, value_name = "FILE")]
     keep: Option<PathBuf>,
+    /// Also say what could be bought: which one filament of Polymaker's
+    /// published list would improve the best set most, and what kind of
+    /// filament from any maker would
+    #[arg(long, conflicts_with = "include_unowned")]
+    buy: bool,
 }
 
 fn load_library(args: &LibraryArgs) -> Result<Library> {
@@ -703,11 +732,11 @@ fn position_in(library: &Library, set: &[Filament], query: &str, flag: &str) -> 
 /// The slicer cuts at its own layer heights, so the base slab has to end
 /// exactly on one of its layer boundaries.
 fn check_base(stack: &StackArgs) -> Result<()> {
-    if !base_fits_layers(stack.base_thickness, stack.first_layer, stack.layer_height) {
+    if !base_fits_layers(stack.base_thickness(), stack.first_layer(), stack.layer_height) {
         bail!(
             "a {} mm base is not a {} mm first layer plus whole {} mm layers; adjust --base-thickness, --first-layer or --layer-height",
-            stack.base_thickness,
-            stack.first_layer,
+            stack.base_thickness(),
+            stack.first_layer(),
             stack.layer_height
         );
     }
@@ -735,7 +764,7 @@ fn write_print(volume: &PrintVolume, bytes: &[u8], set: &[Filament], path: &Path
     println!(
         "Slice with layer height {} mm, first layer height {} mm and 100% infill{}",
         stack.layer_height,
-        stack.first_layer,
+        stack.first_layer(),
         if set.is_empty() { "." } else { ", and load:" }
     );
     for (i, f) in set.iter().enumerate() {
@@ -756,6 +785,11 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
     let mut set = select_filaments(&library, &args.filaments)?;
     printer::note_swaps(set.len(), &printer);
     printer::note_nozzle(&printer);
+    let stack = &args.stack.for_printer(&printer);
+    let heights = Settings { first_layer_mm: stack.first_layer(), layer_height_mm: stack.layer_height, printer: printer.clone(), ..Settings::default() };
+    if let Some(warning) = job::layer_warning(&heights) {
+        println!("Warning: {warning}");
+    }
     let own_count = set.len();
     let base = match &args.base {
         Some(query) => position_in(&library, &set, query, "--base")?,
@@ -845,10 +879,10 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
             Order::Free => job::Order::Free,
             Order::Slabs => job::Order::Slabs,
         },
-        layers: args.stack.layers,
-        layer_height_mm: args.stack.layer_height,
-        base_thickness_mm: args.stack.base_thickness,
-        first_layer_mm: args.stack.first_layer,
+        layers: stack.layers,
+        layer_height_mm: stack.layer_height,
+        base_thickness_mm: stack.base_thickness(),
+        first_layer_mm: stack.first_layer(),
         fit_lightness: !args.no_fit_lightness,
         shading_kept: if args.shading.is_some() { args.shading_kept } else { 1.0 },
         shade_everywhere: args.shade_everywhere,
@@ -1217,13 +1251,13 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
 
     if let Some(path) = &args.export {
         let title = args.image.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        check_base(&args.stack)?;
+        check_base(stack)?;
         let exported = planned.export(&set, &title, args.frame)?;
         match &exported.sheet {
             // A print that pauses, or uses a level's own filaments, is
             // loaded as its sheet says, not in the order they were given.
             Some(sheet) => {
-                write_print(&exported.volume, &exported.threemf, &[], path, &args.stack)?;
+                write_print(&exported.volume, &exported.threemf, &[], path, stack)?;
                 let beside = photogen_io::sheet_path(path);
                 std::fs::write(&beside, sheet.text()).with_context(|| format!("writing {}", beside.display()))?;
                 println!("\n{}", sheet.text());
@@ -1233,7 +1267,7 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
             // the printer has tools for, a level's own among them.
             None => {
                 let held = if exported.schedule.is_some() { set.len().min(settings.printer.filaments) } else { set.len() };
-                write_print(&exported.volume, &exported.threemf, &set[..held], path, &args.stack)?
+                write_print(&exported.volume, &exported.threemf, &set[..held], path, stack)?
             }
         }
         report_description(&exported.description, &exported.preview, path)?;
@@ -1278,7 +1312,7 @@ fn sheet_prints(args: &SheetArgs) -> Result<()> {
     let set = select_filaments(&library, &prints[0].filaments)?;
     let (dark, light) = neutral_extremes(&set)?;
     let base = prints[0].base;
-    let config = FrameConfig::default();
+    let config = FrameConfig::for_pixel(prints[0].pixel_mm);
 
     let laid = sheet(&prints, args.columns, light, &config)?;
     let base_layers = usize::from(prints[0].base_thickness_mm > 0.0);
@@ -1286,8 +1320,8 @@ fn sheet_prints(args: &SheetArgs) -> Result<()> {
     let stack = StackArgs {
         layers: None,
         layer_height: prints[0].layer_height_mm,
-        base_thickness: prints[0].base_thickness_mm,
-        first_layer: args.first_layer,
+        base_thickness: Some(prints[0].base_thickness_mm),
+        first_layer: Some(args.first_layer),
     };
     let title = args.out.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     export_print(&framed.volume, &set, &title, &args.out, &stack)?;
@@ -1349,7 +1383,7 @@ fn calibration_chart(setup: &ChartSetup, stack: &StackArgs) -> Result<(ChartConf
     let config = ChartConfig {
         patch_px: setup.patch_px,
         layer_height_mm: stack.layer_height,
-        base_thickness_mm: stack.base_thickness,
+        base_thickness_mm: stack.base_thickness(),
         pixel_mm: setup.pixel_mm,
         ..ChartConfig::default()
     };
@@ -1697,7 +1731,7 @@ fn validation(args: &ValidationArgs) -> Result<()> {
     let config = ValidationConfig {
         patch_px,
         layer_height_mm: args.chart.stack.layer_height,
-        base_thickness_mm: args.chart.stack.base_thickness,
+        base_thickness_mm: args.chart.stack.base_thickness(),
         pixel_mm,
         ..ValidationConfig::default()
     };
@@ -2163,26 +2197,20 @@ fn suggest_sets(args: &SuggestArgs) -> Result<()> {
     let image = load_image(&args.image)?;
     let options = SuggestOptions {
         set_size: args.count.unwrap_or(printer.filaments),
-        results: args.top,
+        results: if args.buy { args.top.max(PURCHASE_SEEDS) } else { args.top },
         required,
         crop: args.crop.as_ref().map(|c| [c[0], c[1], c[2], c[3]]),
         keep: args.keep.as_deref().map(load_mask).transpose()?,
         ..SuggestOptions::default()
     };
-    let found = suggest(
-        &library.filaments,
-        &candidates,
-        &image,
-        &args.stack.config(5),
-        &EstimateParams::default(),
-        &options,
-    )?;
+    let config = args.stack.for_printer(&printer).config(5);
+    let found = suggest(&library.filaments, &candidates, &image, &config, &EstimateParams::default(), &options)?;
     println!(
         "Best sets of {} from {} filaments (mean color error, lower is better):",
         options.set_size,
         candidates.len()
     );
-    for s in &found {
+    for s in found.iter().take(args.top) {
         let names: Vec<String> = s
             .filaments
             .iter()
@@ -2192,6 +2220,49 @@ fn suggest_sets(args: &SuggestArgs) -> Result<()> {
             })
             .collect();
         println!("  {:5.1}  {}", s.mean_error, names.join(", "));
+    }
+    if args.buy {
+        let list = photogen_io::start::polymaker();
+        let offered = list.to_buy(&library.filaments);
+        let advice = buying(&library.filaments, &candidates, &found, &offered, &image, &config, &EstimateParams::default(), &options, args.top)?;
+        let line = |a: &Advice| {
+            let mut names: Vec<String> = a
+                .purchase
+                .with
+                .iter()
+                .map(|&i| {
+                    let label = library.filaments[i].label();
+                    if a.purchase.base == Some(i) { format!("{label} (base)") } else { label }
+                })
+                .collect();
+            let bought = if a.filament.brand == IMAGINED { format!("a {}", a.filament.name) } else { a.filament.label() };
+            names.push(if a.purchase.base.is_none() { format!("{bought} (base)") } else { bought });
+            format!("{:5.1}  {:+5.1}  {}", a.purchase.mean_error, -a.gain, names.join(", "))
+        };
+        println!(
+            "\nWith one filament bought, of {}'s {} plain {} colors you do not have (error, change from your best set, the set):",
+            list.owner,
+            offered.len(),
+            offered.first().map_or("PLA", |f| f.material.as_str())
+        );
+        for a in &advice.real {
+            println!("  {}", line(a));
+        }
+        println!("With one filament of a kind, from any maker (a color and a TD to look for, not a product):");
+        for a in &advice.imagined {
+            let hex = photogen_core::color::to_hex(a.filament.color);
+            let like: Vec<String> = a.like.iter().map(|&i| format!("{} (TD {})", offered[i].label(), offered[i].td_mm)).collect();
+            println!("  {}\n         about {hex}, TD {} mm; nearest of {}'s: {}", line(a), a.filament.td_mm, list.owner, like.join(", "));
+        }
+        // Judged as it is printed, to one decimal place.
+        let best = advice.real.iter().chain(&advice.imagined).map(|a| (a.gain * 10.0).round() / 10.0).fold(f32::MIN, f32::max);
+        if best < WORTHWHILE_GAIN {
+            println!("Nothing here gains {WORTHWHILE_GAIN} or more: no one filament would visibly improve on what you have.");
+        }
+        println!(
+            "These are the model's predictions from makers' published colors and TDs, a loose guide: each filament is tried only in your {} best sets, and silk, sparkle, glow and fluorescent filaments are left out.",
+            found.len().min(PURCHASE_SEEDS)
+        );
     }
     Ok(())
 }

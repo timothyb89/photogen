@@ -279,12 +279,43 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// The defaults for a print on `printer`: its nozzle brings the first
+    /// layer its slicer profiles use and the base nearest the usual one
+    /// that ends on a layer.
+    pub fn for_printer(printer: Printer) -> Self {
+        let mut settings = Self::default();
+        settings.first_layer_mm = printer.first_layer_mm();
+        settings.base_thickness_mm = usual_base_mm(settings.first_layer_mm, settings.layer_height_mm);
+        settings.printer = printer;
+        settings
+    }
+
+    /// Plans for `printer` from now on. The first layer and base move to
+    /// the new nozzle's own where they were still the old nozzle's own;
+    /// ones the user set stay.
+    pub fn set_printer(&mut self, printer: Printer) {
+        let own = |p: &Printer, layer: f64| (p.first_layer_mm(), usual_base_mm(p.first_layer_mm(), layer));
+        if (self.first_layer_mm, self.base_thickness_mm) == own(&self.printer, self.layer_height_mm) {
+            (self.first_layer_mm, self.base_thickness_mm) = own(&printer, self.layer_height_mm);
+        }
+        self.printer = printer;
+    }
+
     /// The smoothness in force: the one set, or the mode's own.
     pub fn smoothness_in_force(&self) -> f32 {
         self.smoothness.unwrap_or(match self.mode {
             Mode::Flat => 1.0,
             Mode::Relief => ReliefOptions::default().region_smoothness,
         })
+    }
+
+    /// The smoothness as the planner takes it, for each pixel of border:
+    /// the one in force is stated for pixels of [`SMOOTHING_PIXEL_MM`], and
+    /// a border of the same length on the print costs the same whatever
+    /// the pixel. A pixel half as wide is a quarter of the area and half
+    /// the border, so each of its border pixels costs twice as much.
+    pub fn smoothness_per_pixel(&self) -> f32 {
+        (f64::from(self.smoothness_in_force()) * SMOOTHING_PIXEL_MM / self.pixel_in_force()) as f32
     }
 
     /// The smallest region kept, in mm²: the one set, or the mode's own.
@@ -474,6 +505,46 @@ pub struct Exported {
     /// filaments are not loaded in the order given, what to load and what
     /// to change at each pause.
     pub sheet: Option<Sheet>,
+}
+
+/// The pixel size, in mm, that the smoothing strengths are stated for: the
+/// nozzle every print so far was made with.
+pub const SMOOTHING_PIXEL_MM: f64 = 0.4;
+
+/// The base thickness, in mm, that a print has unless another is asked for,
+/// as nearly as the slicer's layers allow.
+pub const USUAL_BASE_MM: f64 = 1.0;
+
+/// The base thickness nearest [`USUAL_BASE_MM`] that the slicer can print:
+/// its first layer and then whole layers. 1 mm with a 0.2 mm first layer
+/// and 0.08 mm layers; 0.98 mm with the 0.1 mm first layer of a 0.2 mm
+/// nozzle.
+pub fn usual_base_mm(first_layer_mm: f64, layer_height_mm: f64) -> f64 {
+    let layers = ((USUAL_BASE_MM - first_layer_mm) / layer_height_mm).round().max(0.0);
+    ((first_layer_mm + layers * layer_height_mm) * 1e6).round() / 1e6
+}
+
+/// The share of its nozzle's diameter a layer can be without the slicer
+/// refusing it or the line failing to press down: slicers' profiles stop
+/// at about this.
+const TALLEST_LAYER: f64 = 0.8;
+
+/// What is wrong with the layer heights asked for on this printer, when
+/// one is taller than its nozzle can lay: as words to follow "Warning: ".
+pub fn layer_warning(settings: &Settings) -> Option<String> {
+    let nozzle = settings.printer.nozzle_mm;
+    let most = nozzle * TALLEST_LAYER;
+    let too_tall = |mm: f64| mm > most + 1e-9;
+    let what = match (too_tall(settings.first_layer_mm), too_tall(settings.layer_height_mm)) {
+        (true, true) => format!("The first layer ({} mm) and the layers ({} mm) are", settings.first_layer_mm, settings.layer_height_mm),
+        (true, false) => format!("The first layer ({} mm) is", settings.first_layer_mm),
+        (false, true) => format!("The layers ({} mm) are", settings.layer_height_mm),
+        (false, false) => return None,
+    };
+    Some(format!(
+        "{what} taller than a {nozzle} mm nozzle lays well (about {most:.2} mm at most): the slicer may refuse, and its profile's first layer for this nozzle is {} mm",
+        settings.printer.first_layer_mm()
+    ))
 }
 
 /// Whether a base slab ends on one of the slicer's layer boundaries: a
@@ -968,7 +1039,7 @@ impl Planned {
             let (dark, light) = neutral_extremes(&filaments[..count])
                 .ok_or_else(|| Error::InvalidPrint("a frame needs filaments to draw it with".into()))?;
             let with = FrameFilaments { base: self.base, dark, light, count };
-            let framed = frame(&volume, base_layers, with, &FrameConfig::default())?;
+            let framed = frame(&volume, base_layers, with, &FrameConfig::for_pixel(volume.pixel_mm))?;
             (volume, image_px, swatches_px) = (framed.volume, framed.image_px, framed.swatches_px);
             if schedule.is_some() {
                 let with_frame = Schedule::plan(&swaps::used(&volume), self.printer.filaments).map_err(|crowded| {
@@ -1435,7 +1506,7 @@ pub fn run_watched(
     let options = PlanOptions {
         fit_lightness: settings.fit_lightness,
         dither: settings.dither,
-        smoothness: settings.smoothness_in_force(),
+        smoothness: settings.smoothness_per_pixel(),
         min_region_px: area_px(settings.min_region_in_force()),
     };
     // With filaments of their own, levels are told apart before anything is
@@ -1492,7 +1563,7 @@ pub fn run_watched(
             let defaults = ReliefOptions::default();
             let options = ReliefOptions {
                 ramps: settings.ramps,
-                region_smoothness: settings.smoothness_in_force(),
+                region_smoothness: settings.smoothness_per_pixel(),
                 height_smoothness: settings.height_smoothness,
                 min_region_px: area_px(settings.min_region_in_force()),
                 min_island_px: area_px(SMALL_REGION_MM2),
@@ -2034,6 +2105,40 @@ mod tests {
         };
         let json = serde_json::to_string(&settings).unwrap();
         assert_eq!(serde_json::from_str::<Settings>(&json).unwrap(), settings);
+    }
+
+    #[test]
+    fn the_first_layer_and_base_follow_the_nozzle_until_the_user_sets_them() {
+        let fine = Printer { nozzle_mm: 0.2, ..SNAPMAKER_U1 };
+        assert_eq!((SNAPMAKER_U1.first_layer_mm(), fine.first_layer_mm()), (0.2, 0.1));
+        assert_eq!((usual_base_mm(0.2, 0.08), usual_base_mm(0.1, 0.08), usual_base_mm(0.3, 0.08)), (1.0, 0.98, 1.02));
+        assert_eq!(Settings::for_printer(SNAPMAKER_U1), Settings::default());
+        let at_fine = Settings::for_printer(fine.clone());
+        assert_eq!((at_fine.first_layer_mm, at_fine.base_thickness_mm), (0.1, 0.98));
+        assert!(base_fits_layers(at_fine.base_thickness_mm, at_fine.first_layer_mm, at_fine.layer_height_mm));
+
+        // Changing the nozzle moves them, there and back.
+        let mut settings = Settings::default();
+        settings.set_printer(fine.clone());
+        assert_eq!(settings, at_fine);
+        assert_eq!(layer_warning(&settings), None);
+        settings.set_printer(SNAPMAKER_U1);
+        assert_eq!(settings, Settings::default());
+        // Ones the user set stay, and a first layer the nozzle cannot lay is warned of.
+        settings.base_thickness_mm = 0.6;
+        settings.set_printer(fine);
+        assert_eq!((settings.first_layer_mm, settings.base_thickness_mm), (0.2, 0.6));
+        let warning = layer_warning(&settings).unwrap();
+        assert!(warning.starts_with("The first layer (0.2 mm) is taller than a 0.2 mm nozzle") && warning.ends_with("is 0.1 mm"), "{warning}");
+        assert_eq!(layer_warning(&Settings::default()), None);
+    }
+
+    #[test]
+    fn smoothing_is_as_strong_on_the_print_whatever_the_pixel() {
+        let at = |pixel_mm| Settings { pixel_mm, smoothness: Some(1.5), ..Settings::default() }.smoothness_per_pixel();
+        assert_eq!((at(None), at(Some(0.4)), at(Some(0.2)), at(Some(0.8))), (1.5, 1.5, 3.0, 0.75));
+        let fine = Settings::for_printer(Printer { nozzle_mm: 0.2, ..SNAPMAKER_U1 });
+        assert_eq!((fine.smoothness_in_force(), fine.smoothness_per_pixel()), (1.0, 2.0));
     }
 
     #[test]

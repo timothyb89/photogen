@@ -31,8 +31,23 @@ pub struct FrameConfig {
 }
 
 impl Default for FrameConfig {
+    /// The frame at 0.4 mm pixels.
     fn default() -> Self {
-        Self { outline_px: 5, band_px: 5, swatch_px: 20, layers: 5 }
+        Self::for_pixel(0.4)
+    }
+}
+
+/// Widths of the frame's outline and band, and the side of a swatch, in mm.
+const OUTLINE_MM: f64 = 2.0;
+const BAND_MM: f64 = 2.0;
+const SWATCH_MM: f64 = 8.0;
+
+impl FrameConfig {
+    /// A frame of the same size on the print whatever the pixel: a finer
+    /// nozzle draws it with more pixels, not narrower.
+    pub fn for_pixel(pixel_mm: f64) -> Self {
+        let px = |mm: f64| ((mm / pixel_mm).round() as usize).max(1);
+        Self { outline_px: px(OUTLINE_MM), band_px: px(BAND_MM), swatch_px: px(SWATCH_MM), layers: 5 }
     }
 }
 
@@ -376,6 +391,15 @@ impl PrintFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_frame_is_as_wide_on_the_print_whatever_the_pixel() {
+        assert_eq!(FrameConfig::for_pixel(0.4), FrameConfig { outline_px: 5, band_px: 5, swatch_px: 20, layers: 5 });
+        assert_eq!(FrameConfig::default(), FrameConfig::for_pixel(0.4));
+        assert_eq!(FrameConfig::for_pixel(0.2), FrameConfig { outline_px: 10, band_px: 10, swatch_px: 40, layers: 5 });
+        let coarse = FrameConfig::for_pixel(5.0);
+        assert_eq!((coarse.outline_px, coarse.band_px, coarse.swatch_px), (1, 1, 2));
+    }
 
     /// A 60 x 8 pixel print of two thin layers on a base: filament 2
     /// throughout, with one pixel of filament 3 that stops after one layer.

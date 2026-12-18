@@ -152,7 +152,7 @@ See [features/validation.md](features/validation.md).
 | `library` | Keeps the user's own library: add, change, remove, import from HueForge's, and `read` filaments with a TD1S. |
 | `td1s` | Listens to a TD1S filament meter and shows each reading, or everything it sends with `--raw`. |
 | `simulate` | Plans an image with a filament set, level or with texture from a depth map, with chosen objects on levels of their own (masks, or a levels file the app saves) and filaments of their own if given, whole or cut to its subject by a mask, with hard shadows lifted from a shading map; writes previews and optionally a 3MF with a frame and a description. |
-| `suggest` | Ranks filament sets from the library for an image (flat mode only). |
+| `suggest` | Ranks filament sets from the library for an image (flat mode only); `--buy` also says which filament of Polymaker's list, or what kind from any maker, would improve the best set. |
 | `calibration` | Writes a printable calibration chart. |
 | `calibrate` | Fits optics from a photo of a printed calibration chart. |
 | `validation` | Writes a printable chart of mixed stacks, with its description file. |

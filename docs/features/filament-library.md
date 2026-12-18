@@ -82,6 +82,27 @@ and `suggest`; in the app, `library.rs`, `suggestions.rs`,
   subject, for a print that will be cut out to it. The desktop screen's
   "Suggest…" runs the same ranking for the image, crop and subject on
   screen and plans a listed set with one click.
+- **What could be bought.** `photogen suggest --buy`, and "What could I
+  buy?" in the screen's suggestions, also try filaments the user does not
+  have (`suggest::buying`). Each is put in the place of each member of
+  their twelve best sets in turn (`suggest::purchases`), and the best set
+  found with it is given with its gain on their best set. Two lists come
+  back:
+  - **Polymaker's.** The plain colors of the shipped list, of the
+    material most of their filaments are, that they do not have
+    (`Published::to_buy`): 95 PLA colors before theirs are taken out, 72
+    for the user's library. Silk, sparkle, marble, glow, neon and
+    color-shifting lines are left out.
+  - **A kind of filament, from any maker.** 192 imagined filaments
+    (`suggest::imagined`): twelve hues, each at three lightnesses at
+    full strength and two at half, and four greys, each at TD 1.2, 4 and
+    10 mm. Each is named for what to look for (`suggest::describe`:
+    "medium-TD black", "low-TD light teal"). The best three kinds are
+    given, each with its color, TD and the two of Polymaker's most like
+    it (`suggest::most_like`). Kinds the user has already, by the same
+    description of their own filaments, are not given.
+  A gain under 0.5 is said to be no reason to buy
+  (`suggest::WORTHWHILE_GAIN`).
 
 ## Results
 
@@ -141,6 +162,15 @@ and `suggest`; in the app, `library.rs`, `suggestions.rs`,
 - An import never updates a filament that is already there, and a
   filament's measured optics still live apart, in `calibration.json`.
 - Suggestions do not explain themselves (why this set, what it gives up).
+- **What could be bought is a loose guide.** It is the model's prediction
+  from a published or imagined color and TD, beside measured optics for
+  the user's charted filaments, and vendor values predicted those poorly.
+  A filament is tried only in the twelve best sets, not every set. An
+  imagined kind need not exist as a product. A set with a filament from
+  Polymaker's list can be planned from the screen only once it is in the
+  user's library; an imagined one cannot. A filament of the user's under
+  another brand's name than Polymaker's or PolyTerra's is offered as if
+  they did not have it.
 - A ranking cannot be stopped part way, so the desktop screen lets one of
   changed inputs finish and drops its result.
 - Renaming a filament leaves its measured optics behind in
@@ -296,6 +326,9 @@ thick-sample color.
 - [ ] The agreement tolerances checked on more spools, the very translucent and the very dark among them
 - [ ] The four charted filaments, and the four on the charts now printing, read with the TD1S and compared with their measured optics
 - [ ] TD1S readings per spool rather than per product, if batches turn out to differ
+- [x] Say which one filament of Polymaker's list would improve an image's best set most, and by how much
+- [x] Say what kind of filament, a color and a TD from any maker, would improve it most
+- [ ] Plan with a filament to buy from the screen without first adding it to the library
 - [ ] Have suggestions explain trade-offs (for example CMY with a black or white key against a set picked for the image)
 
 ## Open questions

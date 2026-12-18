@@ -1231,6 +1231,32 @@ fn shading() {
     println!("lifted: {}", harness.state().report().unwrap().lines()[0]);
 }
 
+/// The suggestions asked what could be bought for a photo.
+#[test]
+#[ignore = "needs a photo (PHOTOGEN_APP_IMAGE) and HueForge's library; run with --ignored"]
+fn buying() {
+    let Ok(image) = std::env::var("PHOTOGEN_APP_IMAGE") else {
+        panic!("set PHOTOGEN_APP_IMAGE to a photo");
+    };
+    let Screen { mut harness, .. } = screen(Startup {
+        image: Some(image.into()),
+        calibration: Some(repository().join("calibration.json")),
+        filaments: FILAMENTS.split(',').map(String::from).collect(),
+        ..Startup::default()
+    });
+    wait_for_plan(&mut harness);
+    harness.state_mut().ask_what_to_buy(true);
+    harness.state_mut().open_suggestions();
+    step_until(&mut harness, Duration::from_secs(300), |app| app.suggestion_seconds().is_some());
+    println!("ranked with what could be bought in {:.1} s", harness.state().suggestion_seconds().unwrap());
+    for s in harness.state().suggestions().unwrap_or_default().iter().filter(|s| s.buy.is_some()) {
+        let b = s.buy.as_ref().unwrap();
+        println!("{:.1} ({:+.1}) {}", s.score, b.gain, b.label);
+    }
+    harness.run_steps(5);
+    save(&mut harness, "buying");
+}
+
 /// The set-up guide's second step for someone coming from HueForge: their
 /// personal library, read only, with the owned marks it brings to check.
 #[test]

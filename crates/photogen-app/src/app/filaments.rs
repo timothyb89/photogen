@@ -8,7 +8,8 @@ use photogen_core::recipe::StackConfig;
 
 use super::*;
 use crate::library::{self, Change, Form, LibraryFile, Target};
-use crate::suggestions::{Ask, SuggestJob, Suggested};
+use crate::suggestions::{Ask, Bought, SuggestJob, Suggested};
+use photogen_core::suggest::WORTHWHILE_GAIN;
 
 /// Everything a ranking of filament sets depends on, compared frame to frame
 /// to tell when to rank again.
@@ -120,6 +121,101 @@ const SCORE_CAVEAT: &str = "The score is the mean color error over a small sampl
     printed flat with no lightness fitting or smoothing. It runs lower than the plan's color error for the same set, \
     so compare sets by it rather than reading it as the print's. \
     Sets resting on unmeasured filaments are less certain: their colors are estimated from the library's color and TD.";
+
+const BUY_HELP: &str = "Also try, in your best sets, each plain color of Polymaker's published list that you do not have, \
+    and colors and TDs that no list holds, to say which one filament would improve the print most \
+    and what kind of filament to look for from any maker";
+
+const BUY_CAVEAT: &str = "A loose guide. Each is the model's prediction from a published or imagined color and TD, not a measurement, \
+    tried only in your best sets with one of their filaments given up for it. Silk, sparkle, marble, glow and fluorescent filaments \
+    are left out, as are kinds of filament you already have.";
+
+/// The sets that hold a filament the user does not have, under the sets of
+/// their own: first the kinds of filament to look for, then a maker's
+/// filaments, each with what it gains on their best set. Gives the place in
+/// `list` of a set whose "Use" was clicked.
+fn bought_rows(ui: &mut Ui, list: &[Suggested], best: Option<f32>, for_level: bool, in_library: &dyn Fn(&str) -> bool) -> Option<usize> {
+    let bought: Vec<(usize, &Suggested, &Bought)> =
+        list.iter().enumerate().filter_map(|(at, s)| s.buy.as_ref().map(|b| (at, s, b))).collect();
+    if bought.is_empty() {
+        return None;
+    }
+    let mut used = None;
+    ui.label(RichText::new("What could be bought").strong());
+    // Judged as it is shown, to one decimal place.
+    let most = bought.iter().map(|(_, _, b)| (b.gain * 10.0).round() / 10.0).fold(f32::MIN, f32::max);
+    if most < WORTHWHILE_GAIN {
+        ui.add(
+            egui::Label::new(format!(
+                "No one filament would visibly improve on your best set{}: the most gained is {most:.1}, and under {WORTHWHILE_GAIN} is within what this ranking can tell apart.",
+                best.map_or(String::new(), |b| format!(" ({b:.1})")),
+            ))
+            .wrap(),
+        );
+    }
+    ui.add(egui::Label::new(RichText::new(BUY_CAVEAT).weak()).wrap());
+    ui.add_space(4.0);
+    for imagined in [true, false] {
+        let rows: Vec<&(usize, &Suggested, &Bought)> = bought.iter().filter(|(_, _, b)| b.imagined == imagined).collect();
+        if rows.is_empty() {
+            continue;
+        }
+        ui.weak(match imagined {
+            true => "A kind of filament to look for, from any maker:",
+            false => "From Polymaker's published list:",
+        });
+        egui::Grid::new(("bought", imagined)).num_columns(4).striped(true).spacing([12.0, 6.0]).show(ui, |ui| {
+            ui.label("");
+            ui.weak("Score").on_hover_text("Mean color error of the best set found that holds it; lower is better");
+            ui.weak("Gain").on_hover_text("How much lower that is than your best set's score; under zero it is worse");
+            ui.weak(if imagined { "What to look for, and the set it joins" } else { "What to buy, and the set it joins" });
+            ui.end_row();
+            for (at, s, b) in rows {
+                let can_use = s.set.iter().all(|m| in_library(&m.label));
+                let button = ui
+                    .add_enabled(can_use, egui::Button::new("Use"))
+                    .on_hover_text(match for_level {
+                        true => "Give the level these filaments of its own, and this base, to see the print predicted with them",
+                        false => "Plan with these filaments and this base, to see the print predicted with them",
+                    })
+                    .on_disabled_hover_text(match imagined {
+                        true => "Not a filament: a color and TD to look for. Add one you find to your library to plan with it",
+                        false => "Not in your library: add it there, without marking it as yours, to plan with it",
+                    })
+                    .accessible_name(format!("Use the set with {}", b.label));
+                if button.clicked() {
+                    used = Some(*at);
+                }
+                ui.label(format!("{:.1}", s.score));
+                ui.label(format!("{:+.1}", b.gain));
+                ui.vertical(|ui| {
+                    ui.horizontal(|ui| {
+                        swatch(ui, b.color);
+                        let what = s.set.iter().find(|m| m.label == b.label).map_or(b.label.as_str(), |m| m.name.as_str());
+                        let base = if s.base == b.label { " (base)" } else { "" };
+                        ui.add(egui::Label::new(RichText::new(format!("{what}{base}")).strong()).extend())
+                            .on_hover_text(format!("{}: {}, TD {} mm", b.label, to_hex(b.color), b.td_mm));
+                        ui.weak(format!("{}, TD {} mm", to_hex(b.color), b.td_mm));
+                        ui.add_space(6.0);
+                        ui.weak("with");
+                        for m in s.set.iter().filter(|m| m.label != b.label) {
+                            swatch(ui, m.color);
+                            let name = if m.label == s.base { format!("{} (base)", m.name) } else { m.name.clone() };
+                            ui.add(egui::Label::new(name).extend()).on_hover_text(&m.label);
+                            ui.add_space(6.0);
+                        }
+                    });
+                    if !b.like.is_empty() {
+                        ui.weak(format!("Nearest of Polymaker's: {}", b.like.join(", ")));
+                    }
+                });
+                ui.end_row();
+            }
+        });
+        ui.add_space(6.0);
+    }
+    used
+}
 
 impl App {
     /// What may be done with the library on screen.
@@ -400,6 +496,12 @@ impl App {
         }
     }
 
+    /// Whether the suggestions also say what could be bought; they are
+    /// ranked again when this changes.
+    pub fn ask_what_to_buy(&mut self, ask: bool) {
+        self.suggesting.ask.buy = ask;
+    }
+
     /// Opens the suggestions for the print's filaments, which rank sets for
     /// the image at once.
     pub fn open_suggestions(&mut self) {
@@ -502,6 +604,10 @@ impl App {
             let ask = &mut self.suggesting.ask;
             ui.checkbox(&mut ask.owned_only, "Owned only")
                 .on_hover_text("Consider only the filaments marked as ones you have, and any that must be in every set");
+            let owned_only = ask.owned_only;
+            ui.add_enabled(owned_only, egui::Checkbox::new(&mut ask.buy, "What could I buy?"))
+                .on_hover_text(BUY_HELP)
+                .on_disabled_hover_text("Asked of the filaments you have: tick \"Owned only\"");
             ui.separator();
             ui.label("Filaments per set:");
             ui.add(egui::DragValue::new(&mut ask.set_size).range(1..=tools))
@@ -562,13 +668,23 @@ impl App {
                 ui.add_space(4.0);
                 ui.add_enabled_ui(!stale, |ui| {
                     egui::ScrollArea::both().id_salt("suggested").auto_shrink([false, true]).show(ui, |ui| {
+                        // What was asked about buying comes first: it is why the box was ticked.
+                        let in_library = |label: &str| self.library.as_ref().is_some_and(|l| l.filaments.iter().any(|f| f.label() == label));
+                        let best = list.iter().find(|s| s.buy.is_none()).map(|s| s.score);
+                        if let Some(at) = bought_rows(ui, list, best, for_level, &in_library) {
+                            used = Some(at);
+                        }
+                        if list.iter().any(|s| s.buy.is_some()) {
+                            ui.add_space(6.0);
+                            ui.label(RichText::new("Sets of your own filaments").strong());
+                        }
                         egui::Grid::new("suggested").num_columns(4).striped(true).spacing([12.0, 6.0]).show(ui, |ui| {
                             ui.label("");
                             ui.weak("Score").on_hover_text("Mean color error over the sample; lower is better");
                             ui.weak("Measured");
                             ui.weak("Filaments, the base marked");
                             ui.end_row();
-                            for (at, s) in list.iter().enumerate() {
+                            for (at, s) in list.iter().enumerate().filter(|(_, s)| s.buy.is_none()) {
                                 let in_use = target.chosen.len() == s.set.len()
                                     && s.set.iter().all(|m| target.is_chosen(&m.label))
                                     && target.is_base(&s.base);

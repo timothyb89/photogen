@@ -237,6 +237,8 @@ Made by the user:
 | 2026-12-17 | Shadow reduction goes forward with Marigold's intrinsic model making the shading map, from a separate helper for which the user fetches the model themselves (code Apache-2.0, weights CreativeML Open RAIL++-M); the tool neither ships nor fetches it. ShadowRefiner, tried beside it, did not do better on either photo and is dropped. |
 
 | 2026-12-17 | Manual filament swap planning is next from the backlog: filament sets for levels as planned; a simplified form in which the subject mask's subject is a level above the background, each with its own set if wanted, since the subject model's cutouts are better than the click model's and nobody should have to choose between levels and it; and a summary or instructions at export, the pauses set in the 3MF where that can be done and otherwise the user told how to set them, with the swapping explained for when a pause is reached. |
+| 2026-12-17 | A finer nozzle adds detail to a print of the same size: the frame is as wide at any nozzle, the first layer and base follow the nozzle (the slicer's first layer at 0.2 mm is 0.1 mm, with 0.08 mm layers after), and smoothing is as strong on the print at any pixel size. |
+| 2026-12-17 | The suggestions say what could be bought: one filament of Polymaker's list, and a hypothetical kind ("a high-TD red") to look for from other brands. "Nothing helps much" is a valued answer. |
 | 2026-12-17 | The sheet of filament changes speaks of the slicer's filament numbers, not the printer's toolheads: which toolhead each number prints from is chosen when the print is sent, and the sheet should tell users they have that freedom. |
 
 Open, waiting on the user:

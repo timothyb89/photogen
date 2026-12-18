@@ -437,6 +437,15 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
   kept), and "Suggest…" ranks sets of as many as it holds, following a
   change. A fed nozzle's plan has the changes sentence under "Total:" in
   the statistics and on the status line's headline's hover.
+- **What could I buy?** A box beside "Owned only" in the suggestions.
+  Ticked, the ranking also says what one more filament would bring (see
+  [filament library](filament-library.md)), listed above the sets of the
+  user's own filaments: kinds of filament to look for from any maker, then
+  filaments of Polymaker's list, each with score, gain, color, TD and the
+  set it joins. "Use" works where every filament of the set is in the
+  library. With the best gain under 0.5 it says that no one filament
+  would visibly improve on the best set. It crosses to the browser's
+  worker with the rest of the ranking.
 - **Suggested filaments** ("Suggest…" in the Filaments panel) rank sets
   through the core's own ranking, as `photogen suggest` does: the image,
   the crop in force and, for a cutout, its subject, judged as a flat print
@@ -1233,6 +1242,8 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - [ ] Detail slider wired to the core's detail control
 - [x] Filament screen: library and calibration loading, measured marks, and suggestions for the image, crop and subject on screen
 - [ ] Suggestions in the filament screen that give their reasons
+- [x] "What could I buy?" in the suggestions: one filament of Polymaker's list, or a kind from any maker, with its gain
+- [x] The first layer and base follow the printer's nozzle, with a warning under the sliders for layers too tall for it
 - [ ] Object and depth views with correction, subject choice and front-to-back order
 - [ ] Calibration and validation workflow with corner placement
 - [ ] Desktop packaging: an installable build for Windows

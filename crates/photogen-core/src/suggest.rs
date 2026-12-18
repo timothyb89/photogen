@@ -109,32 +109,7 @@ pub fn suggest(
         )));
     }
 
-    let cropped;
-    let image = match options.crop {
-        Some(crop) => {
-            cropped = image.crop(crate::job::crop_px(image, crop)?);
-            &cropped
-        }
-        None => image,
-    };
-    let long_side = image.width.max(image.height).max(1);
-    let scale = (options.sample_size as f32 / long_side as f32).min(1.0);
-    let sample = image.resize(
-        ((image.width as f32 * scale) as usize).max(1),
-        ((image.height as f32 * scale) as usize).max(1),
-    );
-    let targets: Vec<Lab> = sample.pixels.iter().map(|&p| linear_to_oklab(p)).collect();
-    // How much each sampled pixel counts: all alike, or by the share of it
-    // that is subject.
-    let weights: Vec<f32> = match &options.keep {
-        Some(mask) => mask.fitted(options.crop, sample.width, sample.height).coverage,
-        None => vec![1.0; targets.len()],
-    };
-    let judged: f32 = weights.iter().sum();
-    if judged <= 0.0 {
-        return Err(Error::InvalidPrint("the subject mask keeps nothing of this part of the image".into()));
-    }
-    let config = StackConfig { merge_distance: SCORING_MERGE_DISTANCE, ..*config };
+    let scorer = Scorer::new(image, config, params, options)?;
 
     let sets: Vec<Vec<usize>> = combinations(&free, choose)
         .into_iter()
@@ -148,23 +123,7 @@ pub fn suggest(
     let scored = map_range(sets.len(), |n| {
         let set = &sets[n];
         let filaments: Vec<Filament> = set.iter().map(|&i| library[i].clone()).collect();
-        let mut best: Option<(usize, f32)> = None;
-        for (base, &base_index) in set.iter().enumerate() {
-            let Ok(palette) = Palette::build(&filaments, base, &config, params) else {
-                continue;
-            };
-            let total: f32 = targets
-                .iter()
-                .zip(&weights)
-                .filter(|&(_, &w)| w > 0.0)
-                .map(|(&t, &w)| w * delta_e(palette.oklab[palette.nearest(t).0 as usize], t))
-                .sum();
-            let mean = total / judged;
-            if best.is_none_or(|(_, e)| mean < e) {
-                best = Some((base_index, mean));
-            }
-        }
-        best
+        scorer.score(&filaments).map(|(base, mean)| (set[base], mean))
     });
 
     let mut suggestions: Vec<Suggestion> = sets
@@ -177,6 +136,332 @@ pub fn suggest(
     suggestions.sort_by(|a, b| a.mean_error.total_cmp(&b.mean_error));
     suggestions.truncate(options.results);
     Ok(suggestions)
+}
+
+/// The part of an image that sets are judged on, made ready once: a small
+/// sample of it, and how much each sampled pixel counts.
+struct Scorer<'a> {
+    targets: Vec<Lab>,
+    weights: Vec<f32>,
+    judged: f32,
+    config: StackConfig,
+    params: &'a EstimateParams,
+}
+
+impl<'a> Scorer<'a> {
+    fn new(image: &LinearImage, config: &StackConfig, params: &'a EstimateParams, options: &SuggestOptions) -> Result<Self, Error> {
+        let cropped;
+        let image = match options.crop {
+            Some(crop) => {
+                cropped = image.crop(crate::job::crop_px(image, crop)?);
+                &cropped
+            }
+            None => image,
+        };
+        let long_side = image.width.max(image.height).max(1);
+        let scale = (options.sample_size as f32 / long_side as f32).min(1.0);
+        let sample = image.resize(
+            ((image.width as f32 * scale) as usize).max(1),
+            ((image.height as f32 * scale) as usize).max(1),
+        );
+        let targets: Vec<Lab> = sample.pixels.iter().map(|&p| linear_to_oklab(p)).collect();
+        // How much each sampled pixel counts: all alike, or by the share of
+        // it that is subject.
+        let weights: Vec<f32> = match &options.keep {
+            Some(mask) => mask.fitted(options.crop, sample.width, sample.height).coverage,
+            None => vec![1.0; targets.len()],
+        };
+        let judged: f32 = weights.iter().sum();
+        if judged <= 0.0 {
+            return Err(Error::InvalidPrint("the subject mask keeps nothing of this part of the image".into()));
+        }
+        Ok(Self { targets, weights, judged, config: StackConfig { merge_distance: SCORING_MERGE_DISTANCE, ..*config }, params })
+    }
+
+    /// The mean color error of the sample printed with `filaments`, and
+    /// which of them, by its place among them, makes the best base. `None`
+    /// when no base gives a printable set.
+    fn score(&self, filaments: &[Filament]) -> Option<(usize, f32)> {
+        let mut best: Option<(usize, f32)> = None;
+        for base in 0..filaments.len() {
+            let Ok(palette) = Palette::build(filaments, base, &self.config, self.params) else {
+                continue;
+            };
+            let total: f32 = self
+                .targets
+                .iter()
+                .zip(&self.weights)
+                .filter(|&(_, &w)| w > 0.0)
+                .map(|(&t, &w)| w * delta_e(palette.oklab[palette.nearest(t).0 as usize], t))
+                .sum();
+            let mean = total / self.judged;
+            if best.is_none_or(|(_, e)| mean < e) {
+                best = Some((base, mean));
+            }
+        }
+        best
+    }
+}
+
+/// A filament the user does not have, and the best set found that holds it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Purchase {
+    /// Which of the filaments offered it is.
+    pub offered: usize,
+    /// Library indices of the filaments it is printed with.
+    pub with: Vec<usize>,
+    /// Library index of the set's best base; `None` when the bought
+    /// filament itself makes it.
+    pub base: Option<usize>,
+    /// Mean color error of that set, as a [`Suggestion`]'s.
+    pub mean_error: f32,
+}
+
+/// How many of the best sets of the user's own filaments a filament to buy
+/// is tried in. Trying it with every three of theirs would take as long
+/// again for each filament offered.
+pub const PURCHASE_SEEDS: usize = 12;
+
+/// What each of `offered` would bring if bought: the best set found that
+/// holds it, taking each of `seeds` (the best sets of the filaments the
+/// user has, from [`suggest`] with the same options) and putting it in the
+/// place of each member in turn, the required ones excepted. Best first,
+/// one for each filament offered that prints in some set.
+///
+/// It is not a search of every set: a filament that would only shine
+/// beside filaments in none of the seeds is judged below its worth.
+pub fn purchases(
+    library: &[Filament],
+    seeds: &[Suggestion],
+    offered: &[Filament],
+    image: &LinearImage,
+    config: &StackConfig,
+    params: &EstimateParams,
+    options: &SuggestOptions,
+) -> Result<Vec<Purchase>, Error> {
+    let scorer = Scorer::new(image, config, params, options)?;
+    // Each set tried: the filament offered and those it is printed with.
+    let mut tries: Vec<(usize, Vec<usize>)> = Vec::new();
+    for seed in seeds.iter().take(PURCHASE_SEEDS) {
+        for out in seed.filaments.iter().filter(|i| !options.required.contains(i)) {
+            let with: Vec<usize> = seed.filaments.iter().copied().filter(|i| i != out).collect();
+            tries.extend((0..offered.len()).map(|o| (o, with.clone())));
+        }
+    }
+    tries.sort_unstable();
+    tries.dedup();
+    let scored = map_range(tries.len(), |n| {
+        let (o, with) = &tries[n];
+        let mut filaments: Vec<Filament> = with.iter().map(|&i| library[i].clone()).collect();
+        filaments.push(offered[*o].clone());
+        scorer.score(&filaments).map(|(base, mean)| (with.get(base).copied(), mean))
+    });
+    let mut best: Vec<Option<Purchase>> = vec![None; offered.len()];
+    for ((o, with), scored) in tries.into_iter().zip(scored) {
+        let Some((base, mean_error)) = scored else { continue };
+        if best[o].as_ref().is_none_or(|b| mean_error < b.mean_error) {
+            best[o] = Some(Purchase { offered: o, with, base, mean_error });
+        }
+    }
+    let mut found: Vec<Purchase> = best.into_iter().flatten().collect();
+    found.sort_by(|a, b| a.mean_error.total_cmp(&b.mean_error));
+    Ok(found)
+}
+
+/// The brand of a filament that is nobody's product: a color and a TD to
+/// look for, from [`imagined`].
+pub const IMAGINED: &str = "Imagined";
+
+/// Transmission distances, in mm, that imagined filaments are tried at:
+/// one that hides what is under it in a few layers, one in between, and
+/// one that tints.
+const IMAGINED_TDS: [f64; 3] = [1.2, 4.0, 10.0];
+
+/// Filaments nobody need make, spread over the colors and TDs a filament
+/// could have, to learn what kind of filament an image is short of: twelve
+/// hues, each dark, middling and light at full strength and at half, four
+/// greys from black to white, each at three TDs. Each is named for what to
+/// look for ("high-TD red"), and several share a name.
+pub fn imagined() -> Vec<Filament> {
+    let mut colors: Vec<Lab> = [0.2, 0.5, 0.8, 0.97].iter().map(|&l| [l, 0.0, 0.0]).collect();
+    for step in 0..12 {
+        let hue = (step as f32 * 30.0).to_radians();
+        for (lightness, strength) in [(0.45, 0.9), (0.65, 0.9), (0.85, 0.9), (0.45, 0.45), (0.7, 0.45)] {
+            let chroma = strength * most_chroma(lightness, hue);
+            colors.push([lightness, chroma * hue.cos(), chroma * hue.sin()]);
+        }
+    }
+    let mut filaments = Vec::with_capacity(colors.len() * IMAGINED_TDS.len());
+    for lab in colors {
+        let color = crate::color::linear_to_srgb8(crate::color::oklab_to_linear(lab));
+        for td_mm in IMAGINED_TDS {
+            filaments.push(Filament {
+                brand: IMAGINED.into(),
+                name: describe(color, td_mm),
+                material: String::new(),
+                color,
+                td_mm,
+                owned: false,
+                measured: None,
+                readings: Vec::new(),
+            });
+        }
+    }
+    filaments
+}
+
+/// The strongest color of this lightness and hue that a screen can show.
+fn most_chroma(lightness: f32, hue: f32) -> f32 {
+    let shown = |chroma: f32| {
+        crate::color::oklab_to_linear([lightness, chroma * hue.cos(), chroma * hue.sin()]).iter().all(|&c| (0.0..=1.0).contains(&c))
+    };
+    let (mut low, mut high) = (0.0f32, 0.4f32);
+    for _ in 0..16 {
+        let middle = (low + high) / 2.0;
+        if shown(middle) { low = middle } else { high = middle }
+    }
+    low
+}
+
+/// A filament's kind in a few words, to search a shop by: how far light
+/// goes through it and its color, as "high-TD red" or "low-TD light grey".
+pub fn describe(color: [u8; 3], td_mm: f64) -> String {
+    let [lightness, a, b] = linear_to_oklab(crate::color::srgb8_to_linear(color));
+    let chroma = a.hypot(b);
+    let hue = b.atan2(a).to_degrees().rem_euclid(360.0);
+    let name = if chroma < 0.035 {
+        match lightness {
+            l if l < 0.35 => "black",
+            l if l < 0.7 => "grey",
+            l if l < 0.9 => "light grey",
+            _ => "white",
+        }
+        .to_string()
+    } else {
+        // Dark, weak oranges and yellows are what is called brown.
+        let brown = (35.0..115.0).contains(&hue) && lightness < 0.62 && chroma < 0.14;
+        let hue_name = match hue {
+            h if !(10.0..345.0).contains(&h) => "pink",
+            h if h < 40.0 => "red",
+            h if h < 75.0 => "orange",
+            h if h < 115.0 => "yellow",
+            h if h < 165.0 => "green",
+            h if h < 215.0 => "teal",
+            h if h < 280.0 => "blue",
+            h if h < 320.0 => "purple",
+            _ => "magenta",
+        };
+        match (brown, lightness) {
+            (true, l) if l < 0.45 => "dark brown".to_string(),
+            (true, _) => "brown".to_string(),
+            (false, l) if l < 0.5 => format!("dark {hue_name}"),
+            (false, l) if l > 0.8 => format!("light {hue_name}"),
+            (false, _) => hue_name.to_string(),
+        }
+    };
+    let through = match td_mm {
+        td if td < 2.5 => "low-TD",
+        td if td < 7.0 => "medium-TD",
+        _ => "high-TD",
+    };
+    format!("{through} {name}")
+}
+
+/// Those of `offered` most like a filament of this color and TD, nearest
+/// first: real filaments to look at for an imagined one. Color counts
+/// most: a TD ten times as far or a tenth counts as a clearly different
+/// shade does, since makers' lists hold few TDs between the opaque and
+/// the translucent.
+pub fn most_like(offered: &[Filament], color: [u8; 3], td_mm: f64, count: usize) -> Vec<usize> {
+    let lab = |c: [u8; 3]| linear_to_oklab(crate::color::srgb8_to_linear(c));
+    let wanted = lab(color);
+    let far = |f: &Filament| delta_e(lab(f.color), wanted) + 4.0 * (f.td_mm / td_mm).ln().abs() as f32;
+    let mut order: Vec<usize> = (0..offered.len()).filter(|&i| offered[i].td_mm > 0.0).collect();
+    order.sort_by(|&a, &b| far(&offered[a]).total_cmp(&far(&offered[b])));
+    order.truncate(count);
+    order
+}
+
+/// A filament to buy, or a kind of filament to look for, and what it
+/// would bring.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Advice {
+    pub filament: Filament,
+    /// The best set found that holds it; `offered` is its place among the
+    /// filaments offered, or among [`imagined`]'s.
+    pub purchase: Purchase,
+    /// How much lower that set's mean color error is than the best set of
+    /// the user's own filaments; under zero when it is worse.
+    pub gain: f32,
+    /// For an imagined filament: the filaments offered that are most like
+    /// it, by their place among those offered.
+    pub like: Vec<usize>,
+}
+
+/// What could be bought for an image.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Buying {
+    /// The filaments offered that bring most, best first.
+    pub real: Vec<Advice>,
+    /// The kinds of filament that would bring most, were there such a
+    /// filament: the best of each description, best first.
+    pub imagined: Vec<Advice>,
+}
+
+/// A gain in mean color error under this is no reason to buy a filament:
+/// a difference that small between two sets is within what the small
+/// sample and the makers' figures can tell apart.
+pub const WORTHWHILE_GAIN: f32 = 0.5;
+
+/// How many kinds of imagined filament are told of.
+const IMAGINED_SHOWN: usize = 3;
+
+/// What could be bought to print `image` better than the best of `seeds`
+/// does: the `shown` best of the filaments `offered`, and the kinds of
+/// filament, whoever makes them, that would bring most ([`imagined`]),
+/// each with the filaments offered that come nearest it.
+///
+/// A kind the user has already, going by the description of each of the
+/// `candidates` their sets were made from, is not told of: where the model
+/// prefers an imagined black to their own, what is missing is a
+/// measurement of theirs, not a filament.
+#[allow(clippy::too_many_arguments)]
+pub fn buying(
+    library: &[Filament],
+    candidates: &[usize],
+    seeds: &[Suggestion],
+    offered: &[Filament],
+    image: &LinearImage,
+    config: &StackConfig,
+    params: &EstimateParams,
+    options: &SuggestOptions,
+    shown: usize,
+) -> Result<Buying, Error> {
+    let Some(owned) = seeds.first().map(|s| s.mean_error) else {
+        return Ok(Buying::default());
+    };
+    let advice = |from: &[Filament], purchase: Purchase, like: Vec<usize>| Advice {
+        filament: from[purchase.offered].clone(),
+        gain: owned - purchase.mean_error,
+        purchase,
+        like,
+    };
+    let real = purchases(library, seeds, offered, image, config, params, options)?
+        .into_iter()
+        .take(shown)
+        .map(|p| advice(offered, p, Vec::new()))
+        .collect();
+    let had: Vec<String> = candidates.iter().map(|&i| describe(library[i].color, library[i].td_mm)).collect();
+    let kinds: Vec<Filament> = imagined().into_iter().filter(|kind| !had.contains(&kind.name)).collect();
+    let mut told: Vec<Advice> = Vec::new();
+    for p in purchases(library, seeds, &kinds, image, config, params, options)? {
+        let kind = &kinds[p.offered];
+        if told.len() < IMAGINED_SHOWN && !told.iter().any(|a| a.filament.name == kind.name) {
+            let like = most_like(offered, kind.color, kind.td_mm, 2);
+            told.push(advice(&kinds, p, like));
+        }
+    }
+    Ok(Buying { real, imagined: told })
 }
 
 #[cfg(test)]
@@ -274,5 +559,77 @@ mod tests {
         assert!(
             suggest(&library, &all, &image, &Default::default(), &Default::default(), &options).is_err()
         );
+    }
+
+    /// An image half red, half green, and a user with white, black, red and
+    /// blue: of what is offered, green is what to buy, with red beside it.
+    #[test]
+    fn the_filament_the_image_is_short_of_is_the_one_to_buy() {
+        let mut library = library();
+        let green = library.remove(4);
+        let yellow = Filament { name: "Yellow".into(), color: [240, 220, 40], ..green.clone() };
+        let red = crate::color::srgb8_to_linear([200, 30, 30]);
+        let image = LinearImage { width: 2, height: 1, pixels: vec![red, crate::color::srgb8_to_linear(green.color)] };
+        let options = SuggestOptions { set_size: 2, results: PURCHASE_SEEDS, ..Default::default() };
+        let all: Vec<usize> = (0..library.len()).collect();
+        let (config, params) = (StackConfig::default(), EstimateParams::default());
+        let seeds = suggest(&library, &all, &image, &config, &params, &options).unwrap();
+        let offered = [yellow, green];
+        let found = purchases(&library, &seeds, &offered, &image, &config, &params, &options).unwrap();
+        assert_eq!(found.len(), 2, "one for each filament offered");
+        assert_eq!((found[0].offered, found[0].with.as_slice()), (1, &[2][..]));
+        assert!(found[0].mean_error < seeds[0].mean_error && found[0].mean_error <= found[1].mean_error);
+        assert!(found[0].base.is_none_or(|b| b == 2));
+
+        // The same as advice: what is offered, and the kinds to look for,
+        // green among them with the offered green named as like it.
+        let advice = buying(&library, &all, &seeds, &offered, &image, &config, &params, &options, 1).unwrap();
+        assert_eq!(advice.real.len(), 1);
+        assert_eq!((advice.real[0].filament.name.as_str(), advice.real[0].gain), ("Green", seeds[0].mean_error - found[0].mean_error));
+        assert!(advice.real[0].gain > WORTHWHILE_GAIN);
+        assert_eq!(advice.imagined.len(), 3);
+        let green = advice.imagined.iter().find(|a| a.filament.name.ends_with("green")).expect("a green is looked for");
+        assert_eq!((green.filament.brand.as_str(), green.like[0]), (IMAGINED, 1));
+        assert!(advice.imagined.windows(2).all(|w| w[0].gain >= w[1].gain && w[0].filament.name != w[1].filament.name));
+        assert_eq!(buying(&library, &all, &[], &offered, &image, &config, &params, &options, 1).unwrap(), Buying::default());
+        // A kind they have is not told of: with a green of their own, no
+        // green of its description is.
+        let mut with_green = library.clone();
+        with_green.push(offered[1].clone());
+        let theirs = describe(offered[1].color, offered[1].td_mm);
+        let everything: Vec<usize> = (0..with_green.len()).collect();
+        let advice = buying(&with_green, &everything, &seeds, &offered, &image, &config, &params, &options, 1).unwrap();
+        assert!(advice.imagined.iter().all(|a| a.filament.name != theirs), "{theirs}");
+
+        // A required filament is never the one given up for the new one.
+        let options = SuggestOptions { required: vec![1], ..options };
+        let seeds = suggest(&library, &all, &image, &config, &params, &options).unwrap();
+        let found = purchases(&library, &seeds, &offered, &image, &config, &params, &options).unwrap();
+        assert!(found.iter().all(|p| p.with == [1]));
+    }
+
+    #[test]
+    fn imagined_filaments_cover_hues_and_tds_and_are_named_for_what_to_look_for() {
+        let all = imagined();
+        assert_eq!(all.len(), (4 + 12 * 5) * 3);
+        assert!(all.iter().all(|f| f.brand == IMAGINED && f.td_mm > 0.0 && f.name == describe(f.color, f.td_mm)));
+        let names: std::collections::HashSet<&str> = all.iter().map(|f| f.name.as_str()).collect();
+        for name in ["low-TD black", "high-TD white", "medium-TD red", "high-TD yellow", "low-TD dark blue", "medium-TD brown", "high-TD light green"] {
+            assert!(names.contains(name), "{name} is missing from {names:?}");
+        }
+        assert_eq!(describe([200, 30, 30], 8.0), "high-TD red");
+        assert_eq!(describe([20, 60, 200], 1.0), "low-TD dark blue");
+        assert_eq!(describe([120, 80, 50], 4.0), "medium-TD brown");
+        assert_eq!(describe([128, 128, 128], 0.5), "low-TD grey");
+        assert_eq!(describe([249, 237, 61], 14.0), "high-TD light yellow");
+    }
+
+    #[test]
+    fn the_real_filaments_most_like_an_imagined_one_match_its_color_then_its_td() {
+        let library = library();
+        assert_eq!(most_like(&library, [210, 40, 40], 1.5, 2)[0], 2);
+        let clear_red = Filament { name: "Clear Red".into(), td_mm: 9.0, ..library[2].clone() };
+        let offered = [library[2].clone(), clear_red, library[3].clone()];
+        assert_eq!(most_like(&offered, [200, 30, 30], 10.0, 2), [1, 0]);
     }
 }

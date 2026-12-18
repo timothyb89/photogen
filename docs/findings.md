@@ -3661,3 +3661,85 @@ the subject on a level 0.8 mm up, mean color error against the source.
   and to make each change at the toolhead its number was given. The file
   the user sent was written before this and says "tool N" for the same
   numbers.
+
+## 2026-12-17: a 0.2 mm nozzle plans a print of the same size, and what could be bought
+
+All numbers are the model's predictions; nothing here was printed.
+
+**The user's judgments and facts.** A finer nozzle should add detail to a
+print of about the same size. Their slicer's first layer for a 0.2 mm
+nozzle is 0.1 mm, with 0.08 mm layers after. On buying advice: "nothing
+helps much" is as valuable an answer as any, and a broad suggestion ("a
+high-TD red", "medium-TD brown") would let them search other brands.
+
+**The frog at 0.2 mm** (`simulate --nozzle 0.2 --frame --export`, Charcoal
+Black, Cotton White, Translucent Yellow, Translucent Cyan, `calibration.json`,
+180 mm wide):
+
+| | 0.4 mm | 0.2 mm before | 0.2 mm now |
+|---|---|---|---|
+| Regions (under 1 mm²) | 3116 (0); 3127 (57) before | 4679 (1168) | 3711 (0) |
+| Mean error, 95% under | 3.5, 7.9 | 3.9, 9.3 | 3.9, 9.2 |
+| Framed print | 188 x 138 x 1.40 mm | 184 x 129 mm | 188 x 138 x 1.38 mm |
+| First layer, base | 0.2, 1.0 mm | 0.2, 1.0 mm | 0.1, 0.98 mm |
+| 3MF | 3.5 MB | 10.0 MB | 9.2 MB |
+
+- **The print was never smaller; its frame was.** The frame was sized in
+  pixels (5, 5 and 20), so at 0.2 mm its outline and band were 1 mm each
+  and its swatches 4 mm. It is now sized in millimetres.
+- **The first layer and base follow the nozzle**: half the nozzle, and
+  the base nearest 1 mm that ends on a layer. A 1 mm base over a 0.1 mm
+  first layer is 11.25 layers of 0.08 mm, which the export refuses. With
+  `--first-layer 0.2` at 0.2 mm `simulate` warns: "The first layer (0.2
+  mm) is taller than a 0.2 mm nozzle lays well (about 0.16 mm at most)".
+  The 0.8 share is the agent's reading of slicer profiles from memory,
+  not checked in the U1's profile.
+- **Small regions survived the clean-up because neighbours traded
+  places.** Two small regions side by side each took the other's filament
+  in the same pass and both stayed small, pass after pass; raising the
+  pass limit from 12 to 200 changed nothing. A region beside one absorbed
+  in the same pass now waits for the next. With that alone the frog has
+  0 regions under 1 mm² at both nozzles (3116 at 0.4 mm, 3793 at 0.2 mm),
+  at the same mean error. The default plan's file is therefore no longer
+  byte for byte the one of 2026-12-11.
+- **Smoothing is stated for 0.4 mm pixels** and scaled by pixel size, so
+  at 0.2 mm each border pixel costs twice as much: 3711 regions against
+  3793 without the scaling.
+- **The detailed setting for the trial**, the same pixel counts as 0.4 mm
+  (`--smoothness 0.5 --min-region 0.25`): 10932 regions, 6990 of them
+  under 1 mm², mean error 3.6, 95% under 8.4.
+- Both runs took 2 to 4 s.
+
+**What could be bought** (`suggest --buy`, the user's library of 23 owned
+filaments with `calibration.json`, sets of four, flat, five layers; scores
+are mean error on the 32-pixel sample). Polymaker's list offers 72 plain
+PLA colors the library does not have.
+
+| Photo | Best owned set | Best of Polymaker's (gain) | Best kinds from any maker (gain) |
+|---|---|---|---|
+| Frog | 2.4 | Dark Olive Drab (0.0) | medium-TD black, #161616 at TD 4 (0.6); medium-TD dark green, #4f5d14 at TD 4 (0.6); medium-TD grey (0.5) |
+| Pumpkin patch | 4.6 | Matte Sky Blue (0.4), Aqua Blue (0.3) | medium-TD black (0.5); low-TD light teal, #56e3fa (0.4) |
+| Tree shadows | 3.0 | Production Matte White (0.2) | medium-TD black (0.8); low-TD dark teal, #3e5b60 (0.5); medium-TD dark purple, #6b1eb8 (0.5) |
+
+- **No Polymaker filament gains 0.5 on any of the three**, as on
+  2026-12-09.
+- **A black of middling TD leads on all three.** Polymaker lists no dark
+  filament over TD 0.4: its nearest are Satin Black (TD 0.1) and Matte
+  Army Purple (0.2). Whether such a filament is sold by anyone was not
+  looked up.
+- **Before kinds the user has were left out, "a low-TD black" led** (gains
+  of 1.6 and 1.2 on the two family photos) although the user has two. The
+  imagined black is judged from its hex and TD and theirs from measured
+  optics, so that gap is the model's two ways of knowing a filament, not
+  a filament to buy. The same doubt hangs over every gain here.
+- **Nearest filaments by color first.** Weighing a doubled TD like a
+  clearly different shade named Matte Electric Magenta (TD 2.5) as the
+  nearest to a dark green of TD 4, because Polymaker's greens are at TD
+  0.1 to 0.6; a tenfold TD now counts as much as a clearly different
+  shade.
+- **Time.** 3 s for the command on the frog, the image read included; 0.9
+  s in the desktop screen for the pumpkin photo (screenshot test
+  `buying`, `out/app/buying.png`), against 0.4 to 0.5 s for a plain
+  ranking. Not timed in a browser.
+- `just check`'s commands pass: 393 tests, 18 ignored; clippy clean; the
+  browser-target checks build.

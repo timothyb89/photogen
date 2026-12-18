@@ -234,8 +234,9 @@ pub fn label_regions(grid: &[u8], width: usize, height: usize) -> (Vec<u32>, Vec
 }
 
 /// Passes of small-region removal per layer. Absorbing a region can leave a
-/// neighbour newly isolated, so one pass is not always enough.
-const MAX_CLEANUP_PASSES: usize = 12;
+/// neighbour newly isolated, and a small region beside one absorbed waits a
+/// pass, so one pass is not always enough.
+const MAX_CLEANUP_PASSES: usize = 64;
 
 impl Plan {
     fn stack(&self, pixel: usize) -> &[u8] {
@@ -287,8 +288,13 @@ impl Plan {
         let mut stack = vec![0u8; self.depth];
         for layer in 0..self.depth {
             for _ in 0..MAX_CLEANUP_PASSES {
-                let grid = self.layer(layer);
+                let mut grid = self.layer(layer);
                 let (labels, sizes) = label_regions(&grid, self.width, self.height);
+                // Pixels given another filament in this pass. A small region
+                // beside one waits for the next pass and is judged as what
+                // it has become part of; two small neighbours would
+                // otherwise each take the other's filament and both stay.
+                let mut changed = vec![false; grid.len()];
                 let mut members: Vec<Vec<usize>> = vec![Vec::new(); sizes.len()];
                 for (i, &label) in labels.iter().enumerate() {
                     if sizes[label as usize] < min_px {
@@ -299,6 +305,9 @@ impl Plan {
                 for pixels in members.iter().filter(|m| !m.is_empty()) {
                     let own = grid[pixels[0]];
                     if own == EMPTY {
+                        continue;
+                    }
+                    if pixels.iter().any(|&i| neighbours(i, self.width, self.height).any(|n| changed[n])) {
                         continue;
                     }
                     let on_top = pixels.iter().any(|&i| self.stack(i).get(layer + 1).is_none_or(|&f| f == EMPTY));
@@ -334,6 +343,8 @@ impl Plan {
                     if let Some((filament, _)) = best.filter(|&(_, error)| affordable(error)) {
                         for &i in pixels {
                             self.stacks[i * self.depth + layer] = filament;
+                            grid[i] = filament;
+                            changed[i] = true;
                         }
                         absorbed = true;
                     }
@@ -580,6 +591,26 @@ mod tests {
         let mut plan = dotted(&model, &[0, 0]);
         plan.absorb_small_regions(&model, 3, &Absorb { max_added_error: 0.0, ..Absorb::default() });
         assert_eq!(plan.stacks, vec![0; 18]);
+    }
+
+    /// Two specks side by side, each of which would rather be the other's
+    /// filament than the field's: they must not trade places and both stay.
+    #[test]
+    fn two_specks_side_by_side_do_not_trade_places() {
+        let set = [filament("White", [240, 240, 240], 4.0), filament("Black", [20, 20, 20], 0.3), filament("Red", [200, 30, 30], 1.5)];
+        let model = Palette::build(&set, 0, &StackConfig::default(), &Default::default()).unwrap().model;
+        let (width, height) = (6, 3);
+        // A field of filament 0 asked to be as it is, but for two pixels
+        // of filaments 1 and 2 in the middle, each asked to be the other.
+        let mut stacks = vec![0u8; width * height];
+        let target = |f: u8| linear_to_oklab(model.color(&[f]));
+        let mut wanted = vec![target(0); width * height];
+        (stacks[8], stacks[9]) = (1, 2);
+        (wanted[8], wanted[9]) = (target(2), target(1));
+        let mut plan = Plan { width, height, depth: 1, stacks, target: wanted };
+        plan.remove_small_regions(&model, 3);
+        let (_, sizes) = label_regions(&plan.layer(0), width, height);
+        assert!(sizes.iter().all(|&size| size >= 3), "{:?} leaves regions of {sizes:?}", plan.stacks);
     }
 
     #[test]

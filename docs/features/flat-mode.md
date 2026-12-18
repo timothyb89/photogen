@@ -20,10 +20,14 @@ crop have been printed and judged (2026-12-08): the defaults stand.
   Error-diffusion dithering is optional (`--dither`).
 - **Smoothing.** Pixels then trade color error for agreement with their
   neighbors, layer by layer (`--smoothness`, default 1), by repeated local
-  improvement.
+  improvement. The strength is stated for 0.4 mm pixels and scaled by
+  pixel size (`Settings::smoothness_per_pixel`), so a border of the same
+  length on the print costs the same at any nozzle.
 - **Clean-up.** Within each layer, regions of one filament under
   `--min-region` (default 1 mm²) take the bordering filament that costs
-  least.
+  least. A small region beside one just absorbed waits a pass and is
+  judged as what it has become part of, so none under the size is left
+  ([findings](../findings.md), 2026-12-17).
 - **Slab order** (`--order slabs`) restricts stacks to one slab per filament
   in a single best order for the image, for fewer tool changes.
 - **Covering** (`--cover`) keeps the named filaments out of the top layer.
@@ -115,6 +119,7 @@ From [findings](../findings.md), 2026-12-07, on the frog:
 - [x] An option that keeps chosen filaments out of the top layer (`--cover`)
 - [x] Judge covered highlights on a print (a bit less jarring on the frog; stays an option, not the default)
 - [ ] Try covering on an image with large neutral highlights before making it automatic
+- [x] Smoothing as strong on the print at any pixel size, and a clean-up that leaves no region under the least size
 - [ ] Account for light bleeding between neighbouring stacks when predicting small regions
 - [ ] Rework stack depth and base choice for translucent filaments, using measured optics
 - [ ] Replace local smoothing with the graph-cut optimizer from relief mode

@@ -134,6 +134,8 @@ pub struct RankRequest {
     pub sample_size: usize,
     pub crop: Option<[f64; 4]>,
     pub keep: bool,
+    pub buy: bool,
+    pub offered: Vec<Filament>,
 }
 
 impl RankRequest {
@@ -149,6 +151,8 @@ impl RankRequest {
             sample_size: o.sample_size,
             crop: o.crop,
             keep: o.keep.is_some(),
+            buy: job.buy,
+            offered: job.offered.clone(),
         }
     }
 
@@ -162,7 +166,7 @@ impl RankRequest {
             crop: self.crop,
             keep: if self.keep { keep } else { None },
         };
-        SuggestJob { ticket, library: self.library, candidates: self.candidates, image, config: self.config, options }
+        SuggestJob { ticket, library: self.library, candidates: self.candidates, image, config: self.config, options, buy: self.buy, offered: self.offered }
     }
 }
 
@@ -483,9 +487,11 @@ mod tests {
         let image = image(60, 45);
         let library = photogen_core::filament::Library { filaments: filaments() };
         let settings = Settings { cutout: true, crop: Some([0.1, 0.0, 0.9, 1.0]), ..Settings::default() };
-        let ask = crate::suggestions::Ask { set_size: 2, ..crate::suggestions::Ask::new(4) };
+        // What could be bought is asked too, and crosses with the rest.
+        let ask = crate::suggestions::Ask { set_size: 2, buy: true, ..crate::suggestions::Ask::new(4) };
         let job = SuggestJob::new(&library, &ask, Arc::new(image.clone()), &settings, Some(&middle(60, 45))).unwrap();
         let here = job.run().unwrap();
+        assert!(here.iter().any(|s| s.buy.is_some()));
 
         let mut worker = Worker::new();
         let none = &mut |_: Reply| {};

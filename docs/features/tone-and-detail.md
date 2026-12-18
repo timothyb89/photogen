@@ -114,7 +114,11 @@ From [findings](../findings.md), on the frog with measured filaments:
   (see [optical model](optical-model.md)).
 - **Detail.** Smoothing and segmentation remove organic texture, but at
   0.4 mm less smoothing prints worse, so the defaults stand. How much
-  detail is worth keeping depends on the nozzle; 0.2 mm is untried.
+  detail is worth keeping depends on the nozzle; 0.2 mm is unprinted. The
+  smoothing and the least region mean the same on the print at any
+  nozzle (see [flat mode](flat-mode.md)), so the trial's two settings are
+  the defaults and the 0.4 mm pixel counts (`--smoothness 0.5
+  --min-region 0.25`).
 - A hue-preserving gamut compression was tried and removed; it made results
   worse.
 - **Lifting shadows is for how a print reads, not its color error**, which

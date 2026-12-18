@@ -953,7 +953,7 @@ impl App {
                             a depth map brings its texture, a subject mask its cutout and a shading map its lifted shadows. \
                             The filaments chosen, their base and the never-on-top marks stay as they are";
             if ui.small_button("Defaults").on_hover_text(defaults).clicked() {
-                self.settings = Settings::default();
+                self.settings = Settings::for_printer(self.settings.printer.clone());
                 if self.depth.is_some() {
                     self.settings.texture_mm = TEXTURE_WITH_DEPTH_MM;
                 }
@@ -2101,6 +2101,11 @@ fn settings_controls(ui: &mut Ui, s: &mut Settings, has_depth: bool) -> bool {
             .accessible_name("First layer height in mm");
         ui.end_row();
 
+        if let Some(warning) = photogen_core::job::layer_warning(s) {
+            ui.label("");
+            ui.add(egui::Label::new(RichText::new(warning).color(ui.visuals().warn_fg_color)).wrap());
+            ui.end_row();
+        }
         if !base_fits_layers(s.base_thickness_mm, s.first_layer_mm, s.layer_height_mm) {
             ui.label("");
             ui.colored_label(
@@ -2837,7 +2842,7 @@ mod tests {
     /// A suggested set of the test filaments, `base` making its base.
     pub(super) fn suggested(names: &[&str], base: &str, score: f32) -> Suggested {
         let member = |name: &&str| Member { label: format!("Test {name}"), name: name.to_string(), color: [9, 9, 9], measured: false };
-        Suggested { set: names.iter().map(member).collect(), base: format!("Test {base}"), score }
+        Suggested { set: names.iter().map(member).collect(), base: format!("Test {base}"), score, buy: None }
     }
 
     #[test]

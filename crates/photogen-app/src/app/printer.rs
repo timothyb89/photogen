@@ -26,7 +26,7 @@ impl App {
         if printer.filaments != self.settings.printer.filaments {
             self.suggesting.ask.set_size = printer.filaments;
         }
-        self.settings.printer = printer;
+        self.settings.set_printer(printer);
     }
 
     /// The printer the user last described, when it is none of the templates.

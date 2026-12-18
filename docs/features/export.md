@@ -39,13 +39,22 @@ and `printers`.
   from the first layer.
 - **Slicing.** The CLI prints the settings the file assumes: layer height,
   first layer height and 100% infill. It refuses a base thickness that is
-  not a first layer plus whole layers.
+  not a first layer plus whole layers. Unless given, the first layer is
+  half the nozzle (`Printer::first_layer_mm`: 0.2 mm at 0.4 mm, and the
+  0.1 mm the user's slicer gives a 0.2 mm nozzle) and the base the
+  thickness nearest 1 mm that ends on a layer (`job::usual_base_mm`: 1 mm,
+  and 0.98 mm at 0.2 mm). In the screen they move with the nozzle while
+  they are still the old nozzle's own (`Settings::set_printer`), and
+  "Defaults" gives the chosen printer's. A first layer or layer height
+  over about 0.8 of the nozzle is warned of (`job::layer_warning`), in
+  `simulate` and under the screen's sliders.
 - **Frame.** `--frame` surrounds the print with a 2 mm dark outline, a 2 mm
   light band and, below the image, a strip showing each tool's number and an
   8 mm swatch of its filament. The surround stands five layers high however
   tall the print is. It gives a photo of the print an outline to find, a
   white reference on every side, and a check that the tools were loaded in
-  order.
+  order. The frame is sized in millimetres (`FrameConfig::for_pixel`), so
+  it is as wide on the print at any nozzle.
 - **Description and preview.** Beside the 3MF, export writes
   `<name>.print.json` (every pixel's column of layers, the filaments, and
   where the image and swatches are) and `<name>.preview.png` (the whole
@@ -170,11 +179,12 @@ and `printers`.
   each costs a purge of filament and more time, and filament left in
   the nozzle could tint a thin color layer, which the model does not
   know of. No print has been made on such a printer.
-- Other nozzle sizes can be chosen but are unchecked. The frame is sized
-  in pixels, so at 0.2 mm it is half as wide: the framed frog is 184 x 129
-  mm against 188 x 138 at 0.4 ([findings](../findings.md), 2026-12-11). It
-  and the photo's resolution need checking before a 0.2 mm print is
-  compared.
+- Other nozzle sizes can be chosen and plan, but none is printed. At
+  0.2 mm the framed frog is the same 188 x 138 mm as at 0.4, 1.38 mm
+  thick on its 0.98 mm base, in a 9.2 MB file
+  ([findings](../findings.md), 2026-12-17). The chart commands have no
+  printer's first layer: theirs stays 0.2 mm unless given. Whether
+  narrower lines change a stack's color is what a print would show.
 - A full-size relief print of the frog was planned and dropped: the user
   judged the relief panel not worth it as the mode stands.
 
@@ -193,7 +203,9 @@ and `printers`.
 - [x] The printer chosen on the command line by template, with its nozzle, filaments and bed changeable, and the templates listed (`photogen printers`)
 - [x] A plan for a printer that feeds one nozzle says that its changes cost a purge and time, and that none has been printed
 - [ ] The Bambu templates' numbers checked by a person against Bambu's own pages, which refused automated reading
-- [ ] Plans and frames checked at 0.2 and 0.6 mm nozzles
+- [x] A frame as wide on the print at any nozzle
+- [x] A first layer and base that follow the nozzle, and a warning for layers taller than it lays
+- [ ] Plans and frames checked at 0.2 and 0.6 mm nozzles by a print
 - [ ] What a plan's changes of filament cost on the chosen printer (time, and purged filament where one nozzle is fed by a changer), said with the plan
 - [ ] A print on a printer that feeds one nozzle from a filament changer, to see whether thin color layers come out as planned
 
