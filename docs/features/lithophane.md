@@ -1,0 +1,174 @@
+# Rear-lit prints
+
+Planning a print that is looked at with a light behind it, as a lithophane
+is, with color from the same layered filaments.
+
+**Status:** planned; no code. The existing model run in transmission on the
+measured filaments says what such a print has to work with
+([findings](../findings.md), 2026-12-18). Nothing is measured from behind
+yet.
+**Code:** none. It will touch `optics.rs`, `recipe.rs` (`StackModel`),
+`relief.rs`, `calibration.rs`, `capture.rs` and `job.rs`.
+
+## Idea
+
+Export writes any stack of filaments per pixel, heights included, so a
+rear-lit print needs no new geometry. What it needs is a planner that
+chooses stacks by the light they pass, where today's chooses them by the
+light they reflect.
+
+- **What is seen.** Light from the panel passes through the stack; some of
+  what the stack turns back is returned by the panel and tries again; and
+  room light reflects off the front. Per channel:
+  `seen = panel × T / (1 - R_back × R_panel) + room × R_front`.
+  `T` and both reflectances come from the same `k` and `s` the model
+  already holds, and layers compose exactly as they do now.
+- **Tone comes from thickness.** One layer of Charcoal Black passes under
+  1% of the light, so black cannot make mid-tones. White passes 66% at
+  0.1 mm and 1.6% at 3.2 mm, a range of 40 to 1. That is relief mode's
+  machinery (a height per pixel on a ramp of filaments), judged in
+  transmitted color and allowed more than its 20 layers.
+- **Color comes from thin translucent layers**, which pass most of the
+  light in two channels and little in the third (sixteen layers of
+  Translucent Yellow: 45% of the light, almost none of the blue).
+- **The light is a setting of the plan**: the panel's color, how much of
+  the print's own reflection it returns, and how bright the room is beside
+  it. A print meant to look right lit and unlit is planned for both at
+  once.
+
+## Dependencies
+
+- A light panel. The user has a set: 48 x 144 mm each, stackable, LEDs
+  that need about 5 mm of distance to blend behind a base of the usual
+  thickness, and a fairly cool white that has not been measured.
+- The optical model and calibration, whose `k` and `s` this reuses. They
+  were fitted from front-lit photos only, so every transmission figure is
+  an extrapolation until a backlit photo checks it.
+- Relief mode's ramps, regions and heights.
+- The TD1S, which measures transmission through a filament directly and
+  gives a second check on the optics.
+
+## Photographing a print on the panel
+
+A front-lit chart is read against the white paper around it. A backlit one
+has no paper, a range of brightness a thousand times wider, and a light
+that the print itself changes. What the photo needs:
+
+- **Cover every LED the print does not.** A bare LED beside the chart is
+  hundreds of times brighter than a thick patch, and its glare in the lens
+  lands on the dark patches. An opaque black card with a window the size of
+  the chart, in a dark room, removes it. The chart's black-backed patches
+  pass nothing, so whatever they read is the glare that is left: they are
+  the zero.
+- **Even the light out before it reaches the print.** The model takes the
+  light as diffuse and the same everywhere. A sheet of opal plastic or
+  paper on the standoff, under the print, does that better than distance
+  alone, and it becomes the surface the print is measured against.
+- **Photograph the light without the print**, with the mask in place and
+  nothing else moved. Dividing by that frame takes out both the panel's
+  unevenness and its color, patch by patch. It stands in for the paper.
+- **Bracket by shutter time only.** The bare light and a patch passing
+  0.1% do not fit in one exposure. Aperture and ISO stay fixed, the shutter
+  time steps (say 1/200 s, 1/13 s, 1 s), and the raw files are joined by
+  their known ratio.
+- **Mind flicker and warm-up.** Dimmed LEDs flicker; exposures shorter
+  than about 1/50 s can catch part of a cycle, and an electronic shutter
+  shows bands. Use the mechanical shutter, the panel at full brightness if
+  that stops the flicker, and let it warm up, since LEDs shift in
+  brightness and color as they heat. Take the light-only frame right before
+  or after.
+- **Measure what the panel returns.** A white stack sends most of the light
+  back toward the panel, and a reflective panel returns it: predicted for
+  0.4 mm of Cotton White over a panel returning 80%, 2.1 times the light of
+  the same stack over a black one, against 1.1 times for cyan. The
+  light-only frame cannot show this. A photo of the panel switched off,
+  beside white paper under the usual ring light, gives its reflectance.
+  With a 5 mm gap the returned light also spreads sideways, so a patch's
+  boost depends on its neighbors; the fit needs a term for it, or the chart
+  needs patches of one kind repeated in different surroundings.
+- **Square on, from a distance**, as now: what a stack passes changes with
+  the angle it is seen from.
+- **Keep the room light out**, or add it on purpose in a second photo to
+  check the front-lit term.
+
+The existing step charts can be photographed this way at once. Their
+white-backed rows are 2.6 mm thick and predicted to pass 0 to 11% per
+channel (the bare white 4.5%, 2.5% and 0.8% in red, green and blue), which
+tests the extrapolation in thick, warm white. They do not cover the thin
+stacks a rear-lit print would be made of. A chart for that purpose has
+steps of each filament alone on a thin white carrier, and is made 48 mm
+wide to cover a panel edge to edge.
+
+## The color of the light
+
+- **It does not change a measurement**, as long as each patch is divided by
+  the same channel of the light-only frame: transmission is a ratio. Two
+  cautions. Three broad channels stand in for a spectrum, and a cool white
+  LED's spectrum is a blue spike and a broad hump, so a saturated filament
+  can read a little differently under it than under another light; and
+  that blue spike is what makes Translucent Yellow fluoresce. Optics
+  measured on the panel the print will be shown on avoid both.
+- **The light-only frame also measures the color**, against the camera's
+  own white, so it need not be found another way.
+- **It does change the plan.** What is seen is the light's color times what
+  the stack passes. In a dark room the eye takes the brightest part of the
+  print for white, and the panel's color mostly drops out: the plan is
+  judged against the lightest stack, as front-lit plans are judged against
+  the darkest for black. In a lit room the eye keeps the room's white and a
+  cool panel reads blue, so the plan must carry the panel's color.
+- **It changes which filaments suit.** Cotton White passes more red than
+  blue, 1.4 to 1 at 0.4 mm and 9 to 1 at 3.2 mm, so tones made by thickness
+  turn orange as they darken. A cool panel offsets the thin end and cannot
+  offset the thick end, since the cast grows with thickness. Shadows need a
+  bluish or gray filament in the ramp, or a white that stays neutral, and
+  suggestions scored in transmitted color would say which.
+- **It reaches the mesh only through the plan.** No geometry depends on the
+  light directly. The standoff does: a print can carry a rim that holds it
+  the needed distance off the panel and covers the LEDs to the panel's
+  edge.
+
+## Known limits
+
+- All figures here are the model's, from optics no backlit photo has
+  checked. Transmission separates absorption from scattering more sharply
+  than reflection does, so filaments that predict well front-lit may not
+  from behind.
+- Gaps between printed lines, seams and under-filled spots pass light and
+  show from behind far more than from the front. Not modelled.
+- Scattering blurs detail carried by layers far from the viewer, and light
+  spreads sideways in thick white. Not modelled; front-lit prints already
+  show the model lacks the second ([flat mode](flat-mode.md)).
+- A thin base passes more light and hides the LEDs less. Where that trade
+  sits is not known.
+
+## Tasks
+
+- [ ] Predict what a stack passes, and what it reflects from its back, beside what it reflects from its front
+- [ ] Photograph the printed step charts on the light panel and read them against a frame of the light alone, joined from bracketed exposures
+- [ ] Compare those readings with the transmission predicted from the present optics, and record how far the extrapolation holds
+- [ ] Measure the panel: its color from the light-only frame and its reflectance from a photo of it switched off
+- [ ] Decide from those readings whether front-lit optics serve or backlit readings must join the fit
+- [ ] Design a transmission chart: steps of each filament alone on a thin carrier, 48 mm wide, with repeated patches that show the returned light
+- [ ] Fit optics to front-lit and backlit readings together, with the panel's return as a term
+- [ ] Describe the light in settings: the panel's color and reflectance and the room's share
+- [ ] Judge a rear-lit plan against its lightest stack as white, and say the range of tone the set can reach
+- [ ] Plan heights and filaments by transmitted color, with ramps longer than 20 layers and a base that passes light
+- [ ] Preview the print lit from behind, unlit, and both
+- [ ] Plan one print for both lit and unlit viewing
+- [ ] Suggest filament sets by transmitted color
+- [ ] Size a print to a panel, with a rim that holds it off the LEDs and covers them
+- [ ] Offer rear-lit planning from `simulate` and the screen
+- [ ] Print a rear-lit panel and compare it with its prediction
+
+## Open questions
+
+- How far off the LEDs must a thin-based print stand, and is a separate
+  diffuser sheet part of the product or only of the measurement?
+- Does the eye take the lightest stack for white in practice, as it takes
+  the darkest for black front-lit?
+- Which side faces the viewer: the smooth first layer or the top? Front-lit
+  prints show their top.
+- Is a white that stays neutral through 3 mm sold, and does a "natural"
+  translucent do better than Cotton White as the tone-carrying filament?
+- How do other tools do color lithophanes? PIXEstL is on the roadmap's
+  list to learn from and has not been read.

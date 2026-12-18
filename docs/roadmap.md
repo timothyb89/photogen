@@ -160,6 +160,12 @@ In order, cheapest and least dependent first
 - The calibration workflow comes last. It requires corner finding and raw
   reading to move out of the Python helper.
 
+### 7. Rear-lit prints (planned)
+
+- A transmission term in the model, the printed charts read on a light
+  panel to check it, then heights and filaments planned by the light a
+  stack passes ([rear-lit prints](features/lithophane.md)).
+
 ### Throughout
 
 - Filament identity and settings in the 3MF, and what changes of
@@ -242,6 +248,7 @@ Made by the user:
 | 2026-12-17 | The sheet of filament changes speaks of the slicer's filament numbers, not the printer's toolheads: which toolhead each number prints from is chosen when the print is sent, and the sheet should tell users they have that freedom. |
 | 2026-12-17 | Taking a TD1S reading is split in two: its TD alone, or its color and TD. The meter's color is far off a filament's printed color, but a reading is better than nothing where no color is published. |
 | 2026-12-17 | Which source to trust for a filament's color: a chart, then the maker's published color, then HueForge's, then the TD1S's; the order for TD may differ. A library gets a way to be brought up to the better values, where they are an improvement. |
+| 2026-12-18 | Rear-lit prints (lithophanes) get a plan. The first check is the printed charts photographed on the user's light panels (48 x 144 mm, stackable, a cool white, about 5 mm off the print to blend the LEDs). |
 
 Open, waiting on the user:
 

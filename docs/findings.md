@@ -4182,3 +4182,45 @@ flower on its level 0.8 mm up, mean color error by level):
 its entries listed (`also_named`), so this refit would have lost the
 four Panchroma Matte names. They are now carried over from the file
 being replaced (`filament::calibration_json_keeping`).
+
+## 2026-12-18: what the measured filaments would pass, lit from behind
+
+Model predictions only, and extrapolated ones: the two-flux model run in
+transmission on the ten filaments' optics in `calibration.json`, which
+were fitted from front-lit photos. Nothing was photographed from behind.
+Layers of 0.08 mm; luminance is 0.2126 R + 0.7152 G + 0.0722 B of linear
+light. Run with a scratch script, not the tool, which has no transmission
+term. The plan this led to is [rear-lit prints](features/lithophane.md).
+
+| Stack | Light passed |
+|---|---|
+| Charcoal Black base, 1 mm | 0% |
+| Cotton White base, 1 mm | 14% |
+| Cotton White alone, 0.1, 0.2, 0.4, 0.8, 1.6, 3.2 mm | 66%, 49%, 32%, 17%, 7%, 1.6% |
+| 0.4 mm Cotton White + one layer of Charcoal Black | 0.3% |
+| 0.4 mm Cotton White + five layers of Translucent Yellow | 26% |
+| 0.4 mm Cotton White + five layers of Translucent Cyan | 17% |
+| Sixteen layers alone: Translucent Yellow, Translucent Cyan, Translucent Magenta, Cotton White | 45%, 14%, 11%, 10% |
+| One layer alone: Army Dark Green, Red, Purple | 33%, 23%, 18% |
+
+- **A black base passes nothing, and black cannot make tones**: one
+  layer takes the light down a hundredfold. White's thickness can, over a
+  range of 40 to 1 between 0.1 and 3.2 mm.
+- **White turns warm as it thickens.** Cotton White passes red to blue as
+  1.4 to 1 at 0.4 mm and 9 to 1 at 3.2 mm.
+- **The order of layers does not change what passes** (0.4 mm of cyan on
+  0.4 mm of white, either way up: 17%), and does change what the front
+  reflects over black (33% with cyan on top, 66% with white).
+- **A panel that returns light favors stacks that reflect.** Over a panel
+  returning 80% of what comes back to it, 0.4 mm of Cotton White shows 2.1
+  times what it would over a black one, 0.4 mm of Translucent Cyan 1.1
+  times.
+- **The printed step charts would pass little.** A white-backed row is
+  2.6 mm thick: bare white 4.5%, 2.5% and 0.8% in red, green and blue, and
+  across the filaments' steps 0 to 11% per channel. Black-backed rows
+  pass nothing.
+
+From the user, 2026-12-18: their light panels are 48 x 144 mm and
+stackable, need about 5 mm of distance to blend their LEDs behind a base
+of the usual thickness, and are a fairly cool white, not measured. The
+printed charts do not cover a panel's LEDs.
