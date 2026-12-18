@@ -4223,4 +4223,5 @@ term. The plan this led to is [rear-lit prints](features/lithophane.md).
 From the user, 2026-12-18: their light panels are 48 x 144 mm and
 stackable, need about 5 mm of distance to blend their LEDs behind a base
 of the usual thickness, and are a fairly cool white, not measured. The
-printed charts do not cover a panel's LEDs.
+printed charts do not cover a panel's LEDs. A sheet of paper over the
+LEDs did not blend them to any useful degree; only distance did.

@@ -249,6 +249,7 @@ Made by the user:
 | 2026-12-17 | Taking a TD1S reading is split in two: its TD alone, or its color and TD. The meter's color is far off a filament's printed color, but a reading is better than nothing where no color is published. |
 | 2026-12-17 | Which source to trust for a filament's color: a chart, then the maker's published color, then HueForge's, then the TD1S's; the order for TD may differ. A library gets a way to be brought up to the better values, where they are an improvement. |
 | 2026-12-18 | Rear-lit prints (lithophanes) get a plan. The first check is the printed charts photographed on the user's light panels (48 x 144 mm, stackable, a cool white, about 5 mm off the print to blend the LEDs). |
+| 2026-12-18 | Backlit photos are taken in a jig the user modelled, printed in Charcoal Black: two stacked panels, a swappable 144.5 x 96.5 x 2.8 mm insert about 5 mm off the LEDs held in slots that cover 3 mm of its edges, and inserts with windows for the printed cards, under the usual ring light. Distance blends the LEDs; a paper diffuser does not. |
 
 Open, waiting on the user:
 

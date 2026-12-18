@@ -60,13 +60,18 @@ that the print itself changes. What the photo needs:
   the chart, in a dark room, removes it. The chart's black-backed patches
   pass nothing, so whatever they read is the glare that is left: they are
   the zero.
-- **Even the light out before it reaches the print.** The model takes the
-  light as diffuse and the same everywhere. A sheet of opal plastic or
-  paper on the standoff, under the print, does that better than distance
-  alone, and it becomes the surface the print is measured against.
-- **Photograph the light without the print**, with the mask in place and
-  nothing else moved. Dividing by that frame takes out both the panel's
-  unevenness and its color, patch by patch. It stands in for the paper.
+- **Even the light out with distance.** The model takes the light as
+  diffuse and the same everywhere. The user finds a sheet of paper does
+  not blend the LEDs and distance does, so the print stands about 5 mm
+  off them.
+- **Photograph a plain white card in the print's place**, with nothing
+  else moved. A print gathers light from every direction behind it, so
+  the bare LEDs as the camera sees them through an empty window are not
+  the light a patch receives; a card of one stack everywhere shows that
+  light, and stands in for the paper. Dividing by it takes out the
+  panel's unevenness and its color patch by patch. What the card itself
+  passes is one unknown scale for the fit, as each photo's exposure is
+  now.
 - **Bracket by shutter time only.** The bare light and a patch passing
   0.1% do not fit in one exposure. Aperture and ISO stay fixed, the shutter
   time steps (say 1/200 s, 1/13 s, 1 s), and the raw files are joined by
@@ -75,14 +80,15 @@ that the print itself changes. What the photo needs:
   than about 1/50 s can catch part of a cycle, and an electronic shutter
   shows bands. Use the mechanical shutter, the panel at full brightness if
   that stops the flicker, and let it warm up, since LEDs shift in
-  brightness and color as they heat. Take the light-only frame right before
-  or after.
+  brightness and color as they heat. Take the white card's frame right
+  before or after.
 - **Measure what the panel returns.** A white stack sends most of the light
   back toward the panel, and a reflective panel returns it: predicted for
   0.4 mm of Cotton White over a panel returning 80%, 2.1 times the light of
   the same stack over a black one, against 1.1 times for cyan. The
-  light-only frame cannot show this. A photo of the panel switched off,
-  beside white paper under the usual ring light, gives its reflectance.
+  white card's frame cannot show this. A photo of the panel switched off,
+  with white paper lying on part of it under the usual ring light, gives
+  its reflectance.
   With a 5 mm gap the returned light also spreads sideways, so a patch's
   boost depends on its neighbors; the fit needs a term for it, or the chart
   needs patches of one kind repeated in different surroundings.
@@ -90,6 +96,21 @@ that the print itself changes. What the photo needs:
   the angle it is seen from.
 - **Keep the room light out**, or add it on purpose in a second photo to
   check the front-lit term.
+
+**The jig.** The user has modelled one to print in Charcoal Black: it
+holds two stacked panels and a 144.5 x 96.5 x 2.8 mm insert about 5 mm
+off the LEDs, in slots that cover 3 mm of the insert's edges. Two inserts
+have windows for the printed cards (about 76 x 68 and 112 x 74 mm, 2.8 mm
+thick). It mounts under the usual ring light, which is on for the photo
+of the panel switched off and off for every backlit photo. A later chart
+or trial print is an insert itself, with a black border wider than the
+slots.
+
+The front-lit reader cannot read a card in the jig: it takes its white
+balance, exposure, lighting and the card's corners from white paper around
+the card. The backlit reader is to be written for the jig: a lit card in a
+black surround, its corners where light meets black, scaled by the white
+card's frame.
 
 The existing step charts can be photographed this way at once. Their
 white-backed rows are 2.6 mm thick and predicted to pass 0 to 11% per
@@ -102,13 +123,13 @@ wide to cover a panel edge to edge.
 ## The color of the light
 
 - **It does not change a measurement**, as long as each patch is divided by
-  the same channel of the light-only frame: transmission is a ratio. Two
+  the same channel of the white card's frame: transmission is a ratio. Two
   cautions. Three broad channels stand in for a spectrum, and a cool white
   LED's spectrum is a blue spike and a broad hump, so a saturated filament
   can read a little differently under it than under another light; and
   that blue spike is what makes Translucent Yellow fluoresce. Optics
   measured on the panel the print will be shown on avoid both.
-- **The light-only frame also measures the color**, against the camera's
+- **The white card's frame also measures the color, less the card's own cast**, against the camera's
   own white, so it need not be found another way.
 - **It does change the plan.** What is seen is the light's color times what
   the stack passes. In a dark room the eye takes the brightest part of the
@@ -144,9 +165,10 @@ wide to cover a panel edge to edge.
 ## Tasks
 
 - [ ] Predict what a stack passes, and what it reflects from its back, beside what it reflects from its front
-- [ ] Photograph the printed step charts on the light panel and read them against a frame of the light alone, joined from bracketed exposures
+- [ ] Read a card photographed in the black jig: corners from the lit card against black, patches scaled by a plain white card's frame, joined from bracketed exposures
+- [ ] Photograph the printed step charts in the jig and read them
 - [ ] Compare those readings with the transmission predicted from the present optics, and record how far the extrapolation holds
-- [ ] Measure the panel: its color from the light-only frame and its reflectance from a photo of it switched off
+- [ ] Measure the panel: its color from the white card's frame and its reflectance from a photo of it switched off
 - [ ] Decide from those readings whether front-lit optics serve or backlit readings must join the fit
 - [ ] Design a transmission chart: steps of each filament alone on a thin carrier, 48 mm wide, with repeated patches that show the returned light
 - [ ] Fit optics to front-lit and backlit readings together, with the panel's return as a term
@@ -162,8 +184,8 @@ wide to cover a panel edge to edge.
 
 ## Open questions
 
-- How far off the LEDs must a thin-based print stand, and is a separate
-  diffuser sheet part of the product or only of the measurement?
+- How far off the LEDs must a thin-based print stand? About 5 mm serves a
+  base of the usual thickness.
 - Does the eye take the lightest stack for white in practice, as it takes
   the darkest for black front-lit?
 - Which side faces the viewer: the smooth first layer or the top? Front-lit
