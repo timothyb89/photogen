@@ -188,9 +188,10 @@ pub struct Settings {
     /// Cutout: crop to the subject, outline and border, so that `width_mm`
     /// is the width of the piece itself. Within `crop` when there is one.
     pub fit_to_subject: bool,
-    /// Cutout: print the outline, and the line between the subject and its
-    /// border, as smooth curves rather than the pixels' stair steps. The
-    /// printed edge then lies within half a pixel of the planned one.
+    /// Print a cutout's outline, the line between the subject and its
+    /// border, and the cliffs between levels as smooth curves rather than
+    /// the pixels' stair steps. The printed edge then lies within half a
+    /// pixel of the planned one.
     pub smooth_outline: bool,
     /// Cutout: what the piece hangs by, as a keychain or an ornament:
     /// nothing, a hole through it, or a loop joined to its outline.
@@ -751,8 +752,9 @@ pub struct Planned {
     /// For a cutout, what each pixel is: the subject, its border, or cut
     /// away.
     pub cutout: Option<Vec<Part>>,
-    /// For a cutout with a smooth outline, how the corners of its pixels
-    /// move when it is made into meshes.
+    /// For a cutout or a print with levels, smoothed: how the corners of
+    /// its pixels move when it is made into meshes, so that the outline
+    /// and the cliffs between levels are curves.
     pub outline: Option<CornerShift>,
     /// For a cutout with a hole or loop to hang it by, where that is.
     pub hang: Option<Hanging>,
@@ -1028,6 +1030,7 @@ impl Planned {
         let mut image_px = [0, 0, volume.width, volume.height];
         let mut swatches_px = Vec::new();
         let mut schedule = self.schedule.clone();
+        let mut outline = self.outline.clone();
         if framed {
             // The frame is drawn with the print's own filaments, which are
             // in the tools of their own numbers from the first layer, and
@@ -1041,6 +1044,8 @@ impl Planned {
             let with = FrameFilaments { base: self.base, dark, light, count };
             let framed = frame(&volume, base_layers, with, &FrameConfig::for_pixel(volume.pixel_mm))?;
             (volume, image_px, swatches_px) = (framed.volume, framed.image_px, framed.swatches_px);
+            // The cliffs between levels stay curves within the frame.
+            outline = outline.map(|outline| outline.set_in(volume.width, volume.height, image_px[0], image_px[1]));
             if schedule.is_some() {
                 let with_frame = Schedule::plan(&swaps::used(&volume), self.printer.filaments).map_err(|crowded| {
                     let names: Vec<&str> =
@@ -1067,11 +1072,11 @@ impl Planned {
                 // The pauses go in the file, for the slicers that read them.
                 let pauses = made.pauses_xml();
                 let extras: &[(&str, &str)] = if made.pauses.is_empty() { &[] } else { &[(swaps::PAUSES_PATH, &pauses)] };
-                let threemf = write_3mf_parts(&volume, &parts, title, self.outline.as_ref(), extras)?;
+                let threemf = write_3mf_parts(&volume, &parts, title, outline.as_ref(), extras)?;
                 sheet = Some(made);
                 threemf
             }
-            _ => write_3mf_with(&volume, &labels, title, self.outline.as_ref())?,
+            _ => write_3mf_with(&volume, &labels, title, outline.as_ref())?,
         };
         let description = PrintFile::new(labels, &volume, base_layers, self.base, image_px, swatches_px);
         let optics: Vec<Optics> = filaments.iter().map(|f| f.optics(&EstimateParams::default())).collect();
@@ -1807,6 +1812,17 @@ pub fn run_watched(
         Some(cut) => plan::stats_within(&plan, &model, &source, area_px(SMALL_REGION_MM2), cut),
         None => plan::stats(&plan, &model, &source, area_px(SMALL_REGION_MM2)),
     };
+    // Levels at one height have no cliff between them to smooth.
+    let standing: Option<Vec<usize>> = level_map
+        .as_ref()
+        .map(|levels| levels.labels.iter().map(|&l| levels.layers.get(usize::from(l)).copied().unwrap_or(0)).collect());
+    let outline = (settings.smooth_outline && (parts.is_some() || standing.is_some())).then(|| {
+        let mut outline = cutout::smooth_edges(parts.as_deref(), standing.as_deref(), size.width_px, size.height_px);
+        if let (Some(hang), Some(parts)) = (&hang, &parts) {
+            hang.round_outline(&mut outline, parts);
+        }
+        outline
+    });
     let mut planned = Planned {
         size,
         config,
@@ -1819,13 +1835,7 @@ pub fn run_watched(
         detail,
         texture,
         levels: level_map,
-        outline: parts.as_ref().filter(|_| settings.smooth_outline).map(|parts| {
-            let mut outline = cutout::smooth_outline(parts, size.width_px, size.height_px);
-            if let Some(hang) = &hang {
-                hang.round_outline(&mut outline, parts);
-            }
-            outline
-        }),
+        outline,
         cutout: parts,
         hang,
         sets,
@@ -2671,6 +2681,50 @@ mod tests {
         assert_eq!((&plain.threemf, &plain.description), (&write_3mf(&plain.volume, &names, "test").unwrap(), &exported.description));
         // A print that is not cut has no outline to smooth.
         assert!(run(&image, &Maps::default(), &filaments, &small()).unwrap().outline.is_none());
+    }
+
+    #[test]
+    fn the_cliffs_between_levels_print_as_smooth_curves_unless_told_not_to() {
+        let (image, filaments) = (image(120, 90), filaments());
+        let names: Vec<String> = filaments.iter().map(Filament::label).collect();
+        // A round object, so that its cliff is a staircase in pixels.
+        let round = SubjectMask::new(120, 90, (0..120 * 90).map(|p| {
+            let (x, y) = ((p % 120) as f32 - 60.0, (p / 120) as f32 - 45.0);
+            if x * x + y * y < 30.0 * 30.0 { 1.0 } else { 0.0 }
+        }).collect()).unwrap();
+        let maps = Maps { objects: vec![round], ..Maps::default() };
+        let settings = Settings { width_mm: 80.0, ..levelled(&[0.8], small()) };
+        let smooth = run(&image, &maps, &filaments, &settings).unwrap();
+        let outline = smooth.outline.as_ref().expect("smooth by default");
+        let (width, height) = (smooth.plan.width, smooth.plan.height);
+        // Only corners on the cliff move: those with both levels round them.
+        let labels = &smooth.levels.as_ref().unwrap().labels;
+        let mut moved = 0;
+        for cy in 0..=height {
+            for cx in 0..=width {
+                if outline.shift[cy * (width + 1) + cx] == [0.0; 2] {
+                    continue;
+                }
+                moved += 1;
+                let around = [labels[(cy - 1) * width + cx - 1], labels[(cy - 1) * width + cx], labels[cy * width + cx - 1], labels[cy * width + cx]];
+                assert!(around.contains(&levels::GROUND) && around.contains(&1), "{cx}, {cy}");
+            }
+        }
+        assert!(moved > 100, "{moved}");
+        let exported = smooth.export(&filaments, "test", false).unwrap();
+        assert_eq!(exported.threemf, write_3mf_with(&exported.volume, &names, "test", Some(outline)).unwrap());
+        assert_ne!(exported.threemf, write_3mf(&exported.volume, &names, "test").unwrap());
+        // In a frame the cliff is smooth too, the frame as it was.
+        let framed = smooth.export(&filaments, "test", true).unwrap();
+        let [left, top, ..] = framed.description.image_px;
+        let within = outline.set_in(framed.volume.width, framed.volume.height, left, top);
+        assert_eq!(framed.threemf, write_3mf_with(&framed.volume, &names, "test", Some(&within)).unwrap());
+        // The plan and its description stay pixel by pixel.
+        let stepped = run(&image, &maps, &filaments, &Settings { smooth_outline: false, ..settings }).unwrap();
+        assert!(stepped.outline.is_none());
+        assert_eq!((&stepped.plan, &stepped.levels), (&smooth.plan, &smooth.levels));
+        let plain = stepped.export(&filaments, "test", false).unwrap();
+        assert_eq!((&plain.threemf, &plain.description), (&write_3mf(&plain.volume, &names, "test").unwrap(), &exported.description));
     }
 
     /// The cutout of [`subject`] at 32 mm: 80 x 60 print pixels, the

@@ -7,9 +7,10 @@ some of its tools at planned pauses.
 says which tool holds what from which layer and where it pauses, and the
 export carries the parts by tool, the pauses, and a sheet of what to load
 and change. From the command line and levels files; the screen's part is
-in [UI](ui.md). One export sliced in Snapmaker Orca from the command
-line, the pause where planned. Nothing printed, and nothing tried at a
-printer or in a slicer's window.
+in [UI](ui.md). One print made with a pause, on the U1: it paused, the
+toolheads were unloaded and loaded while paused, and the match of
+numbers to toolheads held; its unmeasured filaments printed off their
+predicted colors.
 **Code:** `swaps.rs` (`slabs`, `Schedule`, `Sheet`), `levels::OwnSet`,
 `job.rs` (`Settings::print_set`, `plan_sets`, `SetUse`,
 `Settings::least_level_mm`), `recipe.rs` (`SetSpec`, `Palette::build_on`),
@@ -98,7 +99,7 @@ height.
 
 ## Results
 
-Predictions only ([findings](../findings.md), 2026-12-17):
+Predictions, then one print ([findings](../findings.md), 2026-12-17):
 
 - The amaryllis, its flower on a level 0.8 mm up: with the print's own
   four the flower's mean color error is 8.4 and the whole picture's 5.2;
@@ -112,17 +113,32 @@ Predictions only ([findings](../findings.md), 2026-12-17):
   1.48 mm, as its sheet says, and uses four tools.
 - The user opened it in the slicer, found its parts and their names to
   agree with the sheet, and sent it to the U1 with the slicer's filaments
-  matched to other toolheads than those of their numbers; the print's
-  result is awaited.
+  matched to other toolheads than those of their numbers. By their
+  report it printed: the pause worked as expected, the printer allowed
+  an unload and load while paused, and the match held afterwards.
+- Its colors were "a bit off". A photo of it, set by the paper and the
+  ground since the print has no frame (a rough measurement), differs
+  from the prediction by 7 where Charcoal Black lies with the measured
+  Orange and by 22 to 35 where it lies with Panchroma Yellow, whose
+  values are the library's: those stacks printed darker and about half
+  as colorful, the flower's sheath gray-green for yellow-green. Yellow
+  by itself is off by 18.
 
 ## Known limits
 
-- **Nothing is printed and nothing was tried at a printer.** What the
-  sheet says of the U1 during a pause comes from its firmware's published
-  configuration and users' reports.
-- **The slicer's window is untried.** That Snapmaker Orca reads the pause
-  when the file is opened as a project, and drops it on an import as
-  geometry, is read from a fork's source, for an older version.
+- **One print, by the user's report.** What the sheet says of the U1
+  during a pause comes from its firmware's published configuration and
+  users' reports, and one print that went as it says. What the pause
+  left on that print was not said.
+- **A level's colors are only as good as its filaments' values.** The
+  one print's level was planned with two filaments from library values,
+  and its predicted gain (3.3 against 8.4 on the flower) was not seen:
+  see Results. Nothing warns that a level's own set is unmeasured.
+- **How the pause reached the slicer's window is not known.** That
+  Snapmaker Orca reads the pause when the file is opened as a project,
+  and drops it on an import as geometry, is read from a fork's source,
+  for an older version; the user's print paused, by the file or by a
+  pause added by hand.
 - **Bambu Studio does not read the pause** from a file it did not write;
   the sheet says how to add it by hand. Bambu's printers are reported not
   to offer loading and unloading while paused.
@@ -154,7 +170,10 @@ Predictions only ([findings](../findings.md), 2026-12-17):
 - [x] Output: one part for each stretch a filament is in a tool, the pauses in the print file, and a sheet of what to load and change
 - [x] The pause found where planned in G-code sliced from an export by Snapmaker Orca's command line
 - [ ] The exported file opened as a project in Snapmaker Orca's window, to see that the pause arrives and the user's presets stay
-- [ ] A print with one pause on the U1: whether tools can be unloaded and loaded while paused, what the pause leaves on the print, and whether the level's colors match their prediction
+- [x] A print with one pause on the U1: toolheads unloaded and loaded while paused, the match of numbers to toolheads holding, and the level's colors compared with their prediction
+- [ ] What the pause leaves on the print, looked at on the printed amaryllis
+- [ ] The amaryllis's flower predicted again with Panchroma Yellow and Red measured from a chart, and compared with the photo of the print
+- [ ] A warning where a level's own set holds a filament that is not measured
 - [ ] A way for Bambu Studio to take the pause, or the by-hand route checked there
 - [ ] Sets suggested for each level together, preferring shared filaments
 - [ ] Filament sets by height for prints without levels: bands of a textured print, and a relief's ramps planned to fit a schedule

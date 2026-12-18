@@ -120,6 +120,20 @@ impl CornerShift {
         self.shift[y * (self.width + 1) + x]
     }
 
+    /// The same moves for a print of `width` by `height` pixels that holds
+    /// this one with its top left pixel at `(left, top)`, as a framed print
+    /// holds its image: the corners around it stay where they are.
+    pub fn set_in(&self, width: usize, height: usize, left: usize, top: usize) -> Self {
+        assert!(left + self.width <= width && top + self.height <= height, "the print it is set in holds it");
+        let mut around = Self::none(width, height);
+        for y in 0..=self.height {
+            for x in 0..=self.width {
+                around.shift[(top + y) * (width + 1) + left + x] = self.at(x, y);
+            }
+        }
+        around
+    }
+
     /// Whether any corner of pixel `(x, y)` moves.
     fn touches_moved(&self, x: usize, y: usize) -> bool {
         [(x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1)].iter().any(|&(cx, cy)| self.at(cx, cy) != [0.0; 2])
@@ -515,7 +529,7 @@ mod tests {
         assert!(read("_rels/.rels").contains("/3D/3dmodel.model"));
     }
 
-    use crate::cutout::{Part, smooth_outline};
+    use crate::cutout::{Part, smooth_edges, smooth_outline};
 
     /// Signed area seen from above of a horizontal triangle, or `None` for
     /// one that is not horizontal.
@@ -635,6 +649,74 @@ mod tests {
                 assert_eq!(shift.shift[corner], [0.0; 2]);
             }
         }
+    }
+
+    #[test]
+    fn a_cliff_between_levels_is_smoothed_and_gives_way_to_an_outline() {
+        // A level to the right of the diagonal of a 24 x 24 print: its
+        // cliff is smoothed as the outline of the same shape would be.
+        let n = 24;
+        let raised = |p: usize| p % n > p / n;
+        let standing: Vec<usize> = (0..n * n).map(|p| if raised(p) { 10 } else { 0 }).collect();
+        let as_outline: Vec<Part> = (0..n * n).map(|p| if raised(p) { Part::Kept } else { Part::Discarded }).collect();
+        let cliff = smooth_edges(None, Some(&standing), n, n);
+        assert!(cliff.shift.iter().any(|&s| s != [0.0; 2]));
+        assert_eq!(cliff, smooth_outline(&as_outline, n, n));
+        // Levels at one height, or no levels, have nothing to smooth.
+        assert_eq!(smooth_edges(None, Some(&vec![10; n * n]), n, n), CornerShift::none(n, n));
+        assert_eq!(smooth_edges(None, None, n, n), CornerShift::none(n, n));
+
+        // The same cliff across a disc cut out of the print: the disc's
+        // outline moves as it does with no cliff, where the cliff meets it
+        // too, and the cliff within the disc is smoothed.
+        let disc: Vec<Part> = (0..n * n)
+            .map(|p| {
+                let (x, y) = ((p % n) as f64 - 11.5, (p / n) as f64 - 11.5);
+                if x * x + y * y < 81.0 { Part::Kept } else { Part::Discarded }
+            })
+            .collect();
+        let alone = smooth_outline(&disc, n, n);
+        let both = smooth_edges(Some(&disc), Some(&standing), n, n);
+        let kept = |x: usize, y: usize| disc[y * n + x] == Part::Kept;
+        let mut within = 0;
+        for cy in 1..n {
+            for cx in 1..n {
+                let around = [kept(cx - 1, cy - 1), kept(cx, cy - 1), kept(cx - 1, cy), kept(cx, cy)];
+                let c = cy * (n + 1) + cx;
+                if around.contains(&true) && around.contains(&false) {
+                    assert_eq!(both.shift[c], alone.shift[c], "the outline at {cx}, {cy}");
+                } else if around == [true; 4] && both.shift[c] != [0.0; 2] {
+                    assert_eq!(alone.shift[c], [0.0; 2]);
+                    within += 1;
+                }
+            }
+        }
+        assert!(within > 10, "{within}");
+
+        // Printed with the level ten layers up, every part is closed and
+        // the parts fill the print once over.
+        let layer = |thickness_mm: f64, cell: &dyn Fn(usize) -> u8| VolumeLayer { thickness_mm, cells: (0..n * n).map(cell).collect() };
+        let mut layers = vec![layer(1.0, &|_| 0)];
+        layers.extend((0..11).map(|z| layer(0.08, &|p| if raised(p) { if z < 10 { 0 } else { 1 } } else if z == 0 { 2 } else { EMPTY })));
+        let v = PrintVolume { width: n, height: n, pixel_mm: 0.4, layers };
+        let meshes: Vec<Mesh> = (0..3).map(|f| v.mesh_with(f, Some(&cliff))).collect();
+        assert!(meshes.iter().all(is_closed));
+        let stepped: f64 = (0..3).map(|f| v.mesh(f).volume()).sum();
+        let smooth: f64 = meshes.iter().map(Mesh::volume).sum();
+        // The whole print loses or gains only what the cliff's move takes
+        // from one level and gives the other, ten layers tall.
+        assert!((smooth - stepped).abs() < 0.01 * stepped, "{smooth} {stepped}");
+        assert_ne!(meshes[1], v.mesh(1));
+
+        // Set in a larger print, as in a frame, the same corners move.
+        let framed = cliff.set_in(n + 7, n + 5, 3, 2);
+        assert_eq!((framed.width, framed.height), (n + 7, n + 5));
+        for cy in 0..=n {
+            for cx in 0..=n {
+                assert_eq!(framed.shift[(cy + 2) * (n + 8) + cx + 3], cliff.shift[cy * (n + 1) + cx]);
+            }
+        }
+        assert_eq!(framed.shift.iter().filter(|&&s| s != [0.0; 2]).count(), cliff.shift.iter().filter(|&&s| s != [0.0; 2]).count());
     }
 
     #[test]

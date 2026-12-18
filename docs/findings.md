@@ -3743,3 +3743,90 @@ PLA colors the library does not have.
   ranking. Not timed in a browser.
 - `just check`'s commands pass: 393 tests, 18 ignored; clippy clean; the
   browser-target checks build.
+
+## 2026-12-17: the first print with a pause, its colors, and smooth edges for levels
+
+**The user's report of the print** (`out/swaps/amaryllis-own.3mf` on the
+U1, 80 x 130 mm, the flower on a level 0.8 mm up with Panchroma Yellow,
+Red, Orange and Charcoal Black, the slicer's filaments matched to other
+toolheads than those of their numbers):
+
+- It printed. "The pause worked as expected, the printer allowed a manual
+  unload/load cycle, and there were no mapping issues following the swap."
+  Whether the pause came with the file or was added in the slicer, and
+  what the pause left on the print, were not said.
+- "Colors were a bit off"; several of these filaments were new to them
+  and are not measured (of the flower's four, Panchroma Yellow and Red are
+  library values).
+- "The edges on raised sections are fairly harsh", which they take to be
+  true of levels as they were before this print, and asked whether they
+  could be smoothed.
+
+**The photo against the plan** (`out/IMG_0833.CR3`, developed with
+`tools/develop_raw.py`; paper at 17.0% of the sensor's range, nothing cut
+off at white). A measurement, and a rough one: the print has no frame, so
+`compare` cannot read it. A scratch script laid the photo over the plan
+by the print's four corners, took each kind of stack's mean color over
+pixels with only their own kind beside them, and set the photo's light
+and dark ends by two things assumed, not measured: the paper as 0.85, and
+the ground's commonest stack as the plan predicts it (the photo reads it
+as 0.23 of the file's range, the level its darkest reads in earlier
+photos too). Differences are in CIELAB; "predicted" is the export's
+preview.
+
+| Top five layers on the flower | Pixels | Predicted L, chroma | Photographed L, chroma | Difference |
+|---|---|---|---|---|
+| Black x4, Orange x1 | 111 | 50, 43 | 53, 47 | 7 |
+| Yellow x4, Orange x1 | 1049 | 81, 79 | 76, 69 | 11 |
+| Yellow x3, Orange x2 | 100 | 74, 73 | 73, 73 | 10 |
+| Black x4, Red x1 | 30 | 42, 70 | 38, 69 | 15 |
+| Yellow x5 | 390 | 89, 86 | 79, 71 | 18 |
+| Black x3, Yellow x1, Orange x1 | 623 | 70, 67 | 66, 45 | 22 |
+| Black x1, Yellow x4 | 220 | 83, 82 | 74, 56 | 27 |
+| Black x4, Yellow x1 | 686 | 65, 58 | 56, 29 | 31 |
+| Black x3, Yellow x2 | 284 | 75, 71 | 67, 41 | 32 |
+| Yellow x4, Red x1 | 270 | 85, 83 | 75, 54 | 32 |
+| Black x2, Yellow x3 | 104 | 80, 78 | 72, 44 | 35 |
+
+- Pixel by pixel the flower differs from its prediction by 23.9 on
+  average and the ground by 7.4 (the ground's own stack is one of the two
+  things the photo was set by, so its number says little).
+- **Where Charcoal Black lies with the measured Orange the plan holds
+  (7); with the unmeasured Yellow it does not (22 to 35).** Those stacks
+  printed darker and about half as colorful as predicted: the flower's
+  sheath, planned yellow-green, printed gray-green. Yellow by itself is
+  duller and darker than its library color too (18), and a layer of Red
+  among Yellow shows more than predicted. So the library's values for
+  Panchroma Yellow (TD 4.3) hide black far better in the model than the
+  filament does, and Red's are off by less; the measured filaments agree
+  with the plan about as well as charted prints have. This fits the
+  user's reading that the new filaments need calibrating.
+- Side by side: `out/swaps/amaryllis-photo-vs-plan.png` (the preview, and
+  the photo set as above).
+- Not shown by this: the size of Yellow's error in numbers a plan could
+  use. That takes a calibration chart of Yellow and Red; a TD1S reading
+  of each would say whether the meter would have caught it.
+
+**Smooth edges for levels.** The cliff round a level printed as a wall
+with a step at every pixel, as a cutout's outline did before it was
+smoothed. The corners of the pixel grid along every line between levels
+of different heights now move as a cutout's outline does
+(`cutout::smooth_edges`), by at most 0.45 of a pixel, at every height, so
+the cliff is a curve; where a cliff meets a cutout's outline, the outline
+moves as it did. On by default with levels (`Settings::smooth_outline`),
+off with `--stepped-outline` or the screen's "Smooth the levels' edges";
+a framed export carries it too.
+
+- The amaryllis as above, planned today (the plan differs from the one
+  printed: it uses six filaments and pauses at 1.80 mm to change two,
+  since the clean-up of small regions changed): the 3MF is 1.2 MB
+  smoothed against 0.7 MB stepped, the plan and its description the same
+  file. Both slice in Snapmaker Orca 2.4.2's command line with the U1's
+  profile, exit 0, each with one `;PAUSE_PRINT` and `M600`; the layer
+  topped at 1.72 mm, which is the flower's slab alone, has 1,370
+  extruding moves in an 18 mm square round the upper bud smoothed against
+  1,682 stepped, and its wall is drawn in straight stretches a few mm
+  long that turn gently, where the stepped one turns a corner every
+  0.4 mm (`out/smooth/edge-paths.png`, stepped left).
+- Not printed. The cliff is still a vertical wall 0.8 mm tall: only its
+  course across the print is smoothed, not its drop.

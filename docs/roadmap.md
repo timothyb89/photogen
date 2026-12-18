@@ -255,6 +255,13 @@ Open, waiting on the user:
   has; a framed print shows only the print's own filaments' swatches;
   the 3MF carries the pauses without claiming to be a slicer's file,
   which Snapmaker Orca and OrcaSlicer read and Bambu Studio does not.
+- Whether a level's edge should be softened in its drop as well as its
+  course: the course is a smooth curve since 2026-12-17, the drop a
+  vertical wall. A bevel would put color on a slope and bring several
+  levels' colors into the same layers, which filaments of a level's own
+  cannot share with a pause; rounding only the base under the color
+  would not. Waits on a print of the smoothed edge
+  ([depth and texture](features/depth-and-texture.md)).
 - Whether the slicer runs made while finding how pauses are read may
   have sent crash reports: Snapmaker Orca ships a crash reporter, five of
   its command-line runs on test files crashed, and a report could hold

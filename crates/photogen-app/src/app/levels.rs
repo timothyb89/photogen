@@ -516,6 +516,12 @@ impl App {
         if self.levels.rows.is_empty() {
             ui.weak("None. Pick an object to stand it on a level of its own.").on_hover_text(help);
         }
+        if !self.levels.rows.is_empty() {
+            ui.checkbox(&mut self.settings.smooth_outline, "Smooth the levels' edges").on_hover_text(
+                "Print the cliff round each level as a curve, by moving it up to half a pixel, instead of as a wall with a step at every pixel. \
+                 The flat pictures here still show it in steps. A cutout's outline is smoothed or stepped with it",
+            );
+        }
         if self.settings.mode != Mode::Flat && !self.levels.rows.is_empty() {
             ui.colored_label(ui.visuals().warn_fg_color, "Left out in relief: a relief's height already carries its tones.");
         }

@@ -339,9 +339,9 @@ struct SimulateArgs {
     /// --width-mm is the width of the piece itself (within --crop if given)
     #[arg(long, requires = "keep")]
     fit_subject: bool,
-    /// With --keep: print the outline as the pixels' stair steps instead
-    /// of a smooth curve
-    #[arg(long, requires = "keep")]
+    /// Print a cutout's outline and the edges of levels as the pixels'
+    /// stair steps instead of smooth curves
+    #[arg(long)]
     stepped_outline: bool,
     /// With --keep: something to hang the piece by, as a keychain or an
     /// ornament: a hole through it, a loop joined to its outline, or a tab

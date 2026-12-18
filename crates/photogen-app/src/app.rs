@@ -994,7 +994,7 @@ impl App {
             );
             ui.checkbox(&mut s.smooth_outline, "Smooth the printed outline").on_hover_text(
                 "Print the outline as a curve, by moving it up to half a pixel, instead of in pixel-sized steps. \
-                 The pictures here still show it in steps",
+                 The pictures here still show it in steps. The edges of levels are smoothed or stepped with it",
             );
             egui::Grid::new("cutout").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
                 ui.label("Narrowest part").on_hover_text(

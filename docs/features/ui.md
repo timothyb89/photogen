@@ -399,6 +399,12 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
     colors below it from <height> mm", and "Raise to <height> mm", which sets it;
     the window says the same. The planner's refusal is shown under the
     list in full, wrapped, as well as on the status line.
+  - **Smooth edges.** With any level in the list, "Smooth the levels'
+    edges" (on to begin with) prints the cliff round each level as a
+    curve rather than a wall stepped at every pixel. It is the same
+    setting as the cutout's "Smooth the printed outline", shown in both
+    places, since a print can have levels with no subject mask. The 3D
+    picture shows the curve; the flat pictures stay pixel by pixel.
   - **Suggestions for a level.** "Suggest…" in the level's window opens
     the suggestions for that level: the window is titled for it, the
     ranking judges the level's mask as a cutout's subject is judged
@@ -624,8 +630,9 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
     pixel with a moved corner on its own, as the export does, so the
     outline, the border's edges, the hole and the tab are the curves and
     circles the slicer shows. The export moves corners only near the
-    outline, so colors and height steps inside stay on the pixel lattice
-    in both. A wall moved off the lattice's directions is lit, and turned
+    outline and along the cliffs between levels, which it draws as
+    curves the same way, so colors and texture's steps inside stay on
+    the pixel lattice in both. A wall moved off the lattice's directions is lit, and turned
     away from the eye, by its own direction, kept beside the solid for
     those walls alone.
   - **Smoothed edges.** egui blends the edges of what it draws itself but
@@ -1218,6 +1225,7 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - [x] The subject mask made a level with one click, whether or not the print is cut out
 - [x] Suggestions for a level's own filaments, judged on its part of the picture
 - [x] Each level's set, the color error by level and each pause in the statistics and the status line, and no loading said where none prints the plan
+- [x] A switch for smoothing the levels' edges, beside the levels, sharing the cutout's setting
 - [x] The sheet of filament changes shown after an export that pauses, written beside the 3MF on the desktop and downloaded with it in a browser
 - [ ] Levels with filaments of their own made, raised and exported by hand with a mouse, on the desktop and in a real browser
 - [ ] Fast preview while a control moves, with reuse of palette, ramps and pieces between runs

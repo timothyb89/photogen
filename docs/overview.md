@@ -131,7 +131,7 @@ See [features/validation.md](features/validation.md).
 | `segment` | Edge-following pieces and graph-cut labelling, used by relief. |
 | `shade` | Lifting a photo's shadows by a gain made from a shading map. |
 | `texture` | Depth maps, the height field made from one (smoothed, steep parts made cliffs on the picture's edges, terraces), raising a plan's stacks on it, and measuring its steps against the picture. |
-| `cutout` | Subject masks, the outline and border made from one, and cutting a plan to it. |
+| `cutout` | Subject masks, the outline and border made from one, cutting a plan to it, and the moves that print an outline and the cliffs between levels as curves. |
 | `levels` | Objects on levels: which level each pixel stands on, from objects' masks in order, and the rise of each with its texture. |
 | `suggest` | Ranks filament sets from the library for an image. |
 | `swaps` | Prints of more filaments than the printer holds: what each level with filaments of its own stands on, which filament each tool holds from which layer, and the sheet of what to load and change. |

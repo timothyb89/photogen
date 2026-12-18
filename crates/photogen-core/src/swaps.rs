@@ -521,7 +521,8 @@ impl Sheet {
                  uses its temperatures: change between filaments that print alike.\n\
                  - On the Snapmaker U1, by its firmware's configuration, a pause parks the head, keeps the bed hot and \
                  lets the nozzles cool, and resuming heats them again; users report unloading and loading while paused \
-                 from the screen's filament page. None of this has been tried by this project yet.\n"
+                 from the screen's filament page. One print of this project's has been through it on a U1: it paused \
+                 where planned, its toolheads were unloaded and loaded while paused, and the match held afterwards.\n"
             }
             Kind::FedNozzle => {
                 "\nAt the printer:\n\

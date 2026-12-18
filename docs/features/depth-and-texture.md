@@ -453,6 +453,17 @@ stacked cut paper, each chosen object a flat sheet at its own height.
   within the strip. Two passes of the most common level among each
   pixel's neighbours straighten it, and small things are tidied again.
   This is `Steep::Edge`'s rule applied to levels; it is always on.
+- **Printed edges.** The cliff round a level is a smooth curve in the
+  3MF, as a cutout's outline is and by the same moves of the pixel grid's
+  corners (`cutout::smooth_edges`; see "Printed outline" above): along
+  every line between levels that stand at different heights, at every
+  height, so the wall and the colors on both sides of it follow the
+  curve. Where a cliff meets a cutout's outline the outline moves as it
+  would with no cliff there; corners where three levels meet and corners
+  on the image's edge stay put. A framed export keeps the curve, the
+  frame unmoved round it. It is on unless `--stepped-outline` or the
+  screen's "Smooth the levels' edges" turns it off, together with a
+  cutout's outline. Steps of texture within a level stay on the pixels.
 - **Height.** Each level rises its height in whole layers (1 mm is 13
   layers, 1.04 mm, at 0.08 mm), the base's filament under the same color
   stack, as texture does: the colors are planned as a level print and
@@ -989,9 +1000,14 @@ Models in use:
 - **One hole, loop or tab**, not two, and not more than one.
 - A cutout's share "of the image" is of the print's rectangle, which a
   loop beyond the subject's bounds enlarges.
-- **Levels are not printed.** How a cliff of a millimetre between two
-  levels looks from the side (the raised base's black wall under the
-  color cap), and whether the sheets read as cut paper, are unknown.
+- **One print on levels, and it had stepped edges.** The user found the
+  edges of the raised flower "fairly harsh" on the first print with a
+  level ([findings](../findings.md), 2026-12-17, the amaryllis 0.8 mm
+  up). The cliff's course is smoothed since; that has not been printed.
+  Its drop is still a vertical wall of the raised base's filament under
+  the color cap. Whether sheets read as cut paper is unjudged.
+- **A smoothed cliff makes the 3MF larger**, as a smoothed outline does:
+  1.2 MB against 0.7 MB for the amaryllis on one level.
 - **Levels cost tool changes, not only height.** Levels more than the
   color stack (five layers) apart put each level's color layers in
   printed layers of their own, so the frog's three levels take three times
@@ -1173,6 +1189,8 @@ Objects on planes:
 - [x] Depth texture added on top of each level, over that level's own range of depth
 - [x] Lines between levels moved onto the picture's edges, and slivers, specks and pinholes of each level joined to the levels round them, measured on the frog
 - [x] Levels in a cutout, with the border and a loop meeting a raised level without a step, exports checked manifold in the slicer
+- [x] The cliffs between levels exported as smooth curves, in a frame too, sliced with the pause kept
+- [ ] A print on levels with smoothed edges, judged against the first one's
 - [ ] A texture height chosen for each level
 - [ ] Print the frog on levels, whole and cut out, and judge whether it reads as stacked cut paper
 - [ ] A hiding slab under each plane, sized from measured optics
@@ -1182,6 +1200,10 @@ Objects on planes:
 
 ## Open questions
 
+- Is a smooth course enough for a level's edge, or should its drop be
+  softened too: a bevel of a few layers at the top of the cliff, which
+  would put color on a slope and layers of several levels' colors in
+  the same height, or a round only in the base under the color?
 - How much texture height is worth its print time? The sheet tries 0.48,
   0.8 and 1.2 mm; the user finds the tallest the most interesting and
   wants 3 mm or more tried.

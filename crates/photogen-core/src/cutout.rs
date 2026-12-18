@@ -280,34 +280,66 @@ const OUTLINE_GIVE_BACK: f64 = 0.5;
 /// lines meet. No corner moves more than [`MAX_CORNER_SHIFT`] along either
 /// axis, so the printed edge lies within half a pixel of the pixel edge.
 pub fn smooth_outline(parts: &[Part], width: usize, height: usize) -> CornerShift {
+    smooth_edges(Some(parts), None, width, height)
+}
+
+/// As [`smooth_outline`], for the cliffs between levels as well: the lines
+/// between pixels whose levels stand at different heights (`standing`, a
+/// number for each pixel that differs where the heights do), which would
+/// otherwise print as walls with a stair step at every pixel. With no
+/// `parts` the whole print is the subject.
+///
+/// Where a cliff runs into a cutout's outline, the outline's corner moves
+/// as it would with no cliff there, and the cliff's line ends on it.
+pub fn smooth_edges(parts: Option<&[Part]>, standing: Option<&[usize]>, width: usize, height: usize) -> CornerShift {
     let across = width + 1;
     // A loop meets its border as one solid of one filament, so the line
     // between them is no line of the outline.
-    let part = |x: usize, y: usize| match parts[y * width + x] {
-        Part::Loop => Part::Border,
-        part => part,
+    let part = |x: usize, y: usize| match parts.map(|parts| parts[y * width + x]) {
+        Some(Part::Loop) => Part::Border,
+        Some(part) => part,
+        None => Part::Kept,
     };
-    // Each corner's neighbours along a line between two kinds of pixel.
-    let mut joined: Vec<Vec<usize>> = vec![Vec::new(); across * (height + 1)];
-    let mut join = |a: usize, b: usize| {
-        joined[a].push(b);
-        joined[b].push(a);
+    let stands = |x: usize, y: usize| standing.map_or(0, |standing| standing[y * width + x]);
+    // Each corner's neighbours along the outline, and along a cliff
+    // between levels within one part.
+    let corners = across * (height + 1);
+    let (mut cut, mut cliff): (Vec<Vec<usize>>, Vec<Vec<usize>>) = (vec![Vec::new(); corners], vec![Vec::new(); corners]);
+    let mut join = |[ax, ay]: [usize; 2], [bx, by]: [usize; 2], a: usize, b: usize| {
+        let lines = if part(ax, ay) != part(bx, by) {
+            &mut cut
+        } else if stands(ax, ay) != stands(bx, by) {
+            &mut cliff
+        } else {
+            return;
+        };
+        lines[a].push(b);
+        lines[b].push(a);
     };
     for y in 1..height {
-        for x in (0..width).filter(|&x| part(x, y - 1) != part(x, y)) {
-            join(y * across + x, y * across + x + 1);
+        for x in 0..width {
+            join([x, y - 1], [x, y], y * across + x, y * across + x + 1);
         }
     }
     for y in 0..height {
-        for x in (1..width).filter(|&x| part(x - 1, y) != part(x, y)) {
-            join(y * across + x, (y + 1) * across + x);
+        for x in 1..width {
+            join([x - 1, y], [x, y], y * across + x, (y + 1) * across + x);
         }
     }
     let inside = |c: usize| {
         let (x, y) = (c % across, c / across);
         x > 0 && x < width && y > 0 && y < height
     };
-    let movable: Vec<usize> = (0..joined.len()).filter(|&c| inside(c) && joined[c].len() == 2).collect();
+    // The two corners a corner is smoothed between: its neighbours along
+    // the outline if it is on it, along a cliff otherwise.
+    let joined: Vec<Vec<usize>> = (0..corners)
+        .map(|c| match (cut[c].len(), cliff[c].len()) {
+            (2, _) => cut[c].clone(),
+            (0, 2) => cliff[c].clone(),
+            _ => Vec::new(),
+        })
+        .collect();
+    let movable: Vec<usize> = (0..corners).filter(|&c| inside(c) && joined[c].len() == 2).collect();
     let lattice = |c: usize| [(c % across) as f64, (c / across) as f64];
     let mut outline = CornerShift::none(width, height);
     for _ in 0..OUTLINE_PASSES {
