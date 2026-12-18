@@ -255,6 +255,10 @@ Open, waiting on the user:
   has; a framed print shows only the print's own filaments' swatches;
   the 3MF carries the pauses without claiming to be a slicer's file,
   which Snapmaker Orca and OrcaSlicer read and Bambu Studio does not.
+- Whether taking a TD1S reading for a filament should take its TD alone:
+  the meter's color is not a thick sample's color, and "Use the settled
+  value" takes both ([filament library](features/filament-library.md);
+  [findings](findings.md), 2026-12-17). Recommended: the TD alone.
 - Whether a level's edge should be softened in its drop as well as its
   course: the course is a smooth curve since 2026-12-17, the drop a
   vertical wall. A bevel would put color on a slope and bring several

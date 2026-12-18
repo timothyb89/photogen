@@ -3830,3 +3830,88 @@ a framed export carries it too.
   0.4 mm (`out/smooth/edge-paths.png`, stepped left).
 - Not printed. The cliff is still a vertical wall 0.8 mm tall: only its
   course across the print is smoothed, not its drop.
+
+## 2026-12-17: fourteen filaments read with the TD1S, against the library and the charts
+
+The user read most of their opened spools with the TD1S through the
+screen. In their library: 14 filaments with readings, 44 readings in
+all, every filament settled (three agree), two readings set aside (one
+each of PolyTerra Sunrise Orange and Panchroma Red). Seven of the eight
+charted filaments are among them; Army Dark Green is not.
+
+Measurements by the meter (the median of the agreeing readings), beside
+the library's values and, for charted filaments, two numbers worked out
+from their measured optics by a scratch program: the color of a thick
+sample, and the TD at which the estimate's own rule (a fifth of the
+contrast between white and black left at a tenth of the TD, the mean of
+the channels) holds for them.
+
+| Filament | Library TD, color | Meter TD, color | From the chart: TD, thick color |
+|---|---|---|---|
+| Panchroma Translucent Cyan | 5.3 #08abfb | 5.3 #317eff | 8.3 #3d84c0 |
+| Panchroma Translucent Yellow | 9.2 #f6ff4f | 9.8 #b1b271 | 20.9 #e3b644 |
+| PolyTerra Charcoal Black | 0.3 #1c1c1c | 0.1 #141c26 | 0.1 #3f3f41 |
+| PolyTerra Cotton White | 2.5 #e6dddb | 3.6 #ffffff | 5.4 #eeebe4 |
+| Polymaker Translucent Magenta | 7.8 #d93b90 | 5.7 #6e3c8f | 6.8 #a55672 |
+| Panchroma Purple | 0.1 #6c47b2 | 0.2 #555eff | 0.7 #7864a4 |
+| Panchroma Orange | 3.3 #f67405 | 3.3 #ff775d | 2.1 #f78636 |
+| Panchroma Yellow | 4.3 #ffe800 | 4.3 #ffed95 | not charted |
+| Panchroma Red | 1.9 #e72f1d | 1.8 #a82334 | not charted |
+| PolyTerra Sunrise Orange | 2.0 #f78e0e | 2.9 #ffb7a9 | not charted |
+| PolyTerra Forest Green | 0.5 #519f61 | 0.3 #88eddf | not charted |
+| PolyTerra Pastel Ice | 1.5 #95c5d3 | 1.8 #f1ffff | not charted |
+| Panchroma Matte Fossil Grey | 0.4 #8a8c94 | 0.1 #80a2f2 | not charted |
+| Polysonic PLA Pro Red | 1.0 #e62216 | 1.8 #a3202f | not charted |
+
+How well each way of estimating a charted filament's optics from a color
+and a TD gives what its chart measured: the mean color difference
+(Oklab x 100, as plans are scored) over 1, 2, 3, 4, 6, 8, 12 and 16
+layers of 0.08 mm on the charted black and on the charted white.
+
+| Filament | Library color and TD | Library color, meter TD | Meter color and TD | Chart's thick color, library TD | Chart's thick color, meter TD | Chart's thick color and TD |
+|---|---|---|---|---|---|---|
+| Translucent Cyan | 11.3 | 11.3 | 10.1 | 5.2 | 5.2 | 6.4 |
+| Translucent Yellow | 17.5 | 17.3 | 8.8 | 10.6 | 10.4 | 8.7 |
+| Charcoal Black | 13.7 | 14.0 | 13.9 | 0.3 | 0.2 | 0.2 |
+| Cotton White | 3.3 | 2.4 | 4.8 | 2.9 | 1.9 | 0.7 |
+| Translucent Magenta | 11.7 | 11.2 | 10.5 | 7.5 | 6.8 | 7.1 |
+| Purple | 8.7 | 8.7 | 14.6 | 0.7 | 0.7 | 0.7 |
+| Orange | 7.0 | 7.0 | 9.0 | 6.3 | 6.3 | 5.5 |
+| Mean | 10.4 | 10.3 | 10.2 | 4.8 | 4.5 | 4.2 |
+
+- **The meter's TD and the charts agree as far as one number can.** With
+  the color right, the meter's TD gives the charted stacks to 4.5, the
+  library's to 4.8, and the best single TD to 4.2. Where the meter
+  differs from the library (white, magenta, black) it moves toward the
+  chart each time. For four of the seven it reads the library's TD or
+  within a step of it.
+- **The color is what an estimate lacks, not the TD.** With the library's
+  color, no TD does better than 10.3; with the chart's thick color, any
+  of the three does better than 5. Some of that is not the filaments':
+  the charts' black reflects about 5% (#3f3f41, the photos' surface
+  light), and an estimate from a library color knows nothing of it, which
+  is all of Charcoal Black's 13.7.
+- **The meter's color is not a thick sample's color.** White reads
+  #ffffff, a grey reads blue (#80a2f2), a mid green reads pale cyan
+  (#88eddf), and estimating from it does no better than from the
+  library's color (10.2 against 10.4; purple and orange worse, the
+  translucent yellow better). This reads as the color of light through
+  the strand, which answers what the library plan left open, by
+  inference: nothing published was found on it. "Use the settled value"
+  takes this color with the TD.
+- **The meter would not have caught the amaryllis's miss.** It reads
+  Panchroma Yellow at 4.3, the library's TD, and Red at 1.8 for 1.9. The
+  printed amaryllis predicted again with the meter's color and TD for the
+  two (same photo, same rough reading as above): the flower differs by
+  15.1 on average against 23.9, but not by being right: black with
+  yellow comes nearer (31 to 15, 32 to 11, 35 to 9) because the meter's
+  paler yellow lowers every yellow's chroma, and yellow by itself goes
+  from 18 to 32 (chroma 43 predicted, 72 photographed), black with red
+  from 15 to 33. One layer of this yellow over black is still predicted
+  lighter than it printed (66 against 56): the estimate gives a bright
+  color's hiding to scattering, and this yellow hides less by scattering
+  than that.
+- Not done: Army Dark Green read; any of this checked against the
+  charts' photos patch by patch (the comparison is with the optics fitted
+  from them); the estimate's two constants tuned, which the color would
+  swamp.

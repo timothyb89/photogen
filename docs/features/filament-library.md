@@ -7,9 +7,10 @@ image.
 in from HueForge's, and flat-mode suggestions work for a whole image, a
 crop or a cutout's subject, from the command line and the desktop screen,
 which also manages the library. A TD1S meter is read into the library from
-the command line and the desktop screen; the user's first run found it and
-read it, and since two of one spool's first eight readings were far off, a
-filament takes a value from it only once three readings agree. Someone
+the command line and the desktop screen; the user has read 14 filaments
+with it, and since two of one spool's first eight readings were far off, a
+filament takes a value from it only once three readings agree. Its TD
+agrees with the charts; its color is not a thick sample's. Someone
 with no library is taken by a set-up guide to HueForge's library or to
 Polymaker's published colors and TDs for 193 filaments, which ship inside
 the tool, and ticks the ones they have.
@@ -107,6 +108,17 @@ and `suggest`; in the app, `library.rs`, `suggestions.rs`,
 ## Results
 
 - The user's library has 22 owned PLA filaments; 4 are measured.
+- Fourteen filaments are read with the TD1S, seven of them charted
+  ([findings](../findings.md), 2026-12-17). The meter's TD agrees with
+  the charts as far as one number can: with the color right, it gives
+  the charted stacks to 4.5, the library's TD to 4.8 and the best single
+  TD to 4.2, and where it differs from the library it moves toward the
+  chart. Its color is not a thick sample's (white reads #ffffff, a grey
+  reads blue) and helps no estimate (10.2 against 10.4 with the
+  library's color). The color, not the TD, is what an estimate lacks:
+  no TD does better than 10.3 with the library's color. The meter reads
+  the library's TD for Panchroma Yellow and Red, so it would not have
+  caught the colors the first print with a pause missed.
 - By the model on Polymaker's published values, and leaving aside a
   fluorescent yellow it cannot judge, no other plain Polymaker PLA color
   would improve the best set of four for any of the four test
@@ -150,6 +162,10 @@ and `suggest`; in the app, `library.rs`, `suggestions.rs`,
 ## Known limits
 
 - Suggestions score flat mode only, and mostly from unmeasured filaments.
+- **Taking a settled reading takes the meter's color too**, which is not
+  the color the model needs: a grey would be taken as blue (#80a2f2) and
+  white as #ffffff. Until that changes, a reading is best kept and not
+  taken, or its TD typed in by hand.
 - The only maker's list that ships is Polymaker's, and only its lines
   with a published TD: its PolyLite, PolyMax, ABS, PETG, TPU and other
   lines have none in the sheet and are left out. Its figures are the
@@ -301,9 +317,13 @@ with a click, disabled until three agree.
 3. Use it to give every spool better-than-library values, so suggestions can
    cover the whole library without a chart per four filaments.
 
-Still unknown: whether its color is read through the strand or off a
-surface, which decides how its hex values relate to the model's
-thick-sample color.
+Its color reads as the color of light through the strand, by what it
+gives for 14 filaments (see Results), not by anything published: it is
+not the model's thick-sample color and should not be taken as one. The
+first of these is done but for one filament. The second would gain
+little while the color is the larger error. For the third, the meter's
+TD is worth taking where it differs from the library's; a filament's
+color still needs a chart, or a way to measure a thick sample.
 
 ## Tasks
 
@@ -324,7 +344,9 @@ thick-sample color.
 - [x] The TD1S read by this tool on the device itself: port found by USB ids, line format confirmed
 - [x] A far-off reading never becomes a filament's value: readings settle when three agree, the rest set aside
 - [ ] The agreement tolerances checked on more spools, the very translucent and the very dark among them
-- [ ] The four charted filaments, and the four on the charts now printing, read with the TD1S and compared with their measured optics
+- [x] Seven of the eight charted filaments read with the TD1S and compared with their measured optics
+- [ ] Army Dark Green read with the TD1S
+- [ ] A settled reading taken as a filament's TD alone, its color left as it is unless asked for
 - [ ] TD1S readings per spool rather than per product, if batches turn out to differ
 - [x] Say which one filament of Polymaker's list would improve an image's best set most, and by how much
 - [x] Say what kind of filament, a color and a TD from any maker, would improve it most

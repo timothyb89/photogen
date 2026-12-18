@@ -74,7 +74,7 @@ From [findings](../findings.md), 2026-12-07:
 - [x] Decide from validation data whether to model surface reflection in the stack model (no: at most 0.1 better)
 - [x] Decide from validation data whether to change color space now (no: the floor is at the photos' own repeatability)
 - [ ] Account for thin first layers hiding less than the curve predicts
-- [ ] Tune the color-and-TD conversion against the charted filaments (needs TD1S readings; see [filament library](filament-library.md))
+- [ ] Tune the color-and-TD conversion against the charted filaments (seven are read with the TD1S; the color is the larger error, 10.3 at best with the library's color against 4.5 with the chart's, so a better thick-sample color comes first; see [filament library](filament-library.md))
 
 ## Open questions
 
