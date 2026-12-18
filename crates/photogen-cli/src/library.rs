@@ -8,6 +8,7 @@ use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand};
 use photogen_core::color::{parse_hex, to_hex};
 use photogen_core::filament::{Agreement, Filament, Library, READINGS_TO_AGREE, Reading, Taken, agreement, color_difference};
+use photogen_io::start::{Better, MEASURED, Source, calibration_beside, polymaker};
 use photogen_io::{hueforge_library_path, import_library, own_library_path, read_library, save_library};
 
 use crate::td1s::{Listener, MeterArgs, Next, typed_lines, words};
@@ -70,6 +71,20 @@ enum Action {
     Remove {
         /// Any unambiguous part of "Brand Name"
         filament: String,
+    },
+    /// Bring filaments' colors and TDs up to a better source: the maker's
+    /// published values, for the filaments of Polymaker's list, which
+    /// ships with the tool, or the settled TD of TD1S readings where the
+    /// maker lists no such filament. Says what would change; --apply
+    /// changes it. Filaments measured from a chart keep planning with
+    /// their measurements
+    Update {
+        /// Only these filaments, each any unambiguous part of "Brand
+        /// Name" [default: every filament with a better value]
+        filaments: Vec<String>,
+        /// Write the changes to the library
+        #[arg(long)]
+        apply: bool,
     },
     /// Read filaments with a BIQU AJAX TD1S, one after another. Each spool
     /// is read until enough of its readings agree; every reading is kept,
@@ -145,6 +160,31 @@ fn beside(agreed: &Agreement, f: &Filament) -> String {
 /// The library at `path`, or an empty one if nothing is there yet.
 fn open(path: &Path) -> Result<Library> {
     if path.exists() { read_library(path) } else { Ok(Library::default()) }
+}
+
+/// A better value in a line: what the filament has, what it would take,
+/// and from where.
+fn better_words(b: &Better, library: &Library, maker: &str) -> String {
+    let label = format!("{} {}", b.brand, b.name);
+    let label = label.trim();
+    let Some(f) = library.position(&b.brand, &b.name).map(|at| &library.filaments[at]) else {
+        return label.to_string();
+    };
+    let mut changes = Vec::new();
+    if let Some(color) = b.color {
+        changes.push(format!("{} -> {}", to_hex(f.color), to_hex(color)));
+    }
+    if let Some((td_mm, _)) = b.td {
+        changes.push(format!("TD {} -> {td_mm}", f.td_mm));
+    }
+    let from = match (&b.published_as, b.td) {
+        (Some(theirs), _) if theirs == label => format!("{maker}'s published values"),
+        (Some(theirs), _) => format!("{maker}'s published values for {theirs}"),
+        (None, Some((_, Source::Meter))) => format!("its TD1S readings; {maker} lists no such filament"),
+        (None, _) => String::new(),
+    };
+    let charted = if b.measured { "; measured from a chart, so plans stay as they are" } else { "" };
+    format!("{label}: {}  ({from}{charted})", changes.join(", "))
 }
 
 fn line(f: &Filament) -> String {
@@ -330,6 +370,46 @@ pub fn run(command: &LibraryCommand) -> Result<()> {
             let removed = mine.filaments.remove(index);
             save_library(&mine, &path).with_context(|| format!("removing {}", removed.label()))?;
             println!("Removed {}", removed.label());
+        }
+        Action::Update { filaments, apply } => {
+            let mut mine = open(&path)?;
+            let asked: Vec<usize> = filaments.iter().map(|q| mine.find(q)).collect::<Result<_, _>>()?;
+            // The filaments measured from charts are found in the maker's
+            // list by their measurements, whatever a library calls them.
+            let beside = calibration_beside(&path);
+            let measured = match beside.exists() {
+                true => std::fs::read_to_string(&beside).with_context(|| format!("reading {}", beside.display()))?,
+                false => MEASURED.to_string(),
+            };
+            mine.apply_calibration(&measured)?;
+            let list = polymaker();
+            let wanted = |b: &Better| asked.is_empty() || asked.iter().any(|&at| mine.position(&b.brand, &b.name) == Some(at));
+            let better: Vec<Better> = list.better_values(&mine).into_iter().filter(wanted).collect();
+            if better.is_empty() {
+                println!(
+                    "Nothing to change: {} already {} {}'s published values where it lists them, and no TD1S reading gives a TD where it does not",
+                    if asked.is_empty() { "the library's filaments".to_string() } else { "these".to_string() },
+                    if asked.len() == 1 { "has" } else { "have" },
+                    list.owner
+                );
+                return Ok(());
+            }
+            for b in &better {
+                println!("{}", better_words(b, &mine, &list.owner));
+                if *apply {
+                    b.take(&mut mine)?;
+                }
+            }
+            let count = match better.len() {
+                1 => "1 filament".to_string(),
+                n => format!("{n} filaments"),
+            };
+            if *apply {
+                save_library(&mine, &path)?;
+                println!("Changed {count} in {}", path.display());
+            } else {
+                println!("{count} would change in {}. Pass --apply to change them, with names to change only some.", path.display());
+            }
         }
         Action::Read { filaments, take_td, take, agree, meter } => {
             let taken = match (take_td, take) {

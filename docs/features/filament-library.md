@@ -11,19 +11,55 @@ the command line and the desktop screen; the user has read 20 filaments
 with it, and since two of one spool's first eight readings were far off, a
 filament takes a value from it only once three readings agree, its TD
 alone or its color too. Its TD agrees with the charts and with
-Polymaker's; its color is not a thick sample's. Someone
+Polymaker's; its color is not a thick sample's. A library's filaments can
+be brought up to the maker's published values, or a meter's TD where the
+maker lists none, each change listed first. Someone
 with no library is taken by a set-up guide to HueForge's library or to
 Polymaker's published colors and TDs for 193 filaments, which ship inside
 the tool, and ticks the ones they have.
 **Code:** `filament.rs`, `suggest.rs`; library files, Polymaker's list
-(`data/polymaker.json`, with a note beside it) and starting a library
-(`start.rs`) in `photogen-io`; the
-meter in `photogen-td1s`; CLI `filaments`, `library` (with `read`), `td1s`
+(`data/polymaker.json`, with a note beside it), starting a library and
+better values for one (`start.rs`) in `photogen-io`; the
+meter in `photogen-td1s`; CLI `filaments`, `library` (with `read` and `update`), `td1s`
 and `suggest`; in the app, `library.rs`, `suggestions.rs`,
 `app/filaments.rs`, `app/meter.rs` and `app/wizard.rs`.
 
 ## How it works
 
+- **Which values to trust.** A filament's color and TD can come from four
+  places, and what the charts showed of each ([findings](../findings.md),
+  2026-12-17, eight charted filaments) orders them:
+
+  | | Best | | | Last |
+  |---|---|---|---|---|
+  | Color | a chart's measured optics | the maker's published color | a library's (HueForge's) | a TD1S's |
+  | TD | a chart's measured optics | the maker's published TD | a TD1S's settled TD | a library's (HueForge's) |
+
+  A chart replaces color and TD both: planning uses its measured optics
+  and reads neither. The maker's values come next for both. For TD the
+  meter and the maker are as good as each other against the charts; the
+  maker's goes first because the charts side with it on two of the three
+  translucents where they part, the meter reads the most opaque colors at
+  the bottom of its scale, and a published color and TD belong together.
+  The meter's TD comes before a library's older one and is the only TD
+  for a filament no maker's list has. The meter's color is last: it is
+  the color of light through the strand.
+- **Bringing a library up to them.** `photogen library update`, and
+  "Update values…" in the screen's library window ([UI](ui.md)), list the
+  filaments of the user's library whose color or TD would change by that
+  order (`Published::better_values`): the maker's published color and TD
+  for a filament the maker's list has, and the settled TD of its TD1S
+  readings, never their color, for one it has not. A filament is taken
+  for the maker's when its brand and name are, when it is a PolyTerra
+  color the list has as "Matte" or "Satin" of that name, when it carries
+  the same measured optics, or when it is filed under the maker's name as
+  brand; never by its name alone (`Published::entry_for`). Nothing
+  changes until asked: the command says what would change and `--apply`
+  changes it, for every filament or the ones named. A charted filament is
+  listed and marked: its swatch and listed TD change, its plans do not.
+  Readings and the owned flag stay. A value the user typed by hand cannot
+  be told from one that came with a library, so it is offered a change
+  like any other, which is why each is listed first.
 - **The user's own library.** A JSON file of photogen's own: brand, name,
   material, color, TD and owned flag for each filament, and any readings
   of it by a TD1S meter (see [TD1S](#td1s) below), kept as
@@ -173,9 +209,9 @@ and `suggest`; in the app, `library.rs`, `suggestions.rs`,
   filament's color, a grey would be blue (#80a2f2) and white #ffffff.
   Taking the TD alone leaves the color; taking both is for a filament
   with no published color, and says so.
-- **The user's library holds HueForge's values where Polymaker's are
-  better** (its PolyTerra colors and two translucents); nothing brings a
-  filament's values up to the maker's list once it is in the library.
+- **Updating cannot tell a typed value from an old one**, and it knows
+  one maker: a filament of another maker's gets only a meter's TD. It
+  rests on eight charted filaments, all Polymaker's.
 - The only maker's list that ships is Polymaker's, and only its lines
   with a published TD: its PolyLite, PolyMax, ABS, PETG, TPU and other
   lines have none in the sheet and are left out. Its figures are the
@@ -359,7 +395,7 @@ color still needs a chart, or a way to measure a thick sample.
 - [x] The eight charted filaments read with the TD1S and compared with their measured optics
 - [x] A settled reading taken as a filament's TD alone, its color left as it is unless asked for
 - [x] Polymaker's published values compared with the meter's and the charts'
-- [ ] A way to bring owned filaments' colors and TDs up to the maker's published values, the charted ones aside
+- [x] A library's filaments brought up to the maker's published color and TD, or a meter's TD where the maker lists none, listed first and changed only when asked (`photogen library update`)
 - [ ] TD1S readings per spool rather than per product, if batches turn out to differ
 - [x] Say which one filament of Polymaker's list would improve an image's best set most, and by how much
 - [x] Say what kind of filament, a color and a TD from any maker, would improve it most

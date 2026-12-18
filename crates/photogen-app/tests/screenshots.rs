@@ -1350,6 +1350,29 @@ fn library_with_td1s() {
     save(&mut harness, "library-td1s-add");
     harness.state_mut().close_windows();
     harness.run_steps(2);
+
+    // The filaments offered Polymaker's published values, or the TD their
+    // TD1S readings settle on, then all of them taken.
+    harness.state_mut().open_update_values();
+    harness.run_steps(6);
+    let offered = harness.state().update_rows();
+    for (b, _) in &offered {
+        println!("offered {} {}: color {:?}, TD {:?}, as {:?}, measured {}", b.brand, b.name, b.color, b.td, b.published_as, b.measured);
+    }
+    save(&mut harness, "library-update");
+    if let Some((first, _)) = offered.first() {
+        harness.state_mut().take_updates();
+        let taken = |app: &App| {
+            let library = app.library().unwrap();
+            let f = &library.filaments[library.position(&first.brand, &first.name).unwrap()];
+            first.td.is_none_or(|(td_mm, _)| f.td_mm == td_mm) && first.color.is_none_or(|c| f.color == c)
+        };
+        step_until(&mut harness, Duration::from_secs(20), taken);
+        harness.state_mut().open_library_window(false);
+        harness.run_steps(4);
+        save(&mut harness, "library-update-done");
+        println!("left to offer once taken: {}", harness.state().library().map_or(0, |l| photogen_io::start::polymaker().better_values(l).len()));
+    }
     println!("library written to {}", path.display());
 }
 

@@ -241,6 +241,7 @@ Made by the user:
 | 2026-12-17 | The suggestions say what could be bought: one filament of Polymaker's list, and a hypothetical kind ("a high-TD red") to look for from other brands. "Nothing helps much" is a valued answer. |
 | 2026-12-17 | The sheet of filament changes speaks of the slicer's filament numbers, not the printer's toolheads: which toolhead each number prints from is chosen when the print is sent, and the sheet should tell users they have that freedom. |
 | 2026-12-17 | Taking a TD1S reading is split in two: its TD alone, or its color and TD. The meter's color is far off a filament's printed color, but a reading is better than nothing where no color is published. |
+| 2026-12-17 | Which source to trust for a filament's color: a chart, then the maker's published color, then HueForge's, then the TD1S's; the order for TD may differ. A library gets a way to be brought up to the better values, where they are an improvement. |
 
 Open, waiting on the user:
 
@@ -256,11 +257,12 @@ Open, waiting on the user:
   has; a framed print shows only the print's own filaments' swatches;
   the 3MF carries the pauses without claiming to be a slicer's file,
   which Snapmaker Orca and OrcaSlicer read and Bambu Studio does not.
-- Whether the user's library should take Polymaker's published values
-  for filaments that are not charted: it holds HueForge's, and where the
-  two differ Polymaker's are nearer the charts and the meter
-  ([filament library](features/filament-library.md);
-  [findings](findings.md), 2026-12-17). Recommended; nothing does it yet.
+- The order of sources for a filament's TD, chosen by the agent: a
+  chart, then the maker's published TD, then the TD1S's, then a
+  library's. The meter and the maker tie against the charts; the other
+  way round would take the user's own spool's reading before the
+  maker's figure ([filament library](features/filament-library.md);
+  [findings](findings.md), 2026-12-17).
 - Whether a level's edge should be softened in its drop as well as its
   course: the course is a smooth curve since 2026-12-17, the drop a
   vertical wall. A bevel would put color on a slope and bring several

@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use photogen_core::color::parse_hex;
-use photogen_core::filament::{Filament, Library};
+use photogen_core::filament::{Agreement, Filament, Library};
 use serde::Deserialize;
 
 /// The project's own measurements, as the tool was built with them.
@@ -151,12 +151,121 @@ impl Published {
             .collect()
     }
 
+    /// The maker's filament that `filament` of someone's library is, if it
+    /// is one: of the same brand and name; a PolyTerra color under the name
+    /// it is sold by now ("Matte Charcoal Black"); one this project
+    /// measured, found by its measured optics, which `calibration.json`
+    /// ties to its names by hand; or one filed under the maker's own name
+    /// as brand. Never by its name alone, which other makers share.
+    pub fn entry_for(&self, filament: &Filament) -> Option<&PublishedFilament> {
+        let named = |name: &str| {
+            let mut found = self.filaments.iter().filter(|p| p.filament.name.eq_ignore_ascii_case(name));
+            found.next().filter(|_| found.next().is_none())
+        };
+        let same = self.filaments.iter().find(|p| p.filament.brand == filament.brand && p.filament.name.eq_ignore_ascii_case(&filament.name));
+        let renamed = || match filament.brand.as_str() {
+            "PolyTerra" => named(&format!("Matte {}", filament.name)).or_else(|| named(&format!("Satin {}", filament.name))),
+            _ => None,
+        };
+        let measured = || self.filaments.iter().find(|p| filament.measured.is_some() && p.filament.measured == filament.measured);
+        let makers_own = || named(&filament.name).filter(|_| filament.brand == self.owner);
+        same.or_else(renamed).or_else(measured).or_else(makers_own)
+    }
+
+    /// The values the filaments of `library` could take in place of their
+    /// own, from a better source, for those that would change. By what
+    /// this project's charts showed of each source (docs/findings.md,
+    /// 2026-12-17):
+    ///
+    /// - **color**: the maker's published color, in place of whatever the
+    ///   library holds. A TD meter's color is never taken: it is the color
+    ///   of light through the strand.
+    /// - **TD**: the maker's published TD; where the maker lists no such
+    ///   filament, the settled TD of its meter readings, unless that is
+    ///   the meter's ceiling.
+    ///
+    /// A filament measured from a chart is listed too, and marked: its
+    /// color and TD change what is shown, and planning keeps its measured
+    /// optics. Nothing here knows a value typed by hand from one that came
+    /// with a library, so the list is for the user to choose from.
+    pub fn better_values(&self, library: &Library) -> Vec<Better> {
+        library
+            .filaments
+            .iter()
+            .filter_map(|f| {
+                let entry = self.entry_for(f);
+                let settled = || f.agreement().filter(Agreement::settled).filter(|a| a.td_mm < photogen_core::filament::METER_CEILING_MM);
+                let (color, td) = match entry {
+                    Some(p) => (Some(p.filament.color), Some((p.filament.td_mm, Source::Published))),
+                    None => (None, settled().map(|a| (a.td_mm, Source::Meter))),
+                };
+                let color = color.filter(|&c| c != f.color);
+                let td = td.filter(|&(td_mm, _)| td_mm != f.td_mm);
+                (color.is_some() || td.is_some()).then(|| Better {
+                    brand: f.brand.clone(),
+                    name: f.name.clone(),
+                    color,
+                    td,
+                    published_as: entry.map(|p| p.filament.label()),
+                    measured: f.measured.is_some(),
+                })
+            })
+            .collect()
+    }
+
     /// Whether `filament` is one of these, with the values the maker gives.
     pub fn holds(&self, filament: &Filament) -> bool {
         self.filaments.iter().any(|p| {
             let p = &p.filament;
             p.brand == filament.brand && p.name == filament.name && p.color == filament.color && p.td_mm == filament.td_mm
         })
+    }
+}
+
+/// Where a better value for a filament comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// The maker's published list.
+    Published,
+    /// The settled value of the filament's TD meter readings.
+    Meter,
+}
+
+/// A color and a TD that a filament of someone's library could take in
+/// place of its own, from [`Published::better_values`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct Better {
+    /// The filament of the library, by its brand and name there.
+    pub brand: String,
+    pub name: String,
+    /// The color to take, where the maker publishes one that differs.
+    pub color: Option<[u8; 3]>,
+    /// The TD to take, where it differs, and whose it is.
+    pub td: Option<(f64, Source)>,
+    /// The maker's filament it was taken for, as "Brand Name".
+    pub published_as: Option<String>,
+    /// Measured from a chart: planning keeps its measured optics, and the
+    /// change shows only in its swatch and its listed TD.
+    pub measured: bool,
+}
+
+impl Better {
+    /// Gives `library`'s filament these values. Refused, with the library
+    /// as it was, when it has no such filament or the values could not be
+    /// planned with.
+    pub fn take(&self, library: &mut Library) -> Result<()> {
+        let label = format!("{} {}", self.brand, self.name);
+        let at = library.position(&self.brand, &self.name).with_context(|| format!("the library has no {}", label.trim()))?;
+        let mut changed = library.filaments[at].clone();
+        if let Some(color) = self.color {
+            changed.color = color;
+        }
+        if let Some((td_mm, _)) = self.td {
+            changed.td_mm = td_mm;
+        }
+        changed.check()?;
+        library.filaments[at] = changed;
+        Ok(())
     }
 }
 
@@ -321,6 +430,86 @@ mod tests {
         let again: Vec<Filament> = names.iter().map(|q| pick(&back, q)).collect();
         let replanned = run(&image, &Maps::default(), &again, &settings).unwrap();
         assert_eq!(planned.plan.stacks, replanned.plan.stacks);
+    }
+
+    fn filament(brand: &str, name: &str, color: [u8; 3], td_mm: f64) -> Filament {
+        Filament { brand: brand.into(), name: name.into(), material: "PLA".into(), color, td_mm, owned: true, measured: None, readings: Vec::new() }
+    }
+
+    fn reading(td_mm: f64, color: [u8; 3], n: u32) -> photogen_core::filament::Reading {
+        photogen_core::filament::Reading { td_mm, color, taken: format!("2026-12-17T10:00:0{n}Z"), line: format!("{n},,,,{td_mm},0") }
+    }
+
+    #[test]
+    fn a_librarys_filaments_are_offered_the_makers_values_and_a_meters_td_where_there_are_none() {
+        let list = polymaker();
+        // As a library brought in from HueForge's holds them.
+        let mut library = Library::default();
+        for f in [
+            filament("PolyTerra", "Army Dark Green", [0x51, 0x52, 0x34], 1.8),
+            filament("PolyTerra", "Sunrise Orange", [0xf7, 0x8e, 0x0e], 2.0),
+            filament("Panchroma", "Translucent Cyan", [0x08, 0xab, 0xfb], 5.3),
+            filament("Panchroma", "Yellow", [0xff, 0xe8, 0x00], 4.3),
+            filament("Polymaker", "Translucent Magenta", [0xd9, 0x3b, 0x90], 7.0),
+            filament("Polysonic", "PLA Pro Red", [0xe6, 0x22, 0x16], 1.0),
+            filament("Polysonic", "PLA Pro Grey", [0x73, 0x76, 0x7d], 1.0),
+            filament("Acme", "Yellow", [0xff, 0xff, 0x00], 6.0),
+        ] {
+            library.add(f).unwrap();
+        }
+        // A meter's readings: of a filament the maker lists, and of two it
+        // does not, one of them at the meter's ceiling.
+        for (at, td) in [(1, 9.0), (5, 1.8), (6, 100.0)] {
+            for n in 0..3 {
+                library.filaments[at].record(reading(td, [0xa3, 0x20, 0x2f], n));
+            }
+        }
+        library.apply_calibration(MEASURED).unwrap();
+        assert!(library.filaments[0].measured.is_some() && library.filaments[4].measured.is_some());
+
+        let better = list.better_values(&library);
+        let of = |name: &str| better.iter().find(|b| b.name == name);
+        // A PolyTerra color takes its Panchroma Matte entry's values, a
+        // charted one too, marked as such.
+        let green = of("Army Dark Green").unwrap();
+        assert_eq!((green.color, green.td, green.measured), (Some([0x5f, 0x62, 0x44]), Some((0.1, Source::Published)), true));
+        assert_eq!(green.published_as.as_deref(), Some("Panchroma Matte Army Dark Green"));
+        // The maker's TD is taken before the meter's, and the meter's
+        // color never.
+        let orange = of("Sunrise Orange").unwrap();
+        assert_eq!((orange.color, orange.td, orange.measured), (Some([0xf8, 0x8b, 0x17]), Some((2.9, Source::Published)), false));
+        // Only what differs: the color is the maker's already.
+        let cyan = of("Translucent Cyan").unwrap();
+        assert_eq!((cyan.color, cyan.td), (None, Some((8.0, Source::Published))));
+        // One with the maker's values already is not listed, and one found
+        // by its measured optics under another brand is.
+        assert!(of("Yellow").is_none());
+        assert_eq!(of("Translucent Magenta").unwrap().td, Some((7.8, Source::Published)));
+        // Where the maker lists none, the meter's settled TD and no color,
+        // unless it is the meter's ceiling.
+        let red = of("PLA Pro Red").unwrap();
+        assert_eq!((red.color, red.td, red.published_as.as_deref()), (None, Some((1.8, Source::Meter)), None));
+        assert!(of("PLA Pro Grey").is_none());
+        // Another maker's filament of a name the list has is left alone.
+        assert!(list.entry_for(&library.filaments[7]).is_none());
+        assert_eq!(better.len(), 5);
+
+        // Taken, each has those values, keeps its readings and optics, and
+        // nothing more is offered.
+        let before = library.clone();
+        for b in &better {
+            b.take(&mut library).unwrap();
+        }
+        let now = |name: &str| library.filaments.iter().find(|f| f.name == name).unwrap();
+        assert_eq!((now("Army Dark Green").color, now("Army Dark Green").td_mm), ([0x5f, 0x62, 0x44], 0.1));
+        assert_eq!((now("PLA Pro Red").color, now("PLA Pro Red").td_mm, now("PLA Pro Red").readings.len()), ([0xe6, 0x22, 0x16], 1.8, 3));
+        assert_eq!(now("Army Dark Green").measured, before.filaments[0].measured);
+        assert_eq!((now("PLA Pro Grey"), now("Yellow")), (&before.filaments[6], &before.filaments[3]));
+        assert!(list.better_values(&library).is_empty());
+        assert!(!list.holds(now("Sunrise Orange")), "its brand and name are still the library's");
+        // A filament that is gone is refused.
+        let gone = Better { name: "Teal".into(), ..better[0].clone() };
+        assert!(gone.take(&mut library).is_err());
     }
 
     #[test]

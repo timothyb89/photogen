@@ -3183,6 +3183,153 @@ mod tests {
         assert_eq!(calls.borrow().meter_stops, 1);
     }
 
+    /// A library as one brought in from HueForge's holds Polymaker's
+    /// filaments, two charted, and one of another maker read with a TD1S.
+    fn library_to_update() -> Library {
+        let filament = |brand: &str, name: &str, color: [u8; 3], td_mm: f64| Filament {
+            brand: brand.into(),
+            name: name.into(),
+            material: "PLA".into(),
+            color,
+            td_mm,
+            owned: true,
+            measured: None,
+            readings: Vec::new(),
+        };
+        let mut library = Library {
+            filaments: vec![
+                filament("PolyTerra", "Army Dark Green", [0x51, 0x52, 0x34], 1.8),
+                filament("PolyTerra", "Sunrise Orange", [0xf7, 0x8e, 0x0e], 2.0),
+                filament("Panchroma", "Translucent Cyan", [0x08, 0xab, 0xfb], 5.3),
+                filament("Acme", "Yellow", [0xff, 0xff, 0x00], 6.0),
+                filament("Polysonic", "PLA Pro Red", [0xe6, 0x22, 0x16], 1.0),
+            ],
+        };
+        for n in 0..3 {
+            library.filaments[4].record(meter_reading(1.8, [0xa3, 0x20, 0x2f], n));
+        }
+        // As the host reads it, with the calibration laid over it.
+        read_back(&library)
+    }
+
+    #[test]
+    fn filaments_take_better_values_only_where_ticked_and_a_changed_one_is_planned_again() {
+        let calls = Rc::new(RefCell::new(Calls::default()));
+        let startup = Startup {
+            image: Some("frog.jpg".into()),
+            filaments: vec!["sunrise orange".into(), "army dark green".into()],
+            ..Startup::default()
+        };
+        let mut app = App::new(Box::new(Fake(calls.clone())), None, startup);
+        let ctx = egui::Context::default();
+        let library = library_to_update();
+        answer(&calls, own_library(library.filaments.clone()));
+        let image = image(60, 45);
+        answer(&calls, Event::Image { path: "frog.jpg".into(), preview: pictures::color_image(&image), image: Arc::new(image) });
+        frame(&ctx, &mut app, 0.0);
+        frame(&ctx, &mut app, 0.5);
+        let job = calls.borrow().jobs[0].clone();
+        answer(&calls, planned(&job));
+        frame(&ctx, &mut app, 0.55);
+        let planned = calls.borrow().jobs.len();
+        // The library on screen carries the calibration, so the charted
+        // filament is known for one.
+        assert!(app.library().unwrap().filaments[0].measured.is_some());
+
+        app.open_update_values();
+        frame(&ctx, &mut app, 0.6);
+        assert!(app.manage.open && app.manage.updating.is_some());
+        let rows = app.update_rows();
+        let offered: Vec<(&str, bool)> = rows.iter().map(|(b, on)| (b.name.as_str(), *on)).collect();
+        assert_eq!(
+            offered,
+            [("Army Dark Green", true), ("Sunrise Orange", true), ("Translucent Cyan", true), ("PLA Pro Red", true)],
+            "every one ticked; the yellow Polymaker does not list, and has no readings, is not offered"
+        );
+        let words: Vec<String> = rows.iter().map(|(b, _)| filaments::better_source(b)).collect();
+        assert_eq!(
+            words,
+            [
+                "Polymaker's published values for Panchroma Matte Army Dark Green",
+                "Polymaker's published values for Panchroma Matte Sunrise Orange",
+                "Polymaker's published values",
+                "its TD1S readings (Polymaker lists none)",
+            ]
+        );
+        // The green and the cyan were measured from charts.
+        assert_eq!(rows.iter().map(|(b, _)| b.measured).collect::<Vec<_>>(), [true, false, true, false]);
+
+        // The cyan unticked, the rest taken in one change and one write.
+        app.tick_update("Panchroma", "Translucent Cyan", false);
+        assert_eq!(app.update_rows().iter().filter(|(_, on)| *on).count(), 3);
+        app.take_updates();
+        assert!(app.manage.updating.is_none(), "the window closes once its change is made");
+        assert_eq!(calls.borrow().saved.len(), 1);
+        let (saved, path) = written(&calls);
+        assert_eq!(path, PathBuf::from(MINE));
+        let now = |name: &str| {
+            let f = saved.filaments.iter().find(|f| f.name == name).unwrap();
+            (to_hex(f.color), f.td_mm, f.readings.len())
+        };
+        assert_eq!(now("Army Dark Green"), ("#5f6244".into(), 0.1, 0));
+        assert_eq!(now("Sunrise Orange"), ("#f88b17".into(), 2.9, 0));
+        assert_eq!(now("Translucent Cyan"), ("#08abfb".into(), 5.3, 0), "unticked, as it was");
+        assert_eq!(now("PLA Pro Red"), ("#e62216".into(), 1.8, 3), "the meter's TD, its color and readings as they were");
+        assert_eq!(now("Yellow"), ("#ffff00".into(), 6.0, 0));
+
+        answer(&calls, Event::LibrarySaved(Ok(path)));
+        answer(&calls, own_library(read_back(&saved).filaments));
+        frame(&ctx, &mut app, 0.7);
+        let said = app.manage.said.clone().unwrap();
+        assert_eq!(
+            said,
+            (
+                false,
+                "Updated 3 filaments: 2 to Polymaker's published values and 1 to the settled TD of its TD1S readings \
+                 (the one measured from a chart plans as before); saved to settings/library.json"
+                    .to_string()
+            )
+        );
+        // The orange printed with changed: planned again with its new values.
+        frame(&ctx, &mut app, 1.4);
+        assert_eq!(calls.borrow().jobs.len(), planned + 1, "new values are planned with");
+        let replanned = calls.borrow().jobs.last().unwrap().clone();
+        let orange = replanned.set.iter().find(|f| f.name == "Sunrise Orange").unwrap();
+        assert_eq!((orange.color, orange.td_mm), ([0xf8, 0x8b, 0x17], 2.9));
+        // What was left is still offered, and only that.
+        app.open_update_values();
+        let left: Vec<String> = app.update_rows().iter().map(|(b, _)| b.name.clone()).collect();
+        assert_eq!(left, ["Translucent Cyan"]);
+        app.close_windows();
+        assert!(app.update_rows().is_empty());
+    }
+
+    #[test]
+    fn better_values_taken_from_hueforges_library_make_ones_own_and_a_file_only_read_refuses_them() {
+        let calls = Rc::new(RefCell::new(Calls { hueforge: Some("hueforge.json".into()), ..Calls::default() }));
+        let mut app = App::new(Box::new(Fake(calls.clone())), None, Startup::default());
+        let ctx = egui::Context::default();
+        answer(&calls, hueforge_library(library_to_update().filaments));
+        frame(&ctx, &mut app, 0.0);
+        assert!(matches!(app.library_target(), Target::MakeOwn { .. }));
+        app.open_update_values();
+        assert_eq!(app.update_rows().len(), 4);
+        app.take_updates();
+        // As any first change: the user's own library, made from all of it.
+        let (saved, path) = written(&calls);
+        assert_eq!((saved.filaments.len(), path), (5, MINE.into()));
+        assert!(app.manage.updating.is_none());
+
+        // Opened on purpose, it is only read: refused, and nothing written.
+        app.saving = None;
+        app.library_path = Some("hueforge.json".into());
+        app.open_update_values();
+        app.take_updates();
+        assert_eq!(calls.borrow().saved.len(), 1);
+        let refused = app.manage.updating.as_ref().and_then(|u| u.error.clone()).unwrap_or_default();
+        assert!(refused.contains("only read here"), "{refused}");
+    }
+
     #[test]
     fn in_a_browser_the_meter_is_not_listened_for() {
         let calls = Rc::new(RefCell::new(Calls { no_models: true, ..Calls::default() }));

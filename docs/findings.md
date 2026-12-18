@@ -4010,3 +4010,34 @@ form, `--use-td` and `--use` for `photogen library read`
 meter's color is of light through the strand. A new filament's form is
 still filled with both, there being nothing else to fill it with, and
 says to type a published color if there is one.
+
+## 2026-12-17: which source to trust for a color and a TD, and a library brought up to it
+
+**The user's decision**, from the two entries above: for color, a chart,
+then Polymaker's values, then HueForge's, then the TD1S's; for TD the
+order may differ; and a way to bring a library up to the better values
+"where it is actually an improvement".
+
+**The order for TD, the agent's choice from those entries:** a chart,
+then the maker's published TD, then the meter's settled TD, then a
+library's. The meter and the maker tie against the charts (4.0 and 4.1);
+the maker's goes first because the charts side with it on two of the
+three translucents where the two part, and the meter reads very opaque
+colors at the bottom of its scale. The meter's is ahead of a library's
+(4.0 against 4.6) and is all there is for a filament no list has.
+
+**Built:** `Published::better_values` and `photogen library update
+[NAMES] [--apply]`. Run without `--apply` on a copy of the user's library
+(26 filaments, 20 with readings), it offers 15 changes: Polymaker's
+values for 14 (the ten PolyTerra colors under their Panchroma Matte
+names, among them Army Dark Green from TD 1.8 to 0.1 and Cotton White
+from 2.5 to 4.1; Translucent Cyan 5.3 to 8, Translucent Yellow 9.2 to
+14, Translucent Natural 35 to 21 and Translucent Grey 10 to 11.5), five
+of them charted and marked as changing no plan, and the meter's TD for
+Polysonic PLA Pro Red (1 to 1.8), which Polymaker does not list.
+Polysonic PLA Pro Grey is not offered: its reading is the library's TD.
+The user's own library was not changed.
+
+Not measured: whether plans made from the updated values print nearer
+their predictions. The evidence is the eight charted filaments, for which
+planning does not use these values at all.

@@ -8,6 +8,7 @@ use photogen_core::recipe::StackConfig;
 
 use super::*;
 use crate::library::{self, Change, Form, LibraryFile, Target};
+use photogen_io::start::{Better, polymaker};
 use crate::suggestions::{Ask, Bought, SuggestJob, Suggested};
 use photogen_core::suggest::WORTHWHILE_GAIN;
 
@@ -67,6 +68,70 @@ pub(super) struct Manage {
     /// Whether the add form has said that typed-in values are a rough
     /// guide: it says so in the first one opened, once a run.
     pub(super) values_told: Told,
+    /// The window offering filaments better colors and TDs, while open.
+    pub(super) updating: Option<Updating>,
+}
+
+/// The window offering filaments better colors and TDs: which of them the
+/// user has unticked, and why the last update was refused.
+#[derive(Default)]
+pub(super) struct Updating {
+    /// By brand and name; every filament offered is ticked to begin with.
+    pub(super) unticked: Vec<(String, String)>,
+    pub(super) error: Option<String>,
+}
+
+impl Updating {
+    fn ticked(&self, b: &Better) -> bool {
+        !self.unticked.iter().any(|(brand, name)| *brand == b.brand && *name == b.name)
+    }
+}
+
+/// Where a better value comes from, in words: the maker's published
+/// values, naming the maker's filament where the library calls it
+/// otherwise, or the filament's own TD1S readings.
+pub(super) fn better_source(b: &Better) -> String {
+    let maker = &polymaker().owner;
+    let label = format!("{} {}", b.brand, b.name);
+    match &b.published_as {
+        Some(theirs) if theirs == label.trim() => format!("{maker}'s published values"),
+        Some(theirs) => format!("{maker}'s published values for {theirs}"),
+        None => format!("its TD1S readings ({maker} lists none)"),
+    }
+}
+
+/// What taking `better` did, in words, for saying it was done.
+fn updated_words(better: &[Better]) -> String {
+    let maker = &polymaker().owner;
+    let published = better.iter().filter(|b| b.published_as.is_some()).count();
+    let metered = better.len() - published;
+    let charted = better.iter().filter(|b| b.measured).count();
+    let mut said = match better {
+        [b] => {
+            let to = match b.published_as {
+                Some(_) => format!("{maker}'s published values"),
+                None => "the settled TD of its TD1S readings".to_string(),
+            };
+            format!("Updated {} to {to}", format!("{} {}", b.brand, b.name).trim())
+        }
+        _ => {
+            let mut parts = Vec::new();
+            if published > 0 {
+                parts.push(format!("{published} to {maker}'s published values"));
+            }
+            if metered > 0 {
+                parts.push(format!("{metered} to the settled TD of {} TD1S readings", if metered == 1 { "its" } else { "their" }));
+            }
+            format!("Updated {} filaments: {}", better.len(), parts.join(" and "))
+        }
+    };
+    match charted {
+        0 => {}
+        1 if better.len() == 1 => said += " (measured from a chart, it plans as before)",
+        1 => said += " (the one measured from a chart plans as before)",
+        n => said += &format!(" (the {n} measured from a chart plan as before)"),
+    }
+    said
 }
 
 /// A change or import being written.
@@ -263,6 +328,7 @@ impl App {
             Change::Record { brand, name, reading } => {
                 (format!("Kept the TD1S reading ({}) with {}", meter::reading_words(reading), named(brand, name)), None)
             }
+            Change::TakeBetter(better) => (updated_words(better), None),
             Change::UseSettled { brand, name, taken } => {
                 let settled = changed.filaments.iter().find(|f| f.brand == *brand && f.name == *name);
                 let said = match (taken, settled) {
@@ -322,6 +388,59 @@ impl App {
         self.manage.open = true;
         if adding {
             self.manage.form = Some(Form::new_filament());
+        }
+    }
+
+    /// The colors and TDs the filaments of the library on screen could take
+    /// from a better source, for those that would change.
+    fn better_values(&self) -> Vec<Better> {
+        self.library.as_ref().map_or_else(Vec::new, |library| polymaker().better_values(library))
+    }
+
+    /// Opens the window offering the library's filaments better colors
+    /// and TDs, every one ticked.
+    pub fn open_update_values(&mut self) {
+        self.manage.open = true;
+        self.manage.updating = Some(Updating::default());
+    }
+
+    /// What the update window offers now, each with whether it is ticked;
+    /// empty when it is closed.
+    pub fn update_rows(&self) -> Vec<(Better, bool)> {
+        let Some(updating) = &self.manage.updating else {
+            return Vec::new();
+        };
+        self.better_values()
+            .into_iter()
+            .map(|b| {
+                let on = updating.ticked(&b);
+                (b, on)
+            })
+            .collect()
+    }
+
+    /// Ticks or unticks the filament of this brand and name in the update
+    /// window.
+    pub fn tick_update(&mut self, brand: &str, name: &str, ticked: bool) {
+        if let Some(updating) = self.manage.updating.as_mut() {
+            updating.unticked.retain(|(b, n)| !(b == brand && n == name));
+            if !ticked {
+                updating.unticked.push((brand.to_string(), name.to_string()));
+            }
+        }
+    }
+
+    /// Gives the ticked filaments of the update window their better values,
+    /// in one change, and closes it; a refusal is shown in it.
+    pub fn take_updates(&mut self) {
+        let chosen: Vec<Better> = self.update_rows().into_iter().filter(|(_, on)| *on).map(|(b, _)| b).collect();
+        match self.change_library(Change::TakeBetter(chosen)) {
+            Ok(()) => self.manage.updating = None,
+            Err(e) => {
+                if let Some(updating) = self.manage.updating.as_mut() {
+                    updating.error = Some(e);
+                }
+            }
         }
     }
 
@@ -538,6 +657,7 @@ impl App {
         self.manage.open = false;
         self.manage.form = None;
         self.manage.removing = None;
+        self.manage.updating = None;
         self.close_level_filaments();
     }
 
@@ -907,8 +1027,10 @@ impl App {
         if !open {
             self.manage.form = None;
             self.manage.removing = None;
+            self.manage.updating = None;
         }
         self.form_window(ctx);
+        self.update_window(ctx);
     }
 
     fn library_contents(&mut self, ui: &mut Ui) {
@@ -920,6 +1042,17 @@ impl App {
             _ => true,
         });
         let shown_path = |p: &Path| p.display().to_string();
+        let better = self.better_values().len();
+        let maker = &polymaker().owner;
+        let why_no_update = match &target {
+            Target::ReadOnly { .. } => "This library is only read here: bring its filaments into your own library to change them".to_string(),
+            Target::Nowhere => self.nowhere(),
+            _ if better == 0 => format!(
+                "Nothing to update: every filament already has {maker}'s published color and TD where {maker} lists it, \
+                 and no TD1S readings settle on a TD for one it does not list"
+            ),
+            _ => "The library is being saved".to_string(),
+        };
         match &target {
             Target::Edit(path) => {
                 ui.label(format!("Your library, kept at {}.", shown_path(path)));
@@ -986,6 +1119,17 @@ impl App {
                     .clicked()
                 {
                     self.manage.form = Some(Form::new_filament());
+                }
+                if ui
+                    .add_enabled(target.editable() && better > 0, egui::Button::new("Update values…"))
+                    .on_hover_text(format!(
+                        "Bring filaments' colors and TDs up to {maker}'s published values, or to the TD their TD1S readings \
+                         settle on where {maker} lists none; you choose which"
+                    ))
+                    .on_disabled_hover_text(&why_no_update)
+                    .clicked()
+                {
+                    self.open_update_values();
                 }
                 if ui.button("Import…").on_hover_text("Bring filaments in from a library file: HueForge's or photogen's").clicked() {
                     self.host.pick(FileKind::ImportLibrary);
@@ -1155,6 +1299,160 @@ impl App {
         }
         if let Some((brand, name)) = read_into {
             self.read_meter_into(&brand, &name);
+        }
+    }
+
+    /// The window offering the library's filaments better colors and TDs,
+    /// one row each, to tick and take in one change.
+    fn update_window(&mut self, ctx: &egui::Context) {
+        if self.manage.updating.is_none() {
+            return;
+        }
+        let rows = self.update_rows();
+        let Some(library) = self.library.clone() else {
+            return;
+        };
+        let maker = polymaker().owner.clone();
+        let busy = self.saving.is_some();
+        let make_own = matches!(self.library_target(), Target::MakeOwn { .. });
+        let mut open = true;
+        let mut ticks = Vec::new();
+        let mut take = false;
+        let mut cancel = false;
+        egui::Window::new("Update filament values")
+            .id(egui::Id::unique("update filament values"))
+            .open(&mut open)
+            .collapsible(false)
+            .default_width(820.0)
+            .max_height(ctx.content_rect().height() - 140.0)
+            .default_pos(ctx.content_rect().center() - vec2(410.0, 220.0))
+            .show(ctx, |ui| {
+                let wrapped = |ui: &mut Ui, text: String| {
+                    ui.add(egui::Label::new(text).wrap());
+                };
+                let weak = |ui: &mut Ui, text: &str| {
+                    ui.add(egui::Label::new(RichText::new(text).weak()).wrap());
+                };
+                if rows.is_empty() {
+                    wrapped(
+                        ui,
+                        format!(
+                            "Nothing to update: every filament already has {maker}'s published color and TD where {maker} \
+                             lists it, and no TD1S readings settle on a TD for one it does not list."
+                        ),
+                    );
+                } else {
+                    wrapped(
+                        ui,
+                        format!(
+                            "These filaments could take a color and TD from a better source: {maker}'s published values where \
+                             {maker} lists the filament, or the TD its TD1S readings settle on where it does not. A TD1S's \
+                             color is of light through the strand, so it is never taken. A value typed in by hand looks the \
+                             same here as one that came with a library: untick any you want to keep."
+                        ),
+                    );
+                    if rows.iter().any(|(b, _)| b.measured) {
+                        weak(
+                            ui,
+                            "Filaments marked measured plan with their measurements from a printed chart, so their plans stay \
+                             as they are; only their swatch and listed TD change.",
+                        );
+                    }
+                    if make_own {
+                        weak(ui, "Updating makes your own library from HueForge's; HueForge's file is not changed.");
+                    }
+                    ui.add_space(4.0);
+                    egui::ScrollArea::vertical().id_salt("update rows").max_height(420.0).auto_shrink([false, true]).show(ui, |ui| {
+                        egui::Grid::new("update rows").num_columns(5).striped(true).spacing([14.0, 4.0]).show(ui, |ui| {
+                            ui.weak("Filament");
+                            ui.weak("Color");
+                            ui.weak("TD mm");
+                            ui.weak("From");
+                            ui.weak("");
+                            ui.end_row();
+                            for (b, ticked) in &rows {
+                                let Some(f) = library.position(&b.brand, &b.name).map(|at| &library.filaments[at]) else {
+                                    continue;
+                                };
+                                let label = f.label();
+                                let mut on = *ticked;
+                                let tick = ui.checkbox(&mut on, &label).on_hover_text("Untick to leave its color and TD as they are");
+                                if tick.changed() {
+                                    ticks.push((b.brand.clone(), b.name.clone(), on));
+                                }
+                                ui.horizontal(|ui| {
+                                    swatch(ui, f.color);
+                                    match b.color {
+                                        Some(new) => {
+                                            ui.label(to_hex(f.color));
+                                            ui.weak("to");
+                                            swatch(ui, new);
+                                            ui.label(to_hex(new));
+                                        }
+                                        None => {
+                                            ui.weak(format!("{}, as it is", to_hex(f.color)));
+                                        }
+                                    }
+                                });
+                                match b.td {
+                                    Some((td_mm, _)) => ui.label(format!("{} to {td_mm}", f.td_mm)),
+                                    None => ui.weak(format!("{}, as it is", f.td_mm)),
+                                };
+                                let from = ui.label(better_source(b));
+                                match &b.published_as {
+                                    Some(_) => from.on_hover_text(makers_figures_words()),
+                                    None => from.on_hover_text(
+                                        "The median of the TD1S readings kept with it that agree. Their color is not taken: \
+                                         it is the color of light through the strand",
+                                    ),
+                                };
+                                if b.measured {
+                                    ui.label(RichText::new("measured").small().strong()).on_hover_text(
+                                        "Measured from a printed chart: it plans with its measured optics, so plans stay as \
+                                         they are; only its swatch and listed TD change",
+                                    );
+                                } else {
+                                    ui.label("");
+                                }
+                                ui.end_row();
+                            }
+                        });
+                    });
+                }
+                if let Some(e) = self.manage.updating.as_ref().and_then(|u| u.error.as_ref()) {
+                    ui.colored_label(ui.visuals().error_fg_color, e);
+                }
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    let count = rows.iter().filter(|(_, on)| *on).count();
+                    if !rows.is_empty() {
+                        let words = match count {
+                            1 => "Update 1 filament".to_string(),
+                            n => format!("Update {n} filaments"),
+                        };
+                        take = ui
+                            .add_enabled(count > 0 && !busy, egui::Button::new(words))
+                            .on_hover_text("Give the ticked filaments these values, in one change to your library")
+                            .on_disabled_hover_text(match busy {
+                                true => "The library is being saved",
+                                false => "Tick the filaments to update",
+                            })
+                            .clicked();
+                    }
+                    cancel = ui.button("Cancel").on_hover_text("Close, changing nothing").clicked();
+                    if busy {
+                        ui.spinner();
+                    }
+                });
+            });
+        for (brand, name, on) in ticks {
+            self.tick_update(&brand, &name, on);
+        }
+        if take {
+            self.take_updates();
+        }
+        if !open || cancel {
+            self.manage.updating = None;
         }
     }
 

@@ -181,3 +181,63 @@ fn readings_from_the_meter_are_kept_and_taken_only_when_asked() {
     assert!(listed.lines().any(|l| l.contains("Test Black") && l.contains("(3 TD1S readings, not settled: 1 of 3 agree)")), "{listed}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A library as one brought in from HueForge holds Polymaker's filaments:
+/// a PolyTerra color under its old name and values, a translucent with an
+/// older TD, one with the maker's values already, another maker's filament
+/// of a name Polymaker has, and one Polymaker does not list.
+const OLDER: &str = r##"{"Filaments": [
+    {"Brand": "PolyTerra", "Name": "Army Dark Green", "Color": "#515234", "Transmissivity": 1.8, "Type": "PLA", "Owned": true},
+    {"Brand": "Panchroma", "Name": "Translucent Cyan", "Color": "#08abfb", "Transmissivity": 5.3, "Type": "PLA", "Owned": true},
+    {"Brand": "Panchroma", "Name": "Yellow", "Color": "#ffe800", "Transmissivity": 4.3, "Type": "PLA", "Owned": true},
+    {"Brand": "Acme", "Name": "Yellow", "Color": "#ffff00", "Transmissivity": 6, "Type": "PLA", "Owned": true},
+    {"Brand": "Polysonic", "Name": "PLA Pro Red", "Color": "#e62216", "Transmissivity": 1, "Type": "PLA", "Owned": true}
+]}"##;
+
+#[test]
+fn filaments_are_brought_up_to_the_makers_values_only_when_asked() {
+    let dir = std::env::temp_dir().join(format!("photogen-update-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("older.json"), OLDER).unwrap();
+    // Three readings of the red that agree, as a meter sends them.
+    let red: String = (0..3).map(|n| format!("clearScreen\nclearScreen\n5059114987{n},,,,1.8,A3202F\n")).collect();
+    std::fs::write(dir.join("red.txt"), red).unwrap();
+    said(&photogen(&["library", "import", "older.json"], &dir));
+    said(&photogen(&["library", "read", "pro red", "--replay", "red.txt"], &dir));
+    let file = dir.join("mine/library.json");
+    let before = std::fs::read_to_string(&file).unwrap();
+
+    // Said, not done: the maker's values where it lists the filament, a
+    // charted one marked, the meter's TD where it lists none, and nothing
+    // for a filament that has them or is another maker's.
+    let offered = said(&photogen(&["library", "update"], &dir));
+    assert!(
+        offered.contains(
+            "PolyTerra Army Dark Green: #515234 -> #5f6244, TD 1.8 -> 0.1  (Polymaker's published values for Panchroma Matte Army Dark Green; measured from a chart, so plans stay as they are)"
+        ),
+        "{offered}"
+    );
+    assert!(offered.contains("Panchroma Translucent Cyan: TD 5.3 -> 8  (Polymaker's published values; measured from a chart"), "{offered}");
+    assert!(offered.contains("Polysonic PLA Pro Red: TD 1 -> 1.8  (its TD1S readings; Polymaker lists no such filament)"), "{offered}");
+    assert!(!offered.contains("Yellow") && offered.contains("3 filaments would change") && offered.contains("--apply"), "{offered}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+
+    // One by name, then the rest; each keeps its readings.
+    let one = said(&photogen(&["library", "update", "pro red", "--apply"], &dir));
+    assert!(one.contains("Polysonic PLA Pro Red: TD 1 -> 1.8") && one.contains("Changed 1 filament in"), "{one}");
+    let listed = said(&photogen(&["filaments"], &dir));
+    assert!(listed.lines().any(|l| l.contains("PLA Pro Red") && l.contains("#e62216  TD 1.8") && l.contains("3 TD1S readings")), "{listed}");
+    assert!(listed.lines().any(|l| l.contains("Army Dark Green") && l.contains("#515234  TD 1.8")), "{listed}");
+    let rest = said(&photogen(&["library", "update", "--apply"], &dir));
+    assert!(rest.contains("Changed 2 filaments in") && !rest.contains("Pro Red"), "{rest}");
+    let listed = said(&photogen(&["filaments"], &dir));
+    assert!(listed.lines().any(|l| l.contains("Army Dark Green") && l.contains("#5f6244  TD 0.1")), "{listed}");
+    assert!(listed.lines().any(|l| l.contains("Translucent Cyan") && l.contains("#08abfb  TD 8")), "{listed}");
+    assert!(listed.lines().any(|l| l.contains("Acme Yellow") && l.contains("#ffff00  TD 6")), "{listed}");
+    // Then there is nothing left to change, and a name that is not there
+    // is refused.
+    assert!(said(&photogen(&["library", "update"], &dir)).contains("Nothing to change"));
+    refused_with(&photogen(&["library", "update", "teal"], &dir), "no filament matches");
+    let _ = std::fs::remove_dir_all(&dir);
+}

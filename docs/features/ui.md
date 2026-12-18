@@ -506,13 +506,35 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
   one click to use the value. In the add-a-filament form every reading is
   kept with the filament when saved, and the color and TD are filled once
   three agree; in a filament's form a reading is kept at once and, once
-  its readings settle, the form's "Use" puts the median in the fields for
-  Save. A reading with no filament to go to is shown with "Add a filament
+  its readings settle, the form's two buttons put the median in the
+  fields for Save. A reading with no filament to go to is shown with "Add a filament
   with it…".
   Readings are written one at a time, each after the last has been read
   back. A library changed only in its readings is not planned or ranked
   again. In a browser the meter is read over Web Serial (see "In a
   browser" above).
+- **"Update values…" in the library window** (`app/filaments.rs`:
+  `update_window`, `take_updates`; `library.rs`: `Change::TakeBetter`)
+  lists every filament that could take a better color or TD, by the
+  order of sources in [filament library](filament-library.md)
+  (`Published::better_values`): Polymaker's published color and TD where
+  Polymaker lists the filament, naming the maker's filament where the
+  library calls it otherwise (a PolyTerra color under its Panchroma Matte
+  name), or the settled TD of its TD1S readings where it lists none,
+  never the meter's color. Each row shows the filament, its swatch and
+  color now and the new one, its TD now and the new one, where the values
+  come from, and "measured" for a filament measured from a chart, which
+  keeps planning with its measurements. Every row starts ticked, and the
+  window says that a value typed by hand looks like any other here.
+  "Update N filaments" takes the ticked ones in one change, all or none,
+  and one save, as `photogen library update --apply` does, and a plan is
+  made again where a planned filament changed. On HueForge's own library
+  the first update makes the user's own, as any change does; a file
+  opened only to read refuses it. The button is disabled, saying why,
+  when nothing would change. The rows are worked out again each frame
+  from the library on screen, so a reading that arrives shows at once.
+  Seen in a picture (`out/app/library-update.png`, from the
+  `library_with_td1s` screenshot test), not used by hand or in a browser.
 - **The first run: the set-up guide** (`app/wizard.rs`, a window titled
   "Set up your printer and filaments"). It opens by itself when all three hold:
   nothing is remembered from an earlier run (the screen's saved state:
@@ -1230,6 +1252,8 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - [x] Suggestions for a level's own filaments, judged on its part of the picture
 - [x] Each level's set, the color error by level and each pause in the statistics and the status line, and no loading said where none prints the plan
 - [x] A switch for smoothing the levels' edges, beside the levels, sharing the cutout's setting
+- [x] A TD1S reading taken as a filament's TD alone or with its color, by two buttons in the meter's row and in a filament's form
+- [x] The library's filaments brought up to the maker's published values, or a meter's TD, from a window that lists each change with a tick
 - [x] The sheet of filament changes shown after an export that pauses, written beside the 3MF on the desktop and downloaded with it in a browser
 - [ ] Levels with filaments of their own made, raised and exported by hand with a mouse, on the desktop and in a real browser
 - [ ] Fast preview while a control moves, with reuse of palette, ramps and pieces between runs

@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use photogen_core::color::{parse_hex, to_hex};
 use photogen_core::filament::{Agreement, Filament, Library, READINGS_TO_AGREE, Reading, Taken, agreement};
+use photogen_io::start::Better;
 
 /// Where the library on screen came from.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -78,6 +79,10 @@ pub enum Change {
     /// of those that agree, as its TD, or as its color and TD; refused
     /// until enough agree.
     UseSettled { brand: String, name: String, taken: Taken },
+    /// Gives each of these filaments the color and TD offered it from a
+    /// better source, the maker's published values or its settled TD1S
+    /// readings: all of them, or none when one is refused.
+    TakeBetter(Vec<Better>),
 }
 
 /// `library` after `change`, or why the change is refused.
@@ -111,6 +116,14 @@ pub fn apply(library: &Library, change: &Change) -> Result<Library, String> {
         Change::Record { brand, name, reading } => changed.filaments[find(brand, name)?].record(reading.clone()),
         Change::UseSettled { brand, name, taken } => {
             changed.filaments[find(brand, name)?].use_settled(READINGS_TO_AGREE, *taken).map_err(|e| e.to_string())?;
+        }
+        Change::TakeBetter(better) => {
+            if better.is_empty() {
+                return Err("no filament was chosen to update".into());
+            }
+            for b in better {
+                b.take(&mut changed).map_err(|e| e.to_string())?;
+            }
         }
     }
     Ok(changed)
@@ -350,6 +363,38 @@ mod tests {
         assert_eq!((form.color, form.td_mm), ([128; 3], 1.0), "not from one reading, nor two");
         form.take_reading(Reading { td_mm: 3.7, color: [0x7b, 0x29, 0x38], ..reading.clone() });
         assert_eq!((form.color, form.td_mm, form.readings.len()), ([0x7a, 0x29, 0x38], 3.7, 4));
+    }
+
+    #[test]
+    fn better_values_are_taken_as_offered_all_or_none() {
+        use photogen_io::start::Source;
+        let library = library();
+        let better = |name: &str, color: Option<[u8; 3]>, td: Option<(f64, Source)>| Better {
+            brand: "Acme".into(),
+            name: name.into(),
+            color,
+            td,
+            published_as: None,
+            measured: false,
+        };
+        let both = better("Black", Some([1, 2, 3]), Some((0.4, Source::Published)));
+        let td_only = better("White", None, Some((4.2, Source::Meter)));
+        let taken = apply(&library, &Change::TakeBetter(vec![both.clone(), td_only.clone()])).unwrap();
+        let values = |l: &Library, at: usize| (l.filaments[at].color, l.filaments[at].td_mm);
+        assert_eq!(values(&taken, 0), ([1, 2, 3], 0.4));
+        // A TD alone leaves the color as it was.
+        assert_eq!(values(&taken, 1), ([10, 20, 30], 4.2));
+        assert_eq!(taken.filaments[1].owned, library.filaments[1].owned);
+        // Only what is asked: the other filament is as it was.
+        let one = apply(&library, &Change::TakeBetter(vec![td_only.clone()])).unwrap();
+        assert_eq!((values(&one, 0), values(&one, 1)), (values(&library, 0), ([10, 20, 30], 4.2)));
+        // A filament that is gone, or a TD no plan could use, refuses the
+        // whole change, the others with it.
+        let gone = better("Teal", None, Some((2.0, Source::Published)));
+        let refused = apply(&library, &Change::TakeBetter(vec![both.clone(), gone])).unwrap_err();
+        assert!(refused.contains("no Acme Teal"), "{refused}");
+        assert!(apply(&library, &Change::TakeBetter(vec![better("White", None, Some((0.0, Source::Meter))), both])).is_err());
+        assert!(apply(&library, &Change::TakeBetter(Vec::new())).is_err());
     }
 
     #[test]
