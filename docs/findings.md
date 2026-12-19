@@ -4269,3 +4269,57 @@ predictions are the model's from `calibration.json`.
 - **One exposure is not enough.** The level far from the chart is 0.3%
   of a reference well's and its noise as much again, so wells passing
   under 1% cannot be read.
+
+## 2026-12-19: the backlit chart 17 mm off the LEDs, five exposures
+
+The same chart (`out/backlit/cyan-yellow.3mf`) in a reprinted jig that
+adds 12 mm to the gap, about 17 mm in all, nothing between LEDs and
+chart, room dark. Raw files `IMG_0844`, `0840`, `0841`, `0842`, `0843` at
+1/500, 1/250, 1/125, 1/60 and 1/30 s. Read with a scratch script, not the
+tool: each pixel from the longest frame in which it is clear of the
+limit, frames scaled by the light they measure in common; wells placed
+from the lit area's corners; the mean of each well's middle half; the
+black-alone well taken off as zero; a smooth surface through the 38
+reference wells. A well's pass is its reading over that surface times
+what the model says a reference well (0.52 mm of Cotton White) passes, so
+these measure ratios to that white, not absolute light. Predictions are
+the model's from `calibration.json`.
+
+- **The frames agree.** Against 1/125 s the others hold 0.276, 0.493,
+  1.976 and 3.931 times the green light, where the shutter times say
+  0.25, 0.5, 2.08 and 4.17; the camera did not move (under 1.6 px of
+  half-size pixels).
+- **The light is even enough.** Reference wells differ 1.6 to 1 from
+  brightest to dimmest, smoothly: each is predicted from the others
+  within 3.2% (one standard deviation, worst 6%), against 26% at 5 mm.
+  Inside a reference well brightness varies 3.8% (the middle one). The
+  light through them is cool: red 0.90 and blue 1.47 of green under the
+  camera's white balance.
+- **Stacks up to 0.92 mm agree with the model.** In 24 wells with under
+  15% spread, the 63 readings predicted over 5% have a middle ratio of
+  1.01 to the model, a middle miss of a factor of 1.06, 1.10 rms, worst
+  1.4. That covers white alone, and cyan and yellow on white, under
+  white and mixed.
+- **Thicker stacks read low, and the wells are part of why.** Over
+  0.92 mm the middle ratio is 0.94. White alone passes 7.9% of green at
+  1.48 mm where 8.5% is predicted, 2.8% at 2.12 mm against 4.4%, and
+  1.0% at 2.76 mm against 2.3%; in blue 0.09% against 0.66%. But these
+  wells are brightest in the middle: a quarter to half way out the
+  2.76 mm well is at 69% of its middle and the 1.48 mm one at 81%, where
+  wells up to 0.52 mm are within 3%. Light spreads sideways and the
+  black walls take it, so how much of the shortfall is the filament is
+  not known.
+- **Thin clear wells still show the LEDs.** Cyan alone to 0.36 mm and
+  yellow alone to 0.52 mm vary 20 to 170% inside the well; one is at the
+  photo's limit even at 1/500 s.
+- **Blue through yellow is under the model**: 0.7% for four layers of
+  yellow on thin white where 1.7% is predicted, and 5.7% against 7.3%
+  for two.
+- **One layer of black leaks, as before**: 0.97% of green on thin white
+  against 0.28% predicted, uneven; two layers 0.013%.
+- **The zero is 0.43% of a reference well**, about 0.12% of the light,
+  so readings under about 0.2% mean nothing. Several read slightly below
+  zero.
+- **The panel's return cannot be told from these.** Fitted, it comes to
+  0.12 and changes the misses by under a hundredth; at 5 mm the same fit
+  gave 0.81 in far noisier light.

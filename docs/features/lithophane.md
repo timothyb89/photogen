@@ -5,10 +5,13 @@ is, with color from the same layered filaments.
 
 **Status:** begun. The model says what any stack passes and turns back,
 and `photogen backlit` writes a chart for measuring that on a light panel.
-The chart is printed and fits the jig; its first photo shows the light
-5 mm off the LEDs is too uneven to measure with, and does not contradict
-the model ([findings](../findings.md), 2026-12-18). The tool reads no
-backlit photo yet and plans nothing by transmitted light.
+The chart is printed and fits the jig. Photographed 17 mm off the LEDs in
+five exposures, its stacks up to 0.92 mm thick read within a factor of
+1.06 of the model (the middle miss), read by a scratch script
+([findings](../findings.md), 2026-12-19). Thicker wells lose light
+sideways into their black walls and thin clear ones show the LEDs, so
+neither is measured yet. The tool reads no backlit photo yet and plans
+nothing by transmitted light.
 **Code:** `optics.rs` (`Passage`), `backlit.rs` (the chart), CLI `backlit`.
 Planning will touch `recipe.rs` (`StackModel`), `relief.rs`, `capture.rs`
 and `job.rs`.
@@ -67,10 +70,15 @@ that the print itself changes. What the photo needs:
   diffuse and the same everywhere. The user finds a sheet of paper does
   not blend the LEDs and distance does. At 5 mm it is not enough for a
   chart: the LEDs are 12 mm apart, and identical wells differ by 4 to 1.
-  A gap of at least the LEDs' spacing, 15 mm or more, is the next try.
-- **Hide the LEDs themselves.** Thin clear filament shows them as points
-  that overexpose. A sheet of paper part-way up the gap makes them a glow
-  without changing what the chart stands on.
+  At 17 mm the chart's reference wells still differ 1.6 to 1 across the
+  plate, smoothly: a surface fitted through them predicts each within 3%.
+- **Hide the LEDs themselves.** Thin clear filament shows them as points,
+  at 17 mm as at 5 mm: wells of cyan or yellow alone under about 0.5 mm
+  vary by 20 to 170% within themselves and cannot be read. A sheet of
+  paper part-way up the gap, untried, should make the LEDs a glow without
+  changing what the chart stands on. A rear-lit print stands on white,
+  which hides them, so these wells matter only for fitting a filament's
+  own optics.
 - **Photograph a plain white card in the print's place**, with nothing
   else moved. A print gathers light from every direction behind it, so
   the bare LEDs as the camera sees them through an empty window are not
@@ -164,6 +172,13 @@ More than two colors do not fit one chart; black and white go on each.
 The first layer is thicker than the rest, so a stack cannot be turned
 over exactly on the chart.
 
+Wells of 8 mm between black walls serve stacks up to about 0.9 mm.
+Thicker ones spread light sideways into the walls: a well of 1.48 mm of
+white is at 81% of its middle a quarter of the way out, and one of
+2.76 mm at 69%, where thin wells stay within 3% out to half way. Their
+middles read low by an amount the model does not hold, so the chart does
+not yet measure thick stacks.
+
 The existing step charts can be photographed this way at once. Their
 white-backed rows are 2.6 mm thick and predicted to pass 0 to 11% per
 channel (the bare white 4.5%, 2.5% and 0.8% in red, green and blue), which
@@ -200,15 +215,22 @@ stacks a rear-lit print would be made of; the backlit chart does.
 
 ## Known limits
 
-- All figures here are the model's, from optics no backlit photo has
-  checked. Transmission separates absorption from scattering more sharply
-  than reflection does, so filaments that predict well front-lit may not
-  from behind.
+- The model's figures are checked by one set of photos, for stacks up to
+  0.92 mm of Cotton White, Translucent Cyan and Translucent Yellow: the
+  middle miss is a factor of 1.06 and the worst 1.4 among readings
+  predicted over 5%. Thicker stacks, where tone would come from, are not
+  checked: the chart's thick wells read 4 to 60% under the model and lose
+  light to their walls. Blue through yellow reads under the model
+  throughout (a fraction of a percent where up to 1.7% is predicted).
+- One layer of black on white lets light through between its lines, three
+  times what the model says. Two layers do not.
 - Gaps between printed lines, seams and under-filled spots pass light and
   show from behind far more than from the front. Not modelled.
 - Scattering blurs detail carried by layers far from the viewer, and light
-  spreads sideways in thick white. Not modelled; front-lit prints already
-  show the model lacks the second ([flat mode](flat-mode.md)).
+  spreads sideways in thick white: by millimetres in 1.5 mm or more of
+  Cotton White, as the chart's thick wells show. Not modelled; front-lit
+  prints already show the model lacks the second
+  ([flat mode](flat-mode.md)).
 - A thin base passes more light and hides the LEDs less. Where that trade
   sits is not known.
 
@@ -222,8 +244,10 @@ stacks a rear-lit print would be made of; the backlit chart does.
 - [ ] Decide from those readings whether front-lit optics serve or backlit readings must join the fit
 - [x] Write a chart for measuring what filaments pass: each alone in steps, on white and under it, mixed, with reference patches throughout, as an insert for the jig
 - [x] Print the backlit chart and check it fits the jig and matches its description
-- [ ] Photograph the backlit chart in light even enough that its reference wells agree to a few percent
+- [x] Photograph the backlit chart in light even enough that its reference wells agree to a few percent
 - [ ] Read a photo of the backlit chart: its wells from the description, scaled by its own reference wells
+- [ ] Measure what thick stacks pass without the wells' walls taking light: wider wells or white around them
+- [ ] Read the thin wells of a filament alone, with the LEDs hidden behind paper part-way up the gap
 - [ ] Fit optics to front-lit and backlit readings together, with the panel's return as a term
 - [ ] Describe the light in settings: the panel's color and reflectance and the room's share
 - [ ] Judge a rear-lit plan against its lightest stack as white, and say the range of tone the set can reach
@@ -238,7 +262,8 @@ stacks a rear-lit print would be made of; the backlit chart does.
 ## Open questions
 
 - How far off the LEDs must a thin-based print stand? About 5 mm serves a
-  base of the usual thickness.
+  base of the usual thickness. At 17 mm, 0.52 mm of white shows no LED
+  pattern and brightness still falls 1.6 to 1 toward the plate's edges.
 - Does the eye take the lightest stack for white in practice, as it takes
   the darkest for black front-lit?
 - Which side faces the viewer: the smooth first layer or the top? Front-lit
