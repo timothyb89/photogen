@@ -112,8 +112,8 @@ that the print itself changes. What the photo needs:
 - **Keep the room light out**, or add it on purpose in a second photo to
   check the front-lit term.
 
-**The jig.** The user has modelled one to print in Charcoal Black: it
-holds two stacked panels and a 144.5 x 96.5 x 2.8 mm insert about 5 mm
+**The jig.** The user's, printed in Charcoal Black: it
+holds two stacked panels and a 144.5 x 96.5 x 2.8 mm insert about 17 mm
 off the LEDs, in slots that cover 3 mm of the insert's edges. Two inserts
 have windows for the printed cards (about 76 x 68 and 112 x 74 mm, 2.8 mm
 thick). It mounts under the usual ring light, which is on for the photo
