@@ -5,9 +5,10 @@ is, with color from the same layered filaments.
 
 **Status:** begun. The model says what any stack passes and turns back,
 and `photogen backlit` writes a chart for measuring that on a light panel.
-Nothing reads a backlit photo yet, nothing is planned by transmitted
-light, and nothing is measured from behind. What the measured filaments
-are predicted to pass is in [findings](../findings.md), 2026-12-18.
+The chart is printed and fits the jig; its first photo shows the light
+5 mm off the LEDs is too uneven to measure with, and does not contradict
+the model ([findings](../findings.md), 2026-12-18). The tool reads no
+backlit photo yet and plans nothing by transmitted light.
 **Code:** `optics.rs` (`Passage`), `backlit.rs` (the chart), CLI `backlit`.
 Planning will touch `recipe.rs` (`StackModel`), `relief.rs`, `capture.rs`
 and `job.rs`.
@@ -64,8 +65,12 @@ that the print itself changes. What the photo needs:
   the zero.
 - **Even the light out with distance.** The model takes the light as
   diffuse and the same everywhere. The user finds a sheet of paper does
-  not blend the LEDs and distance does, so the print stands about 5 mm
-  off them.
+  not blend the LEDs and distance does. At 5 mm it is not enough for a
+  chart: the LEDs are 12 mm apart, and identical wells differ by 4 to 1.
+  A gap of at least the LEDs' spacing, 15 mm or more, is the next try.
+- **Hide the LEDs themselves.** Thin clear filament shows them as points
+  that overexpose. A sheet of paper part-way up the gap makes them a glow
+  without changing what the chart stands on.
 - **Photograph a plain white card in the print's place**, with nothing
   else moved. A print gathers light from every direction behind it, so
   the bare LEDs as the camera sees them through an empty window are not
@@ -216,7 +221,8 @@ stacks a rear-lit print would be made of; the backlit chart does.
 - [ ] Measure the panel: its color from the white card's frame and its reflectance from a photo of it switched off
 - [ ] Decide from those readings whether front-lit optics serve or backlit readings must join the fit
 - [x] Write a chart for measuring what filaments pass: each alone in steps, on white and under it, mixed, with reference patches throughout, as an insert for the jig
-- [ ] Print the backlit chart and photograph it in the jig
+- [x] Print the backlit chart and check it fits the jig and matches its description
+- [ ] Photograph the backlit chart in light even enough that its reference wells agree to a few percent
 - [ ] Read a photo of the backlit chart: its wells from the description, scaled by its own reference wells
 - [ ] Fit optics to front-lit and backlit readings together, with the panel's return as a term
 - [ ] Describe the light in settings: the panel's color and reflectance and the room's share

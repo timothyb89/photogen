@@ -4231,3 +4231,41 @@ stackable, need about 5 mm of distance to blend their LEDs behind a base
 of the usual thickness, and are a fairly cool white, not measured. The
 printed charts do not cover a panel's LEDs. A sheet of paper over the
 LEDs did not blend them to any useful degree; only distance did.
+
+## 2026-12-18: the backlit chart, first photo in the jig
+
+The chart of Charcoal Black, Cotton White, Translucent Cyan and
+Translucent Yellow (`out/backlit/cyan-yellow.3mf`) printed, fits the jig
+and matches its description, patch for patch. Three raw photos from the
+main checkout's `out/`: `IMG_0835` (the LED boards in the jig, off, under
+the ring light), `IMG_0838` (the chart in the jig under the ring light)
+and `IMG_0839` (panels on, room dark, one exposure), the chart about 5 mm
+off the LEDs with nothing between. Read with a scratch script, not the
+tool: wells placed from the lit area's four corners, the middle half of
+each well, the level far from the chart taken off, the 38 reference wells
+fitted with a smooth surface. These are measurements from one photo; the
+predictions are the model's from `calibration.json`.
+
+- **The light is too uneven at 5 mm to measure with.** The reference
+  wells, all the same white, differ by 4 to 1 from brightest to dimmest,
+  and by 26% (one standard deviation) from a smooth surface through them.
+  Within single wells brightness varies by 10 to 40%. The LEDs are 12 mm
+  apart each way and the wells 9.6 mm, so each well stands differently to
+  its nearest LED.
+- **Thin clear patches show the LEDs themselves.** Ten wells, the thin
+  cyan and yellow ones, hold pixels at the photo's limit.
+- **Within that noise the model is not contradicted.** Of 166 readings
+  predicted to pass over 1%, the middle one is off by a factor of 1.3,
+  about what the light alone would do. Mixes of cyan and yellow on white
+  are off by a factor of 1.3 (rms), colors on white by 1.5.
+- **A panel that returns light fits a little better**: a return of 0.81
+  takes the average miss of single-filament wells from 0.66 times
+  predicted to 0.96, with the scatter unchanged. The board, switched off,
+  reads 49%, 60% and 78% of the wall beside the jig in red, green and
+  blue; there was no paper of known reflectance in that photo.
+- **One layer of black is not light-tight**: on thin white it passed
+  0.75% of green where 0.23% was predicted, in specks between printed
+  lines. Two layers passed 0.05%.
+- **One exposure is not enough.** The level far from the chart is 0.3%
+  of a reference well's and its noise as much again, so wells passing
+  under 1% cannot be read.
