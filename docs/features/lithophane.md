@@ -270,5 +270,10 @@ stacks a rear-lit print would be made of; the backlit chart does.
   prints show their top.
 - Is a white that stays neutral through 3 mm sold, and does a "natural"
   translucent do better than Cotton White as the tone-carrying filament?
+- Does a stronger translucent magenta or a translucent blue, and a
+  neutral grey of middling strength, earn a place in the set? The model
+  says blues, violets and thin dark tones are what the present library
+  lacks ([findings](../findings.md), 2026-12-19); magenta's transmission
+  is unmeasured.
 - How do other tools do color lithophanes? PIXEstL is on the roadmap's
   list to learn from and has not been read.

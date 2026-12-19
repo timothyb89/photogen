@@ -4323,3 +4323,36 @@ the model's from `calibration.json`.
 - **The panel's return cannot be told from these.** Fitted, it comes to
   0.12 and changes the misses by under a hundredth; at 5 mm the same fit
   gave 0.81 in far noisier light.
+
+## 2026-12-19: what the library could show lit from behind
+
+Model predictions from a scratch script, not the tool: every stack of
+Cotton White (0.52 mm or more) carrying up to 16 layers each of
+Translucent Cyan, Magenta and Yellow, within 2.84 mm, judged against 125
+sRGB colors (five steps a channel) with 0.52 mm of white taken as white
+and the light as neutral. Errors are CIE76 distances. Magenta's
+transmission is not checked by any photo, and thick white read under the
+model on the chart, so these rank filaments loosely.
+
+- **White with the three translucents reaches photo colors**: skin 4.2,
+  sky 5.0, leaf 1.9, a middling red 4.6, a dark red 2.1, and neutral
+  greys within 5.3 down to sRGB 32. Over the whole grid the mean is 19.3,
+  from saturated colors: blue 75.6, magenta 66.3, green 52.4, a middling
+  blue 20.4, a dark blue 23.9.
+- **Opaque filaments add almost nothing.** Adding measured Red gives
+  19.1, Purple 18.6; Sapphire Blue from library values 19.2. White alone
+  is 67.0 and white with Red, Yellow and Purple 32.9.
+- **Blues and violets are the gap.** An imagined translucent magenta that
+  takes green nearly three times as strongly (k 0.2, 8, 1 per mm) gives
+  12.2, with blue 43.6 and dark blue 2.0; an imagined deep translucent
+  blue (k 6, 2.5, 0.15) gives 14.8.
+- **Dark tones cost thickness.** With these four the darkest neutral
+  needs the whole 2.84 mm; within 1.72 mm (20 layers) contrast is 44 to
+  1 and sRGB 32 misses by 23. Charcoal Black adds only near-black (one
+  layer passes about 1%). An imagined neutral grey (k 4 per mm) reaches
+  sRGB 32 within 0.2 at 1.48 mm. Translucent Grey by its library values
+  (TD 10) is far weaker (k about 0.45 per mm) and changes little; it is
+  not measured.
+- **Translucent Natural in place of white**, by library values, passes
+  72% at 0.52 mm against 25% and gives 22.2 over the grid: brighter, no
+  better in color, and it would hide the LEDs less.
