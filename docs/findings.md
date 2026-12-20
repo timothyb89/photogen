@@ -4640,3 +4640,36 @@ and the typical miss:
 - The joint optics are in `out/backlit/read/joint.json`.
   `calibration.json` is not changed. Whether they predict the printed
   frog better than the present optics was not checked.
+
+## 2026-12-20: the jointly fitted optics against the printed frog
+
+The frog replanned as printed (`photogen rearlit`, defaults,
+`calibration.json`; its lit picture and heights are byte for byte those
+of the printed plan) with `--seen-with out/backlit/read/joint.json`,
+which writes the same plan's lit picture by the joint optics. Each
+prediction against the photo of the print, read as on 2026-12-20 above
+(light evened by a surface fitted to the print, one gain per channel
+from the lightest fifth; a scratch script). Measurements against two
+predictions:
+
+| | Present optics | Joint optics |
+|---|---|---|
+| Color difference over about 1 mm, mean (95% within) | 2.3 (4.7) | 2.8 (5.7) |
+| Pixel by pixel, mean | 4.5 | 4.8 |
+| The frog's chroma, measured against predicted | 0.124 / 0.125 | 0.125 / 0.137 |
+| Blue, measured over predicted, heights 33 to 51% | 0.96 to 1.00 | 1.32 to 1.58 |
+| Blue, tallest seventh | 1.82 | 4.70 |
+| Green, tallest seventh | 1.26 | 1.36 |
+
+- **The joint optics predict the print worse.** They take from the
+  charts that blue passes thick white and yellow less than the front-lit
+  optics say; the print passes more blue than either says.
+- So the charts and the print disagree about blue in thick stacks, in
+  opposite directions from the present optics. What differs between
+  them: a chart's well is 8 mm of one stack between black walls, which
+  take light that spreads sideways; a print's column stands among lit
+  neighbours, which give such light back. The charts' thick wells were
+  already seen to fall off toward their walls.
+- By the joint optics the plan's own error against the picture is 2.5
+  in the mean (95% within 5.2), against 1.7 (4.5) by the optics it was
+  planned with.

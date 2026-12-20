@@ -21,8 +21,9 @@ about 1 mm, with tall columns passing more than predicted. It took about
 5 hours 15 minutes to print. `photogen backlit-read` reads a photo of the
 chart and `photogen fit --backlit` fits optics to front-lit and backlit
 readings together; fitted so, both charts are within a typical 1.07 to
-1.11 of the model, and Translucent Grey has optics. The joint optics are
-not yet the ones in `calibration.json`. Cards in the jig are not read,
+1.11 of the model, and Translucent Grey has optics. The joint optics
+predict the printed frog worse than the present ones (2.8 against 2.3),
+so they are not the ones in `calibration.json`. Cards in the jig are not read,
 and the planning screen does not offer rear-lit prints.
 **Code:** `optics.rs` (`Passage`), `backlit.rs` (the chart),
 `backlit_capture.rs` (reading its photo), `calibration.rs` (the fit),
@@ -315,6 +316,13 @@ an amount that changes from print to print.
   readings, and its red 2.9% against 3.9%. One absorption and one
   scattering per channel do not fit thick white from both sides. Blue
   through yellow is also under the model.
+- The backlit charts and a printed picture disagree about thick
+  stacks: fitted with the charts, the optics have the frog print pass
+  less blue than it does (measured over predicted 1.3 to 4.7 from its
+  middle heights up, against 1.0 to 1.8 by front-lit optics alone). A
+  well between black walls loses light that a column among lit
+  neighbours gets back; how much is not measured, so backlit readings
+  of thick wells are not yet fit to calibrate by.
 - Translucent Grey's optics come from its backlit wells alone; the
   color it shows from the front is not measured.
 - The panel's return is not measured; fits take it as nothing.
@@ -375,7 +383,9 @@ an amount that changes from print to print.
 - [ ] Know how much light a thick well's walls take, or measure thick stacks in wider wells
 - [x] Photograph the thin wells of a filament alone with the LEDs hidden behind paper part-way up the gap
 - [x] Fit optics to front-lit and backlit readings together, with the panel's return as a term
-- [ ] Check the jointly fitted optics against the printed frog, and take them as the calibration if they predict it no worse
+- [x] Check the jointly fitted optics against the printed frog: they predict it worse, and are not taken as the calibration
+- [x] Show a plan as other optics have it, to hold a calibration against a print already made (`rearlit --seen-with`)
+- [ ] Measure thick stacks without black walls beside them: wells with white walls, or steps side by side in one print
 - [ ] Describe the light in settings: the panel's color and reflectance and the room's share
 - [x] Judge a rear-lit plan against its lightest stack as white, and say the range of tone the set can reach
 - [x] Plan heights and filaments by transmitted color, with ramps longer than 20 layers and a base that passes light

@@ -559,6 +559,12 @@ struct RearLitArgs {
     /// Output file; pictures of the plan are written beside it
     #[arg(long, default_value = "out/rearlit.3mf")]
     out: PathBuf,
+    /// Also say how the same plan looks lit by other measured optics: the
+    /// plan is made with --calibration, and its lit picture by this file
+    /// is written beside the first, to hold a new calibration against a
+    /// print already made
+    #[arg(long, value_name = "FILE")]
+    seen_with: Option<PathBuf>,
 }
 
 #[derive(Args)]
@@ -1807,6 +1813,18 @@ fn rearlit_print(args: &RearLitArgs) -> Result<()> {
     let lit = plan.lit(&model);
     let beside = |tag: &str| args.out.with_extension(format!("{tag}.png"));
     to_rgb_image(&lit).save(beside("lit")).context("writing the lit picture")?;
+    if let Some(other) = &args.seen_with {
+        let library = load_library(&LibraryArgs { library: args.library.library.clone(), calibration: Some(other.clone()) })?;
+        let other_set = select_filaments(&library, &args.filaments)?;
+        let other_model = RearLitModel::new(&other_set, 0, &options, &EstimateParams::default());
+        to_rgb_image(&plan.lit(&other_model)).save(beside("lit-other")).context("writing the lit picture by the other optics")?;
+        let (mean, most) = plan.error(&other_model);
+        println!(
+            "Wrote {}: the same plan lit, by the optics in {}. By them its color error against the picture is {mean:.1} in the mean, 95% of pixels within {most:.1}.",
+            beside("lit-other").display(),
+            other.display()
+        );
+    }
     to_rgb_image(&plan.unlit(&model, 0.5)).save(beside("unlit")).context("writing the unlit picture")?;
     let heights = plan.heights();
     let grey: Vec<u8> = heights.iter().map(|&layers| (255 * usize::from(layers) / options.layers) as u8).collect();

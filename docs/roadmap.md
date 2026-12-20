@@ -256,9 +256,9 @@ Open, waiting on the user:
 
 - Whether the optics fitted to front-lit and backlit readings together
   (`out/backlit/read/joint.json`, 2026-12-20) should replace those in
-  `calibration.json`. They fit the front-lit readings as well and the
-  backlit charts somewhat better, and add Translucent Grey
-  ([rear-lit prints](features/lithophane.md)).
+  `calibration.json`. Recommended: no. They fit the backlit charts
+  somewhat better and add Translucent Grey, but predict the printed frog
+  worse (2.8 against 2.3) ([rear-lit prints](features/lithophane.md)).
 
 - The amaryllis after Panchroma Yellow and Red were charted (2026-12-18):
   print it again from the measurements

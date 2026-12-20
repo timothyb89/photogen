@@ -46,6 +46,21 @@ fn rearlit_writes_an_insert_that_is_tall_where_the_picture_is_dark() {
         assert!(dir.join(picture).exists(), "{picture} was not written");
     }
 
+    // The same plan as other optics have it: with a white measured to dim
+    // the light faster, the dark half comes out darker and the heights
+    // are those already planned.
+    let calibration = r#"{"filaments": [{"brand": "Test", "name": "White", "k": [0.9, 0.9, 0.9], "s": [9.0, 9.0, 9.0]}]}"#;
+    std::fs::write(dir.join("other.json"), calibration).unwrap();
+    let again = photogen(&[&common[..], &["--size-mm", "40.5x30.5", "--border-mm", "4", "--out", "again.3mf", "--seen-with", "other.json"]].concat(), &dir);
+    let report = String::from_utf8_lossy(&again.stdout);
+    assert!(again.status.success(), "{report}\n{}", String::from_utf8_lossy(&again.stderr));
+    assert!(report.contains("the same plan lit, by the optics in other.json"), "{report}");
+    assert_eq!(image::open(dir.join("again.heights.png")).unwrap().to_luma8(), heights);
+    assert_eq!(image::open(dir.join("again.lit.png")).unwrap().to_rgb8(), lit);
+    let other = image::open(dir.join("again.lit-other.png")).unwrap().to_rgb8();
+    assert!(other.get_pixel(left.0, left.1).0.iter().all(|&v| v > 240));
+    assert_ne!(other.get_pixel(right.0, right.1), lit.get_pixel(right.0, right.1));
+
     // A frame that leaves no picture is refused.
     let none = photogen(&[&common[..], &["--size-mm", "10x10", "--border-mm", "6"]].concat(), &dir);
     assert!(!none.status.success());
