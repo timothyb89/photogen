@@ -2901,6 +2901,7 @@ dependencies = [
  "photogen-io",
  "photogen-models",
  "photogen-td1s",
+ "serde_json",
  "zip",
 ]
 

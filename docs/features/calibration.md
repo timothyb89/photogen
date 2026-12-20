@@ -38,7 +38,9 @@ and a printed sheet, all photographed under one light and fitted together.
    HueForge's own files are never modified.
 7. **Several charts together.** `calibrate` and `validate` each save what
    they measured as `reading.json` beside their check images.
-   `photogen fit READING...` fits one set of optics to any number of them.
+   `photogen fit READING...` fits one set of optics to any number of them,
+   and with `--backlit` to readings of charts lit from behind as well
+   ([rear-lit prints](lithophane.md)).
    The first reading sets the brightness scale; each later one gets its own
    exposure per channel, because photos differ in scale by a few percent
    even on the same paper. Charts may list their filaments in different

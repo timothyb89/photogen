@@ -41,6 +41,41 @@ impl Projection {
         Ok(Self { h: h.try_into().expect("eight unknowns") })
     }
 
+    /// The perspective mapping that best takes each first point onto its
+    /// second, for four pairs or more: `(chart, photo)`.
+    pub fn from_points(pairs: &[([f64; 2], [f64; 2])]) -> Result<Self, Error> {
+        let degenerate = || Error::InvalidCapture("the matched points do not fix where the chart lies".into());
+        if pairs.len() < 4 {
+            return Err(degenerate());
+        }
+        // Both sides are brought to about one unit, so that the products
+        // below stay well within what the solver can tell apart.
+        let largest = |side: usize| {
+            let each = pairs.iter().flat_map(|p| if side == 0 { p.0 } else { p.1 });
+            each.map(f64::abs).fold(1.0, f64::max)
+        };
+        let (a, b) = (largest(0), largest(1));
+        let mut normal = vec![vec![0.0; 8]; 8];
+        let mut right = vec![0.0; 8];
+        for &([x, y], [u, v]) in pairs {
+            let (x, y, u, v) = (x / a, y / a, u / b, v / b);
+            for (row, target) in [([x, y, 1.0, 0.0, 0.0, 0.0, -u * x, -u * y], u), ([0.0, 0.0, 0.0, x, y, 1.0, -v * x, -v * y], v)] {
+                for i in 0..8 {
+                    right[i] += row[i] * target;
+                    for j in 0..8 {
+                        normal[i][j] += row[i] * row[j];
+                    }
+                }
+            }
+        }
+        let h = solve(normal, right).ok_or_else(degenerate)?;
+        if h.iter().any(|v| !v.is_finite()) {
+            return Err(degenerate());
+        }
+        let scale = [b / a, b / a, b, b / a, b / a, b, 1.0 / a, 1.0 / a];
+        Ok(Self { h: std::array::from_fn(|i| h[i] * scale[i]) })
+    }
+
     /// The mapping back from photo coordinates to chart coordinates.
     pub fn inverse(&self) -> Self {
         let h = &self.h;
@@ -65,7 +100,7 @@ impl Projection {
 
 /// Bilinear sample of an image at a fractional pixel position, where pixel
 /// centres are at half-integers. `None` outside the image.
-fn sample(image: &LinearImage, position: [f64; 2]) -> Option<Rgb> {
+pub(crate) fn sample(image: &LinearImage, position: [f64; 2]) -> Option<Rgb> {
     let (x, y) = (position[0] - 0.5, position[1] - 0.5);
     if !(x >= 0.0 && y >= 0.0 && x <= (image.width - 1) as f64 && y <= (image.height - 1) as f64) {
         return None;

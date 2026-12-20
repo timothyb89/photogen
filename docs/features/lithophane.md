@@ -18,12 +18,17 @@ for the jig. One such print is made and photographed lit (the frog,
 in person", brighter in color than front-lit prints; with the light's
 fall-off taken out it is within 2.3 of its prediction in the mean over
 about 1 mm, with tall columns passing more than predicted. It took about
-5 hours 15 minutes to print. The tool reads
-no backlit photo yet, and the planning screen does not offer rear-lit
-prints.
-**Code:** `optics.rs` (`Passage`), `backlit.rs` (the chart), `rearlit.rs`
-(the model, the columns and the plan), CLI `backlit` and `rearlit`. A
-reader will touch `capture.rs`; the screen, `job.rs`.
+5 hours 15 minutes to print. `photogen backlit-read` reads a photo of the
+chart and `photogen fit --backlit` fits optics to front-lit and backlit
+readings together; fitted so, both charts are within a typical 1.07 to
+1.11 of the model, and Translucent Grey has optics. The joint optics are
+not yet the ones in `calibration.json`. Cards in the jig are not read,
+and the planning screen does not offer rear-lit prints.
+**Code:** `optics.rs` (`Passage`), `backlit.rs` (the chart),
+`backlit_capture.rs` (reading its photo), `calibration.rs` (the fit),
+`rearlit.rs` (the model, the columns and the plan), `tools/develop_backlit.py`,
+CLI `backlit`, `backlit-read`, `fit --backlit` and `rearlit`. The screen
+will touch `job.rs`.
 
 ## Idea
 
@@ -196,6 +201,38 @@ channel (the bare white 4.5%, 2.5% and 0.8% in red, green and blue), which
 tests the extrapolation in thick, warm white. They do not cover the thin
 stacks a rear-lit print would be made of; the backlit chart does.
 
+## Reading the chart and fitting to it
+
+1. **Join the exposures.** `uv run tools/develop_backlit.py OUT.png
+   RAW...` develops photos that differ only in shutter time with no tone
+   curve and takes each pixel from the longest exposure that does not
+   cut it off, scaled by the measured ratio to the shortest. A pixel cut
+   off even in the shortest is written as white.
+2. **Read.** `photogen backlit-read OUT.png --chart CHART.json
+   --filaments` (the chart's, in the order `backlit` was given them)
+   finds the lit squares in the photo, matches them to the chart's
+   wells and fits where the chart lies from all of them: a black plate
+   in a black jig shows no corners. The chart must be the right way up.
+   Each well's middle half is averaged. What the well of black alone
+   reads is taken off every well as stray light, and each well is then
+   divided by a smooth surface through the 38 reference wells, so a
+   reading is a share of what thin white would show in that well's
+   place. The command says how well the references agree, compares
+   every well with the filaments' present optics, and writes
+   `reading.json` and `wells.png` (where each well was read).
+3. **Fit.** `photogen fit READING... --backlit READING...` fits one set
+   of optics to front-lit patches and backlit wells together. A well
+   counts by the logarithm of fitted over measured light, a factor of e
+   as much as 0.1 of reflectance on a front-lit patch, with 0.5% of a
+   reference well added to both sides so that near-black wells do not
+   lead. Wells cut off at white, or uneven by more than a quarter (an
+   LED showing through), are left out. `--panel-return` says what share
+   of the light a well turns back the panel returns; it is given, not
+   fitted, and is 0 unless said. A filament no front-lit chart shows
+   keeps about the balance of absorption to scattering its library
+   values give it, since what a stack passes says little about what it
+   turns back.
+
 ## Planning a print
 
 `photogen rearlit PHOTO --filaments WHITE,A,B,C` plans a picture and
@@ -273,9 +310,14 @@ an amount that changes from print to print.
   the worst 1.4. Thicker, cyan and yellow hold (1.08) and magenta and
   grey read about 0.77 of the model. Translucent Grey has no measured
   optics; its library values understate how much it darkens.
-- Thick white passes less blue than the model says: 0.2% at 2.76 mm
-  against 0.6 to 0.7%, where red and green are within a quarter. Blue
+- Thick white passes less blue than the model says: 0.16% at 2.76 mm
+  against 0.60% by front-lit optics and 0.36% fitted with the backlit
+  readings, and its red 2.9% against 3.9%. One absorption and one
+  scattering per channel do not fit thick white from both sides. Blue
   through yellow is also under the model.
+- Translucent Grey's optics come from its backlit wells alone; the
+  color it shows from the front is not measured.
+- The panel's return is not measured; fits take it as nothing.
 - A layer of black is not light-tight, and by how much changes from print
   to print: on thin white one layer passed 1.0% and 3.7% of green on the
   two charts against 0.3% predicted, and two layers 0.02% and 0.5%.
@@ -329,10 +371,11 @@ an amount that changes from print to print.
 - [x] Write a chart for measuring what filaments pass: each alone in steps, on white and under it, mixed, with reference patches throughout, as an insert for the jig
 - [x] Print the backlit chart and check it fits the jig and matches its description
 - [x] Photograph the backlit chart in light even enough that its reference wells agree to a few percent
-- [ ] Read a photo of the backlit chart: its wells from the description, scaled by its own reference wells
+- [x] Read a photo of the backlit chart: its wells from the description, scaled by its own reference wells
 - [ ] Know how much light a thick well's walls take, or measure thick stacks in wider wells
 - [x] Photograph the thin wells of a filament alone with the LEDs hidden behind paper part-way up the gap
-- [ ] Fit optics to front-lit and backlit readings together, with the panel's return as a term
+- [x] Fit optics to front-lit and backlit readings together, with the panel's return as a term
+- [ ] Check the jointly fitted optics against the printed frog, and take them as the calibration if they predict it no worse
 - [ ] Describe the light in settings: the panel's color and reflectance and the room's share
 - [x] Judge a rear-lit plan against its lightest stack as white, and say the range of tone the set can reach
 - [x] Plan heights and filaments by transmitted color, with ramps longer than 20 layers and a base that passes light

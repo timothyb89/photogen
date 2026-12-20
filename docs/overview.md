@@ -138,6 +138,7 @@ See [features/validation.md](features/validation.md).
 | `calibration` | Chart types, the calibration chart, and the optics fit for one chart or several together. |
 | `validation` | The validation chart, the comparison of photo with model, and saved chart readings. |
 | `backlit` | The chart for measuring what filaments pass when lit from behind. |
+| `backlit_capture` | Reading a photo of that chart: its wells found and placed, each as a share of the reference wells' light. |
 | `rearlit` | A print planned by the light its columns pass: the model, the columns a set offers, and the plan. |
 | `capture` | Reading a chart from a photo: perspective, lighting, patch values. |
 | `export` | Print volume, meshes and 3MF. |
@@ -159,6 +160,7 @@ See [features/validation.md](features/validation.md).
 | `calibrate` | Fits optics from a photo of a printed calibration chart. |
 | `validation` | Writes a printable chart of mixed stacks, with its description file. |
 | `backlit` | Writes a printable chart for measuring the light filaments pass on a light panel, with its description file. |
+| `backlit-read` | Reads a photo of that chart lit from behind, compares it with the filaments' optics and saves the reading for `fit --backlit`. |
 | `rearlit` | Plans a picture to be looked at with a light panel behind it and writes it as an insert for the panel's holder. |
 | `validate` | Compares a photo of a printed validation chart with the model. |
 | `fit` | Fits optics to the saved readings of several charts at once. |

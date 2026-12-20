@@ -4587,3 +4587,56 @@ exaggerated?" Checked on the same photo, without the fitted surface:
   "0.3 in the corners" was the fitted surface carried to the very
   corner, and overstated it: about 0.5 over the corner cells. The lens's
   own darkening toward the frame's corners is still in every figure.
+
+## 2026-12-20: the backlit charts read by the tool, and fitted with the front-lit readings
+
+`tools/develop_backlit.py` joined each chart's five exposures
+(`IMG_0844`, `0840` to `0843` for cyan and yellow, 17 mm off the LEDs
+with no paper; `IMG_0846` to `0850` for magenta and grey, with paper),
+and `photogen backlit-read` read them. These are measurements.
+
+| | Cyan and yellow | Magenta and grey |
+|---|---|---|
+| Wells placed, middle distance from the fit | 45, 1.2 px | 44, 1.1 px |
+| Reference wells, brightest to dimmest | 1.65 to 1 | 2.32 to 1 |
+| Each reference predicted from the others within | 3.2% | 5.9% |
+| Reference color against green (red, blue) | 0.90, 1.48 | 0.85, 1.65 |
+| Stray light, of a reference well (green) | 0.42% | 0.38% |
+| Wells left out: cut off at white, too uneven | 1, 7 | 0, 8 |
+
+The reference figures agree with the scratch script's of 2026-12-19
+(3.2% and 5.9%, 1.6 and 2.3 to 1). Fewer than half the wells are found
+as lit squares of one size, which is enough to place all 104.
+
+**Fitted together** (`photogen fit` with the six front-lit readings
+behind `calibration.json`, in their order, and `--backlit` both
+readings; the panel taken to return nothing). Against each chart, for
+wells predicted to pass over 1%, measured over predicted in the middle
+and the typical miss:
+
+| Chart, stacks | Front-lit readings alone | With the backlit readings |
+|---|---|---|
+| Cyan and yellow, up to 1.00 mm | 0.97, 1.09x | 1.01, 1.07x |
+| Cyan and yellow, thicker | 0.95, 1.11x | 0.99, 1.08x |
+| Magenta and grey, up to 1.00 mm | 1.00, 1.07x | 0.99, 1.07x |
+| Magenta and grey, thicker | 0.89, 1.17x | 0.95, 1.11x |
+
+- The front-lit readings are fitted as well as before: mean color
+  difference 1.4, 1.3, 1.0, 0.8, 0.9 and 0.9 against 1.4, 1.3, 1.1, 0.7,
+  0.9 and 0.9; root-mean-square reflectance up to 0.002 higher on two.
+- Thick white's blue is closer and still not right: 33 layers pass
+  0.16% measured, 0.60% by the front-lit optics and 0.36% by the joint
+  ones; its red 2.9% against 4.0% and 3.9%. One absorption and one
+  scattering per channel do not fit thick white both from the front and
+  from behind.
+- Translucent Grey now has optics from its wells: 17 layers alone pass
+  23%, 19% and 14% measured against 21%, 17% and 13% fitted, where the
+  library values gave 17%, 17% and 16%. No front-lit chart shows it, so
+  the color it shows from the front (#719789 as a thick sample, by the
+  fit) is held near the library's and is not a measurement.
+- Over all usable wells, the black-on-white ones included, the fit
+  leaves a root-mean-square miss of 1.27x on the cyan and yellow chart
+  and 1.13x on the magenta and grey one.
+- The joint optics are in `out/backlit/read/joint.json`.
+  `calibration.json` is not changed. Whether they predict the printed
+  frog better than the present optics was not checked.

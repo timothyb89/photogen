@@ -4,10 +4,11 @@ use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use image::RgbImage;
 use photogen_core::calibration::{
-    Chart, ChartConfig, Layout, Patch, PatchKind, PatchMeasurement, Reading, chart, fit_optics, fit_optics_together,
+    BacklitChartReading, Chart, ChartConfig, Layout, Patch, PatchKind, PatchMeasurement, Reading, chart, fit_optics,
+    fit_optics_with_backlit,
     predict_chart, predict_patch,
 };
-use photogen_core::backlit::{self, BacklitConfig, BacklitKind};
+use photogen_core::backlit::{self, BacklitConfig, BacklitKind, BacklitLayout};
 use photogen_core::capture::{CaptureOptions, ChartReading, Corners, read_chart, rectify};
 use photogen_core::color::{as_viewed, delta_e, linear_to_oklab, linear_to_srgb8, to_hex};
 use photogen_core::export::{PrintVolume, write_3mf};
@@ -18,6 +19,7 @@ use photogen_core::swaps::Sheet;
 use photogen_core::optics::{EstimateParams, Optics};
 use photogen_core::proof::{self, ColumnReading, black_level, expected, read_columns, reading_layout};
 use photogen_core::raster::LinearImage;
+use photogen_core::backlit_capture::{BacklitReadOptions, BacklitReadingFile, read_backlit};
 use photogen_core::rearlit::{self, RearLitModel, RearLitOptions};
 use photogen_core::recipe::{EMPTY, StackConfig};
 use photogen_core::suggest::{Advice, IMAGINED, PURCHASE_SEEDS, SuggestOptions, WORTHWHILE_GAIN, buying, suggest};
@@ -66,6 +68,9 @@ enum Command {
     /// Write a printable chart for measuring the light filaments pass, to
     /// be photographed on a light panel
     Backlit(BacklitArgs),
+    /// Read a photo of a printed backlit chart lit from behind, and
+    /// compare it with what the filaments' optics predict
+    BacklitRead(BacklitReadArgs),
     /// Plan a print to be looked at with a light panel behind it, sized
     /// as an insert for the panel's holder
     Rearlit(RearLitArgs),
@@ -475,6 +480,30 @@ struct BacklitArgs {
 }
 
 #[derive(Args)]
+struct BacklitReadArgs {
+    /// Photo of the chart lit from behind in a dark room, its first row
+    /// at the top and its open wells toward the camera. Join bracketed
+    /// raw exposures with tools/develop_backlit.py
+    photo: PathBuf,
+    #[command(flatten)]
+    library: LibraryArgs,
+    /// Chart description written by `photogen backlit`
+    #[arg(long, default_value = "out/backlit.json")]
+    chart: PathBuf,
+    /// The chart's filaments, comma separated, in the order they were
+    /// given to `photogen backlit`
+    #[arg(long, value_delimiter = ',', required = true)]
+    filaments: Vec<String>,
+    /// Share of the light a well turns back that the panel returns, used
+    /// in the comparison with the model
+    #[arg(long, default_value_t = 0.0)]
+    panel_return: f64,
+    /// Directory for the reading and a picture of where each well was read
+    #[arg(long, default_value = "out/backlit-read")]
+    check: PathBuf,
+}
+
+#[derive(Args)]
 struct RearLitArgs {
     image: PathBuf,
     #[command(flatten)]
@@ -637,8 +666,15 @@ struct FitArgs {
     /// Readings to fit together: the reading.json that `calibrate` and
     /// `validate` each write beside their check images. The first sets the
     /// brightness scale, so list the best-lit photo first
-    #[arg(required = true, num_args = 1.., value_name = "READING")]
+    #[arg(num_args = 0.., value_name = "READING")]
     readings: Vec<PathBuf>,
+    /// Readings of backlit charts to fit along with them: the
+    /// reading.json that `backlit-read` writes
+    #[arg(long, num_args = 1.., value_name = "READING")]
+    backlit: Vec<PathBuf>,
+    /// Share of the light a backlit well turns back that the panel returns
+    #[arg(long, default_value_t = 0.0)]
+    panel_return: f64,
     /// Filament library, photogen's own or a HueForge library JSON
     /// [default: your own library, or HueForge's personal one if you have not made one]
     #[arg(long)]
@@ -1559,6 +1595,155 @@ fn backlit(args: &BacklitArgs) -> Result<()> {
     Ok(())
 }
 
+/// The typical factor by which values miss: e to the middle of the
+/// absolute logarithms.
+fn typical_factor(mut logs: Vec<f64>) -> Option<f64> {
+    if logs.is_empty() {
+        return None;
+    }
+    logs.iter_mut().for_each(|v| *v = v.abs());
+    logs.sort_by(f64::total_cmp);
+    Some(logs[logs.len() / 2].exp())
+}
+
+/// Reads a photo of a backlit chart, says how well it could be read and
+/// how it compares with the filaments' present optics, and saves the
+/// reading for `photogen fit`.
+fn backlit_read(args: &BacklitReadArgs) -> Result<()> {
+    let library = load_library(&args.library)?;
+    let set = select_filaments(&library, &args.filaments)?;
+    let json = std::fs::read_to_string(&args.chart).with_context(|| format!("reading {}", args.chart.display()))?;
+    let layout = BacklitLayout::from_json(&json)?;
+    let used = layout.patches.iter().flat_map(|p| &p.stack).map(|&f| f as usize + 1).max().unwrap_or(0);
+    if set.len() < used {
+        bail!("the chart uses {used} filaments and --filaments names {}", set.len());
+    }
+    if !(0.0..1.0).contains(&args.panel_return) {
+        bail!("--panel-return is a share between 0 and 1");
+    }
+    let photo = load_image(&args.photo)?;
+    let reading = read_backlit(&photo, &layout, &BacklitReadOptions::default())?;
+    let file = BacklitReadingFile::new(set.iter().map(Filament::label).collect(), &layout, &reading);
+
+    let wells = layout.patches.len();
+    let references = layout.patches.iter().filter(|p| p.kind == BacklitKind::Reference).count();
+    println!(
+        "Found {} lit wells of {wells} and placed {} of them; the middle one lies {:.1} px from where the chart puts it.",
+        reading.wells_seen, reading.wells_matched, reading.placement_px
+    );
+    println!(
+        "The {references} reference wells: brightest to dimmest {:.2} to 1; each is predicted from the others within {:.1}%.",
+        reading.reference_range,
+        100.0 * (reading.reference_scatter.exp() - 1.0)
+    );
+    println!(
+        "Their color against green: red {:.2}, blue {:.2}. Stray light, by the well of {} alone: {:.2}% of a reference well (green).",
+        reading.reference[0] / reading.reference[1],
+        reading.reference[2] / reading.reference[1],
+        set[layout.frame].name,
+        100.0 * reading.stray[1] / reading.reference[1]
+    );
+    let cut = (0..wells).filter(|&i| layout.patches[i].kind != BacklitKind::Reference && file.overexposed[i] > 0.02).count();
+    let uneven = (0..wells)
+        .filter(|&i| layout.patches[i].kind != BacklitKind::Reference && file.overexposed[i] <= 0.02 && !file.usable(i))
+        .count();
+    if cut + uneven > 0 {
+        println!(
+            "Left out of a fit: {cut} cut off at white and {uneven} too uneven (an LED shows through): a shorter exposure, or paper part-way to the LEDs, would bring them in."
+        );
+    }
+
+    // Against the filaments' present optics.
+    let params = EstimateParams::default();
+    let optics: Vec<Optics> = set.iter().map(|f| f.optics(&params)).collect();
+    let panel = [args.panel_return; 3];
+    let reference = layout.patches.iter().find(|p| p.kind == BacklitKind::Reference).context("the chart has no reference well")?;
+    let white = layout.passage(&optics, reference).over_panel(panel);
+    let predicted: Vec<[f64; 3]> = layout.patches.iter().map(|p| layout.passage(&optics, p).over_panel(panel)).collect();
+    // Up to here a rear-lit print carries most of its color.
+    let thin_layers = 11;
+    println!("Against the filaments' present optics (wells predicted to pass over 1%):");
+    for (label, keep) in [
+        (format!("stacks up to {:.2} mm", layout.thickness_mm(thin_layers)), true),
+        ("thicker stacks".to_string(), false),
+    ] {
+        let logs: Vec<f64> = (0..wells)
+            .filter(|&i| file.usable(i) && (layout.patches[i].stack.len() <= thin_layers) == keep)
+            .flat_map(|i| {
+                let (relative, predicted) = (file.relative[i], predicted[i]);
+                (0..3).filter(move |&c| predicted[c] > 0.01).map(move |c| (relative[c].max(1e-6) * white[c] / predicted[c]).ln())
+            })
+            .collect();
+        let middle = {
+            let mut sorted = logs.clone();
+            sorted.sort_by(f64::total_cmp);
+            sorted.get(sorted.len() / 2).copied()
+        };
+        match (typical_factor(logs.clone()), middle) {
+            (Some(typical), Some(middle)) => println!(
+                "  {label}: {} readings, measured over predicted {:.2} in the middle, a typical miss of {typical:.2}x",
+                logs.len(),
+                middle.exp()
+            ),
+            _ => println!("  {label}: none"),
+        }
+    }
+    let columns = layout.patches.iter().take_while(|p| p.rect_px[1] == layout.patches[0].rect_px[1]).count();
+    println!("Each well from the bed up: measured, then predicted, as light passed (red, green, blue); the reference wells are taken as predicted:");
+    for (index, patch) in layout.patches.iter().enumerate() {
+        if patch.kind == BacklitKind::Reference {
+            continue;
+        }
+        let slabs: Vec<String> = patch.runs().into_iter().map(|(f, layers)| format!("{} x{layers}", set[f].name)).collect();
+        let percent = |v: [f64; 3]| v.map(|t| format!("{:.2}%", 100.0 * t)).join(", ");
+        let measured: [f64; 3] = std::array::from_fn(|c| file.relative[index][c] * white[c]);
+        let note = match (file.overexposed[index] > 0.02, file.usable(index)) {
+            (true, _) => "  (cut off at white)",
+            (false, false) => "  (uneven)",
+            _ => "",
+        };
+        println!(
+            "  row {} column {}: {}: {} | {}{note}",
+            index / columns + 1,
+            index % columns + 1,
+            slabs.join(", "),
+            percent(measured),
+            percent(predicted[index])
+        );
+    }
+
+    // Where each well was read, on the photo brightened so that thick wells show.
+    std::fs::create_dir_all(&args.check).with_context(|| format!("creating {}", args.check.display()))?;
+    let gain = (0.5 / reading.reference[1].max(1e-6)) as f32;
+    let shown = LinearImage {
+        width: photo.width,
+        height: photo.height,
+        pixels: photo.pixels.iter().map(|p| p.map(|v| (v * gain * 4.0).min(1.0))).collect(),
+    };
+    let mut picture = to_rgb_image(&shown);
+    for patch in &layout.patches {
+        let [l, t, r, b] = patch.rect_px.map(|v| v as f64);
+        let inset = 0.25 * (r - l);
+        let corners = [[l + inset, t + inset], [r - inset, t + inset], [r - inset, b - inset], [l + inset, b - inset]];
+        for side in 0..4 {
+            let (from, to) = (corners[side], corners[(side + 1) % 4]);
+            for step in 0..=200 {
+                let share = step as f64 / 200.0;
+                let [x, y] = reading.projection.apply(from[0] + (to[0] - from[0]) * share, from[1] + (to[1] - from[1]) * share);
+                if x >= 0.0 && y >= 0.0 && (x as u32) < picture.width() && (y as u32) < picture.height() {
+                    picture.put_pixel(x as u32, y as u32, image::Rgb([255, 0, 0]));
+                }
+            }
+        }
+    }
+    let wells_path = args.check.join("wells.png");
+    picture.save(&wells_path).with_context(|| format!("writing {}", wells_path.display()))?;
+    let path = args.check.join("reading.json");
+    std::fs::write(&path, file.to_json()).with_context(|| format!("writing {}", path.display()))?;
+    println!("Wrote {} (where each well was read) and {}: the measurements, for `photogen fit --backlit`", wells_path.display(), path.display());
+    Ok(())
+}
+
 /// Plans a picture for a light behind it and writes it as an insert for
 /// the panel's holder, with pictures of what is predicted.
 fn rearlit_print(args: &RearLitArgs) -> Result<()> {
@@ -1895,9 +2080,38 @@ fn fit(args: &FitArgs) -> Result<()> {
         })
         .collect();
 
+    let mut backlit_files = Vec::new();
+    for path in &args.backlit {
+        let json = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+        let file = BacklitReadingFile::from_json(&json).with_context(|| format!("in {}", path.display()))?;
+        let mut places = Vec::new();
+        for label in &file.filaments {
+            let filament = &library.filaments[library.find(label)?];
+            let place = set.iter().position(|f| f == filament).unwrap_or_else(|| {
+                set.push(filament.clone());
+                set.len() - 1
+            });
+            places.push(place);
+        }
+        let measurements = file.measurements();
+        backlit_files.push((path, file, places, measurements));
+    }
+    let backlit: Vec<BacklitChartReading> = backlit_files
+        .iter()
+        .map(|(_, file, places, measurements)| BacklitChartReading {
+            layout: &file.layout,
+            filaments: places,
+            panel_return: args.panel_return,
+            measurements,
+        })
+        .collect();
+    if readings.is_empty() && backlit.is_empty() {
+        bail!("give at least one reading to fit: a reading.json from `calibrate` or `validate`, or with --backlit from `backlit-read`");
+    }
+
     let params = EstimateParams::default();
     let estimates: Vec<Optics> = set.iter().map(|f| f.estimated_optics(&params)).collect();
-    let fitted = fit_optics_together(&estimates, &readings)?;
+    let fitted = fit_optics_with_backlit(&estimates, &readings, &backlit)?;
 
     println!("Model vs each photo after fitting them together (color difference is 100 x Oklab distance):");
     println!("  {:<40} {:>7} {:>9} {:>6} {:>10}  exposure", "", "patches", "rms refl.", "mean", "95% under");
@@ -1923,7 +2137,21 @@ fn fit(args: &FitArgs) -> Result<()> {
             exposure[2]
         );
     }
-    let layer_height = readings[0].layout.layer_height_mm;
+    if !backlit.is_empty() {
+        println!("Model vs each backlit chart after the fit (light passed, as a share of the chart's reference well):");
+        println!("  {:<40} {:>7} {:>12}", "", "wells", "rms miss");
+        for (((path, file, ..), reading), error) in backlit_files.iter().zip(&backlit).zip(&fitted.backlit_error) {
+            let left_out = file.layout.patches.iter().filter(|p| p.kind != BacklitKind::Reference).count() - reading.measurements.len();
+            println!(
+                "  {:<40} {:>7} {:>11.2}x{}",
+                path.display().to_string(),
+                reading.measurements.len(),
+                error.exp(),
+                if left_out > 0 { format!("  ({left_out} wells left out: cut off at white or too uneven)") } else { String::new() }
+            );
+        }
+    }
+    let layer_height = readings.first().map(|r| r.layout.layer_height_mm).unwrap_or_else(|| backlit[0].layout.layer_height_mm);
     describe_measured(&set, &estimates, &fitted.optics, layer_height);
 
     // Keep what the file already holds for filaments these charts lack.
@@ -2544,6 +2772,7 @@ fn main() -> Result<()> {
         Command::Calibration(args) => calibration(args),
         Command::Calibrate(args) => calibrate(args),
         Command::Backlit(args) => backlit(args),
+        Command::BacklitRead(args) => backlit_read(args),
         Command::Rearlit(args) => rearlit_print(args),
         Command::Validation(args) => validation(args),
         Command::Validate(args) => validate_photo(args),

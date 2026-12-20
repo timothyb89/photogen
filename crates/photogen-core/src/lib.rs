@@ -4,6 +4,7 @@
 //! `parallel` feature disabled.
 
 pub mod backlit;
+pub mod backlit_capture;
 pub mod calibration;
 pub mod capture;
 pub mod color;
