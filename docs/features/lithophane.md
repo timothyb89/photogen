@@ -13,8 +13,13 @@ of what front-lit optics predict (the middle miss), thick white within
 about 1.2 in red and green and well under in blue. Opaque colors on thick
 white, from two older step cards, are predicted poorly. `photogen rearlit`
 plans a picture by the light its columns pass and writes it as an insert
-for the jig; nothing planned this way is printed yet. The tool reads no
-backlit photo yet, and the planning screen does not offer rear-lit prints.
+for the jig. One such print is made and photographed lit (the frog,
+[findings](../findings.md), 2026-12-20): the user judges it "quite good
+in person", brighter in color than front-lit prints; with the light's
+fall-off taken out it is within 2.3 of its prediction in the mean over
+about 1 mm, with tall columns passing more than predicted. The tool reads
+no backlit photo yet, and the planning screen does not offer rear-lit
+prints.
 **Code:** `optics.rs` (`Passage`), `backlit.rs` (the chart), `rearlit.rs`
 (the model, the columns and the plan), CLI `backlit` and `rearlit`. A
 reader will touch `capture.rs`; the screen, `job.rs`.
@@ -292,8 +297,21 @@ an amount that changes from print to print.
   put it at 7.5 hours.
 - The clean-up makes each pixel of a small region a copy of a neighbour,
   which flattens fine texture into patches of about a square millimetre.
+- The light behind a print the size of the jig's insert is uneven:
+  17 mm off the LEDs it falls to about 0.55 of the middle at the middle
+  of each edge and 0.3 in the corners (the frog print, fitted to the
+  print itself). The plan takes the light as even.
+- Tall columns in a printed picture pass more than predicted: in the
+  frog's tallest seventh 1.26 times the green and 1.8 times the blue,
+  which is 1.4% and 0.4% of white. Stray light in the photo, light
+  spreading sideways in the print and the model are not told apart.
+  Dark backgrounds come out lighter and greyer-blue than planned.
+- Steps in height show as contour lines where the picture is a smooth,
+  dark blur, and dark specks a millimetre or two across appear there
+  (the frog print; my reading of its photo).
 - A thin base passes more light and hides the LEDs less. Where that trade
-  sits is not known.
+  sits is not known. At 0.52 mm and 17 mm the frog print shows no LED
+  pattern.
 
 ## Tasks
 
@@ -323,7 +341,10 @@ an amount that changes from print to print.
 - [ ] Give a print for a bare panel a rim that holds it off the LEDs and covers them
 - [x] Offer rear-lit planning from the command line
 - [ ] Offer rear-lit planning from the screen
-- [ ] Print a rear-lit panel and compare it with its prediction
+- [x] Print a rear-lit panel and compare it with its prediction
+- [ ] Plan for the light's fall-off toward a panel's edges, from a measurement of it
+- [ ] Tell stray light from the print's own light in dark parts: a print with a black mask over all but a dark patch
+- [ ] Keep height steps from showing as contours in smooth dark areas
 
 ## Open questions
 

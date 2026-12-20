@@ -4464,3 +4464,65 @@ to `out/rearlit/frog.3mf`. Not printed.
   purple specks on the pale leaf in the lit picture; giving a small
   region's pixels a neighbour's whole column removed them (my reading
   of the pictures). `out/rearlit/frog.3mf` is the 1 mm² plan.
+
+## 2026-12-20: the first rear-lit print, photographed lit
+
+The frog planned by `photogen rearlit` (Cotton White, Translucent Cyan,
+Magenta and Yellow, defaults, 144 x 96 x 2.76 mm), printed by the user on
+the U1 and photographed lit in the jig 17 mm off the LEDs: `IMG_0857` to
+`IMG_0860`, 1/250 to 1/15 s. Which plan was printed, the first or the one
+with small regions removed, was not said; the photo fits both equally
+(fine detail correlates 0.65 and 0.66 with each prediction). Figures
+below are against the cleaned plan.
+
+**The user's judgment:** "The result looks quite good in person - colors
+come through quite a bit brighter than front-lit prints."
+
+Read by a scratch script: exposures joined, the picture lined up with the
+plan's lit prediction to about a pixel of the plan (0.4 mm), one gain per
+channel taken from the lightest fifth of the picture, an 8 pixel margin
+left out. These are measurements from one photo against the model's
+predictions.
+
+- **The light is far from even behind a print this size.** A smooth
+  surface through measured over predicted green, from the thinner half
+  of the picture, falls to 0.53 to 0.59 of the middle at the middle of
+  each edge and to about 0.3 in the corners. The surface is fitted to the
+  print itself, so it also takes up any broad error of the model.
+- **With the light evened out, the print matches its prediction about as
+  well as the plan matches the picture.** Averaged over about 1 mm, the
+  color difference is 2.3 in the mean (median 2.0, 95% within 4.7);
+  pixel by pixel 4.5, which includes the line-up and the print's own
+  texture. Without evening the light it is 4.4 and 5.9.
+- **The frog's color is as predicted.** Over the most colorful fifth of
+  the picture, chroma measured 0.124 against 0.125, hue 125 against 122
+  degrees, lightness 0.65 against 0.66 (Oklab).
+- **Tall columns pass more than predicted.** By height, lowest to
+  highest seventh, measured over predicted:
+
+  | Height (share of the tallest) | Red | Green | Blue |
+  |---|---|---|---|
+  | 15 to 24% | 1.01 | 1.00 | 1.00 |
+  | 24 to 33% | 0.98 | 1.03 | 1.00 |
+  | 33 to 42% | 0.94 | 1.04 | 0.96 |
+  | 42 to 51% | 0.90 | 1.02 | 1.00 |
+  | 51 to 64% | 0.90 | 1.07 | 1.22 |
+  | 64 to 73% | 0.94 | 1.14 | 1.43 |
+  | 73 to 100% | 1.05 | 1.26 | 1.82 |
+
+  In the tallest seventh that is 1.4% of white more green and 0.4% more
+  blue than predicted. Stray light of that size would explain it: the
+  black jig far from the print reads 0.35% of white, and the print's
+  dark frame rises from 0.4% to 2% of white toward the picture. Whether
+  it is the camera's lens, light spreading sideways in the print, or the
+  model, this photo does not say. The charts read thick stacks at or
+  under the model, which points away from the model.
+- **The smallest dark details are lifted most:** the pupil and the
+  shadow line under the frog read two to four times their prediction.
+- **Seen in the photo, not predicted (my reading):** the blurred
+  background shows its height steps as contour lines and holds dark
+  specks a millimetre or two across, and it reads grey-blue where the
+  picture is brown. Edges between dark and light carry a thin blue
+  fringe, the picture's outer edge most; that may be the lens.
+- The frame cannot be checked against its predicted 186 to 1: stray
+  light is of the same size.
