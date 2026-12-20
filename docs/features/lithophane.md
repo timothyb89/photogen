@@ -299,9 +299,10 @@ an amount that changes from print to print.
 - The clean-up makes each pixel of a small region a copy of a neighbour,
   which flattens fine texture into patches of about a square millimetre.
 - The light behind a print the size of the jig's insert is uneven:
-  17 mm off the LEDs it falls to about 0.55 of the middle at the middle
-  of each edge and 0.3 in the corners (the frog print, fitted to the
-  print itself). That figure includes the camera lens's own darkening
+  17 mm off the LEDs the frog print reads 0.92 of the middle 24 to
+  32 mm in from the edge, 0.65 at 8 to 12 mm and about 0.5 at 2 to 4 mm
+  (measured over predicted, in the photo). The user sees some fall-off
+  at the edges in person and judges the photo's exaggerated. That figure includes the camera lens's own darkening
   toward the corners, which is not measured, so the panel's share is
   smaller. The plan takes the light as even.
 - Tall columns in a printed picture pass more than predicted: in the

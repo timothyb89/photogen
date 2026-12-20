@@ -4487,7 +4487,9 @@ predictions.
 - **The light is far from even behind a print this size.** A smooth
   surface through measured over predicted green, from the thinner half
   of the picture, falls to 0.53 to 0.59 of the middle at the middle of
-  each edge and to about 0.3 in the corners. The surface is fitted to the
+  each edge and to about 0.3 in the corners (the corner figure is the
+  surface carried to the very corner and is too low; see the next entry
+  but one). The surface is fitted to the
   print itself, so it also takes up any broad error of the model.
 - **With the light evened out, the print matches its prediction about as
   well as the plan matches the picture.** Averaged over about 1 mm, the
@@ -4551,3 +4553,37 @@ Not settled: whether the light looks even in person. The fall-off
 measured above (0.55 at the edges, 0.3 in the corners) includes whatever
 the lens itself darkens toward the frame's corners, which was not
 measured, so it overstates the panel's.
+
+## 2026-12-20: the first rear-lit print's fall-off, read directly
+
+The user pointed out that the lined-up photo
+(`out/rearlit/print1/aligned.jpg`) takes in some of the opaque frame at
+its edges, and judged the fall-off exaggerated: "There is definitely some
+brightness dropoff at the edges ... but I think it might be
+exaggerated?" Checked on the same photo, without the fitted surface:
+
+- The frame shows in the outermost one or two plan pixels (0.4 to
+  0.8 mm) of the lined-up photo. The earlier figures left out 8 pixels,
+  so the frame was not in them.
+- Measured over predicted green in the thinner half of the picture, by
+  distance from the nearest edge, the middle taken as 1:
+
+  | From the edge | Measured over predicted |
+  |---|---|
+  | 0 to 1.2 mm | 0.28 (frame in view) |
+  | 1.2 to 2.4 mm | 0.46 |
+  | 2.4 to 4 mm | 0.51 |
+  | 4 to 6 mm | 0.56 |
+  | 6 to 8 mm | 0.60 |
+  | 8 to 12 mm | 0.65 |
+  | 12 to 18 mm | 0.75 |
+  | 18 to 24 mm | 0.84 |
+  | 24 to 32 mm | 0.92 |
+
+- By place, in a 7 by 5 grid with the outer 4 mm left out: the cells
+  along the left, right and top edges read 0.70 to 0.81, the bottom row
+  0.65 to 0.75, and the corner cells 0.48 to 0.57.
+- So the fall-off is broad and not from the crop, but the earlier
+  "0.3 in the corners" was the fitted surface carried to the very
+  corner, and overstated it: about 0.5 over the corner cells. The lens's
+  own darkening toward the frame's corners is still in every figure.
