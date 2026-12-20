@@ -22,7 +22,7 @@ use wasm_bindgen::prelude::*;
 
 use super::{Shared, download, fingerprint, log, now_s, pause, spawn_task};
 use crate::crossing::{self, Again, ExportedFile, MapsData, PlanRequest, RankRequest, Reply};
-use crate::host::{Event, ExportReport, ExportRequest, Job, Outcome, ended};
+use crate::host::{Event, ExportReport, ExportRequest, Job, Outcome, Printed, ended};
 use crate::suggestions::SuggestJob;
 
 /// Plans kept for exporting again after the worker that made them ended.
@@ -373,7 +373,7 @@ fn heard(shared: &Rc<RefCell<Shared>>, ctx: &egui::Context, data: JsValue) {
             let outcome = result.map(|summary| {
                 log(&format!("planned: {}", summary.report.headline));
                 log(&summary.report.lines().join("\n"));
-                Box::new(Outcome { summary: *summary, set: job.set, seconds: round_trip, planned: None })
+                Box::new(Outcome { summary: *summary, set: job.set, seconds: round_trip, planned: None, rear_lit: None })
             });
             Event::Planned { ticket, result: outcome }
         }
@@ -496,13 +496,13 @@ fn here(shared: &Rc<RefCell<Shared>>, ctx: &egui::Context, work: Work) {
                         let Some(job) = recent else {
                             return Some(Event::Exported(Err("this plan is no longer at hand; plan it again".into())));
                         };
-                        match photogen_core::job::run(&job.image, &job.maps, &job.set, &job.settings) {
-                            Ok(planned) => Arc::new(planned),
+                        match Printed::plan(&job, &photogen_core::watch::unwatched) {
+                            Ok(planned) => planned,
                             Err(e) => return Some(Event::Exported(Err(e.to_string()))),
                         }
                     }
                 };
-                let result = planned.export(&request.set, &request.title, request.framed).map(ExportedFile::of).map_err(|e| e.to_string());
+                let result = planned.export_file(&request.set, &request.title, request.framed).map_err(|e| e.to_string());
                 exported(&name, result)
             }
         })

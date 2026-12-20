@@ -12,7 +12,8 @@ use photogen_core::Error;
 use photogen_core::cutout::SubjectMask;
 use photogen_core::filament::{Filament, Imported, Library, Reading as MeterReading};
 pub use photogen_td1s::Found;
-use photogen_core::job::{Maps, Planned, Settings, border_in_force, run_watched};
+use photogen_core::job::{Maps, Mode, Planned, Settings, border_in_force, run_watched};
+use photogen_core::rearlit_job::{self, RearLitPrint};
 use photogen_core::raster::LinearImage;
 use photogen_core::texture::DepthMap;
 use photogen_core::watch::{Stage, Watch};
@@ -67,6 +68,9 @@ pub struct Summary {
     pub first_layer_mm: f64,
     /// Whether the print is cut to its subject, which has no frame.
     pub cutout: bool,
+    /// Whether the print is made to be lit from behind: it has a frame of
+    /// its own, for its holder's slots.
+    pub rear_lit: bool,
 }
 
 impl Summary {
@@ -80,6 +84,62 @@ impl Summary {
             layer_height_mm: planned.config.layer_height_mm,
             first_layer_mm: planned.first_layer_mm,
             cutout: planned.cutout.is_some(),
+            rear_lit: false,
+        }
+    }
+
+    /// What the screen shows of a print made to be lit from behind,
+    /// planned as `job` asked. Its layers are counted from the bed, the
+    /// base among them.
+    pub fn of_rear_lit(print: &RearLitPrint, job: &Job) -> Self {
+        let plan = &print.plan;
+        Self {
+            pictures: Pictures::of_rear_lit(print, &job.set),
+            report: Report::of_rear_lit(print, &job.set, &job.settings),
+            cells: Cells { width: plan.width, height: plan.height, depth: plan.depth, stacks: plan.stacks.clone() },
+            layer_height_mm: print.options.layer_height_mm,
+            first_layer_mm: print.options.first_layer_mm,
+            cutout: false,
+            rear_lit: true,
+        }
+    }
+}
+
+/// A plan as its run made it, of whichever kind the job's mode asks for:
+/// what the screen's pictures and an export are made from.
+#[derive(Clone)]
+pub enum Printed {
+    Usual(Arc<Planned>),
+    RearLit(Arc<RearLitPrint>),
+}
+
+impl Printed {
+    /// Plans `job`, telling `watch` each stage. It ends with
+    /// [`Error::Stopped`] when `watch` answers no.
+    pub fn plan(job: &Job, watch: Watch) -> Result<Self, Error> {
+        Ok(match job.settings.mode {
+            Mode::RearLit => Self::RearLit(Arc::new(rearlit_job::run(&job.image, &job.set, &job.settings, watch)?)),
+            Mode::Flat | Mode::Relief => Self::Usual(Arc::new(run_watched(&job.image, &job.maps, &job.set, &job.settings, watch)?)),
+        })
+    }
+
+    pub fn summary(&self, job: &Job) -> Summary {
+        match self {
+            Self::Usual(planned) => Summary::of(planned, job),
+            Self::RearLit(print) => Summary::of_rear_lit(print, job),
+        }
+    }
+
+    /// The print as the page hands it to the user. A print lit from
+    /// behind has its own frame and takes no other.
+    pub fn export_file(&self, set: &[Filament], title: &str, framed: bool) -> Result<crate::crossing::ExportedFile, Error> {
+        match self {
+            Self::Usual(planned) => planned.export(set, title, framed).map(crate::crossing::ExportedFile::of),
+            Self::RearLit(print) => {
+                let (volume, threemf) = print.export(set, title)?;
+                let size_mm = [volume.width as f64 * volume.pixel_mm, volume.height as f64 * volume.pixel_mm, volume.thickness_mm()];
+                Ok(crate::crossing::ExportedFile { threemf, size_mm, sheet: None })
+            }
         }
     }
 }
@@ -93,6 +153,8 @@ pub struct Outcome {
     /// The plan itself, for exporting, where the host keeps it beside the
     /// screen; in a browser the worker that made it keeps it.
     pub planned: Option<Arc<Planned>>,
+    /// The plan of a print made to be lit from behind, kept the same way.
+    pub rear_lit: Option<Arc<RearLitPrint>>,
 }
 
 impl Outcome {
@@ -100,9 +162,22 @@ impl Outcome {
     /// and report. This is the work that runs off the screen's thread. It
     /// ends with [`Error::Stopped`] when `watch` answers no.
     pub fn plan(job: &Job, watch: Watch) -> Result<Self, Error> {
-        let planned = run_watched(&job.image, &job.maps, &job.set, &job.settings, watch)?;
-        let summary = Summary::of(&planned, job);
-        Ok(Self { summary, set: job.set.clone(), seconds: 0.0, planned: Some(Arc::new(planned)) })
+        let printed = Printed::plan(job, watch)?;
+        let summary = printed.summary(job);
+        let (planned, rear_lit) = match printed {
+            Printed::Usual(planned) => (Some(planned), None),
+            Printed::RearLit(print) => (None, Some(print)),
+        };
+        Ok(Self { summary, set: job.set.clone(), seconds: 0.0, planned, rear_lit })
+    }
+
+    /// The plan itself, where this host keeps it.
+    pub fn printed(&self) -> Option<Printed> {
+        match (&self.planned, &self.rear_lit) {
+            (Some(planned), _) => Some(Printed::Usual(planned.clone())),
+            (None, Some(print)) => Some(Printed::RearLit(print.clone())),
+            (None, None) => None,
+        }
     }
 }
 
@@ -121,7 +196,7 @@ pub struct ExportRequest {
     pub ticket: u64,
     /// The plan, where the screen's host keeps it; otherwise the host finds
     /// it by its ticket.
-    pub planned: Option<Arc<Planned>>,
+    pub planned: Option<Printed>,
     /// The filaments it was planned with.
     pub set: Vec<Filament>,
     /// The print's name inside the 3MF.

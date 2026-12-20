@@ -4673,3 +4673,84 @@ predictions:
 - By the joint optics the plan's own error against the picture is 2.5
   in the mean (95% within 5.2), against 1.7 (4.5) by the optics it was
   planned with.
+
+## 2026-12-20: Translucent Grey's wells by channel, and a calibration that adds only it
+
+The magenta and grey chart's reading (`out/backlit/read/magenta-grey/reading.json`,
+from `IMG_0846` to `0850`), grey alone, as shares of a reference well
+(0.52 mm of Cotton White) in the same place. Measurements; the ratios are
+red over green and blue over green.
+
+| Grey alone | Red | Green | Blue | R/G | B/G |
+|---|---|---|---|---|---|
+| 1 layer, 0.20 mm | 3.15 | 3.25 | 4.49 | 0.97 | 1.38 |
+| 5 layers, 0.52 mm | 1.90 | 1.91 | 2.40 | 0.99 | 1.25 |
+| 11 layers, 1.00 mm | 1.30 | 1.28 | 1.42 | 1.02 | 1.11 |
+| 17 layers, 1.48 mm | 0.78 | 0.75 | 0.73 | 1.04 | 0.98 |
+| 33 layers, 2.76 mm | 0.21 | 0.18 | 0.13 | 1.14 | 0.72 |
+
+- **It is not bluer than expected.** It is near neutral and turns
+  slightly warm as it thickens: blue falls fastest. The jointly fitted
+  optics say the same (absorption 0.75, 0.59 and 0.81 per mm in red,
+  green and blue). A thin layer reads blue-rich only because the white it
+  is compared with passes less blue than green.
+- **It is weak.** From one layer to the plate's full 2.76 mm it dims green
+  18 times; 1.48 mm of it passes about three quarters of what 0.52 mm of
+  white does.
+- **What is uncertain is where its numbers live, not its color.** Its
+  optics come only from wells lit from behind, so how its dimming divides
+  between absorbing and scattering, and with it how it looks unlit, rests
+  on its library values (`UNSEEN_BALANCE`). And they are in the jointly
+  fitted file, whose white predicts the printed frog worse.
+- **A calibration that adds only Grey** (`out/backlit/read/with-grey.json`:
+  `calibration.json` with Grey's jointly fitted optics added, made by a
+  scratch script) predicts the magenta and grey chart as well in thin
+  stacks and better in thick ones than Grey's library values do. Typical
+  miss, by `backlit-read`:
+
+| Calibration | Stacks up to 1.00 mm | Thicker |
+|---|---|---|
+| `calibration.json` (Grey from library values) | 1.07x | 1.17x |
+| `joint.json` | 1.07x | 1.11x |
+| `with-grey.json` | 1.07x | 1.13x |
+
+## 2026-12-20: a chart of thick stacks in wide wells
+
+`photogen backlit --thick` writes a second chart for the jig: the same
+black plate (144.4 x 96.4 x 2.76 mm), with 28 wells 16 mm wide, 7 by 4,
+between the same 1.6 mm walls, 11 of them the reference (0.52 mm of
+white). The others hold only stacks of 1 mm and more: white alone at
+1.00, 1.48, 2.12 and 2.76 mm; each color to 0.64, 1.28 and 2.24 mm on the
+0.52 mm base a rear-lit print stands on, and 0.64 mm of it on 1.48 and
+2.12 mm of white; both colors together; and a well of the plate itself
+for the stray light. Written for Charcoal Black, Cotton White,
+Translucent Cyan and Translucent Yellow at
+`out/backlit/thick-cyan-yellow.3mf`; not sliced, printed or photographed.
+
+The reason for the width: the 8 mm wells' middle half lies 2 mm from a
+wall, and thick wells there were seen to dim toward the walls. A 16 mm
+well's middle is 8 mm from any wall. `backlit-read --core SHARE` reads a
+narrower or wider middle, so two readings of one photo show whether a
+thick well is level there. The walls are still black: this measures a
+thick stack far from them, not beside lit neighbours.
+
+Predictions from `calibration.json` (red, green, blue), which the photo
+would test: white alone 16.9%, 13.0%, 8.9% at 1.00 mm and 4.0%, 2.1%,
+0.6% at 2.76 mm; 2.24 mm of cyan on the base 0.0%, 1.1%, 8.8%; 2.24 mm of
+yellow on the base 21.1%, 9.5%, 0.0%. Yellow is predicted to pass no
+measurable blue at any of its thicknesses here.
+
+## 2026-12-20: rear-lit prints planned through one run, in the screen
+
+`rearlit_job::run` in the core now plans a rear-lit print for both front
+ends. The frog planned by `photogen rearlit` after the change has the lit
+picture and heights of the printed plan, byte for byte
+(`out/rearlit/check/` against `out/rearlit/print1/again/`). The frog
+planned in the screen (the screenshot harness's `rear_lit`, Cotton White,
+Translucent Cyan, Magenta and Yellow, defaults) has the same heights,
+byte for byte, and the same figures: mean predicted error 1.7, 95% under
+4.5, 6,525 regions with none small, 94 tool changes; planned in 0.4 s.
+Pictures of the screen: `out/app/rear-lit.png` and
+`out/app/rear-lit-unlit-heights.png`. Seen only through the harness;
+nobody has used it by hand, and it was not run in a real browser beyond
+the build check and the worker's tests.

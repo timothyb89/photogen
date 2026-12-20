@@ -140,6 +140,7 @@ See [features/validation.md](features/validation.md).
 | `backlit` | The chart for measuring what filaments pass when lit from behind. |
 | `backlit_capture` | Reading a photo of that chart: its wells found and placed, each as a share of the reference wells' light. |
 | `rearlit` | A print planned by the light its columns pass: the model, the columns a set offers, and the plan. |
+| `rearlit_job` | One rear-lit planning run, from an image and settings to a print with its pictures and file: what the command line and the screen both call. |
 | `capture` | Reading a chart from a photo: perspective, lighting, patch values. |
 | `export` | Print volume, meshes and 3MF. |
 | `frame` | The surround that makes a photo of a print readable, the saved description of a print, and sheets of several prints. |
@@ -159,7 +160,7 @@ See [features/validation.md](features/validation.md).
 | `calibration` | Writes a printable calibration chart. |
 | `calibrate` | Fits optics from a photo of a printed calibration chart. |
 | `validation` | Writes a printable chart of mixed stacks, with its description file. |
-| `backlit` | Writes a printable chart for measuring the light filaments pass on a light panel, with its description file. |
+| `backlit` | Writes a printable chart for measuring the light filaments pass on a light panel, with its description file; `--thick` writes one of thick stacks in wide wells. |
 | `backlit-read` | Reads a photo of that chart lit from behind, compares it with the filaments' optics and saves the reading for `fit --backlit`. |
 | `rearlit` | Plans a picture to be looked at with a light panel behind it and writes it as an insert for the panel's holder. |
 | `validate` | Compares a photo of a printed validation chart with the model. |

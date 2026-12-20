@@ -55,6 +55,7 @@ use crate::view::{self, View};
 const SHADING_SIDE: usize = 768;
 
 /// Why a cutout has no frame, for the disabled frame box.
+const OWN_FRAME_WHEN_REAR_LIT: &str = "A print lit from behind has a dark frame of its own, for its holder's slots to cover";
 const NO_FRAME_FOR_CUTOUT: &str = "A cutout cannot be framed: the frame would be a loose ring around a loose piece";
 
 /// What the screen is started with, from the command line.
@@ -1284,10 +1285,10 @@ impl App {
         });
         let request = ExportRequest {
             ticket: shown.ticket,
-            planned: shown.outcome.planned.clone(),
+            planned: shown.outcome.printed(),
             set: shown.outcome.set.clone(),
             title: self.image.as_ref().map(|(p, _)| file_stem(p)).unwrap_or_default(),
-            framed: self.framed && !summary.cutout,
+            framed: self.framed && !summary.cutout && !summary.rear_lit,
         };
         self.host.export(request, path);
     }
@@ -1349,17 +1350,20 @@ impl App {
             if button.clicked() {
                 self.export(None);
             }
-            let cutout = self.is_cutout();
-            let mut framed = self.framed && !cutout;
-            ui.add_enabled(!cutout, egui::Checkbox::new(&mut framed, "Frame for photographing"))
+            let rear_lit = self.settings.mode == Mode::RearLit;
+            let cutout = self.is_cutout() && !rear_lit;
+            let mut framed = self.framed && !cutout && !rear_lit;
+            ui.add_enabled(!cutout && !rear_lit, egui::Checkbox::new(&mut framed, "Frame for photographing"))
                 .on_hover_text(
                     "Surround the print with a dark outline, a light band and a strip of tool swatches, so that a photo of it can be found, evenly lit and checked against the preview",
                 )
-                .on_disabled_hover_text(NO_FRAME_FOR_CUTOUT);
-            if !cutout {
+                .on_disabled_hover_text(if rear_lit { OWN_FRAME_WHEN_REAR_LIT } else { NO_FRAME_FOR_CUTOUT });
+            if !cutout && !rear_lit {
                 self.framed = framed;
             }
-            if cutout {
+            if rear_lit {
+                ui.weak("(it has its own frame)").on_hover_text(OWN_FRAME_WHEN_REAR_LIT);
+            } else if cutout {
                 ui.weak("(no frame for a cutout)").on_hover_text(NO_FRAME_FOR_CUTOUT);
             }
             if self.exported.is_some() && ui.small_button("Last export…").clicked() {
@@ -2020,21 +2024,67 @@ fn choose_filaments(
 /// Returns whether the user asked to draw the crop on the image.
 fn settings_controls(ui: &mut Ui, s: &mut Settings, has_depth: bool) -> bool {
     let flat = s.mode == Mode::Flat;
+    let relief = s.mode == Mode::Relief;
+    let rear = s.mode == Mode::RearLit;
     let mut draw_crop = false;
     egui::Grid::new("settings").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
         ui.label("Mode").on_hover_text(
-            "Flat: a level top with color mixed through a few layers. Relief: height follows the image's tones, with a filament ramp per region",
+            "Flat: a level top with color mixed through a few layers. Relief: height follows the image's tones, with a filament ramp per region. Rear-lit: a print for a light panel, judged by the light it passes",
         );
         ui.horizontal(|ui| {
             ui.radio_value(&mut s.mode, Mode::Flat, "Flat");
             ui.radio_value(&mut s.mode, Mode::Relief, "Relief");
+            ui.radio_value(&mut s.mode, Mode::RearLit, "Rear-lit").on_hover_text(
+                "A print to stand in front of a light panel: every pixel a column on a thin base of the base filament, which should be a white, with the other filaments laid on it in the order chosen",
+            );
         });
         ui.end_row();
 
-        ui.label("Printed width").on_hover_text("Printed width in mm");
-        ui.add(slider(&mut s.width_mm, 10.0..=s.printer.bed_mm[0]).suffix(" mm").max_decimals(1))
-            .accessible_name("Printed width in mm");
-        ui.end_row();
+        if rear {
+            ui.label("");
+            ui.add(egui::Label::new(RichText::new(REAR_LIT_NOTE).weak()).wrap());
+            ui.end_row();
+
+            ui.label("Holder opening").on_hover_text(
+                "Width and height in mm of the opening the print slides into. The print is made to fit it, and the picture is trimmed about its middle to that shape",
+            );
+            ui.horizontal(|ui| {
+                for (side, name) in s.rear_lit.opening_mm.iter_mut().zip(["width", "height"]) {
+                    ui.add(egui::DragValue::new(side).range(10.0..=400.0).speed(0.5).max_decimals(1).suffix(" mm"))
+                        .on_hover_text(format!("The opening's {name} in mm"))
+                        .accessible_name(format!("Holder opening {name} in mm"));
+                }
+            });
+            ui.end_row();
+
+            ui.label("Slot thickness").on_hover_text("The holder's slot in mm: the print's tallest columns and its frame are the whole layers that fit");
+            ui.add(slider(&mut s.rear_lit.thickness_mm, 0.6..=5.0).suffix(" mm").step_by(0.02).max_decimals(2))
+                .accessible_name("Slot thickness in mm");
+            ui.end_row();
+
+            ui.label("Frame").on_hover_text("Width in mm of the dark frame around the picture, which the holder's slots cover");
+            ui.add(slider(&mut s.rear_lit.frame_mm, 0.0..=15.0).suffix(" mm").step_by(0.5).max_decimals(1))
+                .accessible_name("Frame width in mm");
+            ui.end_row();
+
+            ui.label("Base under the picture").on_hover_text(
+                "Thickness in mm of the base filament under every pixel, which hides the lamps and is the picture's white: the first layer plus whole layers",
+            );
+            ui.add(slider(&mut s.rear_lit.base_mm, 0.2..=1.5).suffix(" mm").step_by(0.02).max_decimals(2))
+                .accessible_name("Base under the picture in mm");
+            ui.end_row();
+
+            ui.label("Height cost").on_hover_text(
+                "How much color error (2 is just visible) one more layer of height is worth: higher makes tones from thin color, lower from thick white",
+            );
+            ui.add(slider(&mut s.rear_lit.height_cost, 0.0..=1.0).max_decimals(2)).accessible_name("Height cost");
+            ui.end_row();
+        } else {
+            ui.label("Printed width").on_hover_text("Printed width in mm");
+            ui.add(slider(&mut s.width_mm, 10.0..=s.printer.bed_mm[0]).suffix(" mm").max_decimals(1))
+                .accessible_name("Printed width in mm");
+            ui.end_row();
+        }
 
         ui.label("Pixel size").on_hover_text("Size of one printed pixel in mm; auto is the nozzle diameter");
         let in_force = s.pixel_in_force();
@@ -2078,23 +2128,27 @@ fn settings_controls(ui: &mut Ui, s: &mut Settings, has_depth: bool) -> bool {
         });
         ui.end_row();
 
-        let layers_help = if flat { "Thin color layers above the base" } else { "The tallest a relief column may be, in layers" };
-        let layers_name = if flat { "Color layers" } else { "Relief layers" };
-        ui.label(layers_name).on_hover_text(layers_help);
-        let in_force = s.stack_config().color_layers;
-        let most = if flat { 12 } else { 60 };
-        auto(ui, layers_name, &mut s.layers, in_force, |ui, v| ui.add(slider(v, 1..=most)));
-        ui.end_row();
+        if !rear {
+            let layers_help = if flat { "Thin color layers above the base" } else { "The tallest a relief column may be, in layers" };
+            let layers_name = if flat { "Color layers" } else { "Relief layers" };
+            ui.label(layers_name).on_hover_text(layers_help);
+            let in_force = s.stack_config().color_layers;
+            let most = if flat { 12 } else { 60 };
+            auto(ui, layers_name, &mut s.layers, in_force, |ui, v| ui.add(slider(v, 1..=most)));
+            ui.end_row();
+        }
 
         ui.label("Layer height").on_hover_text("Height of each color layer in mm");
         ui.add(slider(&mut s.layer_height_mm, 0.04..=0.32).suffix(" mm").step_by(0.01).max_decimals(2))
             .accessible_name("Layer height in mm");
         ui.end_row();
 
-        ui.label("Base thickness").on_hover_text("Thickness of the base slab in mm");
-        ui.add(slider(&mut s.base_thickness_mm, 0.0..=3.0).suffix(" mm").step_by(0.02).max_decimals(2))
-            .accessible_name("Base thickness in mm");
-        ui.end_row();
+        if !rear {
+            ui.label("Base thickness").on_hover_text("Thickness of the base slab in mm");
+            ui.add(slider(&mut s.base_thickness_mm, 0.0..=3.0).suffix(" mm").step_by(0.02).max_decimals(2))
+                .accessible_name("Base thickness in mm");
+            ui.end_row();
+        }
 
         ui.label("First layer").on_hover_text("First layer height the slicer will use, in mm");
         ui.add(slider(&mut s.first_layer_mm, 0.08..=0.4).suffix(" mm").step_by(0.01).max_decimals(2))
@@ -2106,7 +2160,7 @@ fn settings_controls(ui: &mut Ui, s: &mut Settings, has_depth: bool) -> bool {
             ui.add(egui::Label::new(RichText::new(warning).color(ui.visuals().warn_fg_color)).wrap());
             ui.end_row();
         }
-        if !base_fits_layers(s.base_thickness_mm, s.first_layer_mm, s.layer_height_mm) {
+        if !rear && !base_fits_layers(s.base_thickness_mm, s.first_layer_mm, s.layer_height_mm) {
             ui.label("");
             ui.colored_label(
                 ui.visuals().warn_fg_color,
@@ -2118,9 +2172,11 @@ fn settings_controls(ui: &mut Ui, s: &mut Settings, has_depth: bool) -> bool {
             ui.end_row();
         }
 
-        ui.label("Fit lightness").on_hover_text("Compress the image's tones into what the filaments can print instead of clipping them");
-        ui.checkbox(&mut s.fit_lightness, "compress tones to the printable range");
-        ui.end_row();
+        if !rear {
+            ui.label("Fit lightness").on_hover_text("Compress the image's tones into what the filaments can print instead of clipping them");
+            ui.checkbox(&mut s.fit_lightness, "compress tones to the printable range");
+            ui.end_row();
+        }
 
         if flat {
             ui.label("Dither").on_hover_text("Error-diffusion strength from 0 (off) to 1");
@@ -2138,7 +2194,7 @@ fn settings_controls(ui: &mut Ui, s: &mut Settings, has_depth: bool) -> bool {
         }
 
         ui.label("Smoothness").on_hover_text(
-            "Color error traded for coherence: what a pixel accepts per layer to match a neighbour's stack when flat, or what a pixel of border between regions on different ramps costs in relief (0 = off)",
+            "Color error traded for coherence: what a pixel accepts per layer to match a neighbour's stack when flat or lit from behind, or what a pixel of border between regions on different ramps costs in relief (0 = off)",
         );
         let in_force = s.smoothness_in_force();
         auto(ui, "Smoothness", &mut s.smoothness, in_force, |ui, v| {
@@ -2147,7 +2203,7 @@ fn settings_controls(ui: &mut Ui, s: &mut Settings, has_depth: bool) -> bool {
         ui.end_row();
 
         ui.label("Smallest region").on_hover_text(
-            "Absorb regions smaller than this area in mm²: of one filament in a layer when flat, of one ramp in relief (0 = off)",
+            "Absorb regions smaller than this area in mm²: of one filament in a layer when flat or lit from behind, of one ramp in relief (0 = off)",
         );
         let in_force = s.min_region_in_force();
         auto(ui, "Smallest region in mm²", &mut s.min_region_mm2, in_force, |ui, v| {
@@ -2155,7 +2211,7 @@ fn settings_controls(ui: &mut Ui, s: &mut Settings, has_depth: bool) -> bool {
         });
         ui.end_row();
 
-        if !flat {
+        if relief {
             ui.label("Ramps").on_hover_text("How many filament ramps the image may be divided between");
             ui.add(slider(&mut s.ramps, 1..=pictures::RAMP_COLORS.len())).accessible_name("Ramps");
             ui.end_row();
@@ -2205,6 +2261,9 @@ fn settings_controls(ui: &mut Ui, s: &mut Settings, has_depth: bool) -> bool {
     });
     draw_crop
 }
+
+/// What a print lit from behind leaves out, said where its mode is chosen.
+const REAR_LIT_NOTE: &str = "Planned from the image and its crop alone: the depth map, subject mask, shading map and levels are not used, and Suggest still ranks filaments by reflected color.";
 
 /// A slider over `range` that leaves a value from outside it alone (from a
 /// settings file, say) until the user moves it: the range is only for
@@ -2590,6 +2649,32 @@ mod tests {
         // elsewhere, and hands over the plan where the host made it here.
         app.export(Some("frog.3mf".into()));
         assert_eq!(calls.borrow().export_plans, [(third.ticket, true)]);
+    }
+
+    #[test]
+    fn a_print_lit_from_behind_is_planned_by_its_mode_and_exported_with_no_other_frame() {
+        use photogen_core::rearlit_job::RearLitSettings;
+        let (ctx, mut app, calls) = started();
+        frame(&ctx, &mut app, 0.0);
+        app.settings_mut().mode = Mode::RearLit;
+        app.settings_mut().rear_lit =
+            RearLitSettings { opening_mm: [24.0, 16.0], thickness_mm: 1.5, frame_mm: 2.0, ..RearLitSettings::default() };
+        app.set_framed(true);
+        frame(&ctx, &mut app, 0.1);
+        frame(&ctx, &mut app, 1.0);
+        let job = calls.borrow().jobs.last().unwrap().clone();
+        assert_eq!((job.settings.mode, job.settings.rear_lit.opening_mm), (Mode::RearLit, [24.0, 16.0]));
+        answer(&calls, planned(&job));
+        frame(&ctx, &mut app, 1.1);
+        let summary = &app.outcome().expect("the plan is shown").summary;
+        assert!(summary.rear_lit && summary.pictures.has(Picture::Unlit) && !summary.pictures.has(Picture::Measured));
+        assert_eq!([summary.pictures.predicted.width(), summary.pictures.predicted.height()], [60, 40]);
+        // The frame for photographing stays ticked for other prints, and
+        // is left off this one, which has a frame of its own.
+        app.export(Some("frog.3mf".into()));
+        assert_eq!(calls.borrow().exports, [false]);
+        assert_eq!(calls.borrow().export_plans, [(job.ticket, true)]);
+        assert!(app.framed);
     }
 
     #[test]

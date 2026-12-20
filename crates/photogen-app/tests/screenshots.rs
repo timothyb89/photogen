@@ -1231,6 +1231,43 @@ fn shading() {
     println!("lifted: {}", harness.state().report().unwrap().lines()[0]);
 }
 
+/// The screen planning a print to be lit from behind: its own settings in
+/// the panel, the source beside the print lit, then the print with its
+/// light off beside its heights, with the statistics open.
+#[test]
+#[ignore = "needs a photo (PHOTOGEN_APP_IMAGE) and HueForge's library; run with --ignored"]
+fn rear_lit() {
+    let Ok(image) = std::env::var("PHOTOGEN_APP_IMAGE") else {
+        panic!("set PHOTOGEN_APP_IMAGE to a photo");
+    };
+    let Screen { mut harness, .. } = screen(Startup {
+        image: Some(image.into()),
+        calibration: Some(repository().join("calibration.json")),
+        filaments: "cotton white,translucent cyan,translucent magenta,translucent yellow".split(',').map(String::from).collect(),
+        settings: Some(Settings { mode: Mode::RearLit, ..Settings::default() }),
+        ..Startup::default()
+    });
+    wait_for_plan(&mut harness);
+    save(&mut harness, "rear-lit");
+    let outcome = harness.state().outcome().unwrap();
+    println!("planned in {:.1} s", outcome.seconds);
+    for line in outcome.summary.report.lines().iter().filter(|l| !l.starts_with("  ") || l.contains("carrier")) {
+        println!("{line}");
+    }
+    // The plan the screen made is the one `photogen rearlit` makes of the
+    // same photo and filaments: its heights are written for comparing.
+    let print = outcome.rear_lit.clone().expect("a print lit from behind");
+    let heights: Vec<u8> = print.plan.heights().iter().map(|&layers| (255 * usize::from(layers) / print.options.layers) as u8).collect();
+    let path = repository().join("out/app/rear-lit.heights.png");
+    image::GrayImage::from_raw(print.plan.width as u32, print.plan.height as u32, heights).unwrap().save(&path).unwrap();
+    println!("wrote {}", path.display());
+
+    harness.state_mut().show_pictures(Picture::Unlit, Picture::Height);
+    harness.state_mut().set_statistics_open(true);
+    harness.run_steps(20);
+    save(&mut harness, "rear-lit-unlit-heights");
+}
+
 /// The suggestions asked what could be bought for a photo.
 #[test]
 #[ignore = "needs a photo (PHOTOGEN_APP_IMAGE) and HueForge's library; run with --ignored"]

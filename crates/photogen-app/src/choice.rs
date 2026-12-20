@@ -161,7 +161,7 @@ impl Choice {
         let base = self.chosen.iter().position(|c| self.is_base(c)).unwrap_or(0);
         let cover = match mode {
             Mode::Flat => (0..self.chosen.len()).filter(|&i| self.is_covered(&self.chosen[i])).collect(),
-            Mode::Relief => Vec::new(),
+            Mode::Relief | Mode::RearLit => Vec::new(),
         };
         let border = self.border().and_then(|label| self.chosen.iter().position(|c| c == label));
         Ok(Resolved { set, base, cover, border })
@@ -176,6 +176,8 @@ impl Resolved {
     /// only with a shading map.
     pub fn settings(&self, settings: &Settings, has_depth: bool, has_mask: bool, has_shading: bool) -> Settings {
         let textured = has_depth && settings.mode == Mode::Flat;
+        // A print lit from behind is planned from the image alone.
+        let (has_mask, has_shading) = (has_mask && settings.mode != Mode::RearLit, has_shading && settings.mode != Mode::RearLit);
         Settings {
             shading_kept: if has_shading { settings.shading_kept } else { 1.0 },
             base: self.base,
@@ -244,6 +246,7 @@ mod tests {
         assert_eq!((resolved.base, resolved.cover.clone()), (1, vec![2, 3]));
         // Relief covers nothing.
         assert!(choice.resolve(&library, Mode::Relief).unwrap().cover.is_empty());
+        assert!(choice.resolve(&library, Mode::RearLit).unwrap().cover.is_empty());
 
         // Taking the base out of the set falls back to the first chosen, and
         // positions after it move down.
@@ -312,6 +315,10 @@ mod tests {
         assert!(!resolved.settings(&Settings { cutout: false, ..fitted }, true, true, false).fit_to_subject);
         let relief = Settings { mode: Mode::Relief, ..settings };
         assert_eq!(resolved.settings(&relief, true, true, false).texture_mm, 0.0);
+        // A print lit from behind is planned from the image alone.
+        let rear = Settings { mode: Mode::RearLit, shading_kept: 0.3, fit_to_subject: true, ..relief.clone() };
+        let alone = resolved.settings(&rear, true, true, true);
+        assert_eq!((alone.cutout, alone.fit_to_subject, alone.texture_mm, alone.shading_kept), (false, false, 0.0, 1.0));
         // Shadows are lifted only when there is a shading map to lift them by.
         let lifted = Settings { shading_kept: 0.3, ..Settings::default() };
         assert_eq!(resolved.settings(&lifted, false, false, true).shading_kept, 0.3);

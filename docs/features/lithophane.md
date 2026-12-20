@@ -23,13 +23,18 @@ chart and `photogen fit --backlit` fits optics to front-lit and backlit
 readings together; fitted so, both charts are within a typical 1.07 to
 1.11 of the model, and Translucent Grey has optics. The joint optics
 predict the printed frog worse than the present ones (2.8 against 2.3),
-so they are not the ones in `calibration.json`. Cards in the jig are not read,
-and the planning screen does not offer rear-lit prints.
-**Code:** `optics.rs` (`Passage`), `backlit.rs` (the chart),
-`backlit_capture.rs` (reading its photo), `calibration.rs` (the fit),
-`rearlit.rs` (the model, the columns and the plan), `tools/develop_backlit.py`,
-CLI `backlit`, `backlit-read`, `fit --backlit` and `rearlit`. The screen
-will touch `job.rs`.
+so they are not the ones in `calibration.json`. `backlit --thick` writes
+a chart of thick stacks in wells twice as wide, to measure them clear of
+the walls; it is not printed. The planning screen offers rear-lit prints
+as a third mode, planning through the same run as the command line (seen
+through the screenshot harness; untried by hand). Cards in the jig are
+not read.
+**Code:** `optics.rs` (`Passage`), `backlit.rs` (the charts),
+`backlit_capture.rs` (reading a chart's photo), `calibration.rs` (the fit),
+`rearlit.rs` (the model, the columns and the plan), `rearlit_job.rs` (one
+run from an image and settings to a print, for every front end),
+`tools/develop_backlit.py`, CLI `backlit`, `backlit-read`, `fit --backlit`
+and `rearlit`, and the screen's "Rear-lit" mode (`job::Mode::RearLit`).
 
 ## Idea
 
@@ -196,6 +201,15 @@ middle and one of 2.76 mm at 89%, falling to about 70% further out, where
 thin wells and clear filaments stay level. The middle of a thick white
 well therefore reads somewhat low, by an amount not measured.
 
+`photogen backlit --thick` writes a second chart on the same plate for
+the stacks the first measures worst: 28 wells 16 mm wide, 7 by 4, 11 of
+them the reference, the rest holding only stacks of 1 mm and more (white
+alone to the plate's thickness, each color on the 0.52 mm base and on
+thick white, both colors together, and the plate itself for the stray
+light). A 16 mm well's middle is 8 mm from any wall, where an 8 mm
+well's middle half is 2 mm from one ([findings](../findings.md),
+2026-12-20).
+
 The existing step charts can be photographed this way at once. Their
 white-backed rows are 2.6 mm thick and predicted to pass 0 to 11% per
 channel (the bare white 4.5%, 2.5% and 0.8% in red, green and blue), which
@@ -220,7 +234,10 @@ stacks a rear-lit print would be made of; the backlit chart does.
    reading is a share of what thin white would show in that well's
    place. The command says how well the references agree, compares
    every well with the filaments' present optics, and writes
-   `reading.json` and `wells.png` (where each well was read).
+   `reading.json` and `wells.png` (where each well was read). `--core`
+   sets the share of each well's width that is read; a thick well that
+   reads the same at 0.5 and 0.25 is level in its middle, clear of the
+   walls' shade.
 3. **Fit.** `photogen fit READING... --backlit READING...` fits one set
    of optics to front-lit patches and backlit wells together. A well
    counts by the logarithm of fitted over measured light, a factor of e
@@ -274,6 +291,20 @@ beside the lit prediction.
 The command names any filament planned from library values instead of
 measured optics. It does not use Charcoal Black: one layer of it leaks by
 an amount that changes from print to print.
+
+Both front ends plan through `rearlit_job::run`, from the settings every
+print has (printer, pixel, layer and first-layer heights, crop, smoothness,
+smallest region, and the base filament as the carrier) and a rear-lit
+print's own (`rear_lit` in a settings file: the holder's opening and slot,
+the frame, the base under the picture, the height cost and the panel's
+return). In the screen it is the mode "Rear-lit": the panel shows those
+settings in place of the printed width, color layers, base thickness and
+lightness fit; the pictures are the source in its frame, the print lit
+("Predicted print"), its color error, "Light off", its heights, its
+layers from the bed up and the 3D view; the statistics say what the
+command prints; and Export writes the 3MF with the lit picture beside
+it. The screen's plan of the frog has the command line's heights, byte
+for byte ([findings](../findings.md), 2026-12-20).
 
 ## The color of the light
 
@@ -364,6 +395,22 @@ an amount that changes from print to print.
 - Steps in height show as contour lines where the picture is a smooth,
   dark blur. The user finds them fine, an added effect of depth, so no
   work is planned against them.
+- In the screen a rear-lit print is planned from the image and its crop
+  alone: the depth map, subject mask, shading map and levels are not
+  used, which a note under the mode says. Suggest still ranks filament
+  sets by reflected color. A print of more filaments than the printer
+  holds is exported without pauses for changing them, and its
+  statistics say so. No description file is written beside the export,
+  since no photo of a rear-lit print is read yet.
+- The thick chart's walls are still black. It measures a thick stack far
+  from them, which is not the same as a column among lit neighbours; a
+  chart without black walls is the next step only if its wide wells do
+  not settle the disagreement about blue.
+- Translucent Grey's optics are only in jointly fitted files. Its wells
+  show it near neutral, slightly warm when thick, and weak: 2.76 mm dims
+  green 18 times ([findings](../findings.md), 2026-12-20).
+  `out/backlit/read/with-grey.json` adds them alone to the present
+  calibration, by a scratch script; the fit cannot yet do that itself.
 - A thin base passes more light and hides the LEDs less. Where that trade
   sits is not known. At 0.52 mm and 17 mm the frog print shows no LED
   pattern.
@@ -381,6 +428,8 @@ an amount that changes from print to print.
 - [x] Photograph the backlit chart in light even enough that its reference wells agree to a few percent
 - [x] Read a photo of the backlit chart: its wells from the description, scaled by its own reference wells
 - [ ] Know how much light a thick well's walls take, or measure thick stacks in wider wells
+- [x] Write a chart of thick stacks alone, in wells wide enough that their middles are far from the walls (`backlit --thick`), and read any share of a well's width (`backlit-read --core`)
+- [ ] Print and photograph the thick chart, and read its wells at two shares of their width to see whether their middles are level
 - [x] Photograph the thin wells of a filament alone with the LEDs hidden behind paper part-way up the gap
 - [x] Fit optics to front-lit and backlit readings together, with the panel's return as a term
 - [x] Check the jointly fitted optics against the printed frog: they predict it worse, and are not taken as the calibration
@@ -398,7 +447,9 @@ an amount that changes from print to print.
 - [x] Size a print as an insert for the jig, with a dark frame for its slots to cover
 - [ ] Give a print for a bare panel a rim that holds it off the LEDs and covers them
 - [x] Offer rear-lit planning from the command line
-- [ ] Offer rear-lit planning from the screen
+- [x] Offer rear-lit planning from the screen, through the same run as the command line
+- [ ] Use the shading map and the subject mask in a rear-lit plan
+- [ ] Fit optics for one filament from backlit wells while the calibration's other filaments stay as they are
 - [x] Print a rear-lit panel and compare it with its prediction
 - [ ] Plan for the light's fall-off toward a panel's edges, from a measurement of it that leaves the lens out
 - [ ] Tell stray light from the print's own light in dark parts: a print with a black mask over all but a dark patch

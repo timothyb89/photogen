@@ -554,6 +554,28 @@ impl RearLitPlan {
         (regions, small, uses)
     }
 
+    /// Each layer from the bed up: the pixels it gives each of `filaments`
+    /// filaments, its separate regions of one filament, and how many of
+    /// them are smaller than `small_px` pixels.
+    pub fn layer_stats(&self, filaments: usize, small_px: usize) -> Vec<crate::plan::LayerStats> {
+        (0..self.depth)
+            .map(|z| {
+                let cells: Vec<u8> = self.stacks.iter().skip(z).step_by(self.depth).copied().collect();
+                let (labels, sizes) = crate::plan::label_regions(&cells, self.width, self.height);
+                let mut filament = vec![EMPTY; sizes.len()];
+                let mut pixels = vec![0; filaments];
+                for (&label, &cell) in labels.iter().zip(&cells) {
+                    filament[label as usize] = cell;
+                    if let Some(count) = pixels.get_mut(cell as usize) {
+                        *count += 1;
+                    }
+                }
+                let printed = || filament.iter().zip(&sizes).filter(|(f, _)| **f != EMPTY);
+                crate::plan::LayerStats { pixels, regions: printed().count(), small_regions: printed().filter(|(_, size)| **size < small_px).count() }
+            })
+            .collect()
+    }
+
     /// How many layers stand at each pixel.
     pub fn heights(&self) -> Vec<u8> {
         self.stacks.chunks(self.depth).map(|s| s.iter().take_while(|&&f| f != EMPTY).count() as u8).collect()

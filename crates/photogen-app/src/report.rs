@@ -7,6 +7,7 @@ use photogen_core::cutout::Part;
 use photogen_core::filament::Filament;
 use photogen_core::job::{Detail, Planned, SMALL_REGION_MM2, Settings, border_in_force};
 use photogen_core::plan::ErrorStats;
+use photogen_core::rearlit_job::RearLitPrint;
 use photogen_core::swaps::Sheet;
 
 /// One printed layer's line of the layer table.
@@ -54,7 +55,7 @@ pub struct Report {
     pub black: String,
     pub stacks: String,
     /// Error against the source image and against the fitted target.
-    pub errors: [(String, ErrorStats); 2],
+    pub errors: Vec<(String, ErrorStats)>,
     pub layers_heading: String,
     pub layers: Vec<LayerLine>,
     pub total: String,
@@ -260,7 +261,7 @@ impl Report {
                 100.0 * model.black_level()
             ),
             stacks: format!("Distinct stacks used by this image: {}", stats.stacks_used),
-            errors: [("source image".into(), stats.vs_source.clone()), ("fitted target".into(), stats.vs_target.clone())],
+            errors: vec![("source image".into(), stats.vs_source.clone()), ("fitted target".into(), stats.vs_target.clone())],
             layers_heading: format!("Layers, bottom to top (regions under {SMALL_REGION_MM2} mm² count as small):"),
             layers,
             total: format!(
@@ -272,6 +273,101 @@ impl Report {
             changes: settings.printer.changes_note(),
             pauses,
             no_loading,
+        }
+    }
+
+    /// The report on a print made to be lit from behind, planned with `set`
+    /// and `settings`, in the words `photogen rearlit` prints.
+    pub fn of_rear_lit(print: &RearLitPrint, set: &[Filament], settings: &Settings) -> Self {
+        let RearLitPrint { plan, model, options, pixel_mm, .. } = print;
+        let stats = print.error_stats();
+        let (width_mm, height_mm) = (plan.width as f64 * pixel_mm, plan.height as f64 * pixel_mm);
+        let thickness_mm = options.thickness_mm(options.layers);
+        let base_mm = options.thickness_mm(options.base_layers);
+        let small_px = ((SMALL_REGION_MM2 / (pixel_mm * pixel_mm)).round() as usize).max(1);
+        let layer_stats = plan.layer_stats(set.len(), small_px);
+        let changes: usize = layer_stats.iter().map(|l| l.pixels.iter().filter(|&&n| n > 0).count()).sum();
+        let (regions, small) = layer_stats.iter().fold((0, 0), |(r, s), l| (r + l.regions, s + l.small_regions));
+        let carrier = set.get(print.carrier).map_or("?", |f| f.name.as_str());
+        let average = print.layers_of(set.len());
+        let filaments = set
+            .iter()
+            .enumerate()
+            .map(|(i, f)| {
+                let role = if i == print.carrier { "  (carrier, toward the light)" } else { "" };
+                format!("{}{role}: {:.1} layers under a pixel on average", describe(f), average[i])
+            })
+            .collect();
+        let white = model.white();
+        let (mean_mm, most_mm) = print.heights_mm();
+        let mut detail = vec![
+            format!(
+                "The bare base passes {:.0}%, {:.0}% and {:.0}% of the light (red, green, blue); the frame, the darkest column, is {:.0} times darker in green",
+                100.0 * white[0],
+                100.0 * white[1],
+                100.0 * white[2],
+                print.contrast()
+            ),
+            format!("The picture stands {mean_mm:.2} mm on average and {most_mm:.2} mm at most"),
+            "Mount it bed side toward the light".to_string(),
+        ];
+        let unmeasured: Vec<String> = set.iter().filter(|f| f.measured.is_none()).map(Filament::label).collect();
+        if !unmeasured.is_empty() {
+            detail.push(format!("No measured optics for {}: its colors here come from its library color and TD", unmeasured.join(", ")));
+        }
+        let total_px = plan.width * plan.height;
+        let layers = layer_stats
+            .iter()
+            .enumerate()
+            .map(|(i, layer)| {
+                let printed: usize = layer.pixels.iter().sum();
+                let mut shares: Vec<String> = set
+                    .iter()
+                    .zip(&layer.pixels)
+                    .filter(|&(_, &n)| n > 0)
+                    .map(|(f, &n)| format!("{} {:.0}%", f.name, 100.0 * n as f64 / total_px as f64))
+                    .collect();
+                if printed < total_px {
+                    shares.push(format!("empty {:.0}%", 100.0 * (total_px - printed) as f64 / total_px as f64));
+                }
+                LayerLine { number: i + 1, regions: layer.regions, small: layer.small_regions, shares: shares.join(", ") }
+            })
+            .collect();
+        let columns: std::collections::HashSet<&[u8]> = plan.stacks.chunks(plan.depth).collect();
+        let holds = settings.printer.filaments;
+        Self {
+            headline: format!(
+                "{width_mm:.0} x {height_mm:.0} x {thickness_mm:.2} mm, lit from behind; color error {:.1} mean, 95% under {:.1}; {changes} tool changes",
+                stats.mean, stats.p95
+            ),
+            print: format!(
+                "Print: {width_mm:.0} x {height_mm:.0} x {thickness_mm:.2} mm to be lit from behind, {} x {} px at {pixel_mm} mm, up to {} layers of {} mm on a {base_mm:.2} mm base of {carrier}, in a {} mm frame",
+                plan.width, plan.height, options.layers, options.layer_height_mm, settings.rear_lit.frame_mm
+            ),
+            filaments,
+            levels: None,
+            sets: Vec::new(),
+            level_errors: None,
+            texture: None,
+            cutout: None,
+            hang: None,
+            tab_warning: None,
+            detail,
+            black: "Colors are judged lit from behind: the bare base is taken for white, and the picture's tones are fitted to the light the columns pass".into(),
+            stacks: format!("Distinct columns used by this image: {}", columns.len()),
+            errors: vec![("picture fitted to the light".into(), stats)],
+            layers_heading: format!("Layers, bottom to top (regions under {SMALL_REGION_MM2} mm² count as small):"),
+            layers,
+            total: format!("Total: {regions} regions, {small} small; {changes} tool changes"),
+            changes: settings.printer.changes_note(),
+            pauses: Vec::new(),
+            no_loading: (set.len() > holds).then(|| {
+                format!(
+                    "This print uses {} filaments and the {} holds {holds} at once; a print lit from behind is exported without pauses for changing them",
+                    set.len(),
+                    settings.printer.name
+                )
+            }),
         }
     }
 

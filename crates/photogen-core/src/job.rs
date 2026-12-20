@@ -18,6 +18,7 @@ use crate::proof;
 use crate::printer::{PrintSize, Printer};
 use crate::raster::LinearImage;
 use crate::recipe::{EMPTY, Palette, SetSpec, StackConfig, StackModel};
+use crate::rearlit_job::RearLitSettings;
 use crate::relief::{ReliefOptions, plan_relief_watched};
 use crate::shade;
 use crate::swaps::{self, Band, Crowded, Schedule, Sheet, Slabs};
@@ -73,6 +74,10 @@ pub enum Mode {
     Flat,
     /// Height follows the image's tones, with a filament ramp per region.
     Relief,
+    /// A print to be lit from behind: every pixel a column on a base of
+    /// the carrier, judged by the light it passes. Planned by
+    /// [`crate::rearlit_job::run`], whose plans are of another kind.
+    RearLit,
 }
 
 /// How filaments may be arranged within a flat stack.
@@ -227,6 +232,9 @@ pub struct Settings {
     /// there for the levels that name them. All of them when absent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub print_set: Option<usize>,
+    /// For a print lit from behind: its holder and how its columns are
+    /// built.
+    pub rear_lit: RearLitSettings,
 }
 
 impl Default for Settings {
@@ -275,6 +283,7 @@ impl Default for Settings {
             tab_least_mm: None,
             printer: Printer::default(),
             print_set: None,
+            rear_lit: RearLitSettings::default(),
         }
     }
 }
@@ -305,7 +314,7 @@ impl Settings {
     /// The smoothness in force: the one set, or the mode's own.
     pub fn smoothness_in_force(&self) -> f32 {
         self.smoothness.unwrap_or(match self.mode {
-            Mode::Flat => 1.0,
+            Mode::Flat | Mode::RearLit => 1.0,
             Mode::Relief => ReliefOptions::default().region_smoothness,
         })
     }
@@ -322,7 +331,7 @@ impl Settings {
     /// The smallest region kept, in mm²: the one set, or the mode's own.
     pub fn min_region_in_force(&self) -> f64 {
         self.min_region_mm2.unwrap_or(match self.mode {
-            Mode::Flat => 1.0,
+            Mode::Flat | Mode::RearLit => 1.0,
             Mode::Relief => 4.0,
         })
     }
@@ -437,7 +446,7 @@ impl Settings {
     /// The geometry of the stacks these settings ask for.
     pub fn stack_config(&self) -> StackConfig {
         let default_layers = match self.mode {
-            Mode::Flat => 5,
+            Mode::Flat | Mode::RearLit => 5,
             Mode::Relief => 20,
         };
         StackConfig {
@@ -1217,6 +1226,9 @@ pub fn run_watched(
 ) -> Result<Planned, Error> {
     let printer = &settings.printer;
     printer.check()?;
+    if settings.mode == Mode::RearLit {
+        return Err(Error::InvalidPrint("a print lit from behind is planned by its own run, not this one".into()));
+    }
     if settings.base >= filaments.len() {
         return Err(Error::InvalidStack("the base must be one of the print's filaments".into()));
     }
@@ -1254,6 +1266,7 @@ pub fn run_watched(
             same_view("depth map", depth.width, depth.height, image)?;
             Some(depth)
         }
+        (_, Mode::RearLit, _) => unreachable!("a rear-lit print was refused above"),
     };
     let objects = match settings.levels.len() {
         0 => None,
@@ -1580,6 +1593,7 @@ pub fn run_watched(
             let detail = Detail::Relief { ramps: relief.ramps, ramp_of: relief.ramp_of, heights: relief.heights };
             (relief.plan, model, detail)
         }
+        (Mode::RearLit, ..) => unreachable!("a rear-lit print was refused above"),
     };
     let limits = plan::Absorb { never_on_top: &settings.cover, max_added_error: SLIVER_ERROR_LIMIT };
     let mut level_map = None;
@@ -1685,7 +1699,7 @@ pub fn run_watched(
             // print's color layers, nothing in relief.
             let floor = match settings.mode {
                 Mode::Flat => config.color_layers,
-                Mode::Relief => 0,
+                Mode::Relief | Mode::RearLit => 0,
             };
             let shape = cutout::BorderShape { height: settings.border_height, rise: settings.border_rise, floor };
             cutout::build_border(&mut plan, &ring, border_filament as u8, &shape);

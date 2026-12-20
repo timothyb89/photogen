@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use photogen_core::cutout::SubjectMask;
 use photogen_core::filament::Filament;
-use photogen_core::job::{Maps, Planned, Settings};
+use photogen_core::job::{Maps, Settings};
 use photogen_core::raster::LinearImage;
 use photogen_core::recipe::StackConfig;
 use photogen_core::suggest::SuggestOptions;
@@ -22,7 +22,7 @@ use photogen_core::watch::Stage;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::host::{Job, Summary};
+use crate::host::{Job, Printed, Summary};
 use crate::pictures::printed_extent;
 use crate::suggestions::{SuggestJob, Suggested};
 
@@ -242,7 +242,7 @@ pub struct Worker {
     maps: Option<(u64, Arc<Maps>)>,
     /// The last plan made, with its ticket and the filaments it was made
     /// with, for exporting it.
-    kept: Option<(u64, Planned, Vec<Filament>)>,
+    kept: Option<(u64, Printed, Vec<Filament>)>,
 }
 
 impl Worker {
@@ -275,7 +275,7 @@ impl Worker {
                 };
                 let result = ready.and_then(|()| {
                     let (_, planned, set) = self.kept.as_ref().ok_or("nothing is planned to export")?;
-                    planned.export(set, &title, framed).map(ExportedFile::of).map_err(|e| e.to_string())
+                    planned.export_file(set, &title, framed).map_err(|e| e.to_string())
                 });
                 reply(Reply::Exported { ticket, result });
             }
@@ -326,9 +326,8 @@ impl Worker {
             }
             true
         };
-        let planned = photogen_core::job::run_watched(&job.image, &job.maps, &job.set, &job.settings, &watch)
-            .map_err(|e| e.to_string())?;
-        let summary = Summary::of(&planned, &job);
+        let planned = Printed::plan(&job, &watch).map_err(|e| e.to_string())?;
+        let summary = planned.summary(&job);
         // Kept for exporting; the one before goes.
         self.kept = Some((ticket, planned, job.set));
         Ok(summary)
@@ -359,6 +358,71 @@ mod tests {
         // One whose pixels do not fill its size is refused, not planned with.
         let short = MapsData { shading: crossed.shading.map(|s| PictureData { width: 4, ..s }), ..MapsData::default() };
         assert!(short.into_maps().is_err());
+    }
+
+    #[test]
+    fn a_print_lit_from_behind_is_planned_and_exported_in_the_worker_as_beside_the_screen() {
+        use crate::pictures::Picture;
+        use photogen_core::job::Mode;
+        use photogen_core::rearlit_job::RearLitSettings;
+        let image = image(60, 45);
+        let maps = Maps::default();
+        // A small holder, with the white, the second filament, as the carrier.
+        let rear_lit = RearLitSettings { opening_mm: [24.0, 16.0], thickness_mm: 1.5, frame_mm: 2.0, ..RearLitSettings::default() };
+        let settings = Settings { mode: Mode::RearLit, base: 1, rear_lit, ..Settings::default() };
+        let job = Job { ticket: 5, image: Arc::new(image.clone()), maps: Arc::new(maps.clone()), set: filaments(), settings };
+        let here = Outcome::plan(&job, &photogen_core::watch::unwatched).unwrap();
+        let print = here.rear_lit.clone().expect("a plan of its own kind");
+        assert!(here.planned.is_none() && here.summary.rear_lit && !here.summary.cutout);
+
+        // Its pictures are the print lit and unlit, its heights and its
+        // layers from the bed up; no photo of one is read, so none "as measured".
+        let pictures = &here.summary.pictures;
+        assert_eq!([pictures.predicted.width(), pictures.predicted.height()], [60, 40]);
+        assert!(pictures.has(Picture::Unlit) && pictures.has(Picture::Height) && pictures.has(Picture::Solid));
+        assert!(!pictures.has(Picture::Measured) && !pictures.has(Picture::Shaded) && !pictures.has(Picture::Ramps));
+        assert_eq!((here.summary.cells.depth, here.summary.cells.stacks.len()), (print.plan.depth, print.plan.stacks.len()));
+        assert_eq!(here.summary.cells.layer(0).filter(|&f| f == 1).count(), 60 * 40, "the first layer is all carrier");
+
+        // Its report says what `photogen rearlit` prints.
+        let report = &here.summary.report;
+        assert!(report.headline.starts_with("24 x 16 x 1.48 mm, lit from behind; color error "), "{}", report.headline);
+        assert!(report.headline.ends_with(" tool changes"));
+        assert_eq!(
+            report.print,
+            "Print: 24 x 16 x 1.48 mm to be lit from behind, 60 x 40 px at 0.4 mm, up to 17 layers of 0.08 mm on a 0.52 mm base of White, in a 2 mm frame"
+        );
+        assert!(report.filaments[1].contains("(carrier, toward the light)") && !report.filaments[0].contains("carrier"));
+        assert!(report.detail[0].starts_with("The bare base passes ") && report.detail[2] == "Mount it bed side toward the light");
+        assert!(report.detail[3].starts_with("No measured optics for "));
+        assert_eq!((report.errors.len(), report.layers.len()), (1, 17));
+        assert!(report.layers[0].shares.starts_with("White 100%") && report.layers[16].shares.contains("empty"));
+        assert!(report.no_loading.is_none() && report.lines().iter().any(|l| l.starts_with("Total: ")));
+
+        let mut worker = worker_with(&image, &maps);
+        let request: PlanRequest = decode(&encode(&PlanRequest { set: job.set.clone(), settings: job.settings.clone() })).unwrap();
+        let mut replies = Vec::new();
+        worker.handle(Request::Plan { ticket: 5, image: 1, maps: 1, plan: request }, &|| 0.0, &mut |r| replies.push(encode(&r)));
+        let replies: Vec<Reply> = replies.iter().map(|r| decode(r).unwrap()).collect();
+        assert!(matches!(replies.first(), Some(Reply::Stage { stage: Stage::Sizing, .. })));
+        let Some(Reply::Planned { ticket: 5, result: Ok(there), .. }) = replies.last() else { panic!("no plan came back") };
+        assert_eq!(there.report, here.summary.report);
+        assert_eq!(there.cells, here.summary.cells);
+        assert_eq!(there.pictures.predicted, here.summary.pictures.predicted);
+        assert_eq!(there.pictures.unlit, here.summary.pictures.unlit);
+        assert!(there.rear_lit);
+
+        // The worker's file is the one made beside the screen, and no
+        // frame for photographing is added to it.
+        let mut exported = None;
+        worker.handle(Request::Export { ticket: 5, title: "frog".into(), framed: true, again: None }, &|| 0.0, &mut |r| {
+            exported = Some(decode::<Reply>(&encode(&r)).unwrap());
+        });
+        let Some(Reply::Exported { result: Ok(file), .. }) = exported else { panic!("not exported") };
+        let (volume, threemf) = print.export(&job.set, "frog").unwrap();
+        assert_eq!(file.threemf, threemf);
+        assert_eq!(file.size_mm, [24.0, 16.0, volume.thickness_mm()]);
+        assert_eq!(file.sheet, None);
     }
 
     #[test]

@@ -18,7 +18,7 @@ use photogen_core::raster::LinearImage;
 use photogen_core::watch::Stage;
 use photogen_models::{Answer, Click, ModelFile, OBJECT_DECODER, OBJECT_ENCODER, Step};
 
-use crate::host::{Event, ExportReport, ExportRequest, FileKind, Host, Job, LevelsOut, LibraryFile, MeterNews, Outcome, Started, ended};
+use crate::host::{Event, ExportReport, ExportRequest, FileKind, Host, Job, LevelsOut, LibraryFile, MeterNews, Outcome, Printed, Started, ended};
 use crate::maps::{self, Made, MapJob, MapKind, ModelState, ModelUse};
 use crate::pick::{PickJob, UsePick};
 use crate::pictures::printed_extent;
@@ -85,6 +85,26 @@ fn failed(error: anyhow::Error) -> Event {
 /// `photogen simulate --export` does.
 pub fn export(request: &ExportRequest, path: PathBuf) -> anyhow::Result<ExportReport> {
     let planned = request.planned.as_ref().ok_or_else(|| anyhow::anyhow!("the plan is no longer at hand; plan again"))?;
+    let planned = match planned {
+        Printed::Usual(planned) => planned,
+        // A print lit from behind: its file, and beside it the picture of
+        // it lit. No photo of one is read yet, so it has no description.
+        Printed::RearLit(print) => {
+            use anyhow::Context;
+            let (volume, threemf) = print.export(&request.set, &request.title)?;
+            photogen_io::write_3mf_file(&threemf, &path)?;
+            let preview = path.with_extension("preview.png");
+            photogen_io::to_rgb_image(&print.lit()).save(&preview).with_context(|| format!("writing {}", preview.display()))?;
+            return Ok(ExportReport {
+                size_mm: [volume.width as f64 * volume.pixel_mm, volume.height as f64 * volume.pixel_mm, volume.thickness_mm()],
+                megabytes: threemf.len() as f64 / 1e6,
+                sheet: None,
+                path,
+                preview: Some(preview),
+                description: None,
+            });
+        }
+    };
     let exported = planned.export(&request.set, &request.title, request.framed)?;
     let (preview, description) = photogen_io::write_export(&exported, &path)?;
     let volume = &exported.volume;
@@ -693,6 +713,29 @@ mod tests {
     use photogen_td1s::Chunks;
 
     #[test]
+    fn a_print_lit_from_behind_is_exported_with_the_picture_of_it_lit_beside_it() {
+        use photogen_core::job::{Mode, Settings};
+        use photogen_core::rearlit_job::{self, RearLitSettings};
+        let set = crate::pictures::tests::filaments();
+        let image = crate::pictures::tests::image(120, 90);
+        let rear_lit = RearLitSettings { opening_mm: [24.0, 16.0], thickness_mm: 1.5, frame_mm: 2.0, ..RearLitSettings::default() };
+        let settings = Settings { mode: Mode::RearLit, base: 1, rear_lit, ..Settings::default() };
+        let print = Arc::new(rearlit_job::run(&image, &set, &settings, &photogen_core::watch::unwatched).unwrap());
+        let dir = std::env::temp_dir().join(format!("photogen-app-{}-rearlit", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // Asked for with a frame for photographing, it still has only its own.
+        let request =
+            ExportRequest { ticket: 1, planned: Some(Printed::RearLit(print.clone())), set: set.clone(), title: "lit".into(), framed: true };
+        let report = export(&request, dir.join("lit.3mf")).unwrap();
+        assert_eq!(report.size_mm, [24.0, 16.0, print.volume().thickness_mm()]);
+        assert_eq!((report.preview.clone(), report.description.clone(), report.sheet.clone()), (Some(dir.join("lit.preview.png")), None, None));
+        assert_eq!(std::fs::read(dir.join("lit.3mf")).unwrap(), print.export(&set, "lit").unwrap().1);
+        let preview = image::open(dir.join("lit.preview.png")).unwrap();
+        assert_eq!((preview.width(), preview.height()), (60, 40));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_print_that_pauses_is_exported_with_its_sheet_beside_it_and_one_that_does_not_without() {
         let (maps, settings) = crate::report::tests::own_level();
         let set = crate::report::tests::six();
@@ -702,7 +745,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let request = |planned: &Arc<photogen_core::job::Planned>, set: &[photogen_core::filament::Filament]| ExportRequest {
             ticket: 1,
-            planned: Some(planned.clone()),
+            planned: Some(Printed::Usual(planned.clone())),
             set: set.to_vec(),
             title: "own".into(),
             framed: false,

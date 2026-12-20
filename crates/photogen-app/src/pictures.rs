@@ -13,6 +13,7 @@ use photogen_core::job::{Detail, NO_RAMP, Planned};
 use photogen_core::levels::{GROUND, OUTSIDE};
 use crate::host::Cells;
 use photogen_core::raster::LinearImage;
+use photogen_core::rearlit_job::RearLitPrint;
 use photogen_core::recipe::EMPTY;
 
 use crate::solid::Solid;
@@ -49,6 +50,8 @@ pub enum Picture {
     Errors,
     /// The print as a calibrated photo of it should show it.
     Measured,
+    /// A rear-lit print with its light off.
+    Unlit,
     /// How far the base rises under the colors, or a relief's height.
     Height,
     /// Which ramp each pixel of a relief uses.
@@ -66,12 +69,13 @@ pub enum Picture {
 }
 
 impl Picture {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Source,
         Self::Predicted,
         Self::Shaded,
         Self::Errors,
         Self::Measured,
+        Self::Unlit,
         Self::Height,
         Self::Ramps,
         Self::Cutout,
@@ -87,6 +91,7 @@ impl Picture {
             Self::Shaded => "Shaded surface",
             Self::Errors => "Color error",
             Self::Measured => "As measured",
+            Self::Unlit => "Light off",
             Self::Height => "Height",
             Self::Ramps => "Ramps",
             Self::Cutout => "Cutout",
@@ -103,6 +108,7 @@ impl Picture {
             Self::Shaded => "The print as it should look with its surface lit from the upper left".into(),
             Self::Errors => format!("Color error against the source: black is none, white is {ERROR_FULL_SCALE} or more"),
             Self::Measured => "What a calibrated photo of the print should show, for setting beside one".into(),
+            Self::Unlit => "A print made to be lit from behind as it should look with its light off".into(),
             Self::Height => "How high each pixel stands above the base: white is the tallest".into(),
             Self::Ramps => "Which filament ramp each pixel of the relief uses".into(),
             Self::Cutout => {
@@ -128,7 +134,10 @@ pub struct Pictures {
     pub predicted: ColorImage,
     pub shaded: Option<ColorImage>,
     pub errors: ColorImage,
-    pub measured: ColorImage,
+    /// Not for a print lit from behind: no photo of one is read yet.
+    pub measured: Option<ColorImage>,
+    /// For a print lit from behind, how it looks with the light off.
+    pub unlit: Option<ColorImage>,
     pub height: Option<ColorImage>,
     pub ramps: Option<ColorImage>,
     pub cutout: Option<ColorImage>,
@@ -162,7 +171,8 @@ impl Pictures {
             predicted: clear(color_image(&predicted)),
             shaded: planned.shaded().as_ref().map(|s| clear(color_image(s))),
             errors: clear(error_map(width, height, &planned.errors())),
-            measured: clear(color_image(&planned.measured())),
+            measured: Some(clear(color_image(&planned.measured()))),
+            unlit: None,
             height: height_map.map(clear),
             ramps: ramps.map(clear),
             cutout: parts.map(|parts| {
@@ -177,6 +187,29 @@ impl Pictures {
         }
     }
 
+    /// The pictures of a print made to be lit from behind, planned with
+    /// `set`. "Predicted print" is the print lit, the bare base as white;
+    /// the source is set in the print's frame, shown black.
+    pub fn of_rear_lit(print: &RearLitPrint, set: &[Filament]) -> Self {
+        let (width, height) = (print.plan.width, print.plan.height);
+        let lit = print.lit();
+        let colors: Vec<[u8; 3]> = set.iter().map(|f| f.color).collect();
+        let top = u8::try_from(print.options.layers).unwrap_or(u8::MAX);
+        Self {
+            source: color_image(&print.source()),
+            predicted: color_image(&lit),
+            shaded: None,
+            errors: error_map(width, height, &print.errors()),
+            measured: None,
+            unlit: Some(color_image(&print.unlit())),
+            height: Some(gray(width, height, &print.plan.heights(), top)),
+            ramps: None,
+            cutout: None,
+            levels: None,
+            solid: Solid::of(&print.volume(), &lit, &colors, None),
+        }
+    }
+
     /// The picture asked for, when this plan has it. Layers are made one
     /// at a time elsewhere.
     pub fn get(&self, picture: Picture) -> Option<&ColorImage> {
@@ -185,7 +218,8 @@ impl Pictures {
             Picture::Predicted => Some(&self.predicted),
             Picture::Shaded => self.shaded.as_ref(),
             Picture::Errors => Some(&self.errors),
-            Picture::Measured => Some(&self.measured),
+            Picture::Measured => self.measured.as_ref(),
+            Picture::Unlit => self.unlit.as_ref(),
             Picture::Height => self.height.as_ref(),
             Picture::Ramps => self.ramps.as_ref(),
             Picture::Cutout => self.cutout.as_ref(),

@@ -6,6 +6,12 @@
 //! that stack alone passes. The black walls between wells keep one
 //! patch's light out of the next, and the black border covers the holder's
 //! slots.
+//!
+//! Those walls also take light out of a thick well: light spreads sideways
+//! in a thick stack, and what reaches a wall is lost, where in a picture a
+//! column gets as much back from its neighbours. The thick chart holds
+//! only thick stacks, in wells wide enough that their middles are far from
+//! any wall.
 
 use serde::{Deserialize, Serialize};
 
@@ -114,8 +120,21 @@ pub struct BacklitChart {
     pub volume: PrintVolume,
 }
 
+/// Which stacks a chart holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum BacklitSet {
+    /// Each filament alone from one layer to the plate's thickness, and
+    /// thin stacks on white: what optics are fitted to.
+    #[default]
+    Stepped,
+    /// Only stacks as tall as a rear-lit print's dark parts, few enough
+    /// to be given wide wells.
+    Thick,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BacklitConfig {
+    pub set: BacklitSet,
     /// The holder's opening. The chart is made no larger, and up to a pixel
     /// smaller each way.
     pub width_mm: f64,
@@ -137,6 +156,7 @@ pub struct BacklitConfig {
 impl Default for BacklitConfig {
     fn default() -> Self {
         Self {
+            set: BacklitSet::Stepped,
             width_mm: 144.5,
             height_mm: 96.5,
             thickness_mm: 2.8,
@@ -164,10 +184,37 @@ const FEWEST_REFERENCES: usize = 8;
 
 /// The stacks to measure, as runs of `(filament, layers)` from the bed up,
 /// for `filaments` filaments of which `black` is the plate's.
-fn stacks(filaments: usize, black: usize, white: usize, depth: usize) -> Vec<(BacklitKind, Vec<(usize, usize)>)> {
+/// The thick chart's stacks: white alone from about a millimetre up, each
+/// color on the base a rear-lit print stands on and on thick white, two
+/// colors together, and the plate itself for the stray light.
+fn thick_stacks(colors: &[usize], black: usize, white: usize, depth: usize) -> Vec<(BacklitKind, Vec<(usize, usize)>)> {
+    use BacklitKind::*;
+    let base = REFERENCE.min(depth);
+    let mut out: Vec<_> = [11, 17, 25].into_iter().filter(|&n| n < depth).chain([depth]).map(|n| (Alone, vec![(white, n)])).collect();
+    out.push((Alone, vec![(black, depth)]));
+    for &f in colors {
+        out.extend([8, 16].map(|n| (Carried, vec![(white, base), (f, n)])));
+        out.push((Carried, vec![(white, base), (f, depth - base)]));
+        out.extend([17, 25].map(|n| (Carried, vec![(white, n), (f, 8)])));
+    }
+    for (i, &under) in colors.iter().enumerate() {
+        for &over in &colors[i + 1..] {
+            out.push((Mixed, vec![(white, base), (under, (depth - base) / 2), (over, (depth - base) / 2)]));
+            out.push((Mixed, vec![(white, 17), (under, 8), (over, 8)]));
+        }
+    }
+    out
+}
+
+fn stacks(set: BacklitSet, filaments: usize, black: usize, white: usize, depth: usize) -> Vec<(BacklitKind, Vec<(usize, usize)>)> {
     use BacklitKind::*;
     let colors: Vec<usize> = (0..filaments).filter(|&f| f != black && f != white).collect();
-    let fits = |runs: &Vec<(usize, usize)>| runs.iter().map(|r| r.1).sum::<usize>() <= depth;
+    let fits = |runs: &Vec<(usize, usize)>| runs.iter().all(|r| r.1 > 0) && runs.iter().map(|r| r.1).sum::<usize>() <= depth;
+    if set == BacklitSet::Thick {
+        let mut out = thick_stacks(&colors, black, white, depth);
+        out.retain(|(_, runs)| fits(runs));
+        return out;
+    }
     let mut out = Vec::new();
     for f in std::iter::once(white).chain(colors.iter().copied()) {
         let steps = ALONE.iter().copied().filter(|&n| n < depth).chain([depth]);
@@ -217,7 +264,7 @@ pub fn chart(filaments: usize, black: usize, white: usize, config: &BacklitConfi
     let across = |side: usize| side.saturating_sub(2 * border + config.wall_px) / pitch;
     let (columns, rows) = (across(width), across(height));
 
-    let stacks = stacks(filaments, black, white, depth);
+    let stacks = stacks(config.set, filaments, black, white, depth);
     let wells = columns * rows;
     if wells < stacks.len() + FEWEST_REFERENCES {
         return Err(Error::InvalidPrint(format!(
@@ -379,6 +426,25 @@ mod tests {
         // A well of one filament passes what a layer of its thickness does.
         let alone = layout.patches.iter().find(|p| p.runs() == [(2, 5)]).unwrap();
         assert_eq!(layout.passage(&optics, alone).t, optics[2].layer(0.2 + 4.0 * 0.08).t);
+    }
+
+    #[test]
+    fn the_thick_chart_holds_only_thick_stacks_in_wide_wells() {
+        let config = BacklitConfig { set: BacklitSet::Thick, patch_px: 40, ..BacklitConfig::default() };
+        let BacklitChart { layout, .. } = chart(4, BLACK, WHITE, &config).unwrap();
+        let references = layout.patches.iter().filter(|p| p.kind == BacklitKind::Reference).count();
+        assert!(references >= FEWEST_REFERENCES);
+        for patch in layout.patches.iter().filter(|p| p.kind != BacklitKind::Reference) {
+            assert!(layout.thickness_mm(patch.stack.len()) >= 1.0, "{:?}", patch.runs());
+            assert_eq!(patch.rect_px[2] - patch.rect_px[0], 40);
+        }
+        let has = |runs: &[(usize, usize)]| layout.patches.iter().any(|p| p.runs() == runs);
+        // White alone to the plate's thickness, a color to the top of the
+        // base a print stands on, a color on thick white, both colors
+        // together, and the plate itself, which shows the stray light.
+        assert!(has(&[(WHITE, 33)]) && has(&[(WHITE, 5), (2, 28)]) && has(&[(WHITE, 25), (3, 8)]));
+        assert!(has(&[(WHITE, 5), (2, 14), (3, 14)]) && has(&[(BLACK, 33)]));
+        assert!(!has(&[(WHITE, 5), (3, 14), (2, 14)]), "two colors pass the same light in either order");
     }
 
     #[test]

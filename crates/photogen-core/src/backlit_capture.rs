@@ -466,7 +466,7 @@ pub const MOST_SPREAD: f64 = 0.25;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::backlit::{BacklitConfig, chart};
+    use crate::backlit::{BacklitConfig, BacklitSet, chart};
     use crate::optics::{EstimateParams, Optics, estimate_optics};
 
     /// Black, white, cyan and yellow. The black passes nothing even as one
@@ -515,6 +515,29 @@ mod tests {
         assert!(reading.placement_px < 1.0, "{}", reading.placement_px);
         assert!(reading.wells_matched + 6 >= reading.wells_seen && reading.wells_matched > 80, "{reading:?}");
         assert!(reading.reference_scatter < 0.01 && reading.reference_range > 1.3, "{}", reading.reference_scatter);
+        assert!(reading.stray.iter().all(|&v| (v - 0.0005).abs() < 0.0002), "{:?}", reading.stray);
+        let reference = layout.patches.iter().find(|p| p.kind == BacklitKind::Reference).unwrap();
+        let white = layout.passage(&optics, reference).t;
+        for (patch, well) in layout.patches.iter().zip(&reading.wells) {
+            let passed = layout.passage(&optics, patch).t;
+            for c in 0..3 {
+                let expected = passed[c] / white[c];
+                assert!((well.relative[c] - expected).abs() < 0.02 * expected + 0.002, "{patch:?} {:?} {expected}", well.relative);
+            }
+        }
+    }
+
+    #[test]
+    fn the_thick_chart_is_read_from_the_middles_of_its_wide_wells() {
+        let config = BacklitConfig { set: BacklitSet::Thick, patch_px: 40, ..BacklitConfig::default() };
+        let chart = chart(4, 0, 1, &config).unwrap();
+        let layout = &chart.layout;
+        let optics = optics();
+        let photo = photographed(layout, &optics, 0.0005, false);
+        // A quarter of each well's width, as for a check that its middle
+        // is clear of the walls' shade.
+        let reading = read_backlit(&photo, layout, &BacklitReadOptions { core: 0.25, ..BacklitReadOptions::default() }).unwrap();
+        assert!(reading.placement_px < 1.0, "{}", reading.placement_px);
         assert!(reading.stray.iter().all(|&v| (v - 0.0005).abs() < 0.0002), "{:?}", reading.stray);
         let reference = layout.patches.iter().find(|p| p.kind == BacklitKind::Reference).unwrap();
         let white = layout.passage(&optics, reference).t;

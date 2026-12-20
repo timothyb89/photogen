@@ -460,7 +460,7 @@ impl PlanStats {
     }
 }
 
-fn error_stats(mut errors: Vec<f32>) -> ErrorStats {
+pub(crate) fn error_stats(mut errors: Vec<f32>) -> ErrorStats {
     if errors.is_empty() {
         return ErrorStats { mean: 0.0, median: 0.0, p95: 0.0, max: 0.0 };
     }
