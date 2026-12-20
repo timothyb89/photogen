@@ -17,7 +17,8 @@ for the jig. One such print is made and photographed lit (the frog,
 [findings](../findings.md), 2026-12-20): the user judges it "quite good
 in person", brighter in color than front-lit prints; with the light's
 fall-off taken out it is within 2.3 of its prediction in the mean over
-about 1 mm, with tall columns passing more than predicted. The tool reads
+about 1 mm, with tall columns passing more than predicted. It took about
+5 hours 15 minutes to print. The tool reads
 no backlit photo yet, and the planning screen does not offer rear-lit
 prints.
 **Code:** `optics.rs` (`Passage`), `backlit.rs` (the chart), `rearlit.rs`
@@ -293,22 +294,25 @@ an amount that changes from print to print.
 - A rear-lit plan is more work for the printer than a flat one: cleaned
   up, the frog holds 6,525 separate regions over its 33 layers and calls
   for a filament 94 times, where the flat frog holds about 3,100 regions
-  in all. Its print time is not known; before the clean-up the slicer
-  put it at 7.5 hours.
+  in all. It printed in about 5 hours 15 minutes; before the clean-up
+  the slicer put it at 7.5 hours.
 - The clean-up makes each pixel of a small region a copy of a neighbour,
   which flattens fine texture into patches of about a square millimetre.
 - The light behind a print the size of the jig's insert is uneven:
   17 mm off the LEDs it falls to about 0.55 of the middle at the middle
   of each edge and 0.3 in the corners (the frog print, fitted to the
-  print itself). The plan takes the light as even.
+  print itself). That figure includes the camera lens's own darkening
+  toward the corners, which is not measured, so the panel's share is
+  smaller. The plan takes the light as even.
 - Tall columns in a printed picture pass more than predicted: in the
   frog's tallest seventh 1.26 times the green and 1.8 times the blue,
   which is 1.4% and 0.4% of white. Stray light in the photo, light
   spreading sideways in the print and the model are not told apart.
-  Dark backgrounds come out lighter and greyer-blue than planned.
+  In the photo the dark background reads grey-blue; in person the user
+  sees it brown, as planned.
 - Steps in height show as contour lines where the picture is a smooth,
-  dark blur, and dark specks a millimetre or two across appear there
-  (the frog print; my reading of its photo).
+  dark blur. The user finds them fine, an added effect of depth, so no
+  work is planned against them.
 - A thin base passes more light and hides the LEDs less. Where that trade
   sits is not known. At 0.52 mm and 17 mm the frog print shows no LED
   pattern.
@@ -342,9 +346,8 @@ an amount that changes from print to print.
 - [x] Offer rear-lit planning from the command line
 - [ ] Offer rear-lit planning from the screen
 - [x] Print a rear-lit panel and compare it with its prediction
-- [ ] Plan for the light's fall-off toward a panel's edges, from a measurement of it
+- [ ] Plan for the light's fall-off toward a panel's edges, from a measurement of it that leaves the lens out
 - [ ] Tell stray light from the print's own light in dark parts: a print with a black mask over all but a dark patch
-- [ ] Keep height steps from showing as contours in smooth dark areas
 
 ## Open questions
 

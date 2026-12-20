@@ -4526,3 +4526,28 @@ predictions.
   fringe, the picture's outer edge most; that may be the lens.
 - The frame cannot be checked against its predicted 186 to 1: stray
   light is of the same size.
+
+## 2026-12-20: the first rear-lit print, as the user sees it
+
+The user's judgments of the printed frog, after the comparison above:
+
+- The plan printed was the one with small regions removed (1 mm²). It
+  took about 5 hours 15 minutes; the slicer had put the plan without the
+  clean-up at 7.5 hours.
+- "The background looks good, and to my eye at least it captured the
+  bokeh better, which the front-lit prints still struggle with
+  somewhat."
+- The photo overstates the blues: in person, in room lighting, the
+  background appears more brown. So the grey-blue background is the
+  photo's (a fixed camera white balance under a cool panel, and stray
+  light), not the print's.
+- The contour lines "seem fine and add an interesting depth effect".
+- Unlit it "looks a bit odd (a bit hard to tell what the photo is if you
+  don't already know) but that's expected for lithophanes."
+- The picture's corners are square in the print; their shape in the
+  photo is the lens.
+
+Not settled: whether the light looks even in person. The fall-off
+measured above (0.55 at the edges, 0.3 in the corners) includes whatever
+the lens itself darkens toward the frame's corners, which was not
+measured, so it overstates the panel's.
