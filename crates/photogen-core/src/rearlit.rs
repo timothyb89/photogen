@@ -54,6 +54,10 @@ pub struct RearLitOptions {
     /// thick white and some by thin color; this takes the lower, which
     /// prints faster, blurs less, and keeps neighbouring pixels alike.
     pub height_cost: f32,
+    /// Regions of one filament in a layer smaller than this many pixels
+    /// are given to a neighbouring filament, or to the air; 0 or 1 leaves
+    /// every region.
+    pub min_region_px: usize,
 }
 
 impl Default for RearLitOptions {
@@ -68,6 +72,7 @@ impl Default for RearLitOptions {
             merge_distance: 0.004,
             border_px: 0,
             height_cost: 0.1,
+            min_region_px: 0,
         }
     }
 }
@@ -368,8 +373,20 @@ pub fn plan(image: &LinearImage, model: &RearLitModel, order: &[usize], options:
             }
         }
     }
-    Ok(RearLitPlan { width, height, depth, stacks, border_px: border, target })
+    let mut plan = RearLitPlan { width, height, depth, stacks, border_px: border, target };
+    if options.min_region_px > 1 {
+        plan.absorb_small_regions(model, options.min_region_px);
+    }
+    Ok(plan)
 }
+
+/// Times one layer is gone over for small regions: absorbing one can leave
+/// a neighbour small.
+const CLEANUP_PASSES: usize = 24;
+
+/// Times the whole print is gone over giving the pixels of small regions
+/// a neighbour's column, before what is left is settled a layer at a time.
+const COLUMN_PASSES: usize = 40;
 
 impl RearLitPlan {
     pub fn stack(&self, x: usize, y: usize) -> &[u8] {
@@ -386,6 +403,131 @@ impl RearLitPlan {
             })
             .collect();
         PrintVolume { width: self.width, height: self.height, pixel_mm, layers }
+    }
+
+    /// Leaves no region of one filament in a layer smaller than `min_px`
+    /// pixels, and no pit that small.
+    ///
+    /// First, each pixel of a small region takes the whole column of a
+    /// pixel beside the region, the one whose color is nearest what the
+    /// pixel should show: a neighbour's column is a color chosen for a
+    /// picture much like this pixel's, where a change to one layer alone
+    /// would tint the pixel. What that leaves is settled a layer at a
+    /// time, from the bed up: a small region goes to a filament beside it,
+    /// or to the air, whichever leaves its pixels nearest their colors,
+    /// and a pixel given to the air loses what stood above it, so every
+    /// column stays solid. The frame is left as it is.
+    fn absorb_small_regions(&mut self, model: &RearLitModel, min_px: usize) {
+        let (w, h, depth, border) = (self.width, self.height, self.depth, self.border_px);
+        let inner = w - 2 * border;
+        let framed = |i: usize| {
+            let (x, y) = (i % w, i / w);
+            !(x >= border && x < w - border && y >= border && y < h - border)
+        };
+        let around = |i: usize| {
+            let (x, y) = (i % w, i / w);
+            [(x > 0).then(|| i - 1), (x + 1 < w).then(|| i + 1), (y > 0).then(|| i - w), (y + 1 < h).then(|| i + w)].into_iter().flatten()
+        };
+        // What each pixel shows now, and what it should show: the
+        // picture's color, or for the frame what it shows now.
+        let mut shown: Vec<Lab> = map_range(w * h, |i| linear_to_oklab(model.seen(&self.stacks[i * depth..(i + 1) * depth])));
+        let aim: Vec<Lab> = (0..w * h).map(|i| if framed(i) { shown[i] } else { self.target[(i / w - border) * inner + i % w - border] }).collect();
+
+        for _ in 0..COLUMN_PASSES {
+            let mut changed = false;
+            for z in 1..depth {
+                let cells: Vec<u8> = self.stacks.iter().skip(z).step_by(depth).copied().collect();
+                let (labels, sizes) = crate::plan::label_regions(&cells, w, h);
+                if sizes.iter().all(|&size| size >= min_px) {
+                    continue;
+                }
+                let mut members: Vec<Vec<usize>> = vec![Vec::new(); sizes.len()];
+                for (i, &label) in labels.iter().enumerate() {
+                    if sizes[label as usize] < min_px {
+                        members[label as usize].push(i);
+                    }
+                }
+                for pixels in members.iter().filter(|m| !m.is_empty()) {
+                    let label = labels[pixels[0]];
+                    let mut beside: Vec<usize> = pixels.iter().flat_map(|&i| around(i)).filter(|&n| labels[n] != label).collect();
+                    beside.sort_unstable();
+                    beside.dedup();
+                    for &i in pixels.iter().filter(|&&i| !framed(i)) {
+                        let nearest = beside.iter().copied().min_by(|&a, &b| delta_e(shown[a], aim[i]).total_cmp(&delta_e(shown[b], aim[i])));
+                        if let Some(n) = nearest {
+                            self.stacks.copy_within(n * depth..(n + 1) * depth, i * depth);
+                            shown[i] = shown[n];
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+
+        let mut column = vec![EMPTY; depth];
+        for z in 1..depth {
+            for _ in 0..CLEANUP_PASSES {
+                let cells: Vec<u8> = self.stacks.iter().skip(z).step_by(depth).copied().collect();
+                let (labels, sizes) = crate::plan::label_regions(&cells, w, h);
+                if sizes.iter().all(|&size| size >= min_px) {
+                    break;
+                }
+                let mut members: Vec<Vec<usize>> = sizes.iter().map(|&size| if size < min_px { Vec::with_capacity(size) } else { Vec::new() }).collect();
+                for (i, &label) in labels.iter().enumerate() {
+                    if sizes[label as usize] < min_px {
+                        members[label as usize].push(i);
+                    }
+                }
+                let mut changed = false;
+                for pixels in members.iter().filter(|m| !m.is_empty()) {
+                    let own = self.stacks[pixels[0] * depth + z];
+                    // A pit is filled only where it has a floor, and the
+                    // frame keeps its column.
+                    if pixels.iter().any(|&i| framed(i) || (own == EMPTY && self.stacks[i * depth + z - 1] == EMPTY)) {
+                        continue;
+                    }
+                    let mut beside: Vec<u8> = Vec::new();
+                    for &i in pixels {
+                        for n in around(i) {
+                            let f = self.stacks[n * depth + z];
+                            if f != own && !beside.contains(&f) {
+                                beside.push(f);
+                            }
+                        }
+                    }
+                    let mut best: Option<(u8, f32)> = None;
+                    for &f in &beside {
+                        let mut error = 0.0;
+                        for &i in pixels {
+                            column.copy_from_slice(&self.stacks[i * depth..(i + 1) * depth]);
+                            column[z] = f;
+                            if f == EMPTY {
+                                column[z..].fill(EMPTY);
+                            }
+                            error += delta_e(linear_to_oklab(model.seen(&column)), aim[i]);
+                        }
+                        if best.is_none_or(|(_, least)| error < least) {
+                            best = Some((f, error));
+                        }
+                    }
+                    if let Some((f, _)) = best {
+                        for &i in pixels {
+                            self.stacks[i * depth + z] = f;
+                            if f == EMPTY {
+                                self.stacks[i * depth + z..(i + 1) * depth].fill(EMPTY);
+                            }
+                        }
+                        changed = true;
+                    }
+                }
+                if !changed {
+                    break;
+                }
+            }
+        }
     }
 
     /// What the printer has to do: over all layers, how many separate
@@ -594,6 +736,41 @@ mod tests {
         let top = &volume.layers[options.layers - 1].cells;
         assert_eq!(top[5 * 12 + 5], EMPTY);
         assert_ne!(top[0], EMPTY);
+    }
+
+    #[test]
+    fn small_regions_are_absorbed_and_columns_stay_solid() {
+        let options = options();
+        let model = model(&options);
+        // A picture of blocks with specks: every third pixel is off its block's color.
+        let image = LinearImage {
+            width: 30,
+            height: 24,
+            pixels: (0..30 * 24)
+                .map(|i| {
+                    let (x, y) = (i % 30, i / 30);
+                    let block = [[0.9, 0.9, 0.9], [0.5, 0.2, 0.2], [0.1, 0.3, 0.6], [0.3, 0.5, 0.1]][(x / 15) + 2 * (y / 12)];
+                    if (x * 7 + y * 13) % 3 == 0 { [block[2], block[0], block[1]] } else { block }
+                })
+                .collect(),
+        };
+        let rough = plan(&image, &model, &[0, 1, 2, 3], &RearLitOptions { smoothness: 0.0, ..options }).unwrap();
+        let clean = plan(&image, &model, &[0, 1, 2, 3], &RearLitOptions { smoothness: 0.0, min_region_px: 6, ..options }).unwrap();
+        let (rough_regions, rough_small, _) = rough.work(6);
+        let (regions, small, _) = clean.work(6);
+        assert!(rough_small > 100, "the picture must be speckled to begin with: {rough_small}");
+        assert_eq!(small, 0);
+        assert!(regions * 10 < rough_regions);
+        for stack in clean.stacks.chunks(clean.depth) {
+            let top = stack.iter().take_while(|&&f| f != EMPTY).count();
+            assert!(top >= options.base_layers && stack[top..].iter().all(|&f| f == EMPTY), "nothing stands on air, and the base stays");
+        }
+        // The blocks keep their colors: a speck's loss is local.
+        let (rough_error, _) = rough.error(&model);
+        let (error, _) = clean.error(&model);
+        assert!(error > rough_error && error < 25.0, "{rough_error} then {error}");
+        // Without a least region size nothing is changed.
+        assert_eq!(plan(&image, &model, &[0, 1, 2, 3], &RearLitOptions { smoothness: 0.0, min_region_px: 1, ..options }).unwrap(), rough);
     }
 
     #[test]

@@ -4451,3 +4451,16 @@ to `out/rearlit/frog.3mf`. Not printed.
   regions, 38,633 of them under 1 mm² (six pixels). At `--smoothness 4`
   that is 24,840 and 18,243, with mean error 1.2. The flat frog at
   0.4 mm holds about 3,100 regions in all.
+- With small regions removed (model predictions, same plan otherwise):
+
+  | Least region | Regions | Under it | Filament calls | Mean error | 95% within |
+  |---|---|---|---|---|---|
+  | none | 46,410 | 38,633 under 1 mm² | 100 | 1.0 | 2.5 |
+  | 1 mm² | 6,525 | 0 | 94 | 1.7 | 4.5 |
+  | 2 mm² | 3,615 | 0 | 96 | 1.9 | 5.4 |
+
+  A first version that changed one layer at a time reached the same
+  counts at a mean error of 2.3 (95% within 7.6) and left blue and
+  purple specks on the pale leaf in the lit picture; giving a small
+  region's pixels a neighbour's whole column removed them (my reading
+  of the pictures). `out/rearlit/frog.3mf` is the 1 mm² plan.

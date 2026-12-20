@@ -519,6 +519,10 @@ struct RearLitArgs {
     /// The share of the light the print turns back that the panel returns
     #[arg(long, default_value_t = 0.0)]
     panel_return: f64,
+    /// Smallest region of one filament in a layer, in mm²; smaller ones
+    /// are given to a neighbouring filament. 0 keeps every region
+    #[arg(long, default_value_t = 1.0)]
+    min_region: f64,
     /// How much color error (2 is just visible) one more layer of height
     /// is worth: higher makes tone from thin color, lower from thick white
     #[arg(long, default_value_t = 0.1)]
@@ -1585,6 +1589,7 @@ fn rearlit_print(args: &RearLitArgs) -> Result<()> {
         smoothness: args.smoothness,
         border_px,
         height_cost: args.height_cost,
+        min_region_px: (args.min_region / (pixel_mm * pixel_mm)).round() as usize,
         ..RearLitOptions::default()
     };
 
@@ -1653,11 +1658,12 @@ fn rearlit_print(args: &RearLitArgs) -> Result<()> {
         let layers: usize = inside.iter().map(|&i| plan.stacks[i * plan.depth..(i + 1) * plan.depth].iter().filter(|&&c| c as usize == f).count()).sum();
         println!("  {}: {:.1}", filament.label(), layers as f64 / inside.len() as f64);
     }
-    let small_px = ((1.0 / (pixel_mm * pixel_mm)).round() as usize).max(1);
+    let small_px = options.min_region_px.max(((1.0 / (pixel_mm * pixel_mm)).round() as usize).max(1));
     let (regions, small, uses) = plan.work(small_px);
     println!(
-        "For the printer: {} layers that call for a filament {uses} times in all, in {regions} separate regions, {small} of them under 1 mm².",
-        plan.depth
+        "For the printer: {} layers that call for a filament {uses} times in all, in {regions} separate regions, {small} of them under {:.1} mm².",
+        plan.depth,
+        small_px as f64 * pixel_mm * pixel_mm
     );
     let measured = set.iter().filter(|f| f.measured.is_none()).map(Filament::label).collect::<Vec<_>>();
     if !measured.is_empty() {

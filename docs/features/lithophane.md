@@ -215,6 +215,14 @@ beside the lit prediction.
   comes from thin color before thick white, which blurs and whose blue
   the model overstates. A pixel is then held to its neighbours' layers
   (`--smoothness`).
+- **Clean-up.** No region of one filament in a layer, and no pit, is
+  left smaller than 1 mm² (`--min-region`). Each pixel of a small region
+  takes the whole column of a pixel beside the region, the one nearest
+  the color the pixel should show; what that leaves is settled a layer
+  at a time, a pixel given to the air losing what stood above it, so
+  columns stay solid. On the frog this takes 46,410 regions to 6,525 and
+  the predicted mean error from 1.0 to 1.7
+  ([findings](../findings.md), 2026-12-19).
 - **Frame.** A border of the darkest column, 6 mm unless `--border-mm`
   says otherwise, surrounds the picture for the jig's slots to cover; no
   fifth filament is needed for it.
@@ -277,10 +285,13 @@ an amount that changes from print to print.
   soft edges of the step cards' rows show. Not modelled; front-lit
   prints already show the model lacks the second
   ([flat mode](flat-mode.md)).
-- A rear-lit plan is far more work for the printer than a flat one: the
-  frog holds 46,410 separate regions over its 33 layers, 38,633 of them
-  under 1 mm², where the flat frog holds about 3,100 in all. Nothing
-  removes small regions yet; the slicer puts the print at 7.5 hours.
+- A rear-lit plan is more work for the printer than a flat one: cleaned
+  up, the frog holds 6,525 separate regions over its 33 layers and calls
+  for a filament 94 times, where the flat frog holds about 3,100 regions
+  in all. Its print time is not known; before the clean-up the slicer
+  put it at 7.5 hours.
+- The clean-up makes each pixel of a small region a copy of a neighbour,
+  which flattens fine texture into patches of about a square millimetre.
 - A thin base passes more light and hides the LEDs less. Where that trade
   sits is not known.
 
@@ -305,7 +316,7 @@ an amount that changes from print to print.
 - [x] Preview the print lit from behind and unlit
 - [ ] Preview the print with the panel on in a lit room
 - [x] Say how many regions of a filament a rear-lit plan's layers hold, and how many are small
-- [ ] Keep each layer's regions of a filament large enough to print cleanly
+- [x] Keep each layer's regions of a filament large enough to print cleanly
 - [ ] Plan one print for both lit and unlit viewing
 - [ ] Suggest filament sets by transmitted color
 - [x] Size a print as an insert for the jig, with a dark frame for its slots to cover
