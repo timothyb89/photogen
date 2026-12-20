@@ -4308,7 +4308,9 @@ the model's from `calibration.json`.
   2.76 mm well is at 69% of its middle and the 1.48 mm one at 81%, where
   wells up to 0.52 mm are within 3%. Light spreads sideways and the
   black walls take it, so how much of the shortfall is the filament is
-  not known.
+  not known. *Superseded the same day (next entry but one): the wells
+  were placed from the lit area's corners, and the dark corner wells put
+  them off; the thick-white figures here are wrong.*
 - **Thin clear wells still show the LEDs.** Cyan alone to 0.36 mm and
   yellow alone to 0.52 mm vary 20 to 170% inside the well; one is at the
   photo's limit even at 1/500 s.
@@ -4356,3 +4358,71 @@ model on the chart, so these rank filaments loosely.
 - **Translucent Natural in place of white**, by library values, passes
   72% at 0.52 mm against 25% and gives 22.2 over the grid: brighter, no
   better in color, and it would hide the LEDs less.
+
+## 2026-12-19: magenta and grey backlit, two step cards, and the first chart read again
+
+A jig with a slot for a sheet of paper part-way up the 17 mm gap. Raw
+files: `IMG_0845` the paper alone in the front slot; `IMG_0846` to `0850`
+a second backlit chart (`out/backlit/magenta-grey.3mf` in the main
+checkout: Charcoal Black, Cotton White, Translucent Magenta, Translucent
+Grey) at 1/500 to 1/30 s; `IMG_0851` to `0853` the orange and purple step
+card and `IMG_0854` to `0856` the yellow and red one, each in its window
+insert. Read with scratch scripts as before, except that a chart is now
+placed from the middles of all its visible wells. Translucent Grey has
+no measured optics; its predictions are from library values (#9199a4,
+TD 10). Measurements, against the model's predictions.
+
+- **The first chart read again, placed properly.** The cyan and yellow
+  photos of the entry before last, with wells placed from all their
+  middles: stacks up to 0.92 mm are unchanged (middle miss a factor of
+  1.07, worst 1.4), and stacks over 0.92 mm agree nearly as well (middle
+  ratio 0.97, middle miss 1.08, worst 1.5). White alone passes 8.9% of
+  green at 1.48 mm against 7.8% predicted, 4.1% at 2.12 mm against 4.1%
+  and 1.9% at 2.76 mm against 2.1%; in blue 3.4, 0.8 and 0.2% against
+  4.3, 1.6 and 0.6%. A quarter to half way out, the 2.76 mm well is at
+  89% of its middle and the 1.48 mm one at 97%; wells of clear filament
+  stay level to the wall.
+- **The paper hides the LEDs and adds its own mottle.** Thin wells of
+  magenta and grey alone vary 11 to 27% inside (20 to 170% for cyan and
+  yellow without paper). Reference wells vary 16% inside against 4%,
+  differ 2.3 to 1 across the chart against 1.6, and are predicted from
+  each other within 5.9% against 3.2%. Through the paper alone the light
+  falls to between 41 and 67% of its peak at the insert's edges, mottled
+  5% at half a millimetre; its color is red 0.82 and blue 2.24 of green
+  under the camera's white balance.
+- **Magenta on thin white is close.** Up to 0.92 mm, 26 wells, 78
+  readings: middle ratio 0.95, middle miss 1.09, worst 1.4. It takes a
+  little more green than predicted: 3.0% for eight layers on thin white
+  against 3.9%, 0.26% for sixteen against 0.38%.
+- **Translucent Grey is neutral and weak, but stronger than its library
+  values.** On 0.36 mm of white, 1, 2, 4, 8 and 16 layers pass 36.5,
+  34.9, 28.5, 20.4 and 10.2% of green (predicted 36.4 to 14.1) and 31.9
+  down to 6.7% of blue (predicted 31.4 to 12.3): sixteen layers, 1.28 mm,
+  darken by 3.6 times.
+- **Over 0.92 mm this chart reads 0.77 of the model** (middle miss 1.3),
+  where the cyan and yellow chart reads 0.97; white alone agrees on both
+  (2.2% of green at 2.76 mm against 2.5%).
+- **Black leaks more on this chart**: one layer on thin white passes
+  3.7% of green and two 0.5%, against 1.0% and 0.02% on the first chart
+  and 0.3% and 0.002% predicted.
+- **Wells of clear filament alone read over the model when thin**: one
+  layer of magenta passes 108% of red and of grey 95% of green where 88
+  and 83% are predicted, taking a reference well as passing what the
+  model says. Light through paper is not fully diffuse and a clear layer
+  does not scatter it; unexplained beyond that.
+- **Opaque colors on 2.6 mm of white, from the step cards.** Each color
+  row against the bare white row beside it, the black-backed row as
+  zero, one exposure (nothing clipped but a stray point); readings under
+  about 2% of bare white mean nothing. As % of bare white, measured then
+  predicted:
+
+  | Layers | Orange, green | Purple, red | Purple, blue | Yellow, green | Red, red |
+  |---|---|---|---|---|---|
+  | 1 | 54 / 59 | 32 / 0.3 | 62 / 63 | 96 / 98 | 62 / 90 |
+  | 4 | 24 / 8.8 | 1.2 / 0 | 9.9 / 10.8 | 82 / 86 | 38 / 55 |
+  | 16 | 9.1 / 0 | 0 / 0 | 1.8 / 0 | 65 / 37 | 18 / 5.2 |
+
+  Orange passes 87 to 107% of white's red where 101 to 137% is
+  predicted. One layer of black on 2.5 mm of white passes 0.7 and 1.0%
+  of green on the two cards against 0.85% predicted. Bare white's light
+  is 1.5 times brighter mid-row than at the row's ends.
