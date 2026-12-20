@@ -18,6 +18,7 @@ use photogen_core::swaps::Sheet;
 use photogen_core::optics::{EstimateParams, Optics};
 use photogen_core::proof::{self, ColumnReading, black_level, expected, read_columns, reading_layout};
 use photogen_core::raster::LinearImage;
+use photogen_core::rearlit::{self, RearLitModel, RearLitOptions};
 use photogen_core::recipe::{EMPTY, StackConfig};
 use photogen_core::suggest::{Advice, IMAGINED, PURCHASE_SEEDS, SuggestOptions, WORTHWHILE_GAIN, buying, suggest};
 use photogen_core::texture;
@@ -65,6 +66,9 @@ enum Command {
     /// Write a printable chart for measuring the light filaments pass, to
     /// be photographed on a light panel
     Backlit(BacklitArgs),
+    /// Plan a print to be looked at with a light panel behind it, sized
+    /// as an insert for the panel's holder
+    Rearlit(RearLitArgs),
     /// Write a printable chart of mixed stacks for checking measured filaments
     Validation(ValidationArgs),
     /// Compare a photo of a printed validation chart with what the model predicts
@@ -467,6 +471,60 @@ struct BacklitArgs {
     wall_mm: f64,
     /// Output file; the chart's description is written beside it
     #[arg(long, default_value = "out/backlit.3mf")]
+    out: PathBuf,
+}
+
+#[derive(Args)]
+struct RearLitArgs {
+    image: PathBuf,
+    #[command(flatten)]
+    library: LibraryArgs,
+    #[command(flatten)]
+    printer: PrinterArgs,
+    /// Filaments to print with, comma separated: first the white that
+    /// carries the picture's tones and lies toward the light, then the
+    /// colors in the order they are laid on it
+    #[arg(long, value_delimiter = ',', required = true)]
+    filaments: Vec<String>,
+    /// Print only part of the image: its left, top, right and bottom edges
+    /// as fractions of the image's width and height
+    #[arg(long, value_name = "L,T,R,B")]
+    crop: Option<String>,
+    /// The opening of the light panel's holder in mm, as WxH; the print is
+    /// made to fit it, the picture trimmed to its shape
+    #[arg(long, default_value = "144.5x96.5", value_name = "WxH")]
+    size_mm: String,
+    /// The holder's slot in mm; the print is at most the whole layers that fit
+    #[arg(long, default_value_t = 2.8)]
+    thickness_mm: f64,
+    /// Dark frame around the picture in mm, for the holder's slots to cover
+    #[arg(long, default_value_t = 6.0)]
+    border_mm: f64,
+    /// White under every pixel in mm, to hide the lamps: the first layer
+    /// plus whole layers
+    #[arg(long, default_value_t = 0.52)]
+    base_mm: f64,
+    /// Height of each layer in mm
+    #[arg(long, default_value_t = 0.08)]
+    layer_height: f64,
+    /// First layer height the slicer will use, in mm [default: half the nozzle]
+    #[arg(long)]
+    first_layer: Option<f64>,
+    /// Size of one printed pixel in mm [default: the nozzle diameter]
+    #[arg(long)]
+    pixel_mm: Option<f64>,
+    /// How strongly each pixel is held to its neighbours' layers; 0 is off
+    #[arg(long, default_value_t = 1.0)]
+    smoothness: f32,
+    /// The share of the light the print turns back that the panel returns
+    #[arg(long, default_value_t = 0.0)]
+    panel_return: f64,
+    /// How much color error (2 is just visible) one more layer of height
+    /// is worth: higher makes tone from thin color, lower from thick white
+    #[arg(long, default_value_t = 0.1)]
+    height_cost: f32,
+    /// Output file; pictures of the plan are written beside it
+    #[arg(long, default_value = "out/rearlit.3mf")]
     out: PathBuf,
 }
 
@@ -1497,6 +1555,111 @@ fn backlit(args: &BacklitArgs) -> Result<()> {
     Ok(())
 }
 
+/// Plans a picture for a light behind it and writes it as an insert for
+/// the panel's holder, with pictures of what is predicted.
+fn rearlit_print(args: &RearLitArgs) -> Result<()> {
+    let library = load_library(&args.library)?;
+    let printer = args.printer.printer()?;
+    let set = select_filaments(&library, &args.filaments)?;
+    printer::note_swaps(set.len(), &printer);
+    let pixel_mm = args.pixel_mm.unwrap_or(printer.nozzle_mm);
+    let first_layer_mm = args.first_layer.unwrap_or_else(|| printer.first_layer_mm());
+    let usage = "--size-mm takes the holder's opening as WxH in mm, such as 144.5x96.5";
+    let (width_mm, height_mm) = args.size_mm.split_once('x').context(usage)?;
+    let (width_mm, height_mm): (f64, f64) = (width_mm.trim().parse().context(usage)?, height_mm.trim().parse().context(usage)?);
+    let whole = |mm: f64, step: f64| ((mm + 1e-9) / step).floor() as usize;
+    if args.thickness_mm < first_layer_mm || args.base_mm < first_layer_mm {
+        bail!("--thickness-mm and --base-mm must each hold the {first_layer_mm} mm first layer");
+    }
+    let border_px = (args.border_mm / pixel_mm).round() as usize;
+    let (width, height) = (whole(width_mm, pixel_mm), whole(height_mm, pixel_mm));
+    if width <= 2 * border_px || height <= 2 * border_px {
+        bail!("a {} mm frame leaves no room for the picture in {width_mm} x {height_mm} mm", args.border_mm);
+    }
+    let options = RearLitOptions {
+        first_layer_mm,
+        layer_height_mm: args.layer_height,
+        base_layers: 1 + ((args.base_mm - first_layer_mm) / args.layer_height).round() as usize,
+        layers: 1 + whole(args.thickness_mm - first_layer_mm, args.layer_height),
+        panel_return: args.panel_return,
+        smoothness: args.smoothness,
+        border_px,
+        height_cost: args.height_cost,
+        ..RearLitOptions::default()
+    };
+
+    // The picture, trimmed about its middle to the shape of the opening.
+    let mut image = load_image(&args.image)?;
+    if let Some(crop) = &args.crop {
+        let usage = "--crop takes left,top,right,bottom as fractions of the image, such as 0.2,0.2,0.7,0.7";
+        let e: Vec<f64> = crop.split(',').map(|v| v.trim().parse()).collect::<Result<_, _>>().context(usage)?;
+        if e.len() != 4 || e.iter().any(|v| !(0.0..=1.0).contains(v)) || e[0] >= e[2] || e[1] >= e[3] {
+            bail!(usage);
+        }
+        let (w, h) = (image.width as f64, image.height as f64);
+        image = image.crop([(e[0] * w) as usize, (e[1] * h) as usize, ((e[2] * w).ceil() as usize).min(image.width), ((e[3] * h).ceil() as usize).min(image.height)]);
+    }
+    let (w, h) = (width - 2 * border_px, height - 2 * border_px);
+    let (keep_w, keep_h) = if image.width * h > image.height * w { (image.height * w / h, image.height) } else { (image.width, image.width * h / w) };
+    let (left, top) = ((image.width - keep_w) / 2, (image.height - keep_h) / 2);
+    let picture = image.crop([left, top, left + keep_w.max(1), top + keep_h.max(1)]).resize(w, h);
+
+    let model = RearLitModel::new(&set, 0, &options, &EstimateParams::default());
+    let order: Vec<usize> = (0..set.len()).collect();
+    let started = Instant::now();
+    let plan = rearlit::plan(&picture, &model, &order, &options)?;
+    let volume = plan.volume(&options, pixel_mm);
+    let names: Vec<String> = set.iter().map(Filament::label).collect();
+    let stack = StackArgs { layers: None, layer_height: args.layer_height, base_thickness: None, first_layer: Some(first_layer_mm) };
+    write_print(&volume, &write_3mf(&volume, &names, "photogen rear-lit print")?, &set, &args.out, &stack)?;
+    println!("Mount it bed side toward the light. Planned in {:.1} s.", started.elapsed().as_secs_f64());
+
+    let lit = plan.lit(&model);
+    let beside = |tag: &str| args.out.with_extension(format!("{tag}.png"));
+    to_rgb_image(&lit).save(beside("lit")).context("writing the lit picture")?;
+    to_rgb_image(&plan.unlit(&model, 0.5)).save(beside("unlit")).context("writing the unlit picture")?;
+    let heights = plan.heights();
+    let grey: Vec<u8> = heights.iter().map(|&layers| (255 * usize::from(layers) / options.layers) as u8).collect();
+    image::GrayImage::from_raw(plan.width as u32, plan.height as u32, grey).context("heights")?.save(beside("heights"))?;
+    let mut compare = image::RgbImage::new(2 * w as u32, h as u32);
+    image::imageops::replace(&mut compare, &to_rgb_image(&picture), 0, 0);
+    image::imageops::replace(&mut compare, &to_rgb_image(&lit.crop([border_px, border_px, border_px + w, border_px + h])), w as i64, 0);
+    compare.save(beside("compare"))?;
+    println!("Wrote {}, and .unlit, .heights and .compare beside it", beside("lit").display());
+
+    // What the plan holds and how near the model says it comes.
+    let (mean, p95) = plan.error(&model);
+    let white = model.white();
+    let darkest = model.passes(plan.stack(0, 0));
+    println!(
+        "The bare {:.2} mm base passes {:.0}%, {:.0}% and {:.0}% of the light (red, green, blue); the frame, the darkest column, {:.2}% of green: {:.0} to 1.",
+        options.thickness_mm(options.base_layers),
+        100.0 * white[0],
+        100.0 * white[1],
+        100.0 * white[2],
+        100.0 * darkest[1],
+        white[1] / darkest[1].max(1e-9)
+    );
+    println!("Predicted color error against the picture fitted to that range: mean {mean:.1}, 95% of pixels within {p95:.1}.");
+    let inside: Vec<usize> = (0..h).flat_map(|y| (0..w).map(move |x| (y + border_px) * plan.width + x + border_px)).collect();
+    let mean_layers = inside.iter().map(|&i| f64::from(heights[i])).sum::<f64>() / inside.len() as f64;
+    let tallest = inside.iter().map(|&i| heights[i]).max().unwrap_or(0);
+    println!(
+        "The picture stands {:.2} mm on average and {:.2} mm at most. Layers of each filament under a pixel, on average:",
+        options.thickness_mm(mean_layers.round() as usize),
+        options.thickness_mm(usize::from(tallest))
+    );
+    for (f, filament) in set.iter().enumerate() {
+        let layers: usize = inside.iter().map(|&i| plan.stacks[i * plan.depth..(i + 1) * plan.depth].iter().filter(|&&c| c as usize == f).count()).sum();
+        println!("  {}: {:.1}", filament.label(), layers as f64 / inside.len() as f64);
+    }
+    let measured = set.iter().filter(|f| f.measured.is_none()).map(Filament::label).collect::<Vec<_>>();
+    if !measured.is_empty() {
+        println!("No measured optics for {}: its colors here come from its library color and TD.", measured.join(", "));
+    }
+    Ok(())
+}
+
 fn parse_corners(values: &[String]) -> Result<Corners> {
     let mut corners = [[0.0; 2]; 4];
     for (corner, text) in corners.iter_mut().zip(values) {
@@ -2369,6 +2532,7 @@ fn main() -> Result<()> {
         Command::Calibration(args) => calibration(args),
         Command::Calibrate(args) => calibrate(args),
         Command::Backlit(args) => backlit(args),
+        Command::Rearlit(args) => rearlit_print(args),
         Command::Validation(args) => validation(args),
         Command::Validate(args) => validate_photo(args),
         Command::Fit(args) => fit(args),

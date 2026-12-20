@@ -17,12 +17,12 @@ license file.
   `photogen-models`, `photogen-model-worker` (the image models' worker
   program for the browser page, and what it says to the page),
   `photogen-td1s`, `photogen-cli` and `photogen-app`.
-- Tests: 223 unit tests in the core, 115 in the app, 26 in the models crate,
+- Tests: 230 unit tests in the core, 115 in the app, 26 in the models crate,
   4 in the model worker crate, 18 in the file crate, 9 in the meter crate,
-  3 in the command line and eleven end-to-end tests that run the real binary
+  3 in the command line and twelve end-to-end tests that run the real binary
   on simulated photos of charts and prints, on pictures with masks and on
-  a replayed meter: 409 in all, 18 more ignored that need files on this
-  machine (2026-12-18). All pass; clippy is clean; the
+  a replayed meter: 417 in all, 18 more ignored that need files on this
+  machine (2026-12-19). All pass; clippy is clean; the
   core builds for `wasm32-unknown-unknown` without default features, and
   so do `photogen-models` (with or without its `run` feature, which
   brings tract) and `photogen-td1s` (its parsing, without its `serial`

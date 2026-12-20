@@ -11,11 +11,13 @@ exposures each, and read by a scratch script
 yellow, magenta and grey on thin white, pass within a factor of about 1.1
 of what front-lit optics predict (the middle miss), thick white within
 about 1.2 in red and green and well under in blue. Opaque colors on thick
-white, from two older step cards, are predicted poorly. The tool reads no
-backlit photo yet and plans nothing by transmitted light.
-**Code:** `optics.rs` (`Passage`), `backlit.rs` (the chart), CLI `backlit`.
-Planning will touch `recipe.rs` (`StackModel`), `relief.rs`, `capture.rs`
-and `job.rs`.
+white, from two older step cards, are predicted poorly. `photogen rearlit`
+plans a picture by the light its columns pass and writes it as an insert
+for the jig; nothing planned this way is printed yet. The tool reads no
+backlit photo yet, and the planning screen does not offer rear-lit prints.
+**Code:** `optics.rs` (`Passage`), `backlit.rs` (the chart), `rearlit.rs`
+(the model, the columns and the plan), CLI `backlit` and `rearlit`. A
+reader will touch `capture.rs`; the screen, `job.rs`.
 
 ## Idea
 
@@ -188,6 +190,39 @@ channel (the bare white 4.5%, 2.5% and 0.8% in red, green and blue), which
 tests the extrapolation in thick, warm white. They do not cover the thin
 stacks a rear-lit print would be made of; the backlit chart does.
 
+## Planning a print
+
+`photogen rearlit PHOTO --filaments WHITE,A,B,C` plans a picture and
+writes a 3MF with pictures of it lit, unlit, its heights, and the source
+beside the lit prediction.
+
+- **Columns.** Every pixel starts with a base of the first filament, the
+  white (0.52 mm unless `--base-mm` says otherwise), enough to hide the
+  lamps. Above it come more white and then each other filament as one
+  slab, in the order given, to at most the holder's slot (2.76 mm in
+  2.8). The print lies bed side to the light, so the white diffuses the
+  light before the colors and the colors face the viewer.
+- **Color.** A column shows what it passes over what the bare base
+  passes, which is taken for white; the light's own color drops out.
+  Every way of sharing the free layers among the filaments is tried
+  (about 36,000 for four filaments) and those of one color are merged to
+  the lowest.
+- **Tone.** The picture is exposed so its lightest tone is the bare base;
+  if its darkest then falls below the darkest column, its range is drawn
+  in to fit.
+- **Choice.** Each pixel takes the column nearest its color, a layer of
+  height counted as 0.1 of color difference (`--height-cost`), so tone
+  comes from thin color before thick white, which blurs and whose blue
+  the model overstates. A pixel is then held to its neighbours' layers
+  (`--smoothness`).
+- **Frame.** A border of the darkest column, 6 mm unless `--border-mm`
+  says otherwise, surrounds the picture for the jig's slots to cover; no
+  fifth filament is needed for it.
+
+The command names any filament planned from library values instead of
+measured optics. It does not use Charcoal Black: one layer of it leaks by
+an amount that changes from print to print.
+
 ## The color of the light
 
 - **It does not change a measurement**, as long as each patch is divided by
@@ -261,13 +296,17 @@ stacks a rear-lit print would be made of; the backlit chart does.
 - [x] Photograph the thin wells of a filament alone with the LEDs hidden behind paper part-way up the gap
 - [ ] Fit optics to front-lit and backlit readings together, with the panel's return as a term
 - [ ] Describe the light in settings: the panel's color and reflectance and the room's share
-- [ ] Judge a rear-lit plan against its lightest stack as white, and say the range of tone the set can reach
-- [ ] Plan heights and filaments by transmitted color, with ramps longer than 20 layers and a base that passes light
-- [ ] Preview the print lit from behind, unlit, and both
+- [x] Judge a rear-lit plan against its lightest stack as white, and say the range of tone the set can reach
+- [x] Plan heights and filaments by transmitted color, with ramps longer than 20 layers and a base that passes light
+- [x] Preview the print lit from behind and unlit
+- [ ] Preview the print with the panel on in a lit room
+- [ ] Keep each layer's regions of a filament large enough to print cleanly, and say how many are not
 - [ ] Plan one print for both lit and unlit viewing
 - [ ] Suggest filament sets by transmitted color
-- [ ] Size a print to a panel, with a rim that holds it off the LEDs and covers them
-- [ ] Offer rear-lit planning from `simulate` and the screen
+- [x] Size a print as an insert for the jig, with a dark frame for its slots to cover
+- [ ] Give a print for a bare panel a rim that holds it off the LEDs and covers them
+- [x] Offer rear-lit planning from the command line
+- [ ] Offer rear-lit planning from the screen
 - [ ] Print a rear-lit panel and compare it with its prediction
 
 ## Open questions

@@ -4426,3 +4426,23 @@ TD 10). Measurements, against the model's predictions.
   predicted. One layer of black on 2.5 mm of white passes 0.7 and 1.0%
   of green on the two cards against 0.85% predicted. Bare white's light
   is 1.5 times brighter mid-row than at the row's ends.
+
+## 2026-12-19: the first rear-lit plan
+
+Model predictions. `photogen rearlit` on the tree frog test image with
+Cotton White, Translucent Cyan, Translucent Magenta and Translucent
+Yellow (all measured front-lit, `calibration.json`), defaults: an insert
+144 x 96 x 2.76 mm, a 6 mm frame, 0.4 mm pixels, a 0.52 mm base, written
+to `out/rearlit/frog.3mf`. Not printed.
+
+- The bare base passes 30, 25 and 20% of the light in red, green and
+  blue; the darkest column, which is the frame, 0.13% of green: 186 to 1.
+- Mean color error against the picture fitted to that range is 1.0, and
+  95% of pixels are within 2.5.
+- The picture stands 1.40 mm on average: under a pixel 7.7 layers of
+  white, 3.5 of cyan, 1.8 of magenta and 2.5 of yellow. Planning took
+  1.8 s.
+- Counting a layer of height as 0.1 of color difference, against 0.004,
+  changes neither error figure, takes two layers of white from the
+  average, and leaves the heights visibly smoother in the height
+  picture (my reading of it).

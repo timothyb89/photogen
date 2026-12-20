@@ -19,6 +19,7 @@ pub mod plan;
 pub mod printer;
 pub mod proof;
 pub mod raster;
+pub mod rearlit;
 pub mod recipe;
 pub mod relief;
 pub mod segment;
