@@ -277,6 +277,10 @@ an amount that changes from print to print.
   soft edges of the step cards' rows show. Not modelled; front-lit
   prints already show the model lacks the second
   ([flat mode](flat-mode.md)).
+- A rear-lit plan is far more work for the printer than a flat one: the
+  frog holds 46,410 separate regions over its 33 layers, 38,633 of them
+  under 1 mm², where the flat frog holds about 3,100 in all. Nothing
+  removes small regions yet; the slicer puts the print at 7.5 hours.
 - A thin base passes more light and hides the LEDs less. Where that trade
   sits is not known.
 
@@ -300,7 +304,8 @@ an amount that changes from print to print.
 - [x] Plan heights and filaments by transmitted color, with ramps longer than 20 layers and a base that passes light
 - [x] Preview the print lit from behind and unlit
 - [ ] Preview the print with the panel on in a lit room
-- [ ] Keep each layer's regions of a filament large enough to print cleanly, and say how many are not
+- [x] Say how many regions of a filament a rear-lit plan's layers hold, and how many are small
+- [ ] Keep each layer's regions of a filament large enough to print cleanly
 - [ ] Plan one print for both lit and unlit viewing
 - [ ] Suggest filament sets by transmitted color
 - [x] Size a print as an insert for the jig, with a dark frame for its slots to cover

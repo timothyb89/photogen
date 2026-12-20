@@ -1653,6 +1653,12 @@ fn rearlit_print(args: &RearLitArgs) -> Result<()> {
         let layers: usize = inside.iter().map(|&i| plan.stacks[i * plan.depth..(i + 1) * plan.depth].iter().filter(|&&c| c as usize == f).count()).sum();
         println!("  {}: {:.1}", filament.label(), layers as f64 / inside.len() as f64);
     }
+    let small_px = ((1.0 / (pixel_mm * pixel_mm)).round() as usize).max(1);
+    let (regions, small, uses) = plan.work(small_px);
+    println!(
+        "For the printer: {} layers that call for a filament {uses} times in all, in {regions} separate regions, {small} of them under 1 mm².",
+        plan.depth
+    );
     let measured = set.iter().filter(|f| f.measured.is_none()).map(Filament::label).collect::<Vec<_>>();
     if !measured.is_empty() {
         println!("No measured optics for {}: its colors here come from its library color and TD.", measured.join(", "));

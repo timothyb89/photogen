@@ -4446,3 +4446,8 @@ to `out/rearlit/frog.3mf`. Not printed.
   changes neither error figure, takes two layers of white from the
   average, and leaves the heights visibly smoother in the height
   picture (my reading of it).
+- The user's slicer estimates 7.5 hours for it. Counted afterwards: its
+  33 layers call for a filament 100 times and hold 46,410 separate
+  regions, 38,633 of them under 1 mm² (six pixels). At `--smoothness 4`
+  that is 24,840 and 18,243, with mean error 1.2. The flat frog at
+  0.4 mm holds about 3,100 regions in all.

@@ -388,6 +388,30 @@ impl RearLitPlan {
         PrintVolume { width: self.width, height: self.height, pixel_mm, layers }
     }
 
+    /// What the printer has to do: over all layers, how many separate
+    /// regions of one filament there are, how many of them are smaller
+    /// than `small_px` pixels, and how many times a layer calls for a
+    /// filament (each a change of tool).
+    pub fn work(&self, small_px: usize) -> (usize, usize, usize) {
+        let (mut regions, mut small, mut uses) = (0, 0, 0);
+        for z in 0..self.depth {
+            let cells: Vec<u8> = self.stacks.iter().skip(z).step_by(self.depth).copied().collect();
+            let (labels, sizes) = crate::plan::label_regions(&cells, self.width, self.height);
+            let mut filament = vec![EMPTY; sizes.len()];
+            for (&label, &cell) in labels.iter().zip(&cells) {
+                filament[label as usize] = cell;
+            }
+            let mut used = [false; 256];
+            for (&f, &size) in filament.iter().zip(&sizes).filter(|(f, _)| **f != EMPTY) {
+                regions += 1;
+                small += usize::from(size < small_px);
+                used[f as usize] = true;
+            }
+            uses += used.iter().filter(|&&u| u).count();
+        }
+        (regions, small, uses)
+    }
+
     /// How many layers stand at each pixel.
     pub fn heights(&self) -> Vec<u8> {
         self.stacks.chunks(self.depth).map(|s| s.iter().take_while(|&&f| f != EMPTY).count() as u8).collect()
@@ -555,6 +579,12 @@ mod tests {
         assert!(model.passes(&frame).iter().sum::<f64>() < 0.2 * model.passes(&inside).iter().sum::<f64>());
         assert_eq!(plan.stack(11, 9), &frame[..]);
         assert_eq!(plan.target.len(), 24);
+        // The base is one region a layer; above it only the frame stands,
+        // one ring a layer where it has material, and none of it is small.
+        let (regions, small, uses) = plan.work(4);
+        let frame_layers = frame.iter().filter(|&&f| f != EMPTY).count();
+        assert_eq!((regions, small), (frame_layers, 0));
+        assert_eq!(uses, frame_layers);
         let volume = plan.volume(&options, 0.4);
         assert_eq!(volume.layers.len(), options.layers);
         assert!((volume.layers[0].thickness_mm - 0.2).abs() < 1e-12);
