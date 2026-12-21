@@ -50,7 +50,9 @@ planning screen; nothing planned that way is printed.
   cutout's own mask, keeps the change to the subject; `--shade-everywhere`
   undoes that for a cutout. The picture so lit is the source every preview
   shows and every error is judged against. The planning screen does the
-  same from a shading map opened in its Image panel.
+  same from a shading map opened in its Image panel, and a rear-lit
+  plan lifts shade the same way (`rearlit --shading`,
+  [rear-lit prints](lithophane.md)).
 - **Previews.** `compare.png` shows the source beside the print as it
   should look, and `predicted.png` the print alone. `measured.png` is the
   reflectance, for setting beside a calibrated photo. `error.png` maps the

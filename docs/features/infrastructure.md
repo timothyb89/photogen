@@ -19,7 +19,7 @@ place.
   `photogen-models`, `photogen-model-worker` (the image models' worker
   program for the browser page, and what it says to the page),
   `photogen-td1s`, `photogen-cli` and `photogen-app`.
-- Tests: 246 unit tests in the core, 118 in the app, 26 in the models crate,
+- Tests: 248 unit tests in the core, 118 in the app, 26 in the models crate,
   4 in the model worker crate, 18 in the file crate, 9 in the meter crate,
   3 in the command line, thirteen end-to-end tests that run the real binary
   on simulated photos of charts and prints, on pictures with masks and on

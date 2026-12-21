@@ -1179,7 +1179,7 @@ impl Planned {
 
 /// Refuses a map whose proportions differ from its image's: it cannot show
 /// the same view.
-fn same_view(what: &str, width: usize, height: usize, image: &LinearImage) -> Result<(), Error> {
+pub(crate) fn same_view(what: &str, width: usize, height: usize, image: &LinearImage) -> Result<(), Error> {
     let (map, picture) = (width as f64 / height as f64, image.width as f64 / image.height as f64);
     if (map / picture - 1.0).abs() > MAP_SHAPE_TOLERANCE {
         return Err(Error::InvalidPrint(format!(

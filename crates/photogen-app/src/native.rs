@@ -720,7 +720,7 @@ mod tests {
         let image = crate::pictures::tests::image(120, 90);
         let rear_lit = RearLitSettings { opening_mm: [24.0, 16.0], thickness_mm: 1.5, frame_mm: 2.0, ..RearLitSettings::default() };
         let settings = Settings { mode: Mode::RearLit, base: 1, rear_lit, ..Settings::default() };
-        let print = Arc::new(rearlit_job::run(&image, &set, &settings, &photogen_core::watch::unwatched).unwrap());
+        let print = Arc::new(rearlit_job::run(&image, &photogen_core::job::Maps::default(), &set, &settings, &photogen_core::watch::unwatched).unwrap());
         let dir = std::env::temp_dir().join(format!("photogen-app-{}-rearlit", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         // Asked for with a frame for photographing, it still has only its own.

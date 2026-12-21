@@ -118,7 +118,7 @@ impl Printed {
     /// [`Error::Stopped`] when `watch` answers no.
     pub fn plan(job: &Job, watch: Watch) -> Result<Self, Error> {
         Ok(match job.settings.mode {
-            Mode::RearLit => Self::RearLit(Arc::new(rearlit_job::run(&job.image, &job.set, &job.settings, watch)?)),
+            Mode::RearLit => Self::RearLit(Arc::new(rearlit_job::run(&job.image, &job.maps, &job.set, &job.settings, watch)?)),
             Mode::Flat | Mode::Relief => Self::Usual(Arc::new(run_watched(&job.image, &job.maps, &job.set, &job.settings, watch)?)),
         })
     }

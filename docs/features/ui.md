@@ -1056,9 +1056,10 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
   makes a plain `Summary` of it, which costs the desktop one copy of the
   printed layers' cells (0.7 MB for the flat frog).
 - Sheets and charts are still put together in `photogen-cli`.
-- **A rear-lit print uses none of the maps.** In the mode "Rear-lit" the
-  plan is made from the image and its crop alone, and a note under the
-  mode says so; Suggest ranks by reflected color in every mode
+- **A rear-lit print uses the shading map alone of the maps.** In the
+  mode "Rear-lit" shade is lifted as in the other modes, the subject
+  mask serving only to keep that to the subject; the depth map, the
+  cutout and levels are not used, and a note under the mode says so; Suggest ranks by reflected color in every mode
   ([rear-lit prints](lithophane.md)).
 - **A shading map cannot be made in the screen.** Its model needs PyTorch
   and about 5 GB of files, so the user runs `tools/shading_map.py` and

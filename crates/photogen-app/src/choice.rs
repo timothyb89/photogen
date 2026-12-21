@@ -173,11 +173,11 @@ impl Resolved {
     /// cover and border, texture only where it can be made, on a flat print
     /// with a depth map, a cutout only with a subject mask, the print
     /// sized by its subject only when it is cut out, and shadows lifted
-    /// only with a shading map.
+    /// only with a shading map. A print lit from behind is never cut out
+    /// or textured; its shadows are lifted as any print's.
     pub fn settings(&self, settings: &Settings, has_depth: bool, has_mask: bool, has_shading: bool) -> Settings {
         let textured = has_depth && settings.mode == Mode::Flat;
-        // A print lit from behind is planned from the image alone.
-        let (has_mask, has_shading) = (has_mask && settings.mode != Mode::RearLit, has_shading && settings.mode != Mode::RearLit);
+        let has_mask = has_mask && settings.mode != Mode::RearLit;
         Settings {
             shading_kept: if has_shading { settings.shading_kept } else { 1.0 },
             base: self.base,
@@ -315,10 +315,12 @@ mod tests {
         assert!(!resolved.settings(&Settings { cutout: false, ..fitted }, true, true, false).fit_to_subject);
         let relief = Settings { mode: Mode::Relief, ..settings };
         assert_eq!(resolved.settings(&relief, true, true, false).texture_mm, 0.0);
-        // A print lit from behind is planned from the image alone.
+        // A print lit from behind is not cut out or textured, and has
+        // its shadows lifted as any print.
         let rear = Settings { mode: Mode::RearLit, shading_kept: 0.3, fit_to_subject: true, ..relief.clone() };
         let alone = resolved.settings(&rear, true, true, true);
-        assert_eq!((alone.cutout, alone.fit_to_subject, alone.texture_mm, alone.shading_kept), (false, false, 0.0, 1.0));
+        assert_eq!((alone.cutout, alone.fit_to_subject, alone.texture_mm, alone.shading_kept), (false, false, 0.0, 0.3));
+        assert_eq!(resolved.settings(&rear, true, true, false).shading_kept, 1.0);
         // Shadows are lifted only when there is a shading map to lift them by.
         let lifted = Settings { shading_kept: 0.3, ..Settings::default() };
         assert_eq!(resolved.settings(&lifted, false, false, true).shading_kept, 0.3);

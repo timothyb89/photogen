@@ -311,7 +311,12 @@ print has (printer, pixel, layer and first-layer heights, crop, smoothness,
 smallest region, and the base filament as the carrier) and a rear-lit
 print's own (`rear_lit` in a settings file: the holder's opening and slot,
 the frame, the base under the picture, the height cost, how even white
-is held and the panel's return). In the screen it is the mode "Rear-lit": the panel shows those
+is held and the panel's return). Shade is lifted from a shading map
+before planning, as for other prints ([tone and detail](tone-and-detail.md)):
+the map and the subject mask show the whole view, and the run takes
+the part the crop and the trim leave. On the pumpkin-patch photo with
+40% of the shading kept on the subject, the man's face stands 1.31 mm
+on average against 1.66 mm ([findings](../findings.md), 2026-12-21). In the screen it is the mode "Rear-lit": the panel shows those
 settings in place of the printed width, color layers, base thickness and
 lightness fit; the pictures are the source in its frame, the print lit
 ("Predicted print"), its color error, "Light off", its heights, its
@@ -436,9 +441,10 @@ for byte ([findings](../findings.md), 2026-12-20).
 - Steps in height show as contour lines where the picture is a smooth,
   dark blur. The user finds them fine, an added effect of depth, so no
   work is planned against them.
-- In the screen a rear-lit print is planned from the image and its crop
-  alone: the depth map, subject mask, shading map and levels are not
-  used, which a note under the mode says. Suggest still ranks filament
+- In the screen a rear-lit print is planned from the image, its crop and
+  its shading map, the subject mask serving only to keep lifted shade
+  to the subject: the depth map, the cutout and levels are not used,
+  which a note under the mode says. Suggest still ranks filament
   sets by reflected color. A print of more filaments than the printer
   holds is exported without pauses for changing them, and its
   statistics say so. No description file is written beside the export,
@@ -494,7 +500,8 @@ for byte ([findings](../findings.md), 2026-12-20).
 - [ ] Give a print for a bare panel a rim that holds it off the LEDs and covers them
 - [x] Offer rear-lit planning from the command line
 - [x] Offer rear-lit planning from the screen, through the same run as the command line
-- [ ] Use the shading map and the subject mask in a rear-lit plan
+- [x] Lift shade in a rear-lit plan from the shading map, kept to the subject by the subject mask (`rearlit --shading`, and the screen's shading map)
+- [ ] Print the pumpkin-patch photo with shade lifted and see whether its faces read
 - [ ] Fit optics for one filament from backlit wells while the calibration's other filaments stay as they are
 - [x] Print a rear-lit panel and compare it with its prediction
 - [x] Print a second picture, one with faces in shade, and compare it with its prediction

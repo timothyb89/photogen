@@ -9,12 +9,13 @@ use crate::Error;
 use crate::color::{delta_e, linear_to_oklab};
 use crate::export::{PrintVolume, write_3mf};
 use crate::filament::Filament;
-use crate::job::{Settings, crop_px};
+use crate::job::{Maps, Settings, crop_px, same_view};
 use crate::optics::EstimateParams;
 use crate::plan::{ErrorStats, error_stats};
 use crate::raster::LinearImage;
 use crate::rearlit::{self, RearLitModel, RearLitOptions, RearLitPlan};
 use crate::recipe::EMPTY;
+use crate::shade;
 use crate::watch::{Stage, Watch, reached};
 
 /// What a rear-lit print needs to know beyond the settings every print
@@ -79,9 +80,12 @@ pub struct RearLitPrint {
 
 /// Plans a print of `image` to be lit from behind, with `filaments` on the
 /// printer the settings name. The settings' base filament is the carrier;
-/// the rest are laid on it in the order given. `watch` is told each stage,
-/// and ends the run with [`Error::Stopped`] by answering no.
-pub fn run(image: &LinearImage, filaments: &[Filament], settings: &Settings, watch: Watch) -> Result<RearLitPrint, Error> {
+/// the rest are laid on it in the order given. Of `maps` the shading map
+/// is used, to lift shade where the settings keep less than all of it,
+/// and the subject mask, to keep that change to the subject. `watch` is
+/// told each stage, and ends the run with [`Error::Stopped`] by answering
+/// no.
+pub fn run(image: &LinearImage, maps: &Maps, filaments: &[Filament], settings: &Settings, watch: Watch) -> Result<RearLitPrint, Error> {
     let invalid = |why: String| Err(Error::InvalidPrint(why));
     settings.printer.check()?;
     if settings.base >= filaments.len() {
@@ -103,6 +107,24 @@ pub fn run(image: &LinearImage, filaments: &[Filament], settings: &Settings, wat
     if !(0.0..1.0).contains(&rear.panel_return) {
         return invalid("the share of light the panel returns is between 0 and 1".into());
     }
+    if !(0.0..=1.0).contains(&settings.shading_kept) {
+        return invalid("the shading kept is a share from 0 (none) to 1 (all)".into());
+    }
+    let shading = match &maps.shading {
+        _ if settings.shading_kept == 1.0 => None,
+        None => return invalid("reducing shadows needs a shading map of the image".into()),
+        Some(shading) => {
+            same_view("shading map", shading.width, shading.height, image)?;
+            Some(shading)
+        }
+    };
+    let subject = match (&maps.keep, settings.shade_everywhere) {
+        (Some(mask), false) if shading.is_some() => {
+            same_view("subject mask", mask.width, mask.height, image)?;
+            Some(mask)
+        }
+        _ => None,
+    };
     let whole = |mm: f64, step: f64| ((mm + 1e-9) / step).floor() as usize;
     let border_px = (rear.frame_mm / pixel_mm).round() as usize;
     let (width, height) = (whole(width_mm, pixel_mm), whole(height_mm, pixel_mm));
@@ -139,7 +161,25 @@ pub fn run(image: &LinearImage, filaments: &[Filament], settings: &Settings, wat
         false => (cropped.width, cropped.width * h / w),
     };
     let (left, top) = ((cropped.width - keep_w) / 2, (cropped.height - keep_h) / 2);
-    let picture = cropped.crop([left, top, left + keep_w.max(1), top + keep_h.max(1)]).resize(w, h);
+    let mut picture = cropped.crop([left, top, left + keep_w.max(1), top + keep_h.max(1)]).resize(w, h);
+    if let Some(shading) = shading {
+        // The shading map and the mask show the whole view; the picture
+        // is the part of it left by the crop and the trim.
+        let [crop_left, crop_top, ..] = match settings.crop {
+            Some(crop) => crop_px(image, crop)?,
+            None => [0, 0, image.width, image.height],
+        };
+        let (whole_w, whole_h) = (image.width as f64, image.height as f64);
+        let part = [
+            (crop_left + left) as f64 / whole_w,
+            (crop_top + top) as f64 / whole_h,
+            ((crop_left + left + keep_w.max(1)) as f64 / whole_w).min(1.0),
+            ((crop_top + top + keep_h.max(1)) as f64 / whole_h).min(1.0),
+        ];
+        let light = shading.crop(crop_px(shading, part)?).resize(w, h);
+        let within = subject.map(|mask| mask.fitted(Some(part), w, h).coverage);
+        picture = shade::reduce(&picture, &light, shade::lit_level(shading), settings.shading_kept, within.as_deref())?;
+    }
 
     reached(watch, Stage::Colors)?;
     let model = RearLitModel::new(filaments, settings.base, &options, &EstimateParams::default());
@@ -240,6 +280,7 @@ impl RearLitPrint {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cutout::SubjectMask;
     use crate::job::Mode;
     use crate::recipe::tests::filament;
     use crate::watch::unwatched;
@@ -266,7 +307,7 @@ mod tests {
 
     #[test]
     fn the_print_fits_the_holder_with_the_picture_in_a_frame_on_a_base_of_the_carrier() {
-        let print = run(&picture(90, 40), &set(), &settings(), &unwatched).unwrap();
+        let print = run(&picture(90, 40), &Maps::default(), &set(), &settings(), &unwatched).unwrap();
         let (plan, volume) = (&print.plan, print.volume());
         // 24 x 16 mm at 0.4 mm with a 2 mm frame: 60 x 40 px, 50 x 30 of them the picture.
         assert_eq!((plan.width, plan.height, plan.border_px), (60, 40, 5));
@@ -298,16 +339,63 @@ mod tests {
         assert!(threemf.starts_with(b"PK"));
     }
 
+    /// A grey picture with its right half in shade a quarter as bright,
+    /// and the picture of that light at half the size.
+    fn shaded() -> (LinearImage, LinearImage) {
+        let photo = LinearImage { width: 100, height: 60, pixels: (0..100 * 60).map(|i| if i % 100 < 50 { [0.6; 3] } else { [0.15; 3] }).collect() };
+        let light = LinearImage { width: 50, height: 30, pixels: (0..50 * 30).map(|i| if i % 50 < 25 { [0.8; 3] } else { [0.2; 3] }).collect() };
+        (photo, light)
+    }
+
+    #[test]
+    fn less_shading_kept_lifts_the_shade_before_planning() {
+        let (photo, light) = shaded();
+        let maps = Maps { shading: Some(light), ..Maps::default() };
+        let as_it_is = run(&photo, &maps, &set(), &settings(), &unwatched).unwrap();
+        let even = run(&photo, &maps, &set(), &Settings { shading_kept: 0.0, ..settings() }, &unwatched).unwrap();
+        // 50 x 30 px of picture: a pixel well inside each half.
+        let (lit, shade) = (15 * 50 + 8, 15 * 50 + 42);
+        assert!(as_it_is.picture.pixels[shade][1] < 0.2);
+        assert!(even.picture.pixels[shade][1] > 3.5 * as_it_is.picture.pixels[shade][1]);
+        assert!((even.picture.pixels[lit][1] - as_it_is.picture.pixels[lit][1]).abs() < 0.03);
+        // The plan follows: the shaded half's columns are no longer the taller.
+        let height = |print: &RearLitPrint, x: usize| print.plan.stack(5 + x, 20).iter().filter(|&&f| f != EMPTY).count();
+        assert!(height(&as_it_is, 42) > height(&as_it_is, 8) + 2);
+        assert!(height(&even, 42) <= height(&even, 8) + 1);
+        // Lifting shade needs the map, and a share that is one.
+        assert!(run(&photo, &Maps::default(), &set(), &Settings { shading_kept: 0.5, ..settings() }, &unwatched).is_err());
+        assert!(run(&photo, &maps, &set(), &Settings { shading_kept: 1.5, ..settings() }, &unwatched).is_err());
+    }
+
+    #[test]
+    fn a_subject_mask_keeps_the_lifted_shade_to_the_subject_and_a_crop_takes_its_part() {
+        let (photo, light) = shaded();
+        // The lower half is the subject.
+        let lower = SubjectMask { width: 100, height: 60, coverage: (0..100 * 60).map(|i| if i / 100 >= 30 { 1.0 } else { 0.0 }).collect() };
+        let maps = Maps { shading: Some(light), keep: Some(lower), ..Maps::default() };
+        let even = Settings { shading_kept: 0.0, ..settings() };
+        let subject = run(&photo, &maps, &set(), &even, &unwatched).unwrap().picture;
+        let everywhere = run(&photo, &maps, &set(), &Settings { shade_everywhere: true, ..even.clone() }, &unwatched).unwrap().picture;
+        let (above, below) = (5 * 50 + 42, 25 * 50 + 42);
+        assert!(subject.pixels[above][1] < 0.2 && subject.pixels[below][1] > 0.5);
+        assert!(everywhere.pixels[above][1] > 0.5 && everywhere.pixels[below][1] > 0.5);
+        // Cropped to its shaded right half, the picture is lifted all
+        // over: shade is told from the light of the whole view.
+        let right = Settings { crop: Some([0.5, 0.0, 1.0, 1.0]), shade_everywhere: true, ..even };
+        let cropped = run(&photo, &maps, &set(), &right, &unwatched).unwrap().picture;
+        assert!(cropped.pixels.iter().all(|p| p[1] > 0.5));
+    }
+
     #[test]
     fn a_crop_is_planned_and_a_wide_image_is_trimmed_about_its_middle() {
         // Left half dark, right half light: the middle of a wide image
         // holds both, and a crop to the right half only the light.
         let pixels = (0..200 * 40).map(|i| if i % 200 < 100 { [0.02; 3] } else { [0.9; 3] }).collect();
         let image = LinearImage { width: 200, height: 40, pixels };
-        let whole = run(&image, &set(), &settings(), &unwatched).unwrap();
+        let whole = run(&image, &Maps::default(), &set(), &settings(), &unwatched).unwrap();
         assert!(whole.picture.pixels[0][1] < 0.1 && whole.picture.pixels[49][1] > 0.8);
         let right = Settings { crop: Some([0.5, 0.0, 1.0, 1.0]), ..settings() };
-        let print = run(&image, &set(), &right, &unwatched).unwrap();
+        let print = run(&image, &Maps::default(), &set(), &right, &unwatched).unwrap();
         assert!(print.picture.pixels.iter().all(|p| p[1] > 0.8));
     }
 
@@ -317,7 +405,7 @@ mod tests {
         let refused = |change: &dyn Fn(&mut Settings)| {
             let mut s = settings();
             change(&mut s);
-            run(&image, &set(), &s, &unwatched).is_err()
+            run(&image, &Maps::default(), &set(), &s, &unwatched).is_err()
         };
         assert!(refused(&|s| s.base = 3));
         assert!(refused(&|s| s.rear_lit.frame_mm = 9.0));
@@ -325,7 +413,7 @@ mod tests {
         assert!(refused(&|s| s.rear_lit.base_mm = 2.0));
         assert!(refused(&|s| s.rear_lit.panel_return = 1.0));
         assert!(refused(&|s| s.crop = Some([0.5, 0.0, 0.2, 1.0])));
-        assert!(matches!(run(&image, &set(), &settings(), &|_| false), Err(Error::Stopped)));
+        assert!(matches!(run(&image, &Maps::default(), &set(), &settings(), &|_| false), Err(Error::Stopped)));
         // The usual run does not plan it: its plans are of another kind.
         assert!(crate::job::run(&image, &crate::job::Maps::default(), &set(), &settings()).is_err());
     }

@@ -573,6 +573,21 @@ struct RearLitArgs {
     /// specks. 0 lets every pixel choose alone
     #[arg(long, default_value_t = 1.0)]
     even_carrier: f32,
+    /// A shading map of the image: a picture of the light falling on the
+    /// scene, brighter where lit and darker in shade (`uv run
+    /// tools/shading_map.py` makes one). Hard shadows are then lifted
+    /// before planning, so that a shaded face is not a thick dark patch
+    #[arg(long, value_name = "FILE")]
+    shading: Option<PathBuf>,
+    /// With --shading: how much of the shading the picture keeps, from 1
+    /// (the photo as it is) to 0 (as if evenly lit)
+    #[arg(long, value_name = "SHARE", default_value_t = job::SHADING_KEPT_WITH_MAP, requires = "shading")]
+    shading_kept: f32,
+    /// With --shading: a mask of the image's subject, to lift shade on the
+    /// subject only; a shading map calls the sky dark, and lifting it
+    /// bleaches the sky
+    #[arg(long, value_name = "FILE", requires = "shading")]
+    shade_within: Option<PathBuf>,
     /// Output file; pictures of the plan are written beside it
     #[arg(long, default_value = "out/rearlit.3mf")]
     out: PathBuf,
@@ -1815,6 +1830,7 @@ fn rearlit_print(args: &RearLitArgs) -> Result<()> {
         smoothness: Some(args.smoothness),
         min_region_mm2: Some(args.min_region),
         printer,
+        shading_kept: if args.shading.is_some() { args.shading_kept } else { 1.0 },
         rear_lit: RearLitSettings {
             opening_mm: [width_mm, height_mm],
             thickness_mm: args.thickness_mm,
@@ -1828,7 +1844,12 @@ fn rearlit_print(args: &RearLitArgs) -> Result<()> {
     };
     let image = load_image(&args.image)?;
     let started = Instant::now();
-    let print = rearlit_job::run(&image, &set, &settings, &photogen_core::watch::unwatched)?;
+    let maps = Maps {
+        shading: args.shading.as_deref().map(load_shading).transpose()?,
+        keep: args.shade_within.as_deref().map(load_mask).transpose()?,
+        ..Maps::default()
+    };
+    let print = rearlit_job::run(&image, &maps, &set, &settings, &photogen_core::watch::unwatched)?;
     let RearLitPrint { plan, model, options, picture, .. } = &print;
     let (border_px, w, h) = (plan.border_px, picture.width, picture.height);
     let volume = print.volume();

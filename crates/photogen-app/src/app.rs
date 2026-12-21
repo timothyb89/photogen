@@ -2269,7 +2269,7 @@ fn settings_controls(ui: &mut Ui, s: &mut Settings, has_depth: bool) -> bool {
 }
 
 /// What a print lit from behind leaves out, said where its mode is chosen.
-const REAR_LIT_NOTE: &str = "Planned from the image and its crop alone: the depth map, subject mask, shading map and levels are not used, and Suggest still ranks filaments by reflected color.";
+const REAR_LIT_NOTE: &str = "Planned from the image, its crop and its shading map, with the subject mask used only to keep lifted shade to the subject: the depth map, the cutout and levels are not used, and Suggest still ranks filaments by reflected color.";
 
 /// A slider over `range` that leaves a value from outside it alone (from a
 /// settings file, say) until the user moves it: the range is only for

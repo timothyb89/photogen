@@ -5048,3 +5048,27 @@ and 94 with the setting at 0.
 
 Whether the specks are gone from a print is not known until one is
 made.
+
+## 2026-12-21: shade lifted in a rear-lit plan
+
+A rear-lit plan now lifts shade from a shading map as flat and relief
+plans do (`rearlit --shading`, `--shading-kept`, `--shade-within`; in
+the screen the Image panel's shading map and subject mask, in the mode
+"Rear-lit"). Not printed. The pumpkin-patch photo with the map and
+mask made for the flat trials of shadow reduction (`out/deshadow/tool/pumpkin-shading.png` and
+`pumpkin-mask.png`), Cotton White, Translucent Cyan, Magenta and
+Yellow, `calibration.json`, white held even, defaults otherwise; model
+predictions and heights from the plans:
+
+| Shading kept, on the subject | Man's face, mean height | Of it over 2 mm | Baby's face, mean height | Predicted mean error (95% within) | Regions |
+|---|---|---|---|---|---|
+| All (the photo as it is) | 1.66 mm | 27% | 0.98 mm | 2.9 (7.4) | 4,795 |
+| 40% (default) | 1.31 mm | 5% | 0.93 mm | 3.0 (7.9) | 5,118 |
+| 25% | 1.24 mm | 5% | 0.88 mm | 3.0 (7.8) | 5,150 |
+
+Each error is against that run's own relit picture. The faces are
+boxes taken by eye on the plan. The three predictions side by side are
+`out/rearlit/shade/lit-plain-40-25.png`; the plan at 40% is
+`out/rearlit/pumpkin/rear-even-shade40.3mf`. In the predictions the
+shade of the cap on the man's face and the shaded side of the baby's
+are lighter and the sky keeps its blue (my reading of the pictures).
