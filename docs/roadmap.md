@@ -260,8 +260,9 @@ Open, waiting on the user:
   (`out/backlit/read/split.json`, 2026-12-20) should go into
   `calibration.json`. They change only what rear-lit plans predict, fit
   the chart they came from better and leave the printed frog's
-  prediction where it was. Recommended: plan the next rear-lit print
-  with `--calibration out/backlit/read/split.json` and decide by it
+  prediction where it was. The pumpkin-patch print (2026-12-21) is
+  predicted alike with and without them, so it does not decide.
+  Recommended: leave them out until a print or chart shows a difference
   ([rear-lit prints](features/lithophane.md)).
 
 - Whether the optics fitted to front-lit and backlit readings together

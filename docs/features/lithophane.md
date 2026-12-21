@@ -344,6 +344,16 @@ for byte ([findings](../findings.md), 2026-12-20).
 
 ## Known limits
 
+- A second print, of a photo with faces in shade, is speckled on the
+  shaded skin where its preview is smooth
+  ([findings](../findings.md), 2026-12-21). The planner counts a thick
+  white column and a thin white column under more color as the same
+  tone and sets them side by side; printed, the thick white one is the
+  darker. The model takes each column alone, as if its neighbours were
+  like it, so it cannot see this.
+- Both prints keep about half of the predicted contrast in detail under
+  0.8 mm and two thirds under 1.6 mm, camera blur included. The preview
+  shows detail at full strength.
 - The model's figures are checked by two charts, read by a scratch
   script, for Cotton White and Translucent Cyan, Yellow, Magenta and
   Grey. Up to 0.92 mm the middle miss is a factor of 1.07 to 1.09 and
@@ -455,7 +465,7 @@ for byte ([findings](../findings.md), 2026-12-20).
 - [x] Print and photograph the thick chart, and read its wells at two shares of their width to see whether their middles are level
 - [x] Read a chart of few, wide wells: place it though its walls glow, and judge eleven reference wells fairly
 - [x] Predict thick stacks' green: a term in the model that holds what 2 mm and more of white, cyan and yellow pass (`Optics::split`, `fit --held`)
-- [ ] Test the split on a chart or print it was not fitted to
+- [x] Test the split on a print it was not fitted to (the pumpkin-patch print: no better and no worse, 4.3 either way)
 - [ ] Measure Translucent Magenta's split from thick stacks in wide wells
 - [ ] Photograph the thick chart again with paper in the jig's slot, so its reference wells agree to a few percent
 - [x] Photograph the thin wells of a filament alone with the LEDs hidden behind paper part-way up the gap
@@ -478,6 +488,9 @@ for byte ([findings](../findings.md), 2026-12-20).
 - [ ] Use the shading map and the subject mask in a rear-lit plan
 - [ ] Fit optics for one filament from backlit wells while the calibration's other filaments stay as they are
 - [x] Print a rear-lit panel and compare it with its prediction
+- [x] Print a second picture, one with faces in shade, and compare it with its prediction
+- [ ] Keep columns that stand side by side alike in how much white they hold, so one tone is not made of thick white beside thin white under color
+- [ ] Show in the preview how much fine detail a thick part of the print keeps
 - [ ] Plan for the light's fall-off toward a panel's edges, from a measurement of it that leaves the lens out
 - [ ] Tell stray light from the print's own light in dark parts: a print with a black mask over all but a dark patch
 

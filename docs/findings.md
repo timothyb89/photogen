@@ -4949,3 +4949,71 @@ predicted without and with them, green):
 The first fit given the narrow charts' thin wells too found large
 splits for Translucent Grey and Charcoal Black from wells that say
 almost nothing about them; only the thick chart is given.
+
+## 2026-12-21: the pumpkin-patch photo printed rear-lit and compared with its prediction
+
+The user printed `pumpkin-patch.jpg` rear-lit from the screen with
+Cotton White, Translucent Cyan, Magenta and Yellow and default settings
+(0.4 mm nozzle, 144 x 96 x 2.76 mm), and photographed it lit in the jig
+in five exposures, 1/250 s to 1/15 s (`IMG_0868` to `IMG_0872`). A
+replan from the command line with the same settings has the heights of
+`out/rearlit/pumpkin/rear.3mf` byte for byte, so that plan is taken as
+the one printed. Read by scratch scripts, as the frog was: exposures
+joined (they lie within 0.4 px), the photo laid on the plan (agreement
+0.956), a smooth surface for the light's fall-off fitted from the
+thinner half and taken out, each channel scaled by the lightest fifth.
+Files are in `out/rearlit/print2/`.
+
+**The user's judgment:** the preview keeps detail that the print does
+not, "almost like it planned with a smaller nozzle size"; faces are
+much less legible in the print than in the preview, and small isolated
+darker segments have an outsized effect on the look.
+
+Measured against the prediction (`calibration.json`):
+
+| | Pumpkin patch | Frog (2026-12-19) |
+|---|---|---|
+| Color difference over about 1 mm, mean (95% within) | 4.3 (8.1) | 2.3 (4.7) |
+| Fine contrast kept, detail under 2 / 4 / 8 px | 0.47 / 0.60 / 0.69 | 0.45 / 0.63 / 0.76 |
+| Tallest seventh, measured over predicted green | 1.9 | 1.26 |
+
+- **The whole picture's color holds.** Median saturation is 0.047
+  measured and 0.047 predicted, and the lightest seventh of the picture
+  reads 1.01, 1.01 and 0.95 of its prediction.
+- **Dark parts are lighter than predicted by about 1.3% of white**, as
+  on the frog (1.2%): stray light in the photo, by the frog's reading.
+- **Fine detail is softer than predicted, by as much as on the frog.**
+  The figures are the slope of the print's fine contrast on the
+  predicted; they hold the camera's blur and the alignment's too, so
+  the print keeps at least this much.
+- **Shaded skin is speckled, and the prediction is smooth there.** 1.3%
+  of pixels read under 0.6 of their surroundings where the prediction
+  is within 0.85 of them. Those pixels hold 4.9 more layers of white
+  than the columns around them and about one layer less of each color
+  (16 layers of white at the middle, against 6 elsewhere). The planner
+  takes a thick white column and a thin white column under more color
+  for the same tone and sets them side by side; printed, the thick
+  white one is the darker. Seen as a narrow thick column among colored
+  ones it loses light sideways, as the narrow wells of the charts did
+  (2026-12-20). The heights map is smooth across the same skin, so the
+  specks are not steps.
+- **Shaded skin is greyer than predicted:** on the man's cheek red
+  reads 0.81 of its prediction and blue 1.20. Its columns hold five to
+  eight layers of Translucent Magenta, which thick wells showed
+  passing about 0.77 of the model.
+- **The sky is bluer than predicted against the skin** (blue 1.2 to
+  1.5 of the prediction once channels are scaled by the lightest
+  fifth, which is skin under yellow). Translucent Yellow blocks more
+  blue than the model has it (2026-12-19).
+- **The split term does not change the comparison:** the same plan
+  predicted by `out/backlit/read/split.json` is 4.3 (8.0) from the
+  photo, against 4.3 (8.1). This print does not decide whether the
+  splits belong in the calibration.
+
+A face is 18 to 24 mm wide on this print, 45 to 60 pixels, and an eye
+about three pixels; a region of the least size (1 mm²) is six.
+
+Seams between regions of different filaments do not explain the
+specks: within a band of heights, columns with 6 to 14 seams read as
+those with none (1.12 against 1.05 at 13 to 17 layers, 1.34 against
+1.28 at 21 to 26).
