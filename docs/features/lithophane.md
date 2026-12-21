@@ -10,7 +10,10 @@ exposures each, and read by a scratch script
 ([findings](../findings.md), 2026-12-19): white, and translucent cyan,
 yellow, magenta and grey on thin white, pass within a factor of about 1.1
 of what front-lit optics predict (the middle miss), thick white within
-about 1.2 in red and green and well under in blue. Opaque colors on thick
+about 1.2 in red and green and well under in blue. A third chart, of
+thick stacks in wide wells, shows that the narrow wells lose light to
+their walls and that thick stacks pass more green than predicted
+(2026-12-20). Opaque colors on thick
 white, from two older step cards, are predicted poorly. `photogen rearlit`
 plans a picture by the light its columns pass and writes it as an insert
 for the jig. One such print is made and photographed lit (the frog,
@@ -352,8 +355,16 @@ for byte ([findings](../findings.md), 2026-12-20).
   less blue than it does (measured over predicted 1.3 to 4.7 from its
   middle heights up, against 1.0 to 1.8 by front-lit optics alone). A
   well between black walls loses light that a column among lit
-  neighbours gets back; how much is not measured, so backlit readings
-  of thick wells are not yet fit to calibrate by.
+  neighbours gets back: the same white passes 1.5 times the green at
+  2.76 mm in a 16 mm well as in an 8 mm one, so the narrow charts'
+  wells over 1 mm are not fit to calibrate by. The blue the frog photo
+  showed in its dark parts is taken for stray light in that photo.
+- Thick stacks pass more green than the model says, by the chart of
+  wide wells: about 1.35 times through 2.76 mm of white or 2.24 mm of
+  yellow, 1.8 times through 2.24 mm of cyan. Dark parts of a print come
+  out lighter than its preview, as the frog's did. A fit with those
+  readings does not take it up, so the model itself needs another term
+  for thick stacks.
 - Translucent Grey's optics come from its backlit wells alone; the
   color it shows from the front is not measured.
 - The panel's return is not measured; fits take it as nothing.
@@ -402,10 +413,11 @@ for byte ([findings](../findings.md), 2026-12-20).
   holds is exported without pauses for changing them, and its
   statistics say so. No description file is written beside the export,
   since no photo of a rear-lit print is read yet.
-- The thick chart's walls are still black. It measures a thick stack far
-  from them, which is not the same as a column among lit neighbours; a
-  chart without black walls is the next step only if its wide wells do
-  not settle the disagreement about blue.
+- The thick chart's walls are still black. Its wells' middles read
+  level, so a chart without black walls is not needed. It was
+  photographed without paper, and its eleven reference wells differ by
+  up to 17% where LEDs show through, so each of its readings carries
+  about that much doubt.
 - Translucent Grey's optics are only in jointly fitted files. Its wells
   show it near neutral, slightly warm when thick, and weak: 2.76 mm dims
   green 18 times ([findings](../findings.md), 2026-12-20).
@@ -427,14 +439,16 @@ for byte ([findings](../findings.md), 2026-12-20).
 - [x] Print the backlit chart and check it fits the jig and matches its description
 - [x] Photograph the backlit chart in light even enough that its reference wells agree to a few percent
 - [x] Read a photo of the backlit chart: its wells from the description, scaled by its own reference wells
-- [ ] Know how much light a thick well's walls take, or measure thick stacks in wider wells
+- [x] Know how much light a thick well's walls take, or measure thick stacks in wider wells
 - [x] Write a chart of thick stacks alone, in wells wide enough that their middles are far from the walls (`backlit --thick`), and read any share of a well's width (`backlit-read --core`)
-- [ ] Print and photograph the thick chart, and read its wells at two shares of their width to see whether their middles are level
+- [x] Print and photograph the thick chart, and read its wells at two shares of their width to see whether their middles are level
+- [x] Read a chart of few, wide wells: place it though its walls glow, and judge eleven reference wells fairly
+- [ ] Predict thick stacks' green: a term in the model that holds what 2 mm and more of white, cyan and yellow pass
+- [ ] Photograph the thick chart again with paper in the jig's slot, so its reference wells agree to a few percent
 - [x] Photograph the thin wells of a filament alone with the LEDs hidden behind paper part-way up the gap
 - [x] Fit optics to front-lit and backlit readings together, with the panel's return as a term
 - [x] Check the jointly fitted optics against the printed frog: they predict it worse, and are not taken as the calibration
 - [x] Show a plan as other optics have it, to hold a calibration against a print already made (`rearlit --seen-with`)
-- [ ] Measure thick stacks without black walls beside them: wells with white walls, or steps side by side in one print
 - [ ] Describe the light in settings: the panel's color and reflectance and the room's share
 - [x] Judge a rear-lit plan against its lightest stack as white, and say the range of tone the set can reach
 - [x] Plan heights and filaments by transmitted color, with ramps longer than 20 layers and a base that passes light

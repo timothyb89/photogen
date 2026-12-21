@@ -4830,3 +4830,65 @@ subject's colour, the dark parts passed more light than predicted, and
 magenta in thick stacks had read about 0.77 of the model on the chart.
 This photo leans on magenta and on thick stacks more than the frog did
 (the black shirt, the shaded faces).
+
+## 2026-12-20: the thick chart read: narrow wells lose light to their walls, and thick stacks pass more green than the model
+
+The chart of thick stacks (`out/backlit/thick-cyan-yellow.3mf`, Charcoal
+Black, Cotton White, Translucent Cyan and Yellow) printed and
+photographed 17 mm off the LEDs with no paper, `IMG_0861` to `0866` at
+1/500 to 1/15 s. `tools/develop_backlit.py` joined `0862` to `0866`; the
+1/500 frame lies 1.9 px from the next (half-size pixels) and was left
+out, and nothing is cut off without it. The chart was photographed
+turned half round, so the joined picture was turned back before
+`photogen backlit-read`. These are measurements against predictions from
+`calibration.json`.
+
+Two faults in the reader showed on this chart and are fixed: light
+spreading from wide lit wells lifted the walls between them above the
+lit level, so the wells joined into one area (higher levels are now
+tried too); and with eleven reference wells, holding each against a
+surface through the other ten swung wildly (43%), so few references are
+now held against the surface through them all.
+
+- **The reference wells are noisy here.** Eleven of them, brightest to
+  dimmest 1.69 to 1, each within 19.7% of the surface through them. Red
+  and green differ from well to well by up to 17%, blue by up to 8%:
+  LEDs show through 0.52 mm of white in red and green more than in
+  blue. Paper in the jig's slot would have evened this; saying none was
+  needed was a mistake. Single readings below carry about that much
+  doubt. Stray light 0.11% of a reference well.
+- **A wide well's middle is level.** Read over a quarter, a half and
+  three quarters of its width, 2.76 mm of white passes 2.87%, 2.83% and
+  2.64% of green; 2.00 mm passes 5.18%, 5.13% and 4.89%.
+- **Narrow wells lose light to their black walls.** The same stacks of
+  white alone in the first chart's 8 mm wells and this one's 16 mm
+  wells (red, green, blue, as light passed):
+
+| White alone | 8 mm wells | 16 mm wells | Predicted |
+|---|---|---|---|
+| 1.48 mm | 10.9%, 8.7%, 3.3% | 10.9%, 8.4%, 3.7% | 10.9%, 7.6%, 4.2% |
+| 2.00 mm | 5.6%, 4.0%, 0.81% | 7.5%, 5.1%, 1.07% | 6.5%, 3.9%, 1.58% |
+| 2.76 mm | 2.9%, 1.9%, 0.18% | 4.6%, 2.8%, 0.38% | 4.0%, 2.1%, 0.60% |
+
+- **Thick stacks pass more green than predicted, and thick white less
+  blue.** Measured over predicted: white at 2.76 mm 1.14, 1.35 and 0.63
+  (red, green, blue); 2.24 mm of cyan on the base 1.8 in green and 0.84
+  in blue (1.28 mm: 1.47 and 0.89); 2.24 mm of yellow on the base 1.03
+  and 1.35 in red and green. Over all 32 readings of stacks over 1 mm
+  predicted to pass over 1%, the middle is 1.02 and the typical miss
+  1.14x. The green excess agrees with the printed frog, whose tallest
+  seventh passed 1.26 times the predicted green. The frog photo's blue
+  excess there (1.82) is the opposite of the chart's and is taken for
+  stray light in that photo, as the user's eye judged its blue.
+- **White at 1.00 mm reads 0.74, 0.80, 0.96 of the prediction**, against
+  0.97, 1.05, 0.86 in the narrow chart. It is a corner well, beyond the
+  reference wells, and is not trusted.
+- **A fit does not take it up.** `photogen fit` with the six front-lit
+  readings, the two narrow charts with their wells over 1.00 mm left
+  out, and this reading (`out/backlit/read/joint-wide.json`) leaves
+  thick white's green at 2.19% against 2.86% measured, and predicts the
+  printed frog worse than `calibration.json` (color difference over
+  about 1 mm: mean 2.7 against 2.3; with a veil of stray light allowed,
+  2.2 against 2.0). One absorption and one scattering per channel
+  cannot be thin stacks seen from the front and thick stacks lit from
+  behind at once. `calibration.json` is not changed.

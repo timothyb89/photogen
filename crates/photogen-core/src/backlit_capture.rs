@@ -23,7 +23,8 @@ pub struct BacklitReadOptions {
     /// A photo value at or above this is taken as cut off at white.
     pub overexposed: f32,
     /// A pixel counts as part of a lit well when it is at least this share
-    /// of the photo's brightest wells.
+    /// of the photo's brightest wells. Where the walls between wells glow
+    /// brighter than that, higher shares are tried as well.
     pub lit_fraction: f64,
 }
 
@@ -285,7 +286,20 @@ fn surface(places: &[[f64; 2]], values: &[f64]) -> impl Fn([f64; 2]) -> f64 + us
 /// behind, the chart's first row at the top. Where several exposures were
 /// joined, values cut off in every one of them are at 1.
 pub fn read_backlit(photo: &LinearImage, layout: &BacklitLayout, options: &BacklitReadOptions) -> Result<BacklitReading, Error> {
-    let squares = lit_squares(photo, options.lit_fraction);
+    // Light that spreads from wide lit wells can lift the walls between
+    // them above the lit level, joining the wells into one area. The level
+    // that parts the most wells is the one the chart is placed by.
+    let mut squares = Vec::new();
+    for raise in [1.0, 3.0, 10.0, 30.0, 100.0] {
+        let level = options.lit_fraction * raise;
+        if level > 0.5 && raise > 1.0 {
+            break;
+        }
+        let found = lit_squares(photo, level);
+        if found.len() > squares.len() {
+            squares = found;
+        }
+    }
     let (projection, wells_matched, placement_px) = place(layout, &squares)?;
 
     const SAMPLES: usize = 16;
@@ -365,15 +379,26 @@ pub fn read_backlit(photo: &LinearImage, layout: &BacklitLayout, options: &Backl
     }
 
     // How far the reference wells can be trusted: each against a surface
-    // through the others.
+    // through the others. A chart of few, wide wells has too few for
+    // that: a surface through ten of eleven swings wildly at the one left
+    // out. There the wells are held against the surface through them all,
+    // allowing for the freedom it used up in passing near them.
+    const SURFACE_TERMS: usize = 6;
     let green: Vec<f64> = references.iter().map(|r| r.1[1].ln()).collect();
-    let mut squared = 0.0;
-    for i in 0..references.len() {
-        let others = |values: &[f64]| -> Vec<f64> { values.iter().enumerate().filter(|&(j, _)| j != i).map(|(_, &v)| v).collect() };
-        let rest: Vec<[f64; 2]> = places.iter().enumerate().filter(|&(j, _)| j != i).map(|(_, &p)| p).collect();
-        squared += (green[i] - surface(&rest, &others(&green))(places[i])).powi(2);
-    }
-    let reference_scatter = (squared / references.len() as f64).sqrt();
+    let reference_scatter = if references.len() > 2 * SURFACE_TERMS {
+        let mut squared = 0.0;
+        for i in 0..references.len() {
+            let others = |values: &[f64]| -> Vec<f64> { values.iter().enumerate().filter(|&(j, _)| j != i).map(|(_, &v)| v).collect() };
+            let rest: Vec<[f64; 2]> = places.iter().enumerate().filter(|&(j, _)| j != i).map(|(_, &p)| p).collect();
+            squared += (green[i] - surface(&rest, &others(&green))(places[i])).powi(2);
+        }
+        (squared / references.len() as f64).sqrt()
+    } else {
+        let through_all = surface(&places, &green);
+        let squared: f64 = places.iter().zip(&green).map(|(&p, &v)| (v - through_all(p)).powi(2)).sum();
+        let free = if references.len() >= 10 { references.len() - SURFACE_TERMS } else { references.len() - 1 };
+        (squared / free.max(1) as f64).sqrt()
+    };
     if reference_scatter > 0.3 {
         return Err(Error::InvalidCapture(
             "the chart's reference wells do not agree with one another: the photo may show the chart upside down, or another chart".into(),
@@ -548,6 +573,53 @@ mod tests {
                 assert!((well.relative[c] - expected).abs() < 0.02 * expected + 0.002, "{patch:?} {:?} {expected}", well.relative);
             }
         }
+    }
+
+    #[test]
+    fn a_chart_whose_walls_glow_is_still_placed_by_its_wells() {
+        let config = BacklitConfig { set: BacklitSet::Thick, patch_px: 40, ..BacklitConfig::default() };
+        let chart = chart(4, 0, 1, &config).unwrap();
+        let layout = &chart.layout;
+        // Stray light over the whole plate at 2% of the light behind it:
+        // well above the usual lit level, so that level alone sees the
+        // chart as one lit area.
+        let photo = photographed(layout, &optics(), 0.02, false);
+        assert!(lit_squares(&photo, BacklitReadOptions::default().lit_fraction).len() < 8);
+        let reading = read_backlit(&photo, layout, &BacklitReadOptions::default()).unwrap();
+        assert!(reading.placement_px < 1.0, "{}", reading.placement_px);
+        assert!(reading.wells_matched >= 11, "{}", reading.wells_matched);
+    }
+
+    #[test]
+    fn eleven_reference_wells_that_differ_a_little_are_not_taken_for_another_chart() {
+        let config = BacklitConfig { set: BacklitSet::Thick, patch_px: 40, ..BacklitConfig::default() };
+        let chart = chart(4, 0, 1, &config).unwrap();
+        let layout = &chart.layout;
+        let mut photo = photographed(layout, &optics(), 0.0005, false);
+        // The light falls off toward the edges, and every other reference
+        // well is 15% brighter, as an LED showing through one would make it.
+        let (w, h) = (photo.width as f32, photo.height as f32);
+        for (i, pixel) in photo.pixels.iter_mut().enumerate() {
+            let (x, y) = ((i % photo.width) as f32 / w - 0.5, (i / photo.width) as f32 / h - 0.5);
+            *pixel = pixel.map(|v| v * (1.0 - 1.2 * (x * x + y * y)));
+        }
+        let mut odd = false;
+        for patch in layout.patches.iter().filter(|p| p.kind == BacklitKind::Reference) {
+            odd = !odd;
+            if odd {
+                // The well as the photo shows it, three photo pixels to
+                // one of the chart's, a little askew.
+                let [l, t, r, b] = patch.rect_px.map(|v| v * 3);
+                for y in t + 40..b + 46 {
+                    for x in l + 50..r + 70 {
+                        let pixel = &mut photo.pixels[y * photo.width + x];
+                        *pixel = pixel.map(|v| v * 1.15);
+                    }
+                }
+            }
+        }
+        let reading = read_backlit(&photo, layout, &BacklitReadOptions::default()).unwrap();
+        assert!(reading.reference_scatter > 0.03 && reading.reference_scatter < 0.2, "{}", reading.reference_scatter);
     }
 
     #[test]

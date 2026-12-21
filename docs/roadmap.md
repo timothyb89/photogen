@@ -260,7 +260,9 @@ Open, waiting on the user:
   (`out/backlit/read/joint.json`, 2026-12-20) should replace those in
   `calibration.json`. Recommended: no. They fit the backlit charts
   somewhat better and add Translucent Grey, but predict the printed frog
-  worse (2.8 against 2.3) ([rear-lit prints](features/lithophane.md)).
+  worse (2.8 against 2.3), and so do optics fitted with the chart of
+  wide wells (`joint-wide.json`, 2.7)
+  ([rear-lit prints](features/lithophane.md)).
 
 - The amaryllis after Panchroma Yellow and Red were charted (2026-12-18):
   print it again from the measurements
