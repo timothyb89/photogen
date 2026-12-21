@@ -107,6 +107,50 @@ guidelines worth following:
 - For depth maps / texture, close-up subjects tend to work best, but you can
   freely experiment or bring your own depth map.
 
+### Lithophanes
+
+Multi-color lithophanes can be generated in the app with the Rear-lit mode in
+the Settings panel. These tend to have better contrast and will usually free up
+a toolhead slot for an additional color since black isn't needed, so you'll get
+improved color reproduction.
+
+To use:
+1. Set Mode to Rear-lit
+2. Set the holder opening dimensions. This is the size of the rectangular
+   lithophane that comes off the printer, and should approximately match the LED
+   panels you're using. The 144.5x96.5mm default matches some common kits
+   available on Amazon.
+3. Set other options as desired. They're mostly self-explanatory, but you can
+   hover your cursor over the entries for descriptive tooltips if desired.
+
+On picking filaments: automatic suggestions don't yet work properly for rear-lit
+mode. You can start with one, but:
+- Make sure you pick a white filament (I like Polymaker's Matte Cotton White)
+  for the base.
+- The 3 other filaments can be used for colors and mixing. You don't need black,
+  as noted above, since dark colors can be created via depth.
+
+There are various downsides and unsupported features:
+- They tend to be taller, and thus take longer to print, and require more
+  toolchanges.
+- They require an LED panel that must be powered on to view the lithophane; they
+  don't look particularly good unlit, and it can be hard to tell what the image
+  is even meant to be without power.
+- They require a dedicated lithophane frame designed for use with your
+  particular LED panel. The frame needs to ensure the LEDs and printed
+  lithophane have sufficient distance for the light to adequately diffuse,
+  otherwise you'll be able to see spots for the LEDs.
+- Cutouts and subject masks aren't supported.
+- Levels and per-level filament sets (with manual swaps) aren't supported.
+- Depth, subject, and shading maps are unused.
+- It does not support more filaments you have toolheads (i.e. manual swaps). If
+  you configure more toolheads than your printer actually has, it will not
+  insert pauses for you.
+
+Some features aren't yet supported but will be:
+- Filament suggestions are still ranked for reflective prints, so some manual 
+  selection is still needed.
+
 ## Features
 
 - Works on arbitrary photos and doesn't require special preparation.
@@ -125,11 +169,7 @@ guidelines worth following:
 
 ## Roadmap
 
-See [`TODO.md`](./TODO.md) for current status. Various features being considered
-include:
-- Supporting batched manual filament swaps in the planner, likely in tandem with
-  levels, so objects at a given level can use different sets of filament.
-- Lithophane mode, for back-lit scenes instead of front-lit.
+See [`TODO.md`](./TODO.md) for a large list of open items.
 
 ## LLM use disclosure
 
