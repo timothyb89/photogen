@@ -4782,3 +4782,51 @@ Windows 11 machine and in a copy of the repository under Ubuntu 24.04 (WSL).
   licence the project does not accept.
 - By the user's report the same day, the Windows installer works on this
   machine and the app launches from the Start menu as expected.
+
+## 2026-12-20: the pumpkin-patch photo rear-lit against flat, by one measure
+
+The user tried the screen's rear-lit mode on `pumpkin-patch.jpg` and
+judged the preview's colours, face tones and contrast substantially
+better than the flat plans of this photo, which they had struggled with.
+The screen's mode was otherwise untried by hand until then.
+
+To compare like with like, each plan's predicted picture was held
+against the photo itself (not each plan's own fitted target), as mean
+CIEDE2000 in a scratch script, whole and over hand-drawn boxes. All
+figures are model predictions from `calibration.json`; no shading map,
+defaults otherwise. The rear-lit picture is the middle 3:2 of the photo,
+shown with its bare base as white.
+
+| Plan | Whole | 95% under | Lightness, 1 to 99% | Mean chroma (photo 22) |
+|---|---|---|---|---|
+| Flat: white base, black, cyan, magenta (best owned set by `suggest`) | 10.5 | 24.9 | 1 to 92 | 19.0 |
+| Flat: black base, white, magenta, yellow | 13.0 | 25.1 | 1 to 81 | 11.2 |
+| Flat: white base, cyan, magenta, yellow | 16.3 | 38.8 | 52 to 90 | 19.0 |
+| Rear-lit: white, cyan, magenta, yellow | 8.3 | 14.6 | 8 to 98 | 19.2 |
+
+Mean Lab (L, a, b) of each box, photo then prediction:
+
+| Box | Photo | Flat, best owned | Flat, black base W M Y | Rear-lit |
+|---|---|---|---|---|
+| Man's face | 33, 12, 1 | 35, 11, -9 | 35, 9, -2 | 42, 11, 3 |
+| Baby's face | 58, 17, 12 | 59, 18, -9 | 58, 9, 9 | 66, 14, 14 |
+| Woman's face | 47, 16, 12 | 48, 17, -7 | 47, 9, 5 | 55, 15, 13 |
+| Sky | 60, 2, -43 | 59, -4, -32 | 60, -1, -5 | 67, -5, -34 |
+| Green suit | 52, -14, 4 | 54, -6, -11 | 51, -1, 10 | 61, -12, 8 |
+| Field | 51, 1, 18 | 53, 6, -8 | 51, 3, 22 | 61, 1, 17 |
+
+Each flat set of four gives up a hue: without yellow, skin and the field
+turn pink-violet; without cyan, the sky is grey. Five colour layers hold
+cyan, magenta and yellow only with no black, which leaves lightness 52
+to 90. The rear-lit plan has all three colours and takes its darks from
+height, so every box keeps its hue; nearly all of its remaining error is
+one even lift in lightness of 8 to 10, from showing the base as white.
+The plans' own figures (against each one's fitted target, so not
+comparable with one another): rear-lit 2.7 mean, flat 5.6, 7.0 and 3.6
+in the table's order.
+
+Only the frog has been printed rear-lit. There the model held for the
+subject's colour, the dark parts passed more light than predicted, and
+magenta in thick stacks had read about 0.77 of the model on the chart.
+This photo leans on magenta and on thick stacks more than the frog did
+(the black shirt, the shaded faces).
