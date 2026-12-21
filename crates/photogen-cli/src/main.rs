@@ -567,6 +567,12 @@ struct RearLitArgs {
     /// is worth: higher makes tone from thin color, lower from thick white
     #[arg(long, default_value_t = 0.1)]
     height_cost: f32,
+    /// How much color error one layer of white more or fewer than the
+    /// columns within 2 mm hold is worth: it keeps a tone from being made
+    /// of thick white beside thin white under more color, which print as
+    /// specks. 0 lets every pixel choose alone
+    #[arg(long, default_value_t = 1.0)]
+    even_carrier: f32,
     /// Output file; pictures of the plan are written beside it
     #[arg(long, default_value = "out/rearlit.3mf")]
     out: PathBuf,
@@ -1815,6 +1821,7 @@ fn rearlit_print(args: &RearLitArgs) -> Result<()> {
             frame_mm: args.border_mm,
             base_mm: args.base_mm,
             height_cost: args.height_cost,
+            even_carrier: args.even_carrier,
             panel_return: args.panel_return,
         },
         ..Settings::default()

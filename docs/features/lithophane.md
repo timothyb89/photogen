@@ -282,16 +282,22 @@ beside the lit prediction.
 - **Choice.** Each pixel takes the column nearest its color, a layer of
   height counted as 0.1 of color difference (`--height-cost`), so tone
   comes from thin color before thick white, which blurs and whose blue
-  the model overstates. A pixel is then held to its neighbours' layers
+  the model overstates. Each pixel then chooses again, drawn toward
+  the white that the columns within 2 mm hold (the middle value of
+  their layers of the carrier), a layer more or fewer counted as 1 of
+  color difference (`--even-carrier`): one tone can be made of thick
+  white or of thin white under more color, and the two side by side
+  print as specks. A pixel is then held to its neighbours' layers
   (`--smoothness`).
 - **Clean-up.** No region of one filament in a layer, and no pit, is
   left smaller than 1 mm² (`--min-region`). Each pixel of a small region
   takes the whole column of a pixel beside the region, the one nearest
   the color the pixel should show; what that leaves is settled a layer
   at a time, a pixel given to the air losing what stood above it, so
-  columns stay solid. On the frog this takes 46,410 regions to 6,525 and
-  the predicted mean error from 1.0 to 1.7
-  ([findings](../findings.md), 2026-12-19).
+  columns stay solid. On the frog, with white left uneven, this takes
+  46,410 regions to 6,525 and the predicted mean error from 1.0 to 1.7
+  ([findings](../findings.md), 2026-12-19); with white held even the
+  frog is 3,675 regions at 1.8 (2026-12-21).
 - **Frame.** A border of the darkest column, 6 mm unless `--border-mm`
   says otherwise, surrounds the picture for the jig's slots to cover; no
   fifth filament is needed for it.
@@ -304,8 +310,8 @@ Both front ends plan through `rearlit_job::run`, from the settings every
 print has (printer, pixel, layer and first-layer heights, crop, smoothness,
 smallest region, and the base filament as the carrier) and a rear-lit
 print's own (`rear_lit` in a settings file: the holder's opening and slot,
-the frame, the base under the picture, the height cost and the panel's
-return). In the screen it is the mode "Rear-lit": the panel shows those
+the frame, the base under the picture, the height cost, how even white
+is held and the panel's return). In the screen it is the mode "Rear-lit": the panel shows those
 settings in place of the printed width, color layers, base thickness and
 lightness fit; the pictures are the source in its frame, the print lit
 ("Predicted print"), its color error, "Light off", its heights, its
@@ -350,7 +356,9 @@ for byte ([findings](../findings.md), 2026-12-20).
   white column and a thin white column under more color as the same
   tone and sets them side by side; printed, the thick white one is the
   darker. The model takes each column alone, as if its neighbours were
-  like it, so it cannot see this.
+  like it, so it cannot see this. The planner now holds columns side by
+  side to alike white, which takes such columns from 7.0% of that
+  picture to 0.14%; no print has shown yet that the specks are gone.
 - Both prints keep about half of the predicted contrast in detail under
   0.8 mm and two thirds under 1.6 mm, camera blur included. The preview
   shows detail at full strength.
@@ -405,10 +413,11 @@ for byte ([findings](../findings.md), 2026-12-20).
   prints already show the model lacks the second
   ([flat mode](flat-mode.md)).
 - A rear-lit plan is more work for the printer than a flat one: cleaned
-  up, the frog holds 6,525 separate regions over its 33 layers and calls
-  for a filament 94 times, where the flat frog holds about 3,100 regions
-  in all. It printed in about 5 hours 15 minutes; before the clean-up
-  the slicer put it at 7.5 hours.
+  up, the frog holds 3,675 separate regions over its 33 layers and calls
+  for a filament 79 times, where the flat frog holds about 3,100 regions
+  in all. As printed, before white was held even (6,525 regions, 94
+  calls), it took about 5 hours 15 minutes; before the clean-up the
+  slicer put it at 7.5 hours.
 - The clean-up makes each pixel of a small region a copy of a neighbour,
   which flattens fine texture into patches of about a square millimetre.
 - The light behind a print the size of the jig's insert is uneven:
@@ -489,7 +498,8 @@ for byte ([findings](../findings.md), 2026-12-20).
 - [ ] Fit optics for one filament from backlit wells while the calibration's other filaments stay as they are
 - [x] Print a rear-lit panel and compare it with its prediction
 - [x] Print a second picture, one with faces in shade, and compare it with its prediction
-- [ ] Keep columns that stand side by side alike in how much white they hold, so one tone is not made of thick white beside thin white under color
+- [x] Keep columns that stand side by side alike in how much white they hold, so one tone is not made of thick white beside thin white under color (`--even-carrier`, "Even white")
+- [ ] Print the pumpkin-patch photo with white held even and see whether the specks are gone
 - [ ] Show in the preview how much fine detail a thick part of the print keeps
 - [ ] Plan for the light's fall-off toward a panel's edges, from a measurement of it that leaves the lens out
 - [ ] Tell stray light from the print's own light in dark parts: a print with a black mask over all but a dark patch

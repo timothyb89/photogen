@@ -5017,3 +5017,34 @@ Seams between regions of different filaments do not explain the
 specks: within a band of heights, columns with 6 to 14 seams read as
 those with none (1.12 against 1.05 at 13 to 17 layers, 1.34 against
 1.28 at 21 to 26).
+
+## 2026-12-21: columns side by side held to alike white
+
+A rear-lit plan now has each pixel choose its column drawn toward the
+white that the columns within 2 mm of it hold: the middle value of
+their layers of the carrier, each layer more or fewer counted as 1 of
+color difference (`--even-carrier`, "Even white" in the screen; 0 is
+the plan as it was). Not printed. Model predictions and counts from the
+plans, with Cotton White, Translucent Cyan, Magenta and Yellow,
+`calibration.json` and default settings otherwise:
+
+| Pumpkin patch, even white at | Columns 4 or more layers of white above their surroundings | Mean step in white between pixels side by side | Predicted mean error (95% within) | Regions | Calls for a filament |
+|---|---|---|---|---|---|
+| 0 (as printed) | 7.0% | 0.69 layers | 2.7 (7.4) | 7,710 | 98 |
+| 0.5 | 0.50% | 0.27 | 2.8 (7.4) | 5,451 | 88 |
+| 1 (default) | 0.14% | 0.16 | 2.9 (7.4) | 4,795 | 85 |
+| 2 | 0.09% | 0.12 | 2.9 (7.4) | 4,484 | 84 |
+
+Surroundings there are the middle value within 5 pixels each way. A
+picture of the white each column holds, before and after, is
+`out/rearlit/even/white-0-vs-1.png`: before, it is speckled over the
+faces and the field, where the print was; after, it is smooth. The
+predicted pictures side by side are `out/rearlit/even/lit-0-vs-1.png`,
+and the plan to print is `out/rearlit/pumpkin/rear-even.3mf`.
+
+The frog with the default: predicted mean error 1.8 (95% within 4.7),
+3,675 regions and 79 calls for a filament, against 1.7 (4.5), 6,525
+and 94 with the setting at 0.
+
+Whether the specks are gone from a print is not known until one is
+made.

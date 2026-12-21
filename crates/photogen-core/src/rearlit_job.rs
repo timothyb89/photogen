@@ -38,13 +38,22 @@ pub struct RearLitSettings {
     /// How much color error one more layer of height is worth: higher
     /// makes tone from thin color, lower from thick white.
     pub height_cost: f32,
+    /// How much color error one layer of the carrier more or fewer than
+    /// the columns within 2 mm hold is worth. It keeps one tone from
+    /// being made of thick carrier beside thin carrier under more color,
+    /// which print as specks; 0 lets every pixel choose alone.
+    pub even_carrier: f32,
     /// The share of the light the print turns back that the panel returns.
     pub panel_return: f64,
 }
 
+/// How far around a pixel its surroundings reach when their carrier is
+/// counted, in mm.
+const CARRIER_SURROUNDINGS_MM: f64 = 2.0;
+
 impl Default for RearLitSettings {
     fn default() -> Self {
-        Self { opening_mm: [144.5, 96.5], thickness_mm: 2.8, frame_mm: 6.0, base_mm: 0.52, height_cost: 0.1, panel_return: 0.0 }
+        Self { opening_mm: [144.5, 96.5], thickness_mm: 2.8, frame_mm: 6.0, base_mm: 0.52, height_cost: 0.1, even_carrier: 1.0, panel_return: 0.0 }
     }
 }
 
@@ -109,6 +118,8 @@ pub fn run(image: &LinearImage, filaments: &[Filament], settings: &Settings, wat
         smoothness: settings.smoothness_in_force(),
         border_px,
         height_cost: rear.height_cost,
+        white_cost: rear.even_carrier,
+        white_window_px: (CARRIER_SURROUNDINGS_MM / pixel_mm).round().max(1.0) as usize,
         min_region_px: (settings.min_region_in_force() / (pixel_mm * pixel_mm)).round() as usize,
         ..RearLitOptions::default()
     };

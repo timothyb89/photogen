@@ -58,6 +58,16 @@ pub struct RearLitOptions {
     /// are given to a neighbouring filament, or to the air; 0 or 1 leaves
     /// every region.
     pub min_region_px: usize,
+    /// How much of a color difference one layer of carrier more or fewer
+    /// than the columns around a pixel hold is worth; 0 lets every pixel
+    /// choose alone. A tone can be made of thick carrier or of thin
+    /// carrier under more color, and the two do not print alike side by
+    /// side: a narrow thick column loses light into its neighbours and
+    /// shows as a dark speck.
+    pub white_cost: f32,
+    /// How far around a pixel, in pixels, its surroundings reach when
+    /// their carrier is counted.
+    pub white_window_px: usize,
 }
 
 impl Default for RearLitOptions {
@@ -73,6 +83,8 @@ impl Default for RearLitOptions {
             border_px: 0,
             height_cost: 0.1,
             min_region_px: 0,
+            white_cost: 1.0,
+            white_window_px: 5,
         }
     }
 }
@@ -148,6 +160,8 @@ pub struct RearLitPalette {
     /// `free` filament indices per column, bottom first, [`EMPTY`] above.
     columns: Vec<u8>,
     heights: Vec<u8>,
+    /// Layers of the carrier each column holds above the base.
+    whites: Vec<u8>,
     pub linear: Vec<Rgb>,
     pub oklab: Vec<Lab>,
 }
@@ -176,9 +190,10 @@ impl RearLitPalette {
         found.visit(0, model.passage(&base), &mut Vec::with_capacity(free));
         let mut kept = found.kept;
         kept.sort_by(|a, b| a.2[0].total_cmp(&b.2[0]));
-        let mut palette = Self { free, columns: Vec::new(), heights: Vec::new(), linear: Vec::new(), oklab: Vec::new() };
+        let mut palette = Self { free, columns: Vec::new(), heights: Vec::new(), whites: Vec::new(), linear: Vec::new(), oklab: Vec::new() };
         for (column, linear, lab) in kept {
             palette.heights.push(column.len() as u8);
+            palette.whites.push(column.iter().take_while(|&&f| f == order[0] as u8).count() as u8);
             palette.columns.extend(column.iter().copied().chain(std::iter::repeat(EMPTY)).take(free));
             palette.linear.push(linear);
             palette.oklab.push(lab);
@@ -202,7 +217,17 @@ impl RearLitPalette {
     /// The column that shows the color nearest `target`, with each layer
     /// of its height counted as `height_cost` of color difference.
     pub fn nearest(&self, target: Lab, height_cost: f32) -> u32 {
-        let cost = |i: usize| delta_e(self.oklab[i], target) + height_cost * f32::from(self.heights[i]);
+        self.nearest_among(target, height_cost, None)
+    }
+
+    /// As [`Self::nearest`], with each layer of carrier a column holds
+    /// more or fewer than `surroundings.0` counted as `surroundings.1` of
+    /// color difference.
+    fn nearest_among(&self, target: Lab, height_cost: f32, surroundings: Option<(u8, f32)>) -> u32 {
+        let cost = |i: usize| {
+            let apart = surroundings.map_or(0.0, |(carrier, each)| each * f32::from(self.whites[i].abs_diff(carrier)));
+            delta_e(self.oklab[i], target) + height_cost * f32::from(self.heights[i]) + apart
+        };
         // Columns are in order of lightness, so the search walks outward
         // from the target's and stops once lightness alone costs more than
         // the best found.
@@ -327,7 +352,17 @@ pub fn plan(image: &LinearImage, model: &RearLitModel, order: &[usize], options:
         .map(|lab| [(reach[1] - (high - lab[0]) * gain * scale).clamp(reach[0], reach[1]), lab[1] * gain * scale, lab[2] * gain * scale])
         .collect();
 
-    let nearest = map_range(target.len(), |i| palette.nearest(target[i], options.height_cost));
+    let mut nearest = map_range(target.len(), |i| palette.nearest(target[i], options.height_cost));
+    if options.white_cost > 0.0 && options.white_window_px > 0 {
+        // Each pixel chooses again, drawn toward the carrier that most
+        // of the columns around it hold; twice, since the first round
+        // changes what the surroundings hold.
+        for _ in 0..2 {
+            let whites: Vec<u8> = nearest.iter().map(|&column| palette.whites[column as usize]).collect();
+            let around = middle_around(&whites, w, h, options.white_window_px);
+            nearest = map_range(target.len(), |i| palette.nearest_among(target[i], options.height_cost, Some((around[i], options.white_cost))));
+        }
+    }
     let mut chosen = nearest.clone();
     if options.smoothness > 0.0 {
         let weight = options.smoothness * NEIGHBOUR_COST;
@@ -379,6 +414,49 @@ pub fn plan(image: &LinearImage, model: &RearLitModel, order: &[usize], options:
         plan.absorb_small_regions(model, options.min_region_px);
     }
     Ok(plan)
+}
+
+/// The middle value of `values` (a `w` by `h` picture, row by row) in the
+/// square reaching `reach` pixels each way from every pixel.
+fn middle_around(values: &[u8], w: usize, h: usize, reach: usize) -> Vec<u8> {
+    let mut out = vec![0u8; values.len()];
+    for y in 0..h {
+        let rows = y.saturating_sub(reach)..(y + reach + 1).min(h);
+        let mut counts = [0u32; 256];
+        let mut held = 0u32;
+        let column = |x: usize, counts: &mut [u32; 256], held: &mut u32, add: bool| {
+            for r in rows.clone() {
+                let v = values[r * w + x] as usize;
+                if add {
+                    counts[v] += 1;
+                    *held += 1;
+                } else {
+                    counts[v] -= 1;
+                    *held -= 1;
+                }
+            }
+        };
+        for x in 0..reach.min(w) {
+            column(x, &mut counts, &mut held, true);
+        }
+        for x in 0..w {
+            if x + reach < w {
+                column(x + reach, &mut counts, &mut held, true);
+            }
+            if x > reach {
+                column(x - reach - 1, &mut counts, &mut held, false);
+            }
+            let mut below = 0;
+            for (value, &count) in counts.iter().enumerate() {
+                below += count;
+                if below * 2 > held {
+                    out[y * w + x] = value as u8;
+                    break;
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Times one layer is gone over for small regions: absorbing one can leave
@@ -724,6 +802,7 @@ mod tests {
         image.pixels[0] = [1.0; 3];
         image.pixels[80] = [0.0; 3];
         image.pixels[40] = [0.4, 0.5, 0.5];
+        let options = RearLitOptions { white_cost: 0.0, ..options };
         let free = plan(&image, &model, &[0, 1, 2, 3], &RearLitOptions { smoothness: 0.0, ..options }).unwrap();
         let held = plan(&image, &model, &[0, 1, 2, 3], &RearLitOptions { smoothness: 4.0, ..options }).unwrap();
         assert_ne!(free.stack(4, 4), free.stack(4, 3));
@@ -794,6 +873,60 @@ mod tests {
         assert!(error > rough_error && error < 25.0, "{rough_error} then {error}");
         // Without a least region size nothing is changed.
         assert_eq!(plan(&image, &model, &[0, 1, 2, 3], &RearLitOptions { smoothness: 0.0, min_region_px: 1, ..options }).unwrap(), rough);
+    }
+
+    #[test]
+    fn the_middle_of_a_pixels_surroundings_ignores_a_speck_and_keeps_an_edge() {
+        // Left half 2, right half 9, with one 7 in the left half.
+        let (w, h) = (12, 8);
+        let mut values: Vec<u8> = (0..w * h).map(|i| if i % w < 6 { 2 } else { 9 }).collect();
+        values[3 * w + 2] = 7;
+        let middle = middle_around(&values, w, h, 2);
+        assert_eq!(middle[3 * w + 2], 2);
+        assert!((0..h).all(|y| middle[y * w] == 2 && middle[y * w + 3] == 2 && middle[y * w + 8] == 9 && middle[y * w + 11] == 9));
+    }
+
+    #[test]
+    fn side_by_side_columns_hold_alike_carrier_when_asked() {
+        let options = options();
+        let model = model(&options);
+        let palette = RearLitPalette::build(&model, &[0, 1, 2, 3], &options).unwrap();
+        // Two columns that show nearly one tone: one of thick carrier
+        // alone, the other of color on the bare base.
+        let thick = (0..palette.len()).filter(|&i| palette.whites[i] >= 6 && palette.heights[i] == palette.whites[i]).collect::<Vec<_>>();
+        let thin = (0..palette.len()).filter(|&i| palette.whites[i] == 0).collect::<Vec<_>>();
+        let (a, b) = thick
+            .iter()
+            .flat_map(|&a| thin.iter().map(move |&b| (a, b)))
+            .min_by(|x, y| delta_e(palette.oklab[x.0], palette.oklab[x.1]).total_cmp(&delta_e(palette.oklab[y.0], palette.oklab[y.1])))
+            .unwrap();
+        assert!(delta_e(palette.oklab[a], palette.oklab[b]) < 4.0, "the set must offer one tone both ways");
+        // A field of the thin column's color with pixels of the thick
+        // one's scattered through it, and a strip of white to hold the
+        // picture's range.
+        let (w, h) = (30, 20);
+        let speck = |x: usize, y: usize| x >= 6 && x % 5 == 2 && y % 4 == 1;
+        let image = LinearImage {
+            width: w,
+            height: h,
+            pixels: (0..w * h)
+                .map(|i| match (i % w, i / w) {
+                    (x, _) if x < 3 => [1.0; 3],
+                    (x, y) if speck(x, y) => palette.linear[a],
+                    _ => palette.linear[b],
+                })
+                .collect(),
+        };
+        let carrier = |plan: &RearLitPlan, x: usize, y: usize| plan.stack(x, y).iter().take_while(|&&f| f == 0).count();
+        // Layers of carrier by which the specks stand apart from the pixel to their left, at most.
+        let apart = |plan: &RearLitPlan| (0..h).flat_map(|y| (0..w).map(move |x| (x, y))).filter(|&(x, y)| speck(x, y)).map(|(x, y)| carrier(plan, x, y).abs_diff(carrier(plan, x - 1, y))).max().unwrap();
+        let alone = plan(&image, &model, &[0, 1, 2, 3], &RearLitOptions { smoothness: 0.0, white_cost: 0.0, ..options }).unwrap();
+        let held = plan(&image, &model, &[0, 1, 2, 3], &RearLitOptions { smoothness: 0.0, white_cost: 1.0, white_window_px: 3, ..options }).unwrap();
+        assert!(apart(&alone) >= 6, "left alone, a speck is a column of thick carrier: {}", apart(&alone));
+        assert!(apart(&held) <= 1, "{}", apart(&held));
+        // The tone is kept: the specks' color was nearly the field's.
+        let (error, _) = held.error(&model);
+        assert!(error < 1.0, "{error}");
     }
 
     #[test]

@@ -2079,6 +2079,12 @@ fn settings_controls(ui: &mut Ui, s: &mut Settings, has_depth: bool) -> bool {
             );
             ui.add(slider(&mut s.rear_lit.height_cost, 0.0..=1.0).max_decimals(2)).accessible_name("Height cost");
             ui.end_row();
+
+            ui.label("Even white").on_hover_text(
+                "How much color error one layer of white more or fewer than the columns within 2 mm hold is worth. It keeps one tone from being made of thick white beside thin white under more color, which print as dark specks; 0 lets every pixel choose alone",
+            );
+            ui.add(slider(&mut s.rear_lit.even_carrier, 0.0..=3.0).max_decimals(1)).accessible_name("Even white");
+            ui.end_row();
         } else {
             ui.label("Printed width").on_hover_text("Printed width in mm");
             ui.add(slider(&mut s.width_mm, 10.0..=s.printer.bed_mm[0]).suffix(" mm").max_decimals(1))
