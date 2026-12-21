@@ -23,8 +23,8 @@ place.
   4 in the model worker crate, 18 in the file crate, 9 in the meter crate,
   3 in the command line, thirteen end-to-end tests that run the real binary
   on simulated photos of charts and prints, on pictures with masks and on
-  a replayed meter, and two that start the desktop app's program: 433 in all, 19 more ignored that need files on this
-  machine (2026-12-20). All pass; clippy is clean; the
+  a replayed meter, and two that start the desktop app's program: 441 in all, 19 more ignored that need files on this
+  machine (2026-12-21). All pass; clippy is clean; the
   core builds for `wasm32-unknown-unknown` without default features, and
   so do `photogen-models` (with or without its `run` feature, which
   brings tract) and `photogen-td1s` (its parsing, without its `serial`
