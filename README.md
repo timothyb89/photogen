@@ -107,6 +107,46 @@ guidelines worth following:
 - For depth maps / texture, close-up subjects tend to work best, but you can
   freely experiment or bring your own depth map.
 
+### Levels and manual swaps
+
+The "Levels" system allows you to designate parts of the image to be rendered at
+different Z heights. On its own, this can be used to create raised islands for a
+diorama-like effect.
+
+However, beyond the plain visual effect, levels can each have their own filament
+palette. If different filament sets are configured, manual pause points will be
+automatically inserted into the generated .3mf project, and high-level
+instructions will be provided for performing the swap. (The particulars depend
+on your printer, but most printers will readily allow you to unload existing
+filaments and load a new set when paused.)
+
+As a concrete example, this allows you to use separate sets of filaments for the
+background and the subject of an image, effectively giving you ~2-3 additional
+colors without a substantial amount of manual effort.
+
+To use levels:
+- On desktop, as a quick-start, you can use "Levels" -> "Subject as a level" to
+  run BiRefNet Lite on your image. It'll automatically pick the subject of the
+  image and separate it from the background, and put both on separate levels.
+- Otherwise, use "Levels" -> "Pick a level..." and click on an object in the
+  image to highlight it. 
+
+To assign a new filament set to a level:
+- Select "Filaments" -> "Its own..." in the Image panel.
+- Select the desired filaments, or use "Suggest..." in the dialog to pick the
+  best sets from your filament library. (Or use the "What could I buy?" option
+  to see what filaments you might be missing.)
+
+At export time, if multiple filament sets are configured, additional
+instructions will be written to a .txt file, alongside the .3mf; in the browser,
+you'll see an additional save dialog.
+
+Note that levels _do_ work in tandem with depth maps, but depth or texture on
+any layer will enforce some minimum layer separation (depth-dependent) since
+each level needs to be fully clear of the previous level to be printable. The
+app won't let you export if they're overlapping, but the error is a bit obtuse
+at the moment.
+
 ### Lithophanes
 
 Multi-color lithophanes can be generated in the app with the Rear-lit mode in
