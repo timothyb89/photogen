@@ -60,6 +60,15 @@ own depth map and subject mask generated from any other model.
    recommendation and select it.
 5. Once it finishes processing, you can export the .3mf and print.
 
+To run it as a desktop app instead, get it from the
+[releases page](https://github.com/timothyb89/photogen/releases):
+
+- **Windows**: the `-setup.exe` installer. It isn't signed, so Windows may warn
+  you the first time you run it.
+- **Linux**: the `.deb` for Debian and Ubuntu, or the `.AppImage` for anything
+  else. Both need a fairly recent system (glibc 2.39: Ubuntu 24.04, Debian 13 or
+  newer).
+
 **To use advanced features**:
 - To add texturing, under Image -> Depth map, press "Make". You'll be prompted
   to download the depth model on the first try. Once it finishes processing,
@@ -130,4 +139,6 @@ implementation. You can see the planning documents I used in the
 
 ## License
 
-MIT or Apache 2.
+Copyright 2026 Tim Buckley. Licensed under either of the
+[MIT license](./LICENSE-MIT) or the [Apache License 2.0](./LICENSE-APACHE), at
+your option.

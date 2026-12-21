@@ -1,0 +1,107 @@
+# Packages the desktop app (`just package`) for Windows and Linux:
+#
+#   a push of a v* tag  the packages are attached to the GitHub release of
+#                       that tag, which is made if there is none
+#   run by hand         the packages are kept with the run, to try them;
+#                       nothing is released
+#
+# The same tag publishes the browser page (publish.yml). Nothing is signed,
+# so Windows warns about the installer the first time it is run.
+name: release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      matrix:
+        include:
+          - name: windows
+            os: windows-latest
+          # Not the latest: the packages run only on systems with a C library
+          # as new as the one they are built with, so an older system here
+          # serves more users.
+          - name: linux
+            os: ubuntu-24.04
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      # The packages are named for the version in Cargo.toml, so a tag that
+      # says another would release files under the wrong one.
+      - name: Check that the tag is the version
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME and Cargo.toml has version $version"
+            exit 1
+          fi
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - uses: extractions/setup-just@v4
+      # Built from source the first time and kept by the cache after that.
+      - run: just package-tools
+      - run: just package
+      - name: Install it, start it and remove it (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $folder = "$env:LOCALAPPDATA\photogen"
+          Start-Process (Get-Item out/package/*-setup.exe) -ArgumentList /S -Wait
+          $said = & "$folder\photogen-app.exe" --version | Out-String
+          if ($said -notlike 'photogen-app *') { throw "The installed app said '$said'" }
+          if (-not (Test-Path "$folder\THIRD-PARTY-NOTICES.html")) { throw 'The notices were not installed' }
+          Start-Process "$folder\uninstall.exe" -ArgumentList /S -Wait
+          if (Test-Path "$folder\photogen-app.exe") { throw 'The app was not removed' }
+      - name: Install it and start it (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes ./out/package/*.deb
+          photogen-app --version
+          test -f /usr/lib/photogen-app/THIRD-PARTY-NOTICES.html
+          ./out/package/*.AppImage --appimage-extract-and-run --version
+      - uses: actions/upload-artifact@v7
+        with:
+          name: photogen-${{ matrix.name }}
+          path: |
+            out/package/*-setup.exe
+            out/package/*.deb
+            out/package/*.AppImage
+          if-no-files-found: error
+
+  # Only once every package is built and tried, so that a release is never
+  # published with some of them missing.
+  release:
+    if: github.ref_type == 'tag'
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: packages
+          merge-multiple: true
+      # The release is there already when it was written on GitHub, which
+      # makes the tag, or when this is run again.
+      - name: Attach the packages to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" packages/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" packages/* --verify-tag --generate-notes --title "$GITHUB_REF_NAME"
+          fi

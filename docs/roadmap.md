@@ -252,6 +252,7 @@ Made by the user:
 | 2026-12-18 | Backlit photos are taken in a jig the user modelled, printed in Charcoal Black: two stacked panels, a swappable 144.5 x 96.5 x 2.8 mm insert about 5 mm off the LEDs held in slots that cover 3 mm of its edges, and inserts with windows for the printed cards, under the usual ring light. Distance blends the LEDs; a paper diffuser does not. |
 | 2026-12-19 | The jig is reprinted with 12 mm more between the LEDs and the insert, about 17 mm in all, after the first photo showed 5 mm too uneven to measure with. |
 | 2026-12-20 | The desktop app is to be published as files on GitHub releases, for Windows and Linux at a minimum; macOS can wait if it needs attestation or developer credentials. |
+| 2026-12-20 | photogen is licensed MIT OR Apache-2.0, copyright Tim Buckley. The desktop packages' identifier is `industries.cursed.photogen`. |
 
 Open, waiting on the user:
 
@@ -329,7 +330,6 @@ Open, waiting on the user:
   ([filament library](features/filament-library.md)).
 
 - Whether to commit the test images (36 MB).
-- Copyright holder for the license files.
 - Optional: which owned filaments to chart next. None is needed for the
   next print: the set that suits the user's photos best (Charcoal Black,
   Cotton White, Translucent Magenta, Translucent Yellow) is measured. Sets

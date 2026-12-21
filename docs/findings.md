@@ -4780,3 +4780,5 @@ Windows 11 machine and in a copy of the repository under Ubuntu 24.04 (WSL).
   place at 0755 first it works, from an empty cache.
 - The notices list MPL-2.0 for `serialport` alone, and no crate under a
   licence the project does not accept.
+- By the user's report the same day, the Windows installer works on this
+  machine and the app launches from the Start menu as expected.

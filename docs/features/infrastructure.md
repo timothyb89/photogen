@@ -9,8 +9,9 @@ Cloudflare Pages works for a push to master, which lands in the preview
 environment, and its tag to production has not been reported run; the
 checks workflow ran once and failed on a lint this machine's older Rust
 did not have, which is fixed and has not been run there again; the desktop
-app is packaged for Windows and Linux by one command, and no workflow
-releases the packages yet; there is no license file.
+app is packaged for Windows and Linux by one command, and a workflow, not run
+yet, attaches the packages to a GitHub release; the license files are in
+place.
 
 ## What exists
 
@@ -145,11 +146,19 @@ makes no `.deb` or AppImage.
   a crate under any other stops the packaging.
 - **Icon.** `crates/photogen-app/assets/icon.svg`, a stack of translucent
   layers, with PNG and ICO copies made from it: the agent's drawing, for the
-  user to keep or replace.
+  user to keep or replace. The packages' identifier is
+  `industries.cursed.photogen`, accepted by the user.
 - **A way round a fault in cargo-packager 0.11.8:** it saves the AppImage's
   launcher without leave for everyone to run it, which the current
   appimagetool refuses. `just package` puts the file in place first with
   the right mode. It is fixed upstream after 0.11.8 (their issue 492).
+- **Releasing.** `.github/workflows/release.yml` runs `just package` on
+  Windows and on Ubuntu 24.04 when a `v*` tag is pushed, installs and starts
+  what it made, and attaches the packages to the tag's GitHub release, which
+  it makes if there is none. It stops at once if the tag is not the version
+  in `Cargo.toml`, so raise that first. Run by hand it builds and tries the
+  packages and keeps them with the run, releasing nothing. The same tag
+  publishes the browser page to production.
 
 Known limits: nothing is signed, so Windows warns about the installer the
 first time it is run; there is no macOS package, which would want a
@@ -159,8 +168,6 @@ developer account to be signed; the packages are for x86-64 only.
 
 - **The test images.** `test-images/` holds 36 MB of CC BY-SA photos. They
   are not committed; `IMAGES.md`, which lists their sources, is.
-- **License files.** The manifest says MIT OR Apache-2.0; the files need a
-  copyright holder.
 - **What to track.** `calibration.json`, the user's measurement data at the
   repository root, is committed so that the documented commands run, and
   built into the tool. Chart photos live in `out/`, which is ignored.
@@ -181,12 +188,13 @@ developer account to be signed; the packages are for x86-64 only.
 - [x] Workspace, tests, lint and browser-target check
 - [x] Design docs, task tracking and agent instructions
 - [x] First commit (2026-12-08); work is committed as it is finished
-- [ ] License files
+- [x] License files (`LICENSE-MIT`, `LICENSE-APACHE`), shipped with the desktop packages too
 - [x] A notices file naming the MPL and LGPL code a build includes, shipped with the desktop app's packages
 - [ ] A notices file shipped with the browser page
 - [x] The desktop app packaged by one command: an installer for Windows, a `.deb` and an AppImage for Linux
-- [ ] The packages attached to a GitHub release by a workflow, when a `v*` tag is pushed
-- [ ] The Windows installer run, and the app started from the Start menu and removed again
+- [ ] The packages attached to a GitHub release by a workflow, when a `v*` tag is pushed (written: `.github/workflows/release.yml`; not run)
+- [x] The Windows installer run, and the app started from the Start menu (by the user, 2026-12-20)
+- [ ] The app removed again by its uninstaller, and the `.deb` installed (the release workflow does both)
 - [ ] Continuous integration running tests, clippy and the browser-target check (`.github/workflows/ci.yml` ran 2026-12-11 and failed on a newer release's lint; fixed, not run there since)
 - [x] One Rust release for every build and check, here and in the workflows (`rust-toolchain.toml`)
 - [x] One command for each build (desktop, browser page), in place of the documented shell lines

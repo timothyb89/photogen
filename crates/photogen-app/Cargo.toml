@@ -86,7 +86,11 @@ binaries = [{ path = "photogen-app", main = true }]
 binaries-dir = "../../target/package/release"
 out-dir = "../../out/package"
 icons = ["assets/icon-32.png", "assets/icon-128.png", "assets/icon-256.png", "assets/icon-512.png", "assets/icon.ico"]
-resources = [{ src = "../../out/package/THIRD-PARTY-NOTICES.html", target = "THIRD-PARTY-NOTICES.html" }]
+resources = [
+    { src = "../../LICENSE-MIT", target = "LICENSE-MIT" },
+    { src = "../../LICENSE-APACHE", target = "LICENSE-APACHE" },
+    { src = "../../out/package/THIRD-PARTY-NOTICES.html", target = "THIRD-PARTY-NOTICES.html" },
+]
 
 # For the user alone, so that installing asks for no administrator.
 [package.metadata.packager.nsis]
