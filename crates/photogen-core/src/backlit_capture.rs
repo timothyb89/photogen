@@ -498,7 +498,7 @@ mod tests {
     /// layer, so that its well reads only stray light.
     fn optics() -> Vec<Optics> {
         let params = EstimateParams::default();
-        let black = Optics { k: [80.0; 3], s: [1.0; 3] };
+        let black = Optics { k: [80.0; 3], s: [1.0; 3], split: [0.0; 3] };
         let rest = [([0.78, 0.72, 0.70], 2.5), ([0.01, 0.41, 0.96], 5.3), ([0.92, 1.0, 0.08], 9.2)];
         std::iter::once(black).chain(rest.iter().map(|&(color, td)| estimate_optics(color, td, &params))).collect()
     }
@@ -512,7 +512,7 @@ mod tests {
         let (cw, ch) = (layout.width as f64, layout.height as f64);
         let corners = [[50.0, 40.0], [w as f64 - 62.0, 46.0], [w as f64 - 50.0, h as f64 - 38.0], [58.0, h as f64 - 44.0]];
         let back = Projection::from_corners(cw, ch, &corners).unwrap().inverse();
-        let passes: Vec<[f64; 3]> = layout.patches.iter().map(|p| layout.passage(optics, p).t).collect();
+        let passes: Vec<[f64; 3]> = layout.patches.iter().map(|p| layout.passage(optics, p).t()).collect();
         let pixels = (0..w * h)
             .map(|i| {
                 let (x, y) = if flip { (w - 1 - i % w, h - 1 - i / w) } else { (i % w, i / w) };
@@ -542,9 +542,9 @@ mod tests {
         assert!(reading.reference_scatter < 0.01 && reading.reference_range > 1.3, "{}", reading.reference_scatter);
         assert!(reading.stray.iter().all(|&v| (v - 0.0005).abs() < 0.0002), "{:?}", reading.stray);
         let reference = layout.patches.iter().find(|p| p.kind == BacklitKind::Reference).unwrap();
-        let white = layout.passage(&optics, reference).t;
+        let white = layout.passage(&optics, reference).t();
         for (patch, well) in layout.patches.iter().zip(&reading.wells) {
-            let passed = layout.passage(&optics, patch).t;
+            let passed = layout.passage(&optics, patch).t();
             for c in 0..3 {
                 let expected = passed[c] / white[c];
                 assert!((well.relative[c] - expected).abs() < 0.02 * expected + 0.002, "{patch:?} {:?} {expected}", well.relative);
@@ -565,9 +565,9 @@ mod tests {
         assert!(reading.placement_px < 1.0, "{}", reading.placement_px);
         assert!(reading.stray.iter().all(|&v| (v - 0.0005).abs() < 0.0002), "{:?}", reading.stray);
         let reference = layout.patches.iter().find(|p| p.kind == BacklitKind::Reference).unwrap();
-        let white = layout.passage(&optics, reference).t;
+        let white = layout.passage(&optics, reference).t();
         for (patch, well) in layout.patches.iter().zip(&reading.wells) {
-            let passed = layout.passage(&optics, patch).t;
+            let passed = layout.passage(&optics, patch).t();
             for c in 0..3 {
                 let expected = passed[c] / white[c];
                 assert!((well.relative[c] - expected).abs() < 0.02 * expected + 0.002, "{patch:?} {:?} {expected}", well.relative);

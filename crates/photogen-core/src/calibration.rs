@@ -16,7 +16,7 @@ use crate::Error;
 use crate::backlit::{BacklitKind, BacklitLayout, BacklitPatch};
 use crate::color::Rgb;
 use crate::export::{PrintVolume, VolumeLayer};
-use crate::optics::{Optics, channel_rt};
+use crate::optics::{MAX_SPLIT, Optics, channel_rt};
 use crate::raster::LinearImage;
 
 /// What a patch is on the chart for.
@@ -404,18 +404,23 @@ const BACKLIT_FLOOR: f64 = 0.005;
 /// this the color the filament shows from the front drifts anywhere.
 const UNSEEN_BALANCE: f64 = 0.03;
 
-/// What one channel of a backlit well is predicted to show over the panel.
-fn pass_channel(k: &[f64], s: &[f64], layout: &BacklitLayout, patch: &BacklitPatch, panel_return: f64) -> f64 {
-    let mut below = 0;
-    let (mut t, mut r_top, mut r_bottom) = (1.0, 0.0, 0.0);
-    for (f, layers) in patch.runs() {
-        let thickness = layout.thickness_mm(below + layers) - layout.thickness_mm(below);
-        below += layers;
-        let (r, through) = channel_rt(k[f], s[f], thickness);
-        let between = 1.0 - r * r_top;
-        (t, r_top, r_bottom) = (through * t / between, r + through * through * r_top / between, r_bottom + t * t * r / between);
-    }
-    t / (1.0 - r_bottom * panel_return)
+/// What one channel of a backlit well is predicted to show over the
+/// panel: the mean of the channel's two halves, which each filament
+/// absorbs as its `split` says (see [`Optics::split`]).
+fn pass_channel(k: &[f64], s: &[f64], split: &[f64], layout: &BacklitLayout, patch: &BacklitPatch, panel_return: f64) -> f64 {
+    let half = |sign: f64| {
+        let mut below = 0;
+        let (mut t, mut r_top, mut r_bottom) = (1.0, 0.0, 0.0);
+        for (f, layers) in patch.runs() {
+            let thickness = layout.thickness_mm(below + layers) - layout.thickness_mm(below);
+            below += layers;
+            let (r, through) = channel_rt(k[f] * (1.0 + sign * split[f].clamp(-MAX_SPLIT, MAX_SPLIT)), s[f], thickness);
+            let between = 1.0 - r * r_top;
+            (t, r_top, r_bottom) = (through * t / between, r + through * through * r_top / between, r_bottom + t * t * r / between);
+        }
+        t / (1.0 - r_bottom * panel_return)
+    };
+    0.5 * (half(1.0) + half(-1.0))
 }
 
 /// The well every other well of a backlit chart is measured against.
@@ -426,13 +431,20 @@ fn reference_well(layout: &BacklitLayout) -> Option<&BacklitPatch> {
 /// One backlit reading's wells for one channel: the logarithm of what the
 /// model has each pass, as a share of the reference well, over what was
 /// measured. `k` and `s` are per filament of the shared list.
-fn backlit_errors<'a>(k: &[f64], s: &[f64], reading: &'a BacklitChartReading, channel: usize) -> impl Iterator<Item = f64> + 'a {
+fn backlit_errors<'a>(
+    k: &[f64],
+    s: &[f64],
+    split: &[f64],
+    reading: &'a BacklitChartReading,
+    channel: usize,
+) -> impl Iterator<Item = f64> + 'a {
     let k: Vec<f64> = reading.filaments.iter().map(|&f| k[f]).collect();
     let s: Vec<f64> = reading.filaments.iter().map(|&f| s[f]).collect();
+    let split: Vec<f64> = reading.filaments.iter().map(|&f| split[f]).collect();
     let reference = reference_well(reading.layout).expect("checked before fitting");
-    let white = pass_channel(&k, &s, reading.layout, reference, reading.panel_return);
+    let white = pass_channel(&k, &s, &split, reading.layout, reference, reading.panel_return);
     reading.measurements.iter().map(move |m| {
-        let predicted = pass_channel(&k, &s, reading.layout, &m.patch, reading.panel_return) / white;
+        let predicted = pass_channel(&k, &s, &split, reading.layout, &m.patch, reading.panel_return) / white;
         ((predicted + BACKLIT_FLOOR) / (m.relative[channel].max(0.0) + BACKLIT_FLOOR)).ln()
     })
 }
@@ -456,8 +468,8 @@ fn channel_errors<'a>(
 
 /// Fits one color channel. Parameters are ln k then ln s for every
 /// filament, then the ln exposure of every reading after the first; `start`
-/// holds the first two groups.
-fn fit_channel(start: &[f64], channel: usize, readings: &[Reading], backlit: &[BacklitChartReading]) -> Vec<f64> {
+/// holds the first two groups. Each filament's `split` is held as given.
+fn fit_channel(start: &[f64], split: &[f64], channel: usize, readings: &[Reading], backlit: &[BacklitChartReading]) -> Vec<f64> {
     let filaments = start.len() / 2;
     // Filaments some front-lit chart shows.
     let front_lit: Vec<usize> = readings.iter().flat_map(|r| r.filaments.iter().copied()).collect();
@@ -471,7 +483,7 @@ fn fit_channel(start: &[f64], channel: usize, readings: &[Reading], backlit: &[B
             out.extend(channel_errors(&k, &s, reading, exposure, channel));
         }
         for reading in backlit {
-            out.extend(backlit_errors(&k, &s, reading, channel).map(|e| BACKLIT_STRENGTH * e));
+            out.extend(backlit_errors(&k, &s, split, reading, channel).map(|e| BACKLIT_STRENGTH * e));
         }
         for f in (0..filaments).filter(|f| !front_lit.contains(f)) {
             let balance = |x: &[f64]| x[f] - x[filaments + f];
@@ -481,11 +493,16 @@ fn fit_channel(start: &[f64], channel: usize, readings: &[Reading], backlit: &[B
         out.extend(exposures.iter().map(|v| EXPOSURE_PRIOR * v));
         out
     };
-    let cost = |r: &[f64]| r.iter().map(|v| v * v).sum::<f64>();
-
-    // Levenberg-Marquardt with a finite-difference Jacobian.
     let mut x = start.to_vec();
     x.resize(2 * filaments + readings.len().saturating_sub(1), 0.0);
+    minimise(x, &residuals)
+}
+
+/// The `x` near `start` that makes the sum of squared `residuals` least:
+/// Levenberg-Marquardt with a finite-difference Jacobian.
+fn minimise(start: Vec<f64>, residuals: &dyn Fn(&[f64]) -> Vec<f64>) -> Vec<f64> {
+    let cost = |r: &[f64]| r.iter().map(|v| v * v).sum::<f64>();
+    let mut x = start;
     let mut r = residuals(&x);
     let mut damping = 1e-3;
     for _ in 0..MAX_FIT_ITERATIONS {
@@ -597,7 +614,8 @@ pub fn fit_optics_with_backlit(
         let ln = |v: f64| v.max(1e-9).ln();
         let start: Vec<f64> =
             initial.iter().map(|o| ln(o.k[c])).chain(initial.iter().map(|o| ln(o.s[c]))).collect();
-        let x = fit_channel(&start, c, readings, backlit);
+        let split: Vec<f64> = initial.iter().map(|o| o.split[c]).collect();
+        let x = fit_channel(&start, &split, c, readings, backlit);
         for (f, o) in optics.iter_mut().enumerate() {
             o.k[c] = x[f].exp();
             o.s[c] = x[count + f].exp();
@@ -612,7 +630,7 @@ pub fn fit_optics_with_backlit(
             *squared_error += channel_errors(&k, &s, reading, exposure[c], c).map(|e| e * e).sum::<f64>();
         }
         for (reading, squared) in backlit.iter().zip(&mut backlit_squared) {
-            *squared += backlit_errors(&k, &s, reading, c).map(|e| e * e).sum::<f64>();
+            *squared += backlit_errors(&k, &s, &split, reading, c).map(|e| e * e).sum::<f64>();
         }
     }
     let rms_error = readings
@@ -626,6 +644,116 @@ pub fn fit_optics_with_backlit(
         .map(|(reading, total)| (total / (3 * reading.measurements.len()).max(1) as f64).sqrt())
         .collect();
     Ok(JointFit { optics, exposure, rms_error, backlit_error })
+}
+
+/// How unevenly filaments absorb each channel, fitted to backlit charts.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SplitFit {
+    /// The optics given, with the `split` of every filament the charts
+    /// show fitted. Absorption and scattering are as given.
+    pub optics: Vec<Optics>,
+    /// Per backlit reading, the root-mean-square of the logarithm of
+    /// measured over predicted light, as [`JointFit::backlit_error`]
+    /// counts it, before the fit
+    pub error_before: Vec<f64>,
+    /// and after it.
+    pub error: Vec<f64>,
+}
+
+/// How strongly a filament's split is held at none where the wells say
+/// nothing about it, against a well off by a factor of e counting as 1.
+const SPLIT_PRIOR: f64 = 0.02;
+
+/// Fits how unevenly each filament absorbs each channel
+/// ([`Optics::split`]) to charts photographed lit from behind, holding
+/// every filament's absorption and scattering as given.
+///
+/// Thin stacks, seen from the front or lit from behind, settle a
+/// filament's absorption and scattering and say next to nothing about its
+/// split; wells a couple of millimetres thick say little else. So this is
+/// run after those are measured, and leaves all that they predict from the
+/// front as it was. Filaments no chart shows keep the split they have.
+///
+/// Which half of a channel is which is a convention: the reference wells'
+/// filament is taken to absorb the first half more.
+pub fn fit_splits(optics: &[Optics], backlit: &[BacklitChartReading]) -> Result<SplitFit, Error> {
+    // The checks a joint fit makes of its backlit readings.
+    fit_optics_with_backlit(optics, &[], &[]).map(|_| ())?;
+    for reading in backlit {
+        let used = reading.layout.patches.iter().flat_map(|p| &p.stack).map(|&f| f as usize + 1).max().unwrap_or(0);
+        if reading.filaments.len() < used || reading.filaments.iter().any(|&f| f >= optics.len()) {
+            return Err(Error::InvalidCapture("a reading uses a filament that has no optics to fit".into()));
+        }
+        if reference_well(reading.layout).is_none() {
+            return Err(Error::InvalidCapture("a backlit chart has no reference well to measure against".into()));
+        }
+        if !(0.0..1.0).contains(&reading.panel_return) {
+            return Err(Error::InvalidCapture("a panel returns between none and all of the light it is sent".into()));
+        }
+    }
+    // Filaments some well holds, and the one the reference wells are of.
+    let mut shown: Vec<usize> = backlit
+        .iter()
+        .flat_map(|r| r.layout.patches.iter().flat_map(|p| p.stack.iter().map(|&f| r.filaments[f as usize])))
+        .collect();
+    shown.sort_unstable();
+    shown.dedup();
+    let reference: Option<usize> =
+        backlit.first().and_then(|r| reference_well(r.layout).and_then(|p| p.stack.first().map(|&f| r.filaments[f as usize])));
+
+    let mut fitted = optics.to_vec();
+    let mut before = vec![0.0; backlit.len()];
+    let mut after = vec![0.0; backlit.len()];
+    for c in 0..3 {
+        let k: Vec<f64> = optics.iter().map(|o| o.k[c]).collect();
+        let s: Vec<f64> = optics.iter().map(|o| o.s[c]).collect();
+        let held: Vec<f64> = optics.iter().map(|o| o.split[c]).collect();
+        let splits = |x: &[f64]| -> Vec<f64> {
+            let mut split = held.clone();
+            for (&f, v) in shown.iter().zip(x) {
+                split[f] = MAX_SPLIT * v.tanh();
+            }
+            split
+        };
+        let residuals = |x: &[f64]| -> Vec<f64> {
+            let split = splits(x);
+            let mut out: Vec<f64> = backlit.iter().flat_map(|reading| backlit_errors(&k, &s, &split, reading, c).collect::<Vec<_>>()).collect();
+            out.extend(x.iter().map(|v| SPLIT_PRIOR * v));
+            out
+        };
+        let cost = |x: &[f64]| residuals(x).iter().map(|v| v * v).sum::<f64>();
+        // Which half each filament favors cannot be found by small steps
+        // from none, so the fit is started from each filament in turn
+        // favoring the other half than the rest, and from all alike.
+        let mut best: Option<(f64, Vec<f64>)> = None;
+        for odd in 0..=shown.len() {
+            for size in [0.3, 1.0] {
+                let start: Vec<f64> = (0..shown.len()).map(|i| if i + 1 == odd { -size } else { size }).collect();
+                let x = minimise(start, &residuals);
+                let reached = cost(&x);
+                if best.as_ref().is_none_or(|(least, _)| reached < *least) {
+                    best = Some((reached, x));
+                }
+            }
+        }
+        let mut split = splits(&best.map(|(_, x)| x).unwrap_or_default());
+        if reference.is_some_and(|f| split[f] < 0.0) {
+            for &f in &shown {
+                split[f] = -split[f];
+            }
+        }
+        for (o, v) in fitted.iter_mut().zip(&split) {
+            o.split[c] = *v;
+        }
+        for (i, reading) in backlit.iter().enumerate() {
+            before[i] += backlit_errors(&k, &s, &held, reading, c).map(|e| e * e).sum::<f64>();
+            after[i] += backlit_errors(&k, &s, &split, reading, c).map(|e| e * e).sum::<f64>();
+        }
+    }
+    let rms = |totals: Vec<f64>| -> Vec<f64> {
+        backlit.iter().zip(totals).map(|(r, total)| (total / (3 * r.measurements.len()).max(1) as f64).sqrt()).collect()
+    };
+    Ok(SplitFit { optics: fitted, error_before: rms(before), error: rms(after) })
 }
 
 #[cfg(test)]
@@ -824,6 +952,54 @@ mod tests {
         assert!(fit_optics_with_backlit(&initial, &[], &[short]).is_err());
         let mirror = BacklitChartReading { panel_return: 1.0, ..back_reading };
         assert!(fit_optics_with_backlit(&initial, &[], &[mirror]).is_err());
+    }
+
+    #[test]
+    fn uneven_absorption_is_found_from_thick_wells_with_the_rest_held() {
+        use crate::backlit::{self, BacklitConfig, BacklitSet};
+        use crate::optics::EstimateParams;
+        // Even optics, as thin stacks would have measured them; in truth
+        // white and the second color absorb green more in one half and
+        // the first color in the other.
+        let even = optics_with(&EstimateParams::default(), 1.0);
+        let mut truth = even.clone();
+        truth[0].split = [0.0, 0.6, 0.0];
+        truth[2].split = [0.0, -0.5, 0.0];
+        truth[3].split = [0.0, 0.7, 0.3];
+        let (white, black) = (0, 1);
+        let config = BacklitConfig { set: BacklitSet::Thick, patch_px: 40, ..BacklitConfig::default() };
+        let layout = backlit::chart(4, black, white, &config).unwrap().layout;
+        let reference = reference_well(&layout).unwrap().clone();
+        let passes = |optics: &[Optics], patch: &BacklitPatch| layout.passage(optics, patch).over_panel([0.0; 3]);
+        let measured: Vec<BacklitMeasurement> = layout
+            .patches
+            .iter()
+            .enumerate()
+            .filter(|(_, patch)| patch.kind != BacklitKind::Reference)
+            .map(|(i, patch)| {
+                let (clean, white) = (passes(&truth, patch), passes(&truth, &reference));
+                BacklitMeasurement { patch: patch.clone(), relative: std::array::from_fn(|c| clean[c] / white[c] * (1.0 + 0.03 * noise(7 * i + c))) }
+            })
+            .collect();
+        let filaments = [0, 1, 2, 3];
+        let reading = BacklitChartReading { layout: &layout, filaments: &filaments, panel_return: 0.0, measurements: &measured };
+        let fit = fit_splits(&even, &[reading]).unwrap();
+        assert!(fit.error[0] < 0.5 * fit.error_before[0], "{:?} {:?}", fit.error, fit.error_before);
+        for (fitted, start) in fit.optics.iter().zip(&even) {
+            assert_eq!((fitted.k, fitted.s), (start.k, start.s));
+        }
+        // The reference wells' filament favors the first half, by
+        // convention, and the first color the other. (The second color
+        // absorbs too little green for its wells to say.)
+        let green = |f: usize| fit.optics[f].split[1];
+        assert!((green(0) - 0.6).abs() < 0.1 && (green(2) + 0.5).abs() < 0.1, "{:?}", fit.optics.iter().map(|o| o.split).collect::<Vec<_>>());
+        // The thickest white well is predicted far better.
+        let thick = layout.patches.iter().filter(|p| p.stack.iter().all(|&f| f == 0)).max_by_key(|p| p.stack.len()).unwrap();
+        let share = |optics: &[Optics]| passes(optics, thick)[1] / passes(optics, &reference)[1];
+        assert!((share(&fit.optics) / share(&truth)).ln().abs() < 0.1, "{} {}", share(&fit.optics), share(&truth));
+        assert!((share(&even) / share(&truth)).ln().abs() > 0.2);
+        // With nothing to go on, nothing moves.
+        assert_eq!(fit_splits(&truth, &[]).unwrap().optics, truth);
     }
 
     #[test]

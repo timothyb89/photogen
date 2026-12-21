@@ -36,7 +36,7 @@ not read.
 `backlit_capture.rs` (reading a chart's photo), `calibration.rs` (the fit),
 `rearlit.rs` (the model, the columns and the plan), `rearlit_job.rs` (one
 run from an image and settings to a print, for every front end),
-`tools/develop_backlit.py`, CLI `backlit`, `backlit-read`, `fit --backlit`
+`tools/develop_backlit.py`, CLI `backlit`, `backlit-read`, `fit --backlit`, `fit --held`
 and `rearlit`, and the screen's "Rear-lit" mode (`job::Mode::RearLit`).
 
 ## Idea
@@ -249,7 +249,12 @@ stacks a rear-lit print would be made of; the backlit chart does.
    lead. Wells cut off at white, or uneven by more than a quarter (an
    LED showing through), are left out. `--panel-return` says what share
    of the light a well turns back the panel returns; it is given, not
-   fitted, and is 0 unless said. A filament no front-lit chart shows
+   fitted, and is 0 unless said. `photogen fit --held FILE --backlit
+   READING...` instead holds the absorption and scattering in FILE and
+   fits only how unevenly each filament absorbs each channel (its
+   split), which is what wells a couple of millimetres thick show. Give
+   it the chart of wide wells alone: thin wells say nothing about a
+   split, and the narrow charts' thick wells lose light to their walls. A filament no front-lit chart shows
    keeps about the balance of absorption to scattering its library
    values give it, since what a stack passes says little about what it
    turns back.
@@ -362,9 +367,15 @@ for byte ([findings](../findings.md), 2026-12-20).
 - Thick stacks pass more green than the model says, by the chart of
   wide wells: about 1.35 times through 2.76 mm of white or 2.24 mm of
   yellow, 1.8 times through 2.24 mm of cyan. Dark parts of a print come
-  out lighter than its preview, as the frog's did. A fit with those
-  readings does not take it up, so the model itself needs another term
-  for thick stacks.
+  out lighter than its preview. The model has a term for it, a split
+  of each channel into two halves absorbed unevenly, fitted for Cotton
+  White and Translucent Cyan and Yellow (`out/backlit/read/split.json`).
+  It brings those wells to a typical miss of 1.09x from 1.14x, on the
+  chart it was fitted to; no chart or print it was not fitted to has
+  tested it. Translucent Magenta has no split measured.
+- Thick white passes less blue than predicted (0.38% against 0.60% at
+  2.76 mm) and the split cannot lower it; that needs white's blue
+  absorption, which the front-lit charts hold where it is.
 - Translucent Grey's optics come from its backlit wells alone; the
   color it shows from the front is not measured.
 - The panel's return is not measured; fits take it as nothing.
@@ -443,7 +454,9 @@ for byte ([findings](../findings.md), 2026-12-20).
 - [x] Write a chart of thick stacks alone, in wells wide enough that their middles are far from the walls (`backlit --thick`), and read any share of a well's width (`backlit-read --core`)
 - [x] Print and photograph the thick chart, and read its wells at two shares of their width to see whether their middles are level
 - [x] Read a chart of few, wide wells: place it though its walls glow, and judge eleven reference wells fairly
-- [ ] Predict thick stacks' green: a term in the model that holds what 2 mm and more of white, cyan and yellow pass
+- [x] Predict thick stacks' green: a term in the model that holds what 2 mm and more of white, cyan and yellow pass (`Optics::split`, `fit --held`)
+- [ ] Test the split on a chart or print it was not fitted to
+- [ ] Measure Translucent Magenta's split from thick stacks in wide wells
 - [ ] Photograph the thick chart again with paper in the jig's slot, so its reference wells agree to a few percent
 - [x] Photograph the thin wells of a filament alone with the LEDs hidden behind paper part-way up the gap
 - [x] Fit optics to front-lit and backlit readings together, with the panel's return as a term

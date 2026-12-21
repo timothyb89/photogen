@@ -87,8 +87,10 @@ impl RearLitOptions {
 /// Predicts what any column of one filament set shows, lit from behind.
 #[derive(Clone, Debug)]
 pub struct RearLitModel {
-    first: Vec<LayerRt>,
-    layers: Vec<LayerRt>,
+    /// Each filament's first layer and its later ones, as each half of
+    /// every channel has them.
+    first: Vec<[LayerRt; 2]>,
+    layers: Vec<[LayerRt; 2]>,
     /// What the bare base passes: the brightest thing on the print.
     white: [f64; 3],
     panel: [f64; 3],
@@ -97,8 +99,8 @@ pub struct RearLitModel {
 impl RearLitModel {
     pub fn new(filaments: &[Filament], carrier: usize, options: &RearLitOptions, params: &EstimateParams) -> Self {
         let optics: Vec<_> = filaments.iter().map(|f| f.optics(params)).collect();
-        let first = optics.iter().map(|o| o.layer(options.first_layer_mm)).collect();
-        let layers = optics.iter().map(|o| o.layer(options.layer_height_mm)).collect();
+        let first = optics.iter().map(|o| o.layer_halves(options.first_layer_mm)).collect();
+        let layers = optics.iter().map(|o| o.layer_halves(options.layer_height_mm)).collect();
         let mut model = Self { first, layers, white: [1.0; 3], panel: [options.panel_return; 3] };
         model.white = model.passes(&vec![carrier as u8; options.base_layers]);
         model
@@ -133,8 +135,7 @@ impl RearLitModel {
     /// What a column reflects with the light off, lying over something that
     /// reflects `backing`.
     pub fn unlit(&self, stack: &[u8], backing: f64) -> Rgb {
-        let p = self.passage(stack);
-        std::array::from_fn(|c| (p.r_top[c] + p.t[c] * p.t[c] * backing / (1.0 - p.r_bottom[c] * backing)) as f32)
+        self.passage(stack).over_backing(backing).map(|v| v as f32)
     }
 }
 

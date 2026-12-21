@@ -23,6 +23,14 @@ form is kept as built.
   are guesses.
 - **Measured optics** from [calibration](calibration.md) replace the estimate
   when a filament has them.
+- **Light passed through a stack** (`Passage`, for
+  [rear-lit prints](lithophane.md)) follows each channel as two halves,
+  which a filament may absorb unevenly: `k (1 + split)` and
+  `k (1 - split)`, with their mean shown. A thick stack then passes more
+  than one absorption per channel allows, and two filaments that favor
+  opposite halves darken each other faster. `split` is none unless
+  measured from thick wells lit from behind, and does not enter what a
+  stack shows from the front.
 
 ## Results
 

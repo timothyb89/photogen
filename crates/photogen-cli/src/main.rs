@@ -5,7 +5,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use image::RgbImage;
 use photogen_core::calibration::{
     BacklitChartReading, Chart, ChartConfig, Layout, Patch, PatchKind, PatchMeasurement, Reading, chart, fit_optics,
-    fit_optics_with_backlit,
+    fit_optics_with_backlit, fit_splits,
     predict_chart, predict_patch,
 };
 use photogen_core::backlit::{self, BacklitConfig, BacklitKind, BacklitLayout, BacklitSet};
@@ -692,6 +692,14 @@ struct FitArgs {
     /// Share of the light a backlit well turns back that the panel returns
     #[arg(long, default_value_t = 0.0)]
     panel_return: f64,
+    /// Keep the absorption and scattering this calibration file holds, and
+    /// fit from the backlit readings only how unevenly each filament
+    /// absorbs each channel, which is what thick stacks lit from behind
+    /// show. What the filaments are predicted to look like from the front
+    /// is not changed. Takes no front-lit readings; --out gets this file's
+    /// measurements with the result added
+    #[arg(long, value_name = "FILE")]
+    held: Option<PathBuf>,
     /// Filament library, photogen's own or a HueForge library JSON
     /// [default: your own library, or HueForge's personal one if you have not made one]
     #[arg(long)]
@@ -1601,7 +1609,7 @@ fn backlit(args: &BacklitArgs) -> Result<()> {
                 format!("{} {mm:.2} mm", set[f].name)
             })
             .collect();
-        let passed = layout.passage(&optics, patch).t.map(|t| format!("{:.1}%", 100.0 * t));
+        let passed = layout.passage(&optics, patch).t().map(|t| format!("{:.1}%", 100.0 * t));
         println!(
             "  row {} column {}{}: {} ({})",
             index / columns + 1,
@@ -2080,7 +2088,10 @@ fn write_reading(dir: &Path, set: &[Filament], layout: &Layout, reading: &ChartR
 }
 
 fn fit(args: &FitArgs) -> Result<()> {
-    let mut library = load_library(&LibraryArgs { library: args.library.clone(), calibration: None })?;
+    if args.held.is_some() && (!args.readings.is_empty() || args.backlit.is_empty()) {
+        bail!("--held fits backlit readings alone: give them with --backlit, and no front-lit readings");
+    }
+    let mut library = load_library(&LibraryArgs { library: args.library.clone(), calibration: args.held.clone() })?;
     // Every filament any reading used, once, and where each reading's
     // filaments sit in that list.
     let mut set: Vec<Filament> = Vec::new();
@@ -2140,6 +2151,32 @@ fn fit(args: &FitArgs) -> Result<()> {
     }
 
     let params = EstimateParams::default();
+    if args.held.is_some() {
+        let held: Vec<Optics> = set.iter().map(|f| f.optics(&params)).collect();
+        let fitted = fit_splits(&held, &backlit)?;
+        println!("Model vs each backlit chart (light passed, as a share of the chart's reference well), before and after:");
+        for (((path, ..), reading), (before, after)) in backlit_files.iter().zip(&backlit).zip(fitted.error_before.iter().zip(&fitted.error)) {
+            println!(
+                "  {:<40} {:>4} wells  rms miss {:.2}x -> {:.2}x",
+                path.display().to_string(),
+                reading.measurements.len(),
+                before.exp(),
+                after.exp()
+            );
+        }
+        println!("How unevenly each channel is absorbed (red, green, blue; 0 is evenly, the sign says which half of the channel absorbs more):");
+        for (f, optics) in set.iter().zip(&fitted.optics) {
+            println!(
+                "  {:<34} {:>+6.2} {:>+6.2} {:>+6.2}{}",
+                f.label(),
+                optics.split[0],
+                optics.split[1],
+                optics.split[2],
+                if f.measured.is_none() { "   (no measured optics: fitted about library values)" } else { "" }
+            );
+        }
+        return write_calibration(&mut library, &set, &fitted.optics, &args.out);
+    }
     let estimates: Vec<Optics> = set.iter().map(|f| f.estimated_optics(&params)).collect();
     let fitted = fit_optics_with_backlit(&estimates, &readings, &backlit)?;
 

@@ -4892,3 +4892,60 @@ now held against the surface through them all.
   2.2 against 2.0). One absorption and one scattering per channel
   cannot be thin stacks seen from the front and thick stacks lit from
   behind at once. `calibration.json` is not changed.
+
+## 2026-12-20: a term for channels absorbed unevenly, fitted to the thick chart
+
+A channel is a band of colors that a filament seldom absorbs alike, so
+light through a thick stack is mostly of the colors absorbed least. The
+model now follows each channel as two halves through a stack lit from
+behind, absorbing `k (1 + split)` and `k (1 - split)`, and shows their
+mean (`Optics::split`, `Passage`). The sign says which half absorbs
+more; the reference wells' filament is taken to favor the first. What a
+stack shows from the front is computed as before.
+
+`photogen fit --held calibration.json --backlit
+out/backlit/read/thick-0.5/reading.json` fits the splits with
+absorption and scattering held, and wrote `out/backlit/read/split.json`.
+`calibration.json` is not changed. Fitted (red, green, blue): Cotton
+White +0.55, +0.68, 0.00; Translucent Cyan -0.01, -0.52, 0.00;
+Translucent Yellow -0.49, +0.94, 0.00; Charcoal Black none. White and
+yellow favor one half of green and cyan the other, as their colors
+would suggest.
+
+Against the thick chart, which the splits were fitted to (measured, then
+predicted without and with them, green):
+
+| Well | Measured | Without | With |
+|---|---|---|---|
+| White 2.00 mm | 5.14% | 3.95% | 4.51% |
+| White 2.76 mm | 2.84% | 2.09% | 2.74% |
+| Cyan 1.28 mm on the base | 6.46% | 4.39% | 5.45% |
+| Cyan 2.24 mm on the base | 1.97% | 1.09% | 1.99% |
+| Yellow 2.24 mm on the base | 12.83% | 9.49% | 11.88% |
+| Cyan and yellow, 1.12 mm each, on the base | 2.58% | 2.92% | 3.23% |
+
+- Stacks over 1 mm predicted to pass over 1%: typical miss 1.14x
+  without, 1.09x with; the middle 1.02 and 0.99. This is the chart the
+  term was fitted to, with twelve numbers free, so it is not a test.
+- The narrow cyan and yellow chart's thin wells are predicted as before
+  (typical miss 1.09x both ways).
+- Thick white's blue is untouched: 0.38% measured at 2.76 mm against
+  0.60%. A split can only raise what passes.
+- The printed frog is predicted the same (mean color difference 2.3
+  both ways; green in its tallest seventh 1.26 times the prediction
+  without, 1.22 with). Its dark parts are thin white under cyan, magenta
+  and yellow, where the halves largely cancel and magenta has no split
+  measured. Its green excess is about 0.012 of white at every height
+  above the lightest, which reads as stray light in the photo and not as
+  the print.
+- A scratch trial that also let each absorption move fitted the chart
+  better (root-mean-square 1.18x against 1.23x) by changing white's
+  blue and red absorption about twofold, which the front-lit charts
+  would not allow; it was not built.
+- The pumpkin-patch photo planned with the splits: contrast 211 to 1
+  against 186 to 1, predicted error 2.8 against 2.7 (model
+  predictions).
+
+The first fit given the narrow charts' thin wells too found large
+splits for Translucent Grey and Charcoal Black from wells that say
+almost nothing about them; only the thick chart is given.

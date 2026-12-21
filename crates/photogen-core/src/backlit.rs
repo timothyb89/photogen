@@ -109,7 +109,7 @@ impl BacklitLayout {
         patch.runs().into_iter().fold(Passage::clear(), |stack, (filament, layers)| {
             let thickness = self.thickness_mm(below + layers) - self.thickness_mm(below);
             below += layers;
-            stack.topped_with(&optics[filament].layer(thickness))
+            stack.topped_with(&optics[filament].layer_halves(thickness))
         })
     }
 }
@@ -404,10 +404,10 @@ mod tests {
     fn a_filament_is_tried_under_white_as_well_as_on_it() {
         let BacklitChart { layout, .. } = made();
         let optics = [
-            Optics { k: [50.0; 3], s: [5.0; 3] },
-            Optics { k: [0.3; 3], s: [5.0; 3] },
-            Optics { k: [3.0, 0.9, 0.1], s: [0.4, 0.7, 0.6] },
-            Optics { k: [0.02, 0.2, 8.0], s: [0.5, 0.6, 1.0] },
+            Optics { k: [50.0; 3], s: [5.0; 3], split: [0.0; 3] },
+            Optics { k: [0.3; 3], s: [5.0; 3], split: [0.0; 3] },
+            Optics { k: [3.0, 0.9, 0.1], s: [0.4, 0.7, 0.6], split: [0.0; 3] },
+            Optics { k: [0.02, 0.2, 8.0], s: [0.5, 0.6, 1.0], split: [0.0; 3] },
         ];
         let mut pairs = 0;
         for (index, turned) in layout.patches.iter().enumerate().filter(|(_, p)| p.kind == BacklitKind::Turned) {
@@ -417,15 +417,15 @@ mod tests {
             assert_eq!(straight.runs(), [(WHITE, over), (color, layers)]);
             let (a, b) = (layout.passage(&optics, straight), layout.passage(&optics, turned));
             for c in 0..3 {
-                assert!((a.t[c] - b.t[c]).abs() < 0.1, "nearly the same slabs pass nearly the same light");
+                assert!((a.t()[c] - b.t()[c]).abs() < 0.1, "nearly the same slabs pass nearly the same light");
             }
-            assert!((a.r_bottom[1] - b.r_bottom[1]).abs() > 0.05);
+            assert!((a.r_bottom()[1] - b.r_bottom()[1]).abs() > 0.05);
             pairs += 1;
         }
         assert_eq!(pairs, 4);
         // A well of one filament passes what a layer of its thickness does.
         let alone = layout.patches.iter().find(|p| p.runs() == [(2, 5)]).unwrap();
-        assert_eq!(layout.passage(&optics, alone).t, optics[2].layer(0.2 + 4.0 * 0.08).t);
+        assert_eq!(layout.passage(&optics, alone).t(), optics[2].layer(0.2 + 4.0 * 0.08).t);
     }
 
     #[test]

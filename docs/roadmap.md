@@ -256,6 +256,14 @@ Made by the user:
 
 Open, waiting on the user:
 
+- Whether the splits fitted to the thick chart
+  (`out/backlit/read/split.json`, 2026-12-20) should go into
+  `calibration.json`. They change only what rear-lit plans predict, fit
+  the chart they came from better and leave the printed frog's
+  prediction where it was. Recommended: plan the next rear-lit print
+  with `--calibration out/backlit/read/split.json` and decide by it
+  ([rear-lit prints](features/lithophane.md)).
+
 - Whether the optics fitted to front-lit and backlit readings together
   (`out/backlit/read/joint.json`, 2026-12-20) should replace those in
   `calibration.json`. Recommended: no. They fit the backlit charts

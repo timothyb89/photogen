@@ -319,6 +319,14 @@ struct CalibrationEntry {
     k: [f64; 3],
     /// Scattering per mm for the same channels.
     s: [f64; 3],
+    /// How unevenly each channel is absorbed, as light through thick
+    /// stacks lit from behind shows it: see `Optics::split`.
+    #[serde(default, skip_serializing_if = "no_split")]
+    split: [f64; 3],
+}
+
+fn no_split(split: &[f64; 3]) -> bool {
+    split.iter().all(|&v| v == 0.0)
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -351,7 +359,7 @@ pub fn calibration_json_keeping(filaments: &[Filament], earlier: Option<&str>) -
                     .find(|e| e.brand == f.brand && e.name == f.name)
                     .map(|e| e.also_named.clone())
                     .unwrap_or_default();
-                Some(CalibrationEntry { brand: f.brand.clone(), name: f.name.clone(), also_named, k: optics.k, s: optics.s })
+                Some(CalibrationEntry { brand: f.brand.clone(), name: f.name.clone(), also_named, k: optics.k, s: optics.s, split: optics.split })
             })
             .collect(),
     };
@@ -369,7 +377,8 @@ impl Library {
         let mut unmatched = Vec::new();
         for entry in file.filaments {
             let valid = |v: &[f64; 3]| v.iter().all(|c| c.is_finite() && *c >= 0.0);
-            if !valid(&entry.k) || !valid(&entry.s) {
+            let split_valid = entry.split.iter().all(|v| v.abs() <= crate::optics::MAX_SPLIT);
+            if !valid(&entry.k) || !valid(&entry.s) || !split_valid {
                 return Err(Error::InvalidLibrary(format!(
                     "calibration file: {} {} has a negative or non-finite coefficient",
                     entry.brand, entry.name
@@ -381,7 +390,7 @@ impl Library {
                     || entry.also_named.iter().any(|other| f.brand == other.brand && f.name == other.name)
             };
             for f in self.filaments.iter_mut().filter(|f| named(f)) {
-                f.measured = Some(Optics { k: entry.k, s: entry.s });
+                f.measured = Some(Optics { k: entry.k, s: entry.s, split: entry.split });
                 found = true;
             }
             if !found {
@@ -602,7 +611,7 @@ mod tests {
         assert_eq!(lib.filaments[1].optics(&params), lib.filaments[1].estimated_optics(&params));
         assert_eq!(calibration_json(&lib.filaments), "{\n  \"filaments\": []\n}");
 
-        let measured = Optics { k: [1.0, 2.0, 3.5], s: [0.25, 0.0, 9.0] };
+        let measured = Optics { k: [1.0, 2.0, 3.5], s: [0.25, 0.0, 9.0], split: [0.0; 3] };
         lib.filaments[1].measured = Some(measured);
         let json = calibration_json(&lib.filaments);
 
@@ -653,7 +662,7 @@ mod tests {
         // measured for the first time.
         for f in &mut lib.filaments {
             if (f.brand == "Other" && f.name == "White") || (f.brand == "Acme" && f.name == "Black") {
-                f.measured = Some(Optics { k: [7.0, 8.0, 9.0], s: [1.0, 1.0, 1.0] });
+                f.measured = Some(Optics { k: [7.0, 8.0, 9.0], s: [1.0, 1.0, 1.0], split: [0.0; 3] });
             }
         }
         let written = calibration_json_keeping(&lib.filaments, Some(earlier));
