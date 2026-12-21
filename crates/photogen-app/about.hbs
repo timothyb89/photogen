@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>photogen: third-party notices</title>
+<style>
+body { font: 16px/1.5 system-ui, sans-serif; max-width: 50rem; margin: 2rem auto; padding: 0 1rem; }
+pre { white-space: pre-wrap; font-size: 13px; background: #8881; padding: 1rem; }
+</style>
+</head>
+<body>
+<h1>Third-party notices</h1>
+<p>photogen is built with the work of others, listed here with their licences.
+The source of each crate, as it was used, is at the address its name links to;
+that includes the crates under the Mozilla Public License 2.0.</p>
+<p>The AppImage for Linux also carries OpenSSL (<a href="https://openssl-library.org/">openssl-library.org</a>),
+under the Apache License 2.0, whose text is below.</p>
+<p>The filament colors and transmission distances offered as Polymaker's are
+Polymaker's published figures.</p>
+<h2>Licences</h2>
+<ul>
+{{#each overview}}
+<li><a href="#{{id}}">{{name}}</a></li>
+{{/each}}
+</ul>
+{{#each licenses}}
+<h3 id="{{id}}">{{name}}</h3>
+<ul>
+{{#each used_by}}
+{{#if crate.source}}<li><a href="https://crates.io/crates/{{crate.name}}/{{crate.version}}">{{crate.name}} {{crate.version}}</a></li>{{else}}<li>{{crate.name}} {{crate.version}}, part of photogen</li>{{/if}}
+{{/each}}
+</ul>
+<pre>{{text}}</pre>
+{{/each}}
+</body>
+</html>

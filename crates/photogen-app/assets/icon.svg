@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <!-- Layers of filament stacked on a dark base, each seen through the next. -->
+  <rect x="8" y="8" width="240" height="240" rx="52" fill="#24262b"/>
+  <g stroke-linejoin="round" stroke-width="8">
+    <path d="M128 122 218 167 128 212 38 167Z" fill="#f4f1ea" stroke="#f4f1ea"/>
+    <path d="M128 95 218 140 128 185 38 140Z" fill="#ffc21a" stroke="#ffc21a" opacity=".92"/>
+    <path d="M128 68 218 113 128 158 38 113Z" fill="#e5358b" stroke="#e5358b" opacity=".88"/>
+    <path d="M128 41 218 86 128 131 38 86Z" fill="#17a9dc" stroke="#17a9dc" opacity=".88"/>
+  </g>
+</svg>

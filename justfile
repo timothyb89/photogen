@@ -41,6 +41,49 @@ app *args:
 cli *args:
     cargo run --release -p photogen-cli -- {{ args }}
 
+# Once per machine: what packaging the desktop app needs. The packager fetches
+# the rest (NSIS on Windows, linuxdeploy on Linux) the first time it runs.
+package-tools:
+    cargo install cargo-packager --version 0.11.8 --locked
+    cargo install cargo-about --version 0.9.3 --locked --features cli
+
+# The desktop app's installer, into out/package. Built in a folder of its own
+# with the C runtime inside the program, since a Windows machine need not
+# have it installed.
+[windows]
+package: (_notices "x86_64-pc-windows-msvc")
+    cargo build --release --locked -p photogen-app --bin photogen-app --target-dir target/package --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=+crt-static']"
+    cargo packager --release -p photogen-app --formats nsis
+
+# The desktop app's packages, into out/package: a .deb, and an AppImage for
+# everything else. They run on systems with a C library as new as this one's.
+[linux]
+package: (_notices "x86_64-unknown-linux-gnu") _apprun
+    cargo build --release --locked -p photogen-app --bin photogen-app --target-dir target/package
+    cargo packager --release -p photogen-app --formats deb,appimage
+
+# The AppImage's launcher, put where the packager keeps its tools before it
+# fetches the file itself: 0.11.8 saves it without leave for everyone to run
+# it, which the tool that seals the AppImage refuses. Fixed after 0.11.8
+# (cargo-packager issue 492); drop this when `package-tools` moves past it.
+[linux]
+_apprun:
+    curl --fail --silent --show-error --location --create-dirs --output "${XDG_CACHE_HOME:-$HOME/.cache}/.cargo-packager/AppImage/AppRun-x86_64" https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64
+    chmod 755 "${XDG_CACHE_HOME:-$HOME/.cache}/.cargo-packager/AppImage/AppRun-x86_64"
+
+# The licences of everything built into the app, shipped beside it. Fails on
+# a licence that crates/photogen-app/about.toml does not accept.
+_notices target: _package-folder
+    cargo about generate --fail --locked --manifest-path crates/photogen-app/Cargo.toml --target {{ target }} --output-file out/package/THIRD-PARTY-NOTICES.html crates/photogen-app/about.hbs
+
+[unix]
+_package-folder:
+    mkdir -p out/package
+
+[windows]
+_package-folder:
+    New-Item -ItemType Directory -Force out/package | Out-Null
+
 # The nightly toolchain the models' threaded program is built with, pinned
 # to a day so that the build is the same tomorrow. Only that program needs
 # it: rebuilding the standard library with atomics is not possible on

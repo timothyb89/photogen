@@ -111,6 +111,7 @@ See [features/validation.md](features/validation.md).
 | `tools/subject_mask.py` | The reference for `photogen mask`, and a way to try other subject models. Run with `uv run`. |
 | `tools/object_mask.py` | The reference for `photogen object`, and a way to try other click-to-select models. Run with `uv run`. |
 | `tools/serve.py` | Serves the built browser page from this machine with the headers its host sends (`just serve`). Run with `uv run`. |
+| `justfile` | One command for each build and check, the desktop app's packages (`just package`) among them. |
 | `test-images/` | Four CC BY-SA photos used for experiments (sources in `IMAGES.md`). |
 | `docs/` | This documentation. |
 | `calibration.json` | Measured optics for the filaments calibrated so far. |

@@ -4754,3 +4754,29 @@ Pictures of the screen: `out/app/rear-lit.png` and
 `out/app/rear-lit-unlit-heights.png`. Seen only through the harness;
 nobody has used it by hand, and it was not run in a real browser beyond
 the build check and the worker's tests.
+
+## 2026-12-20: the desktop app packaged for Windows and Linux
+
+Version 0.1.0, packaged with `just package` (cargo-packager 0.11.8) on this
+Windows 11 machine and in a copy of the repository under Ubuntu 24.04 (WSL).
+
+| Package | Size |
+|---|---|
+| Windows installer | 12.3 MB |
+| `.deb` | 20.5 MB |
+| AppImage | 21.4 MB |
+
+- The ordinary Windows build needs `VCRUNTIME140.dll`; the packaged one
+  needs no C runtime libraries (`dumpbin /dependents`). The installer was
+  opened as an archive and holds the program, the notices and the
+  uninstaller. The program taken from it runs. The installer itself was not
+  run.
+- On Linux the program needs glibc 2.39 at the newest. The AppImage's
+  program opened its window on a virtual X11 screen, drawn through OpenGL in
+  software; the libraries it opened are among those the `.deb` asks for. The
+  `.deb` was unpacked, not installed, and nothing was tried under Wayland.
+- cargo-packager 0.11.8 alone makes no AppImage today: appimagetool (build
+  of 2026-11-06) refuses its launcher's mode, 0744. With the launcher put in
+  place at 0755 first it works, from an empty cache.
+- The notices list MPL-2.0 for `serialport` alone, and no crate under a
+  licence the project does not accept.

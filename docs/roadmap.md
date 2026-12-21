@@ -251,6 +251,7 @@ Made by the user:
 | 2026-12-18 | Rear-lit prints (lithophanes) get a plan. The first check is the printed charts photographed on the user's light panels (48 x 144 mm, stackable, a cool white, about 5 mm off the print to blend the LEDs). |
 | 2026-12-18 | Backlit photos are taken in a jig the user modelled, printed in Charcoal Black: two stacked panels, a swappable 144.5 x 96.5 x 2.8 mm insert about 5 mm off the LEDs held in slots that cover 3 mm of its edges, and inserts with windows for the printed cards, under the usual ring light. Distance blends the LEDs; a paper diffuser does not. |
 | 2026-12-19 | The jig is reprinted with 12 mm more between the LEDs and the insert, about 17 mm in all, after the first photo showed 5 mm too uneven to measure with. |
+| 2026-12-20 | The desktop app is to be published as files on GitHub releases, for Windows and Linux at a minimum; macOS can wait if it needs attestation or developer credentials. |
 
 Open, waiting on the user:
 
@@ -404,6 +405,11 @@ dependency tree.
 - **postcard** 1.2 with **cobs** 0.3, MIT OR Apache-2.0: the compact
   serde format plans and their pictures cross between the browser page
   and its worker in.
+- For the desktop app on Windows: **windows-sys** 0.61 (MIT OR Apache-2.0),
+  to print to the terminal the app was started from, and **winresource**
+  0.1 (MIT), which gives the program its icon as it is built.
+- Tools that package the desktop app, not built into it: **cargo-packager**
+  0.11.8 and **cargo-about** 0.9.3 (both MIT OR Apache-2.0).
 
 ## Prior art to learn from, not copy
 

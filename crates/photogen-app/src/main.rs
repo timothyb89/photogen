@@ -1,5 +1,9 @@
 //! The planning screen: a window on the desktop, or a page in a browser.
 
+// A program with a window, so that starting it from the Start menu opens no
+// terminal beside it.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 #[cfg(not(target_arch = "wasm32"))]
 mod desktop {
     use std::path::PathBuf;
@@ -56,6 +60,37 @@ mod desktop {
     }
 
     pub fn main() -> anyhow::Result<()> {
+        #[cfg(windows)]
+        let terminal = attach_terminal();
+        let result = run();
+        // Started from the Start menu there is nowhere for the error to be
+        // printed, and the window would just not appear.
+        #[cfg(windows)]
+        if let (Err(error), false) = (&result, terminal) {
+            rfd::MessageDialog::new()
+                .set_level(rfd::MessageLevel::Error)
+                .set_title("photogen could not start")
+                .set_description(format!("{error:#}"))
+                .show();
+        }
+        result
+    }
+
+    /// Has `--help`, errors and the like printed in the terminal the app was
+    /// started from, which Windows does not do by itself for a program with a
+    /// window. Says whether what is printed goes anywhere: to that terminal,
+    /// or to a file or program the output was sent to.
+    #[cfg(windows)]
+    fn attach_terminal() -> bool {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
+        // SAFETY: takes no pointers; with no terminal to attach to it fails
+        // and changes nothing.
+        let attached = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) } != 0;
+        attached || !std::io::stderr().as_raw_handle().is_null()
+    }
+
+    fn run() -> anyhow::Result<()> {
         let args = Args::parse();
         let settings = args.settings.as_deref().map(read_settings).transpose()?;
         let startup = Startup {
@@ -75,6 +110,7 @@ mod desktop {
         let options = eframe::NativeOptions {
             viewport: egui::ViewportBuilder::default()
                 .with_title("photogen")
+                .with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon-256.png"))?)
                 .with_inner_size([1600.0, 1000.0])
                 .with_min_inner_size([1000.0, 600.0])
                 .with_drag_and_drop(true),

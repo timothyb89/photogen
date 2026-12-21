@@ -56,5 +56,51 @@ web-sys = { version = "0.3", features = [
     "WorkerOptions", "WorkerType",
 ] }
 
+# Linux windows under both X11 and Wayland, asked for here rather than left to
+# what other crates happen to turn on.
+[target.'cfg(target_os = "linux")'.dependencies]
+eframe = { version = "0.38", default-features = false, features = ["x11", "wayland"] }
+
+# Printing to the terminal the app was started from, if there was one.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Console"] }
+
+# The program's icon and name, as Windows shows them.
+[build-dependencies]
+winresource = "0.1"
+
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 egui_kittest = { version = "0.38", features = ["eframe", "wgpu", "snapshot"] }
+
+# The installers (`just package`), made by cargo-packager. Paths are from this
+# folder; the version is the workspace's.
+[package.metadata.packager]
+product-name = "photogen"
+identifier = "industries.cursed.photogen"
+publisher = "photogen"
+authors = ["photogen"]
+description = "Plan multi-filament photo prints"
+homepage = "https://photogen.cursed.industries/"
+category = "GraphicsAndDesign"
+binaries = [{ path = "photogen-app", main = true }]
+binaries-dir = "../../target/package/release"
+out-dir = "../../out/package"
+icons = ["assets/icon-32.png", "assets/icon-128.png", "assets/icon-256.png", "assets/icon-512.png", "assets/icon.ico"]
+resources = [{ src = "../../out/package/THIRD-PARTY-NOTICES.html", target = "THIRD-PARTY-NOTICES.html" }]
+
+# For the user alone, so that installing asks for no administrator.
+[package.metadata.packager.nsis]
+installer-mode = "currentUser"
+installer-icon = "assets/icon.ico"
+
+# The libraries the program is linked with, then those it opens as it runs:
+# the window under X11 or Wayland, and Vulkan or OpenGL to draw it.
+[package.metadata.packager.deb]
+package-name = "photogen"
+section = "graphics"
+desktop-template = "assets/photogen.desktop"
+depends = [
+    "libc6", "libgcc-s1", "libssl3",
+    "libx11-6", "libx11-xcb1", "libxcursor1", "libxi6", "libxkbcommon0", "libxkbcommon-x11-0",
+    "libwayland-client0", "libvulkan1 | libegl1",
+]

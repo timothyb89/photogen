@@ -1290,7 +1290,7 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - [x] The first layer and base follow the printer's nozzle, with a warning under the sliders for layers too tall for it
 - [ ] Object and depth views with correction, subject choice and front-to-back order
 - [ ] Calibration and validation workflow with corner placement
-- [ ] Desktop packaging: an installable build for Windows
+- [x] Desktop packaging: an installable build for Windows (`just package`; how it is made and what is untried is in [infrastructure](infrastructure.md))
 
 ## Open questions
 

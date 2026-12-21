@@ -8,8 +8,9 @@ command runs each build and check (`just`), on one Rust release named in
 Cloudflare Pages works for a push to master, which lands in the preview
 environment, and its tag to production has not been reported run; the
 checks workflow ran once and failed on a lint this machine's older Rust
-did not have, which is fixed and has not been run there again; there is no
-license file.
+did not have, which is fixed and has not been run there again; the desktop
+app is packaged for Windows and Linux by one command, and no workflow
+releases the packages yet; there is no license file.
 
 ## What exists
 
@@ -19,9 +20,9 @@ license file.
   `photogen-td1s`, `photogen-cli` and `photogen-app`.
 - Tests: 240 unit tests in the core, 118 in the app, 26 in the models crate,
   4 in the model worker crate, 18 in the file crate, 9 in the meter crate,
-  3 in the command line and thirteen end-to-end tests that run the real binary
+  3 in the command line, thirteen end-to-end tests that run the real binary
   on simulated photos of charts and prints, on pictures with masks and on
-  a replayed meter: 431 in all, 19 more ignored that need files on this
+  a replayed meter, and two that start the desktop app's program: 433 in all, 19 more ignored that need files on this
   machine (2026-12-20). All pass; clippy is clean; the
   core builds for `wasm32-unknown-unknown` without default features, and
   so do `photogen-models` (with or without its `run` feature, which
@@ -114,6 +115,46 @@ license file.
   otherwise the domain shows production. Not set up or tried.
 - This documentation, with upkeep rules in [../../AGENTS.md](../../AGENTS.md).
 
+### Packages of the desktop app
+
+`just package` builds the app and packages it into `out/package/`, once
+`just package-tools` has installed cargo-packager 0.11.8 and cargo-about
+0.9.3: on Windows an installer (`photogen-app_<version>_x64-setup.exe`,
+made with NSIS), on Linux a `.deb` and an AppImage. The settings are in
+`crates/photogen-app/Cargo.toml` under `package.metadata.packager`, and the
+version is the workspace's. dist (formerly cargo-dist) was looked at and
+makes no `.deb` or AppImage.
+
+- **Windows.** Installed for the user alone, so no administrator is asked
+  for, in `%LOCALAPPDATA%\photogen`. The models' folder is within it; the
+  uninstaller removes only what it installed, so the models stay, as do the
+  library and settings in `%APPDATA%\photogen`. The packaged program has the
+  C runtime inside it, since the ordinary build needs `VCRUNTIME140.dll`,
+  which not every machine has. It is marked as a program with a window, so
+  that no terminal opens beside it; it still prints to the terminal it is
+  started from, and an error that stops it from starting is shown in a
+  message box when there is no terminal.
+- **Linux.** The program needs a C library as new as the system it is built
+  on: 2.39 on Ubuntu 24.04. The `.deb` names the libraries the program is
+  linked with and those it opens as it runs. The AppImage carries OpenSSL
+  and takes the rest from the system.
+- **Notices.** `THIRD-PARTY-NOTICES.html`, made by cargo-about and installed
+  with the app, lists every crate built into it with its licence and a link
+  to its source, the MPL-2.0 one (`serialport`) among them, and credits
+  Polymaker. `crates/photogen-app/about.toml` lists the licences accepted;
+  a crate under any other stops the packaging.
+- **Icon.** `crates/photogen-app/assets/icon.svg`, a stack of translucent
+  layers, with PNG and ICO copies made from it: the agent's drawing, for the
+  user to keep or replace.
+- **A way round a fault in cargo-packager 0.11.8:** it saves the AppImage's
+  launcher without leave for everyone to run it, which the current
+  appimagetool refuses. `just package` puts the file in place first with
+  the right mode. It is fixed upstream after 0.11.8 (their issue 492).
+
+Known limits: nothing is signed, so Windows warns about the installer the
+first time it is run; there is no macOS package, which would want a
+developer account to be signed; the packages are for x86-64 only.
+
 ## Decisions waiting on the user
 
 - **The test images.** `test-images/` holds 36 MB of CC BY-SA photos. They
@@ -127,13 +168,13 @@ license file.
   TDs ship inside the tool, by the user's decision of 2026-12-11, as
   `crates/photogen-io/data/polymaker.json`, with `polymaker.md` beside it
   saying what it is, whose figures they are, the sheet it came from and
-  when it was converted. A notices file, when there is one, should credit
-  Polymaker for them.
+  when it was converted. The desktop app's notices credit Polymaker for
+  them.
 - **Raw decoding in Rust.** The known Rust raw decoders are LGPL (not
   verified). The user accepts LGPL and MPL-2.0 dependencies
   ([roadmap](../roadmap.md)); an LGPL one stays behind an optional feature
   of a front end. Builds that include either need a notices file naming
-  them, which does not exist yet.
+  them; the desktop app's packages have one.
 
 ## Tasks
 
@@ -141,7 +182,11 @@ license file.
 - [x] Design docs, task tracking and agent instructions
 - [x] First commit (2026-12-08); work is committed as it is finished
 - [ ] License files
-- [ ] A notices file naming the MPL and LGPL code a build includes, shipped with the app and the browser page
+- [x] A notices file naming the MPL and LGPL code a build includes, shipped with the desktop app's packages
+- [ ] A notices file shipped with the browser page
+- [x] The desktop app packaged by one command: an installer for Windows, a `.deb` and an AppImage for Linux
+- [ ] The packages attached to a GitHub release by a workflow, when a `v*` tag is pushed
+- [ ] The Windows installer run, and the app started from the Start menu and removed again
 - [ ] Continuous integration running tests, clippy and the browser-target check (`.github/workflows/ci.yml` ran 2026-12-11 and failed on a newer release's lint; fixed, not run there since)
 - [x] One Rust release for every build and check, here and in the workflows (`rust-toolchain.toml`)
 - [x] One command for each build (desktop, browser page), in place of the documented shell lines
