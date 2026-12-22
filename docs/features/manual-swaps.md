@@ -162,10 +162,15 @@ Predictions, then one print ([findings](../findings.md), 2026-12-17):
   for printing alike.
 - **Filament sets go with levels only.** A print without levels, or the
   bands of height of a textured print, cannot be given sets by height.
-- **Nothing chooses the sets.** `suggest --keep MASK` ranks sets for an
-  object's part of the picture; nothing proposes sets for several levels
-  together, or prefers sets that share filaments so that fewer tools
-  change.
+- **Nothing chooses the sets together.** Each set is ranked by the part
+  of the picture it prints: `suggest --keep MASK` for an object's own,
+  `suggest --leave-out MASK` for the print's with that object left out,
+  and the screen's "Suggest…" for either
+  ([filament library](filament-library.md)). Nothing proposes sets for
+  several levels at once, prefers sets that share filaments so that fewer
+  tools change, or says when one set would serve every level as well, as
+  the rankings for one of the user's photos did
+  ([findings](../findings.md), 2026-12-22).
 - **A thin slab lets what is under it show.** The plan accounts for it
   and says how light the slab is; nothing advises a height from it.
 - **A set with a saturated, unmeasured filament can lose its blacks**,

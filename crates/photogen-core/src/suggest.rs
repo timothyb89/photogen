@@ -23,8 +23,10 @@ pub struct SuggestOptions {
     /// Judge only this part of the image: its left, top, right and bottom
     /// edges as fractions of the image's width and height.
     pub crop: Option<[f64; 4]>,
-    /// Judge only the image's subject, for a print cut out to it: each part
-    /// of the image counts by how much of it this mask keeps.
+    /// Judge only what the set would print: the subject of a print cut out
+    /// to it, or one set's part of a print whose objects have filaments of
+    /// their own ([`crate::levels::printed_by`]). Each part of the image
+    /// counts by how much of it this mask keeps.
     pub keep: Option<SubjectMask>,
 }
 
@@ -173,7 +175,7 @@ impl<'a> Scorer<'a> {
         };
         let judged: f32 = weights.iter().sum();
         if judged <= 0.0 {
-            return Err(Error::InvalidPrint("the subject mask keeps nothing of this part of the image".into()));
+            return Err(Error::InvalidPrint("these filaments print nothing of this part of the image: its masks leave none of it to judge".into()));
         }
         Ok(Self { targets, weights, judged, config: StackConfig { merge_distance: SCORING_MERGE_DISTANCE, ..*config }, params })
     }

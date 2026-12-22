@@ -5124,3 +5124,47 @@ the nozzle is not what made the faces read; that is my reading. The
 side by side is `out/rearlit/print3/compare.jpg` (prediction left,
 photo right), with crops in `crop-man.jpg`, `crop-baby.jpg` and
 `crop-woman.jpg`.
+
+## 2026-12-22: suggestions judged by the part of the picture each set prints
+
+Until now the ranking of sets for the print's own filaments judged the
+whole picture (or a cutout's subject), including the parts an object on a
+level prints with filaments of its own, and the ranking for a level
+judged its whole mask, including what a later level covers. Each set is
+now judged by what it prints (`levels::printed_by`): a level's own by
+that level where no later one lies over it, the print's by the ground
+and the objects without filaments of their own, both within a cutout's
+subject. `photogen suggest --leave-out MASK` does the same from the
+command line.
+
+Tried on one of the user's own photos (a person carrying a child carrier
+on a hillside trail, 8160 x 6144; the subject, by BiRefNet lite's mask,
+is 40% of the picture). The user's library: 26 owned filaments, the ten
+of `calibration.json` by their charted optics and sixteen by library
+values. Sets of four, as a flat print of 5 layers of 0.08 mm. These are
+the ranking's scores, predictions from its 32-pixel sample, which run
+lower than a plan's color error; nothing was printed.
+
+| Judged | Best five sets | Scores |
+|---|---|---|
+| Whole picture (the old ranking for the ground) | Translucent Cyan, Yellow, Magenta and Cotton White; the same with Panchroma Yellow for Translucent Yellow; Translucent Yellow, Army Blue, Cotton White, Polysonic Grey; the first with Pastel Ice for Cotton White; Translucent Yellow, Cotton White, Panchroma Blue, Polysonic Grey | 2.5, 2.9, 3.1, 3.1, 3.1 |
+| The subject (`--keep`) | Translucent Cyan, Yellow, Magenta and Cotton White; the same with Panchroma Yellow; three sets on Pastel Ice with Translucent Yellow, Translucent Magenta and one of Army Blue, Panchroma Black, Panchroma Blue | 3.5, 3.8, 4.0, 4.1, 4.1 |
+| The ground (`--leave-out`) | Translucent Cyan, Yellow, Magenta and Cotton White; Army Dark Green, Cotton White, Panchroma Orange, Translucent Grey; Army Dark Green, Cotton White, Panchroma Yellow, Translucent Grey; Translucent Natural, Army Dark Green, Cotton White, Panchroma Orange; Translucent Natural, Translucent Yellow, Panchroma Black, Polysonic Grey | 1.7, 1.8, 1.8, 1.8, 1.9 |
+
+- The second to fifth sets for the ground change. Judged with the
+  subject, they held blues and greys for the subject's shirt and
+  carrier; those four score 2.2, 2.1, 2.5 and 2.2 on the ground alone.
+  Judged alone, the ground is offered greens, an orange and greys at 1.8
+  to 1.9. The first of those scores 3.6 on the whole picture and 6.0 on
+  the subject, which is why the old ranking never showed it.
+- The first set is the same four in all three rankings, the charted
+  translucent cyan, yellow and magenta with Cotton White, with a
+  different base (cyan under the subject, magenta under the ground). By
+  this ranking a second set for the subject brings nothing on this photo
+  that those four do not: 3.5 on the subject and 1.7 on the ground
+  account for the whole picture's 2.5.
+- Ten of the 26 are charted. The sets with Pastel Ice, Army Blue,
+  Translucent Grey and Translucent Natural are ranked from library
+  values, which have misled before (2026-12-10, 2026-12-18).
+
+Outputs are in `out/personal/pxl-0704/` (the mask and the three lists).

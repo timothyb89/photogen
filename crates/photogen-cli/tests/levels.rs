@@ -147,3 +147,31 @@ fn simulate_pauses_for_a_levels_own_filaments() {
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// A red object on a navy ground, the object the larger part: the best one
+/// filament for the whole picture is red, and navy for what is left once
+/// the object's part goes to filaments of its own.
+#[test]
+fn suggest_leaves_out_what_other_filaments_print() {
+    let dir = std::env::temp_dir().join(format!("photogen-suggest-levels-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("library.json"), LIBRARY).unwrap();
+    let object = |x: u32, _: u32| x < 70;
+    image::RgbImage::from_fn(120, 80, |x, y| image::Rgb(if object(x, y) { [200, 30, 30] } else { [30, 60, 200] })).save(dir.join("image.png")).unwrap();
+    image::GrayImage::from_fn(120, 80, |x, y| image::Luma([if object(x, y) { 255 } else { 0 }])).save(dir.join("object.png")).unwrap();
+    let best = |more: &[&str]| {
+        let common = ["suggest", "image.png", "--library", "library.json", "--count", "1", "--top", "1"];
+        let output = photogen(&[&common[..], more].concat(), &dir);
+        (output.status.success(), format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr)))
+    };
+    let (ok, whole) = best(&[]);
+    assert!(ok && whole.contains("Test Red (base)"), "{whole}");
+    let (ok, ground) = best(&["--leave-out", "object.png"]);
+    assert!(ok && ground.contains("Test Navy (base)"), "{ground}");
+    let (ok, own) = best(&["--keep", "object.png"]);
+    assert!(ok && own.contains("Test Red (base)"), "{own}");
+    // An object wholly under another has nothing left to judge.
+    let (ok, nothing) = best(&["--keep", "object.png", "--leave-out", "object.png"]);
+    assert!(!ok && nothing.contains("print nothing of this part of the image"), "{nothing}");
+    std::fs::remove_dir_all(&dir).ok();
+}

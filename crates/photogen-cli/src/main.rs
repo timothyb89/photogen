@@ -801,10 +801,17 @@ struct SuggestArgs {
     /// as fractions of the image's width and height
     #[arg(long, value_delimiter = ',', num_args = 4, value_name = "L,T,R,B")]
     crop: Option<Vec<f64>>,
-    /// Judge only the image's subject, for a print cut out to it: a
-    /// grayscale image, white where the subject is
+    /// Judge only the image's subject, for a print cut out to it, or one
+    /// object's part of the picture, for filaments of its own on a level:
+    /// a grayscale image, white where the subject is
     #[arg(long, value_name = "FILE")]
     keep: Option<PathBuf>,
+    /// Leave out of the judging what other filaments print: a grayscale
+    /// image, white where they do. For the print's own filaments, each
+    /// object on a level with filaments of its own; for an object given
+    /// with --keep, each later object lying over it. Repeat for each
+    #[arg(long, value_name = "FILE")]
+    leave_out: Vec<PathBuf>,
     /// Also say what could be bought: which one filament of Polymaker's
     /// published list would improve the best set most, and what kind of
     /// filament from any maker would
@@ -2785,12 +2792,16 @@ fn suggest_sets(args: &SuggestArgs) -> Result<()> {
         bail!("the library has no owned filaments; pass --include-unowned to consider all of it");
     }
     let image = load_image(&args.image)?;
+    // The sets are for what is kept of the picture and no other filaments print.
+    let keep = args.keep.as_deref().map(load_mask).transpose()?;
+    let left_out = args.leave_out.iter().map(|path| load_mask(path)).collect::<Result<Vec<_>>>()?;
+    let others: Vec<(&SubjectMask, bool)> = left_out.iter().map(|mask| (mask, true)).collect();
     let options = SuggestOptions {
         set_size: args.count.unwrap_or(printer.filaments),
         results: if args.buy { args.top.max(PURCHASE_SEEDS) } else { args.top },
         required,
         crop: args.crop.as_ref().map(|c| [c[0], c[1], c[2], c[3]]),
-        keep: args.keep.as_deref().map(load_mask).transpose()?,
+        keep: photogen_core::levels::printed_by(&others, None, keep.as_ref()),
         ..SuggestOptions::default()
     };
     let config = args.stack.for_printer(&printer).config(5);

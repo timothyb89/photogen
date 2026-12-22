@@ -409,11 +409,19 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
     picture shows the curve; the flat pictures stay pixel by pixel.
   - **Suggestions for a level.** "Suggest…" in the level's window opens
     the suggestions for that level: the window is titled for it, the
-    ranking judges the level's mask as a cutout's subject is judged
-    (`SuggestOptions::keep`), whether or not the print is cut out, "In
-    every set" offers the level's own filaments, and "Use" makes the set
-    the level's own, leaving the print's alone. "Suggest…" in the
-    Filaments panel goes back to the print's.
+    ranking judges the level's part of the picture as a cutout's subject
+    is judged (`SuggestOptions::keep`), "In every set" offers the level's
+    own filaments, and "Use" makes the set the level's own, leaving the
+    print's alone. "Suggest…" in the Filaments panel goes back to the
+    print's. Each ranking judges what its set would print
+    (`levels::printed_by`): a level's own, the level where no later level
+    lies over it; the print's, the ground and the levels without
+    filaments of their own; both within the subject when the print is
+    cut out. The window says so ("…the whole image, leaving out Subject,
+    which has filaments of its own"), and a ranking is made again when a
+    level is given or loses its own filaments, moves in the list or
+    changes its mask. A rear-lit print has no levels, so its filaments
+    are judged by all of it.
   - **In a browser** the same: picking runs in the model worker, the masks
     go to the planning worker with the other maps, and saving is a
     download. The settings cross to the worker as the text of a settings
@@ -1259,6 +1267,7 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - [x] The least height at which a level stands clear said beside it, with a button that sets it, and the planner's refusal shown in full under the levels
 - [x] The subject mask made a level with one click, whether or not the print is cut out
 - [x] Suggestions for a level's own filaments, judged on its part of the picture
+- [x] Suggestions for the print's filaments leave out levels with filaments of their own, and a level's leave out what a later level covers
 - [x] Each level's set, the color error by level and each pause in the statistics and the status line, and no loading said where none prints the plan
 - [x] A switch for smoothing the levels' edges, beside the levels, sharing the cutout's setting
 - [x] A TD1S reading taken as a filament's TD alone or with its color, by two buttons in the meter's row and in a filament's form

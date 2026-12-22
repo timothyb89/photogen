@@ -319,6 +319,58 @@ pub fn rise(
     rise
 }
 
+/// How much of every part of the picture one set of filaments prints, so
+/// that sets can be ranked by the part they are for and no other: the set
+/// of the object `of`, by its place among `objects`, or the print's own
+/// when none.
+///
+/// `objects` are laid down in order, a later one lying over an earlier as
+/// in [`assign`], and each says whether it is planned with filaments of its
+/// own. An object's own set prints the object where no later one covers
+/// it. The print's set prints the ground and every object without a set of
+/// its own, where no object with one lies over them. `within`, the subject
+/// of a print cut out to it, is all that is printed at all.
+///
+/// The mask is the size of the first of the object asked for, `within` and
+/// the first object; the others are fitted to it. `None` when the whole
+/// picture counts alike.
+pub fn printed_by(objects: &[(&SubjectMask, bool)], of: Option<usize>, within: Option<&SubjectMask>) -> Option<SubjectMask> {
+    if of.is_none() && within.is_none() && !objects.iter().any(|&(_, own)| own) {
+        return None;
+    }
+    let lead = of.and_then(|i| objects.get(i)).map(|&(mask, _)| mask).or(within).or(objects.first().map(|&(mask, _)| mask))?;
+    let (width, height) = (lead.width, lead.height);
+    fn fit(mask: &SubjectMask, width: usize, height: usize) -> std::borrow::Cow<'_, SubjectMask> {
+        match (mask.width, mask.height) == (width, height) {
+            true => std::borrow::Cow::Borrowed(mask),
+            false => std::borrow::Cow::Owned(mask.fitted(None, width, height)),
+        }
+    }
+    let sized = |mask| fit(mask, width, height);
+    let mut share = vec![if of.is_some() { 0.0 } else { 1.0 }; width * height];
+    for (i, &(mask, own)) in objects.iter().enumerate() {
+        // Nothing under the object asked for is its set's to print.
+        if of.is_some_and(|of| i < of) {
+            continue;
+        }
+        // What an object covers is printed with the set in question or is
+        // lost to it, whatever lay there before.
+        let gains = match of {
+            Some(of) => i == of,
+            None => !own,
+        };
+        for (share, &covered) in share.iter_mut().zip(&sized(mask).coverage) {
+            *share = *share * (1.0 - covered) + if gains { covered } else { 0.0 };
+        }
+    }
+    if let Some(within) = within {
+        for (share, &kept) in share.iter_mut().zip(&sized(within).coverage) {
+            *share *= kept;
+        }
+    }
+    Some(SubjectMask { width, height, coverage: share.into_iter().map(|v| v.clamp(0.0, 1.0)).collect() })
+}
+
 /// The levels of a planned print: which each pixel stands on, and how many
 /// layers each rises.
 #[derive(Clone, Debug, PartialEq)]
@@ -358,6 +410,38 @@ mod tests {
         let soft = SubjectMask::new(4, 1, vec![0.2, 0.45, 0.55, 0.9]).unwrap();
         let rules = LevelRules { min_width_px: 0.0, speck_px: 0 };
         assert_eq!(assign(&[soft], 4, 1, None, None, &rules)[3], 1);
+    }
+
+    /// A leaf with a frog sitting half on it, in a row of four parts:
+    /// ground, leaf, leaf under frog, frog.
+    #[test]
+    fn a_set_is_judged_by_the_part_of_the_picture_it_prints() {
+        let leaf = SubjectMask::new(4, 1, vec![0.0, 1.0, 1.0, 0.0]).unwrap();
+        let frog = SubjectMask::new(4, 1, vec![0.0, 0.0, 1.0, 1.0]).unwrap();
+        let share = |objects: &[(&SubjectMask, bool)], of, within| printed_by(objects, of, within).map(|m| m.coverage);
+        // The leaf's own set prints the leaf where the frog does not sit,
+        // the frog's the whole frog, whichever of them have sets of their own.
+        for own in [false, true] {
+            assert_eq!(share(&[(&leaf, true), (&frog, own)], Some(0), None), Some(vec![0.0, 1.0, 0.0, 0.0]));
+            assert_eq!(share(&[(&leaf, own), (&frog, true)], Some(1), None), Some(vec![0.0, 0.0, 1.0, 1.0]));
+        }
+        // The print's set prints the ground and what has no set of its own:
+        // the frog over a leaf with one, but not a leaf under a frog with one.
+        assert_eq!(share(&[(&leaf, false), (&frog, false)], None, None), None);
+        assert_eq!(share(&[(&leaf, true), (&frog, true)], None, None), Some(vec![1.0, 0.0, 0.0, 0.0]));
+        assert_eq!(share(&[(&leaf, true), (&frog, false)], None, None), Some(vec![1.0, 0.0, 1.0, 1.0]));
+        assert_eq!(share(&[(&leaf, false), (&frog, true)], None, None), Some(vec![1.0, 1.0, 0.0, 0.0]));
+        // A print cut out prints its subject alone, and a soft edge counts
+        // by its share.
+        let subject = SubjectMask::new(4, 1, vec![0.5, 1.0, 1.0, 0.0]).unwrap();
+        assert_eq!(share(&[], None, Some(&subject)), Some(subject.coverage.clone()));
+        assert_eq!(share(&[(&frog, true)], None, Some(&subject)), Some(vec![0.5, 1.0, 0.0, 0.0]));
+        assert_eq!(share(&[(&leaf, true), (&frog, true)], Some(1), Some(&subject)), Some(vec![0.0, 0.0, 1.0, 0.0]));
+        // A mask of another size is fitted to the first.
+        let coarse = SubjectMask::new(2, 1, vec![0.0, 1.0]).unwrap();
+        assert_eq!(share(&[(&leaf, true), (&coarse, true)], Some(0), None), Some(vec![0.0, 1.0, 0.0, 0.0]));
+        // An object that is not there has nothing printed with its set.
+        assert_eq!(share(&[(&leaf, true)], Some(3), None), Some(vec![0.0; 4]));
     }
 
     #[test]

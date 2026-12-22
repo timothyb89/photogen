@@ -21,8 +21,12 @@ pub(super) struct SuggestKey {
     crop: Option<[f64; 4]>,
     cutout: bool,
     /// The level, by id, whose part of the picture is judged, for its own
-    /// filaments; the print's subject or whole picture when none.
+    /// filaments; what the print's filaments print when none.
     level: Option<u64>,
+    /// The levels in order, by id, and for the print's filaments whether
+    /// each has filaments of its own: which part of the picture each set
+    /// prints follows from them.
+    levels: Vec<(u64, bool)>,
     config: StackConfig,
     ask: Ask,
 }
@@ -578,8 +582,9 @@ impl App {
         Some(SuggestKey {
             loads: self.loads,
             crop: self.settings.crop,
-            cutout: level.is_none() && self.is_cutout(),
+            cutout: self.is_cutout(),
             level,
+            levels: self.levels.sets(level.is_none() && self.settings.mode != Mode::RearLit),
             config: Settings { mode: Mode::Flat, ..self.settings.clone() }.stack_config(),
             ask: self.suggesting.ask.clone(),
         })
@@ -594,6 +599,37 @@ impl App {
         }
     }
 
+    /// What a ranking made now is judged by, in words: the part of the
+    /// picture the filaments it is for would print.
+    pub fn judged_words(&self) -> String {
+        let (level, _) = self.suggest_target();
+        let levels = self.levels.sets(level.is_none() && self.settings.mode != Mode::RearLit);
+        match (level, self.is_cutout(), self.settings.crop.is_some()) {
+            (Some((id, name)), _, crop) => {
+                let within = if crop { " within the crop" } else { "" };
+                let under = match levels.iter().skip_while(|&&(other, _)| other != id).count() > 1 {
+                    true => ", where no later level lies over it",
+                    false => "",
+                };
+                format!("{name}'s part of the picture{within}{under}")
+            }
+            (None, cutout, crop) => {
+                let all = match (cutout, crop) {
+                    (true, true) => "the subject within the crop",
+                    (true, false) => "the subject, as the cutout prints it",
+                    (false, true) => "the crop",
+                    (false, false) => "the whole image",
+                };
+                let own: Vec<&str> = levels.iter().filter(|&&(_, own)| own).filter_map(|&(id, _)| self.level_parts(id)).map(|(name, ..)| name).collect();
+                match own.len() {
+                    0 => all.into(),
+                    1 => format!("{all}, leaving out {}, which has filaments of its own", own[0]),
+                    _ => format!("{all}, leaving out {}, which have filaments of their own", own.join(" and ")),
+                }
+            }
+        }
+    }
+
     /// Starts a ranking of filament sets when one is due.
     pub(super) fn step_suggestions(&mut self, ctx: &egui::Context, now: f64) {
         let chosen = self.suggest_target().1.chosen.clone();
@@ -605,11 +641,13 @@ impl App {
             self.suggest_tickets += 1;
             let ticket = self.suggest_tickets;
             self.suggesting.start(ticket, key.clone());
-            // A level's part of the picture is judged as a cutout's subject is.
-            let level = key.level.and_then(|id| self.level_parts(id)).map(|(_, mask, _)| mask);
-            let settings = Settings { cutout: key.cutout || level.is_some(), ..self.settings.clone() };
-            let mask = level.or(self.mask.as_ref().map(|(_, m)| m));
-            match SuggestJob::new(library, &key.ask, image.clone(), &settings, mask) {
+            // Each set is judged by the part of the picture it prints, as
+            // a cutout's subject is: a level's own by that level where no
+            // later one lies over it, the print's by what is left to it.
+            let subject = self.mask.as_ref().filter(|_| key.cutout).map(|(_, m)| m);
+            let share = self.levels.printed_by(key.level, &key.levels, subject);
+            let settings = Settings { cutout: share.is_some(), ..self.settings.clone() };
+            match SuggestJob::new(library, &key.ask, image.clone(), &settings, share.as_ref()) {
                 Ok(job) => self.host.suggest(SuggestJob { ticket, ..job }),
                 // Nothing to rank: said at once, as a ranking's error would be.
                 Err(e) => self.suggesting.arrived(ticket, Err(e), 0.0),
@@ -706,14 +744,7 @@ impl App {
             l.filaments.iter().filter(|f| !owned_only || f.owned || self.suggesting.ask.required.contains(&f.label())).count()
         });
         let (level, target) = self.suggest_target();
-        let judged = match (level, self.is_cutout(), self.settings.crop.is_some()) {
-            (Some((_, name)), _, true) => format!("{name}'s part of the picture within the crop"),
-            (Some((_, name)), _, false) => format!("{name}'s part of the picture"),
-            (None, true, true) => "the subject within the crop".into(),
-            (None, true, false) => "the subject, as the cutout prints it".into(),
-            (None, false, true) => "the crop".into(),
-            (None, false, false) => "the whole image".into(),
-        };
+        let judged = self.judged_words();
         let target = target.clone();
         let for_level = level.is_some();
         ui.add(

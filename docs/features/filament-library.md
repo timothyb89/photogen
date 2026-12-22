@@ -119,8 +119,14 @@ and `suggest`; in the app, `library.rs`, `suggestions.rs`,
   version of the image with each in flat mode, and ranks sets by mean color
   error. `--require` pins filaments into every set. `--crop` judges only
   part of the image, and `--keep` with a subject mask judges only the
-  subject, for a print that will be cut out to it. The desktop screen's
-  "Suggest…" runs the same ranking for the image, crop and subject on
+  subject, for a print that will be cut out to it. A set is judged by the
+  part of the picture it would print (`levels::printed_by`): where
+  objects stand on levels with filaments of their own, the print's set is
+  judged by the ground and the objects without, and an object's own set
+  by that object where no later one lies over it. From the command line
+  that is `--leave-out MASK` for each object the set does not print, with
+  `--keep MASK` for an object's own set. The desktop screen's "Suggest…"
+  runs the same ranking for the image, crop, subject and levels on
   screen and plans a listed set with one click.
 - **What could be bought.** `photogen suggest --buy`, and "What could I
   buy?" in the screen's suggestions, also try filaments the user does not
@@ -196,6 +202,15 @@ and `suggest`; in the app, `library.rs`, `suggestions.rs`,
   ([findings](../findings.md), 2026-12-11). Its ten measured filaments
   are found by name and plan with their measured optics (a test plans four
   of them both ways and gets different stacks).
+- On one of the user's photos with its subject as a level, the sets
+  offered for the ground change once the subject is left out: greens, an
+  orange and greys at 1.8 to 1.9 in place of blues and greys for the
+  subject's clothes, which score 2.1 to 2.5 on the ground alone. The
+  first set is the charted translucent cyan, yellow and magenta with
+  Cotton White for the ground (1.7), the subject (3.5) and the whole
+  picture (2.5) alike, so by the ranking a second set brings nothing
+  there. Scores are the ranking's, with sixteen of 26 filaments
+  unmeasured ([findings](../findings.md), 2026-12-22).
 - In the desktop screen, sets of four from the 22 owned filaments are
   ranked for the frog in 0.4 to 0.5 s, the same sets and scores as
   `photogen suggest` ([findings](../findings.md), 2026-12-09).
@@ -387,6 +402,7 @@ color still needs a chart, or a way to measure a thick sample.
 - [x] Rank filament sets for an image (flat mode)
 - [x] Overlay measured optics by brand and name
 - [x] Judge suggestions by a crop or by a cutout's subject
+- [x] Judge each set by the part of the picture it prints, where objects on levels have filaments of their own
 - [x] photogen's own library file, so filaments can be added, changed and removed without HueForge
 - [x] HueForge's library as something to import from, never written to
 - [x] Polymaker's published colors and TDs shipped with the tool, converted from its sheet by recorded rules, none owned

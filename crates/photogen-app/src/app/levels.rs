@@ -105,6 +105,24 @@ impl Levels {
         self.rows.iter().map(|r| r.mask.clone()).collect()
     }
 
+    /// The levels in order, by id, each with whether it has filaments of
+    /// its own where `own` asks; no level has where it does not.
+    pub(super) fn sets(&self, own: bool) -> Vec<(u64, bool)> {
+        self.rows.iter().map(|r| (r.id, own && !r.own.chosen.is_empty())).collect()
+    }
+
+    /// How much of every part of the picture is printed with the own
+    /// filaments of the level `of`, by id, or with the print's when none,
+    /// for suggestions to judge that part alone: `sets` are the levels as
+    /// [`Self::sets`] gave them, and `within` the subject of a print cut
+    /// out to it. None when the whole picture counts alike.
+    pub(super) fn printed_by(&self, of: Option<u64>, sets: &[(u64, bool)], within: Option<&SubjectMask>) -> Option<SubjectMask> {
+        let objects: Vec<(&SubjectMask, bool)> =
+            sets.iter().filter_map(|&(id, own)| self.position(id).map(|i| (&self.rows[i].mask, own))).collect();
+        let of = of.and_then(|id| sets.iter().filter(|(id, _)| self.position(*id).is_some()).position(|&(other, _)| other == id));
+        photogen_core::levels::printed_by(&objects, of, within)
+    }
+
     /// Whether any level has filaments of its own.
     pub(super) fn any_own(&self) -> bool {
         self.rows.iter().any(|r| !r.own.chosen.is_empty())
@@ -1148,11 +1166,63 @@ mod tests {
         let own = app.levels_on_screen()[0].filaments.clone().unwrap();
         assert_eq!((own.filaments.len(), own.base.as_deref()), (3, Some("Test Red")));
         assert_eq!(app.choice.chosen, ["Test Cyan", "Test Black"]);
-        // The print's own suggestions judge the whole picture again.
+        // The print's own suggestions judge what the level's set does not
+        // print, and the whole picture once the level is planned with the
+        // print's filaments again.
         app.open_suggestions();
         frame(&ctx, &mut app, 3.0);
         frame(&ctx, &mut app, 4.0);
+        let rest: Vec<f32> = top.coverage.iter().map(|c| 1.0 - c).collect();
+        let job = calls.borrow().suggestions.last().cloned().unwrap();
+        assert!(job.options.keep.as_ref().is_some_and(|m| m.coverage == rest), "the level's part is left out");
+        answer(&calls, Event::Suggested { ticket: job.ticket, result: Ok(Vec::new()), seconds: 0.1 });
+        app.set_level_filaments(0, &[], None);
+        frame(&ctx, &mut app, 5.0);
+        frame(&ctx, &mut app, 6.0);
         assert!(calls.borrow().suggestions.last().unwrap().options.keep.is_none());
+    }
+
+    /// A leaf in the middle of the picture and a frog over its left half.
+    #[test]
+    fn suggestions_judge_each_set_by_what_it_prints_where_levels_overlap() {
+        let (ctx, mut app, calls) = started_with_six();
+        let leaf = crate::pictures::tests::middle(60, 45);
+        let frog = SubjectMask::new(60, 45, (0..60 * 45).map(|i| if i % 60 < 30 { 1.0 } else { 0.0 }).collect()).unwrap();
+        let levels = vec![SavedLevel::new("leaf", 1.0, leaf.clone()), SavedLevel::new("frog", 2.0, frog.clone())];
+        answer(&calls, Event::Levels { path: "both.png".into(), levels });
+        frame(&ctx, &mut app, 0.1);
+        // The part of the picture the ranking asked for next judges, which
+        // is then answered so that the one after it can start.
+        let mut asked = 0;
+        let mut judged = |app: &mut App, from: f64| {
+            frame(&ctx, app, from);
+            frame(&ctx, app, from + 1.0);
+            let job = calls.borrow().suggestions.last().cloned().expect("ranked");
+            assert!(job.ticket > asked, "ranked again");
+            asked = job.ticket;
+            answer(&calls, Event::Suggested { ticket: job.ticket, result: Ok(Vec::new()), seconds: 0.1 });
+            frame(&ctx, app, from + 1.1);
+            job.options.keep.map(|m| m.coverage)
+        };
+        let shares = |share: &dyn Fn(f32, f32) -> f32| Some(leaf.coverage.iter().zip(&frog.coverage).map(|(&l, &f)| share(l, f)).collect::<Vec<f32>>());
+        // With filaments of its own for the frog alone, the print's print
+        // the ground and the leaf beside it.
+        app.set_level_filaments(1, &["Test Red"], None);
+        app.open_suggestions();
+        assert!(judged(&mut app, 1.0) == shares(&|_, frog| 1.0 - frog));
+        assert_eq!(app.judged_words(), "the whole image, leaving out frog, which has filaments of its own");
+        // With some for the leaf too, the ground alone.
+        app.set_level_filaments(0, &["Test Cyan"], None);
+        assert!(judged(&mut app, 3.0) == shares(&|leaf, frog| (1.0 - leaf) * (1.0 - frog)));
+        // The leaf's own print the leaf where the frog does not sit on it.
+        app.open_level_suggestions(app.level_id(0).unwrap());
+        assert!(judged(&mut app, 5.0) == shares(&|leaf, frog| leaf * (1.0 - frog)));
+        assert_eq!(app.judged_words(), "leaf's part of the picture, where no later level lies over it");
+        // A rear-lit print has no levels: its filaments print all of it.
+        app.open_suggestions();
+        app.settings.mode = Mode::RearLit;
+        assert!(judged(&mut app, 7.0).is_none());
+        assert_eq!(app.judged_words(), "the whole image");
     }
 
     #[test]
