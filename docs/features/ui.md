@@ -469,8 +469,9 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
   per tool) and which of the chosen filaments must be in every set. The
   best eight are listed with score, swatches and names, the base marked,
   how many are measured, and "Use", which chooses that set and base and so
-  plans it. The window says that the score comes from a small sample and
-  runs lower than a plan's color error, and that unmeasured filaments make
+  plans it. The window says that the score comes from a thousand pixels
+  of the image at about a print's detail and runs lower than a plan's
+  color error, and that unmeasured filaments make
   a set less certain. Ranking runs off the screen's thread, 0.4 s after
   the image, crop, subject, library or options last changed, one at a
   time; a ranking whose inputs changed, or that ends after the window is

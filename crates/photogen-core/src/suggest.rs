@@ -17,8 +17,8 @@ pub struct SuggestOptions {
     pub results: usize,
     /// Library indices every set must contain.
     pub required: Vec<usize>,
-    /// The image is reduced to at most this many pixels on its long side
-    /// before scoring.
+    /// At most this many pixels, squared, are judged: they are picked
+    /// evenly from the image as a print holds it ([`DETAIL_PX`]).
     pub sample_size: usize,
     /// Judge only this part of the image: its left, top, right and bottom
     /// edges as fractions of the image's width and height.
@@ -48,8 +48,21 @@ pub struct Suggestion {
     pub mean_error: f32,
 }
 
+/// The image is reduced to at most this many pixels on its long side
+/// before pixels of it are picked to judge by: about what a print holds
+/// (100 mm at a 0.4 mm nozzle is 250). Detail the size of a print's pixel
+/// then counts, as the dark of eyes, glasses and straps does in a
+/// portrait, where a picture shrunk to the sample's size has lost it and
+/// flatters sets that print no dark.
+pub const DETAIL_PX: usize = 256;
+
 /// Upper bound on candidate sets, to keep the search to seconds.
 const MAX_SETS: usize = 200_000;
+
+/// The step, as a share of the whole, between one pixel picked to judge by
+/// and the next: the golden ratio's, which spreads any number of picks
+/// evenly.
+const GOLDEN_STEP: f64 = 0.618_033_988_749_895;
 
 /// Coarser merging than a final plan uses; ranking sets does not need it.
 const SCORING_MERGE_DISTANCE: f32 = 0.02;
@@ -140,8 +153,8 @@ pub fn suggest(
     Ok(suggestions)
 }
 
-/// The part of an image that sets are judged on, made ready once: a small
-/// sample of it, and how much each sampled pixel counts.
+/// The part of an image that sets are judged on, made ready once: pixels
+/// picked from it, and how much each counts.
 struct Scorer<'a> {
     targets: Vec<Lab>,
     weights: Vec<f32>,
@@ -161,18 +174,27 @@ impl<'a> Scorer<'a> {
             None => image,
         };
         let long_side = image.width.max(image.height).max(1);
-        let scale = (options.sample_size as f32 / long_side as f32).min(1.0);
-        let sample = image.resize(
+        let scale = (DETAIL_PX as f32 / long_side as f32).min(1.0);
+        let detail = image.resize(
             ((image.width as f32 * scale) as usize).max(1),
             ((image.height as f32 * scale) as usize).max(1),
         );
-        let targets: Vec<Lab> = sample.pixels.iter().map(|&p| linear_to_oklab(p)).collect();
-        // How much each sampled pixel counts: all alike, or by the share of
-        // it that is subject.
-        let weights: Vec<f32> = match &options.keep {
-            Some(mask) => mask.fitted(options.crop, sample.width, sample.height).coverage,
-            None => vec![1.0; targets.len()],
+        // How much each pixel counts: all alike, or by the share of it
+        // that is subject.
+        let coverage: Vec<f32> = match &options.keep {
+            Some(mask) => mask.fitted(options.crop, detail.width, detail.height).coverage,
+            None => vec![1.0; detail.pixels.len()],
         };
+        // The pixels judged are spread evenly over those that count, by a
+        // sequence that falls into step with no row or column.
+        let counted: Vec<usize> = (0..coverage.len()).filter(|&i| coverage[i] > 0.0).collect();
+        let most = options.sample_size.max(1).pow(2);
+        let picked: Vec<usize> = match counted.len() <= most {
+            true => counted,
+            false => (0..most).map(|n| counted[((n as f64 * GOLDEN_STEP).fract() * counted.len() as f64) as usize]).collect(),
+        };
+        let targets: Vec<Lab> = picked.iter().map(|&i| linear_to_oklab(detail.pixels[i])).collect();
+        let weights: Vec<f32> = picked.iter().map(|&i| coverage[i]).collect();
         let judged: f32 = weights.iter().sum();
         if judged <= 0.0 {
             return Err(Error::InvalidPrint("these filaments print nothing of this part of the image: its masks leave none of it to judge".into()));
@@ -538,6 +560,43 @@ mod tests {
         let nothing = SubjectMask::new(4, 1, vec![0.0; 4]).unwrap();
         let options = SuggestOptions { set_size: 1, keep: Some(nothing), ..Default::default() };
         assert!(suggest(&library, &all, &image, &Default::default(), &Default::default(), &options).is_err());
+    }
+
+    /// Two pictures of the same colors, two fifths black and the rest
+    /// white: one in halves, one in lines a pixel wide. A print holds the
+    /// lines, so white alone prints either as badly; shrunk to the sample's
+    /// size the lines would be an even gray that white prints well.
+    #[test]
+    fn detail_the_size_of_a_prints_pixel_counts_as_large_areas_do() {
+        let library = library();
+        let white = crate::color::srgb8_to_linear([240, 240, 240]);
+        let black = crate::color::srgb8_to_linear([20, 20, 20]);
+        let side = DETAIL_PX;
+        let picture = |dark: &dyn Fn(usize, usize) -> bool| LinearImage {
+            width: side,
+            height: side,
+            pixels: (0..side * side).map(|i| if dark(i % side, i / side) { black } else { white }).collect(),
+        };
+        let halves = picture(&|x, _| x < side * 2 / 5);
+        let lines = picture(&|x, y| (x + 2 * y) % 5 < 2);
+        let white_alone = |image: &LinearImage| {
+            let options = SuggestOptions { set_size: 1, results: 1, ..Default::default() };
+            suggest(&library, &[0], image, &Default::default(), &Default::default(), &options).unwrap()[0].mean_error
+        };
+        let (halves, lines) = (white_alone(&halves), white_alone(&lines));
+        assert!(halves > 20.0, "two fifths of the picture is black: {halves}");
+        assert!((lines - halves).abs() < 0.1 * halves, "lines {lines}, halves {halves}");
+
+        // No more pixels are judged than the sample holds, each counting
+        // by the mask's share of it, and none that the mask leaves out.
+        let image = picture(&|x, _| x < side / 2);
+        let left = SubjectMask::new(2, 1, vec![1.0, 0.0]).unwrap();
+        let options = SuggestOptions { keep: Some(left), ..Default::default() };
+        let params = EstimateParams::default();
+        let scorer = Scorer::new(&image, &Default::default(), &params, &options).unwrap();
+        assert_eq!(scorer.targets.len(), options.sample_size.pow(2));
+        assert!(scorer.targets.iter().all(|t| t[0] < 0.5), "only the dark half is kept");
+        assert_eq!(scorer.judged, scorer.targets.len() as f32);
     }
 
     #[test]

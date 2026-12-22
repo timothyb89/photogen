@@ -115,9 +115,11 @@ and `suggest`; in the app, `library.rs`, `suggestions.rs`,
   filaments by brand and name, or by another name the entry lists for
   itself. See [calibration](calibration.md).
 - **Suggestions.** `photogen suggest` tries every set of the requested size
-  (default: the printer's tool count) from owned filaments, plans a small
-  version of the image with each in flat mode, and ranks sets by mean color
-  error. `--require` pins filaments into every set. `--crop` judges only
+  (default: the printer's tool count) from owned filaments and ranks them
+  by the mean color error of printing the image flat with each. The image
+  is reduced to 256 pixels on its long side, about what a print holds, and
+  1,024 pixels picked evenly from it are judged (`suggest::DETAIL_PX`), so
+  that detail the size of a print's pixel counts. `--require` pins filaments into every set. `--crop` judges only
   part of the image, and `--keep` with a subject mask judges only the
   subject, for a print that will be cut out to it. A set is judged by the
   part of the picture it would print (`levels::printed_by`): where
@@ -202,15 +204,21 @@ and `suggest`; in the app, `library.rs`, `suggestions.rs`,
   ([findings](../findings.md), 2026-12-11). Its ten measured filaments
   are found by name and plan with their measured optics (a test plans four
   of them both ways and gets different stacks).
-- On one of the user's photos with its subject as a level, the sets
-  offered for the ground change once the subject is left out: greens, an
-  orange and greys at 1.8 to 1.9 in place of blues and greys for the
-  subject's clothes, which score 2.1 to 2.5 on the ground alone. The
-  first set is the charted translucent cyan, yellow and magenta with
-  Cotton White for the ground (1.7), the subject (3.5) and the whole
-  picture (2.5) alike, so by the ranking a second set brings nothing
-  there. Scores are the ranking's, with sixteen of 26 filaments
-  unmeasured ([findings](../findings.md), 2026-12-22).
+- On one of the user's photos with its subject as a level, the ground
+  and the subject are ranked different sets: translucent cyan, yellow and
+  magenta with Cotton White for the ground (2.1), and for the subject
+  sets that all hold a dark filament, among them Translucent Cyan,
+  Charcoal Black and Translucent Magenta on Cotton White (5.0), charted
+  throughout and three filaments in common with the ground's. Scores are
+  the ranking's, with sixteen of 26 filaments unmeasured
+  ([findings](../findings.md), 2026-12-22).
+- The ranking used to judge the picture shrunk to 32 pixels, which
+  averages small darks away: it put the four with no dark filament first
+  for that subject at 3.5, where judging every pixel of 256 gives 5.5
+  and puts sets with a dark ahead. The user had judged that set's
+  contrast unimpressive. Picking 1,024 pixels at 256 comes within 0.1 of
+  judging them all, in the same time ([findings](../findings.md),
+  2026-12-22).
 - In the desktop screen, sets of four from the 22 owned filaments are
   ranked for the frog in 0.4 to 0.5 s, the same sets and scores as
   `photogen suggest` ([findings](../findings.md), 2026-12-09).
@@ -259,9 +267,15 @@ and `suggest`; in the app, `library.rs`, `suggestions.rs`,
   changed inputs finish and drops its result.
 - Renaming a filament leaves its measured optics behind in
   `calibration.json`, which finds filaments by brand and name.
-- A suggestion's score comes from a 32-pixel sample with no smoothing, so
-  it runs below what `simulate` reports for the same set (3.1 against 4.6
-  on one photo).
+- A suggestion's score comes from 1,024 pixels with no smoothing or
+  lightness fitting, so it runs below what `simulate` reports for the
+  same set (5.0 against 6.4 on one photo's subject), and differences of
+  0.1 between sets are within what picking pixels changes. The detail
+  judged is fixed at 256 pixels, not the print's own size.
+- The score is a mean, so it does not say what a set gives up: on a
+  subject that needs five filaments, sets that lose its yellow, its cyan
+  or some of its dark score within half a unit of each other
+  ([findings](../findings.md), 2026-12-22).
 - Suggestions try every member of a set as the base and often choose a
   translucent or colored one. Nothing printed supports that yet.
 - **The meter gives far-off readings** at some rate: two of the first
@@ -403,6 +417,8 @@ color still needs a chart, or a way to measure a thick sample.
 - [x] Overlay measured optics by brand and name
 - [x] Judge suggestions by a crop or by a cutout's subject
 - [x] Judge each set by the part of the picture it prints, where objects on levels have filaments of their own
+- [x] Judge sets on pixels at a print's detail, so that small darks count
+- [ ] Judge sets at the print's own size in pixels, from its width and nozzle
 - [x] photogen's own library file, so filaments can be added, changed and removed without HueForge
 - [x] HueForge's library as something to import from, never written to
 - [x] Polymaker's published colors and TDs shipped with the tool, converted from its sheet by recorded rules, none owned

@@ -167,10 +167,17 @@ Predictions, then one print ([findings](../findings.md), 2026-12-17):
   `suggest --leave-out MASK` for the print's with that object left out,
   and the screen's "Suggest…" for either
   ([filament library](filament-library.md)). Nothing proposes sets for
-  several levels at once, prefers sets that share filaments so that fewer
-  tools change, or says when one set would serve every level as well, as
-  the rankings for one of the user's photos did
+  several levels at once, or prefers sets that share filaments so that
+  fewer tools change: on one of the user's photos a subject's set a
+  tenth behind the best shares three filaments with the ground's
   ([findings](../findings.md), 2026-12-22).
+- **A level's set moves the ground.** Because the sets share one black,
+  changing only a level's set, or its base where that changes its
+  darkest tone, plans the ground again: on one photo 72% of the ground's
+  pixels with the black taken going from 5.8% to 4.7%, its predicted
+  picture moving by 6.3 on average, and nothing between two sets with
+  the same black ([findings](../findings.md), 2026-12-22). Whether sets
+  should share a black is open.
 - **A thin slab lets what is under it show.** The plan accounts for it
   and says how light the slab is; nothing advises a height from it.
 - **A set with a saturated, unmeasured filament can lose its blacks**,
@@ -207,3 +214,7 @@ Predictions, then one print ([findings](../findings.md), 2026-12-17):
   by hand, on top of what loading at the screen purges?
 - Should a level's slab reach lower by lowering the ground's colors, or
   by giving up a filament of the ground's set?
+- Should each set be planned against its own black, so that the ground
+  does not change with a level's filaments, with the shared black kept
+  for the picture of the whole print? Sharing it is what the eye is
+  taken to do, and it has not been tested against a print.

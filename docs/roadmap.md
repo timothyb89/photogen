@@ -273,6 +273,12 @@ Open, waiting on the user:
   wide wells (`joint-wide.json`, 2.7)
   ([rear-lit prints](features/lithophane.md)).
 
+- Whether filament sets printed together share one black (2026-12-22).
+  They do, as the agent built it, so a level's set moves the ground's
+  plan: 72% of the ground's pixels on one photo for a black going from
+  5.8% to 4.7%. The alternative is each set planned against its own
+  black, with the shared one kept for the picture of the whole print
+  ([manual swaps](features/manual-swaps.md)).
 - The amaryllis after Panchroma Yellow and Red were charted (2026-12-18):
   print it again from the measurements
   (`out/calibrate-new/amaryllis-measured.3mf`, flower predicted at 6.0

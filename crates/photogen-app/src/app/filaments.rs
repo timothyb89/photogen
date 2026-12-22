@@ -186,8 +186,8 @@ pub(super) fn makers_figures_words() -> String {
 }
 
 /// What the screen says of each ranking, shown under the list.
-const SCORE_CAVEAT: &str = "The score is the mean color error over a small sample of the image (32 pixels on its long side), \
-    printed flat with no lightness fitting or smoothing. It runs lower than the plan's color error for the same set, \
+const SCORE_CAVEAT: &str = "The score is the mean color error over a thousand pixels picked evenly from the image at about \
+    a print's detail (256 pixels on its long side), printed flat with no lightness fitting or smoothing. It runs lower than the plan's color error for the same set, \
     so compare sets by it rather than reading it as the print's. \
     Sets resting on unmeasured filaments are less certain: their colors are estimated from the library's color and TD.";
 

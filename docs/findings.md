@@ -5162,9 +5162,130 @@ lower than a plan's color error; nothing was printed.
   different base (cyan under the subject, magenta under the ground). By
   this ranking a second set for the subject brings nothing on this photo
   that those four do not: 3.5 on the subject and 1.7 on the ground
-  account for the whole picture's 2.5.
+  account for the whole picture's 2.5. (Overturned the same day by the
+  entry below: the ranking judged a picture shrunk to 32 pixels, which
+  hides the subject's darks.)
 - Ten of the 26 are charted. The sets with Pastel Ice, Army Blue,
   Translucent Grey and Translucent Natural are ranked from library
   values, which have misled before (2026-12-10, 2026-12-18).
 
 Outputs are in `out/personal/pxl-0704/` (the mask and the three lists).
+
+## 2026-12-22: the ranking judged a shrunken picture, and a level's set moves the ground
+
+The same photo as the entry above, planned at 100 mm (250 x 188 px, flat,
+5 layers of 0.08 mm, the subject a level 1 mm up, `calibration.json`).
+Two things the user saw in the screen, both looked into. Every figure
+here is a prediction; nothing was printed.
+
+**The user's judgment.** The contrast on the subjects with the set
+ranked first (translucent cyan, yellow and magenta with Cotton White) is
+"unimpressive"; the set ranked third for the subject (Pastel Ice,
+Translucent Yellow, Army Blue, Translucent Magenta) "looks better,
+though not without flaws".
+
+**What the planner says of each set** (`simulate`; lightness is of the
+printable colors as seen, the two errors are mean color error against
+the source by level):
+
+| Filaments (base first) | Lightness | Black taken | Ground | Subject |
+|---|---|---|---|---|
+| Translucent Magenta, Cyan, Yellow, Cotton White, everywhere | 42-86 | 5.8% | 3.7 | 6.9 |
+| The same on a Translucent Cyan base | 44-87 | 4.7% | 3.8 | 6.7 |
+| The same on a Cotton White base | 57-93 | 5.8% | 7.3 | 10.9 |
+| The same on Cotton White with 10 layers | 47-93 | 4.9% | 4.4 | 7.0 |
+| Charcoal Black, Cotton White, Translucent Magenta, Yellow, everywhere | 10-86 | 4.7% | 3.8 | 6.3 |
+| Charcoal Black, Cotton White, Translucent Cyan, Yellow, everywhere | 10-86 | 4.7% | 5.4 | 6.7 |
+| Subject's own: Pastel Ice, Translucent Yellow, Army Blue, Translucent Magenta | 25-79 | 1.0% | 4.0 | 6.1 |
+| Subject's own: Cotton White, Translucent Cyan, Charcoal Black, Translucent Magenta | 10-93 | 4.7% | 3.4 | 6.4 |
+| Subject's own: Cotton White, Translucent Cyan, Charcoal Black, Panchroma Red | 24-93 | 3.5% | 3.5 | 6.6 |
+| Subject's own: Cotton White, Charcoal Black, Translucent Magenta, Yellow | 10-93 | 4.7% | 3.4 | 7.0 |
+| Subject's own: Cotton White, Translucent Cyan, Yellow, Charcoal Black | 10-93 | 4.7% | 3.4 | 7.0 |
+| Subject's own: Cotton White, Translucent Cyan, Army Blue, Polysonic Red | 25-93 | 1.0% | 4.0 | 6.3 |
+
+(The subject's own sets stand over a ground of the first row's four;
+their lightness is the subject's set's.)
+
+- The first set prints nothing dark. Five layers of translucent
+  filament, 0.4 mm, absorb too little: its darkest stack is a purple of
+  lightness 42, and ten layers reach only 47 on white. On the subject the
+  print as a calibrated photo would show it spans L* 44 to 82 (1st to
+  99th percentile, CIELAB), against 26 to 82 with Charcoal Black and 20
+  to 75 with Army Blue (by its library values).
+- The subject needs five filaments: a dark for glasses, straps and
+  shadow, cyan and white for a pale blue shirt, magenta for its flowers
+  and for skin, yellow for skin and a green cap. Each set of four gives
+  one up. In the predicted pictures (`sets-as-seen.png`, my reading)
+  the first row has brown glasses and an orange face; without yellow the
+  cap turns pale blue and the face pink; without cyan the shirt turns
+  gray. The user's choice keeps a dark, the cap's green and the skin, on
+  a pale blue base, at the cost of a paler shirt. The mean error
+  separates these by half a unit, so it does not say which loss matters.
+
+**Why the ranking put the first set first.** It judged the picture
+shrunk to 32 pixels on its long side, where glasses, straps and shadows
+are averaged into what surrounds them. The ranking's score for three
+sets on the subject, judged at larger sizes (a scratch program calling
+`suggest`):
+
+| Set | 32 px | 64 px | 128 px | 256 px |
+|---|---|---|---|---|
+| Translucent Cyan, Magenta, Yellow, Cotton White | 3.5 | 4.4 | 5.1 | 5.5 |
+| Charcoal Black, Cotton White, Translucent Magenta, Yellow | 5.1 | 5.3 | 5.4 | 5.5 |
+| Pastel Ice, Translucent Yellow, Army Blue, Translucent Magenta | 3.9 | 4.5 | 4.9 | 5.1 |
+
+At a print's detail the three change places, and the user's eye and the
+ranking agree. The ranking now reduces the picture to 256 pixels on its
+long side, about what a print holds, and judges 1,024 pixels picked
+evenly from it (`suggest::DETAIL_PX`). On this photo that gives 5.5, 5.6
+and 5.2 for the three sets, within 0.1 of judging every pixel, and ranks
+the 14,950 sets of four in 0.8 s, as before. Ranked again:
+
+- The subject: all of the best eight hold a dark filament (Charcoal
+  Black, Army Blue or Panchroma Black). First, at 4.9, Translucent Cyan,
+  Charcoal Black, Panchroma Red on Cotton White, and Translucent Cyan,
+  Army Blue, Polysonic Red on Cotton White; third, at 5.0, Translucent
+  Cyan, Charcoal Black, Translucent Magenta on Cotton White, which is
+  charted throughout and shares three filaments with the ground's set,
+  so one toolhead changes at the pause. The user's choice is seventh at
+  5.1. Differences of 0.1 are within what picking pixels changes.
+- The ground: translucent cyan, yellow and magenta with Cotton White on
+  a magenta base, 2.1, then sets at 2.3 to 2.4.
+- The whole picture: the same four at 3.6, level with Translucent
+  Yellow, Army Blue, Polysonic Grey on Cotton White.
+
+This overturns the entry above where it says a second set brings nothing
+on this photo: that was the 32-pixel ranking. The ground's best set and
+the subject's are different sets.
+
+**The ground changes when only the subject's set does.** Sets printed
+together are planned against one black, that of the set with the darkest
+plain tone (2026-12-17), and the ground's tones and colors are fitted as
+seen against it. Compared with the first row of the table, by the top
+five layers of each ground pixel clear of the subject's edge, and by the
+ground as a calibrated photo would show it (CIELAB):
+
+| Subject's own set | Black taken | Ground pixels planned differently | Ground's picture moves by |
+|---|---|---|---|
+| Translucent Cyan (base), Yellow, Cotton White, Magenta | 4.7% | 72% | 6.3 mean, 95% under 20.2 |
+| Pastel Ice (base), Translucent Yellow, Army Blue, Translucent Magenta | 1.0% | 91% | 8.5 mean, 95% under 20.8 |
+| The same with Army Blue as its base | 1.0% | 91% | 8.5 mean, 95% under 20.8 |
+
+- Between the last two, whose black is the same, 0.1% of the ground's
+  pixels differ. So it is the black taken that moves the ground, and a
+  change of base moves it when it changes that black, which is what the
+  user noticed.
+- A change of black from 5.8% to 4.7% of reflectance re-plans 72% of the
+  ground and moves its picture by 6.3: the same fragility next to black
+  as on the amaryllis (2026-12-18). The ground's four have no neutral
+  dark, so what is taken out of each channel decides how colored their
+  darks are judged to be.
+- Army Blue's 1.0% is the red channel of a saturated blue by library
+  values, not a black; the open question of what to take for black with
+  a saturated filament (optical model) applies between sets too.
+
+Whether a set should be planned against the other sets' black at all is
+the user's to decide; it is listed in the roadmap. Outputs are in
+`out/personal/pxl-0704/` (a folder for each plan, `sets-as-seen.png`,
+`sets-as-seen-2.png`, the new rankings, and the 32-pixel ones in
+`ranking-at-32px/`).
