@@ -363,7 +363,7 @@ for byte ([findings](../findings.md), 2026-12-20).
   darker. The model takes each column alone, as if its neighbours were
   like it, so it cannot see this. The planner now holds columns side by
   side to alike white, which takes such columns from 7.0% of that
-  picture to 0.14%; no print has shown yet that the specks are gone.
+  picture to 0.14%; in the print of 2026-12-22 dark specks cover 0.2% of the picture against 1.3% before.
 - Both prints keep about half of the predicted contrast in detail under
   0.8 mm and two thirds under 1.6 mm, camera blur included. The preview
   shows detail at full strength.
@@ -501,12 +501,13 @@ for byte ([findings](../findings.md), 2026-12-20).
 - [x] Offer rear-lit planning from the command line
 - [x] Offer rear-lit planning from the screen, through the same run as the command line
 - [x] Lift shade in a rear-lit plan from the shading map, kept to the subject by the subject mask (`rearlit --shading`, and the screen's shading map)
-- [ ] Print the pumpkin-patch photo with shade lifted and see whether its faces read
+- [x] Print the pumpkin-patch photo with shade lifted and see whether its faces read (printed 2026-12-22 at 0.2 mm with white held even as well; the faces are within 16% of their prediction in each channel and the user judges it substantially better)
 - [ ] Fit optics for one filament from backlit wells while the calibration's other filaments stay as they are
 - [x] Print a rear-lit panel and compare it with its prediction
 - [x] Print a second picture, one with faces in shade, and compare it with its prediction
 - [x] Keep columns that stand side by side alike in how much white they hold, so one tone is not made of thick white beside thin white under color (`--even-carrier`, "Even white")
-- [ ] Print the pumpkin-patch photo with white held even and see whether the specks are gone
+- [x] Print the pumpkin-patch photo with white held even and see whether the specks are gone (0.2% of the picture against 1.3%, in the same print)
+- [ ] Print one photo at 0.4 mm and 0.2 mm with the same settings otherwise, to see what the nozzle alone changes
 - [ ] Show in the preview how much fine detail a thick part of the print keeps
 - [ ] Plan for the light's fall-off toward a panel's edges, from a measurement of it that leaves the lens out
 - [ ] Tell stray light from the print's own light in dark parts: a print with a black mask over all but a dark patch

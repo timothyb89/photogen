@@ -5072,3 +5072,55 @@ boxes taken by eye on the plan. The three predictions side by side are
 `out/rearlit/pumpkin/rear-even-shade40.3mf`. In the predictions the
 shade of the cap on the man's face and the shaded side of the baby's
 are lighter and the sky keeps its blue (my reading of the pictures).
+
+## 2026-12-22: the pumpkin-patch photo printed again at 0.2 mm, white held even and shade lifted
+
+The user planned `pumpkin-patch.jpg` again in the screen's rear-lit mode
+and printed it through 0.2 mm nozzles: Cotton White, Translucent
+Magenta, Yellow and Cyan (in that order above the white), a shading map
+kept at 40% on the subject only, a frame of 3 mm in place of 6, and
+`calibration.json`. The file printed is `pumpkin-patch v2.3mf` in the
+user's pictures folder, with its lit preview beside it.
+
+**The user's judgment:** the result is substantially better than the
+first print of this photo, by more than they would expect from the
+finer nozzle alone.
+
+The comparison is by scratch scripts, from five exposures
+(`IMG_0873` to `IMG_0877`) joined, aligned to the exported preview and
+evened for the light's fall-off as before. A replan from the command
+line did not give the exported preview (the mask and the order of the
+colours differ), so each pixel's column was read out of the printed
+file's mesh and the exported preview taken as the prediction.
+Measurements from this one set of photos:
+
+| | First print (0.4 mm, 2026-12-21) | This print (0.2 mm) |
+|---|---|---|
+| Colour difference over about 1 mm, mean (95% within) | 4.3 (8.1) | 2.8 (5.0) |
+| Dark specks, share of the picture | 1.3% | 0.2% |
+| Fine contrast kept under 0.8, 1.6, 3.2 mm | 0.47, 0.60, 0.69 | 0.45, 0.58, 0.68 |
+| Tallest seventh, green measured over predicted | 1.9 | 1.6 |
+
+- The specks are all but gone. No column of this plan holds four layers
+  of white more than the middle of its surroundings (0.01%), against
+  7.0% of the first plan; the plan holds little white above the base at
+  all, 1.8 layers on average and 6 at most.
+- The faces are near their prediction: measured over predicted in red,
+  green and blue is 1.07, 1.03, 0.84 on the man's cheek (0.81 in red
+  and 1.20 in blue on the first print), 1.03, 1.02, 0.92 on the baby's
+  face and 1.00, 0.94, 1.04 on the woman's cheek. The boxes were placed
+  by eye on the plan.
+- Fine detail is softened as much as before at the same sizes on the
+  print, camera blur included, so the finer nozzle did not sharpen what
+  the plastic blurs. A column standing 0.2 mm or more above its
+  surroundings passes about twice the predicted green.
+- Dark parts are still lighter than predicted, by 1.26 in green at
+  1.8 to 2.2 mm and 1.6 above that.
+
+The print changed three things at once (white held even, shade lifted,
+the nozzle), so their shares cannot be told apart from it. The specks'
+going fits the white being held even, and the unchanged softening says
+the nozzle is not what made the faces read; that is my reading. The
+side by side is `out/rearlit/print3/compare.jpg` (prediction left,
+photo right), with crops in `crop-man.jpg`, `crop-baby.jpg` and
+`crop-woman.jpg`.
