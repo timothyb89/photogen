@@ -23,6 +23,9 @@ use super::*;
 use crate::host::LevelsOut;
 use crate::pick::{ForLevel, Kept, Target};
 use crate::pictures::level_color;
+use crate::ui::icon::Icon;
+use crate::ui::theme::{self, color};
+use crate::ui::{self, Kind, NumberField, Section};
 
 /// The tallest a level may be set, in mm.
 pub(super) const MAX_LEVEL_MM: f64 = 10.0;
@@ -59,6 +62,9 @@ pub(super) struct Row {
     /// Its own filaments, by label, with its base and those never on top;
     /// none chosen when it is planned with the print's.
     own: Choice,
+    /// Whether the panel offers its own filaments to choose, though none is
+    /// chosen yet: until one is, it is planned with the print's.
+    own_shown: bool,
 }
 
 impl Row {
@@ -80,10 +86,14 @@ pub(super) struct Levels {
     next_id: u64,
     /// Shows the picture of the levels once a plan with them arrives.
     show_when_planned: bool,
-    /// What the section last said, and whether it was a failure.
+    /// What the panel last said, and whether it was a failure.
     said: Option<(bool, String)>,
-    /// The level whose own filaments are being chosen, in a window.
-    choosing: Option<u64>,
+    /// The level whose details are shown under the list, by id. Not
+    /// remembered between runs.
+    selected: Option<u64>,
+    /// Opens the selected level's filaments and scrolls them into view the
+    /// next time the panel is drawn.
+    reveal: bool,
 }
 
 impl Levels {
@@ -135,11 +145,19 @@ impl Levels {
         self.next_id += 1;
         let height_mm = height_mm.clamp(0.0, MAX_LEVEL_MM);
         let own = Choice::default();
-        self.rows.push(Row { id: self.next_id, name, height_mm, mask, picked_within, pick: None, file, tint: None, own });
+        self.rows.push(Row { id: self.next_id, name, height_mm, mask, picked_within, pick: None, file, tint: None, own, own_shown: false });
+        // A level just made is the one the user works on next.
+        self.selected = Some(self.next_id);
     }
 
     fn position(&self, id: u64) -> Option<usize> {
         self.rows.iter().position(|r| r.id == id)
+    }
+
+    /// The selected level's place in the list: the first when the one
+    /// selected is gone, none when there are no levels.
+    fn selected_index(&self) -> Option<usize> {
+        self.selected.and_then(|id| self.position(id)).or_else(|| (!self.rows.is_empty()).then_some(0))
     }
 
     /// A name for a new level not already taken.
@@ -211,10 +229,40 @@ impl App {
         }
     }
 
+    /// Lays the level at `from` down at `to`, the levels between moving
+    /// up or down a place to make room, as dragging its row does.
+    pub fn move_level_to(&mut self, from: usize, to: usize) {
+        let count = self.levels.rows.len();
+        if from < count && to < count && from != to {
+            let row = self.levels.rows.remove(from);
+            self.levels.rows.insert(to, row);
+            self.rebuild_maps();
+        }
+    }
+
     pub fn remove_level(&mut self, index: usize) {
         if index < self.levels.rows.len() {
-            self.levels.rows.remove(index);
+            let row = self.levels.rows.remove(index);
+            // The selection passes to the level that takes its place in the
+            // list, or the one before it at the end.
+            if self.levels.selected == Some(row.id) {
+                let next = index.min(self.levels.rows.len().saturating_sub(1));
+                self.levels.selected = self.levels.rows.get(next).map(|r| r.id);
+            }
             self.rebuild_maps();
+        }
+    }
+
+    /// The place in the list of the level whose details are shown, bottom
+    /// first; none when there are no levels.
+    pub fn selected_level(&self) -> Option<usize> {
+        self.levels.selected_index()
+    }
+
+    /// Shows the details of the level at `index` under the list.
+    pub fn select_level(&mut self, index: usize) {
+        if let Some(row) = self.levels.rows.get(index) {
+            self.levels.selected = Some(row.id);
         }
     }
 
@@ -258,7 +306,7 @@ impl App {
             false => SUBJECT_LEVEL.to_string(),
             true => self.levels.new_name(),
         };
-        self.levels.said = Some((false, format!("Added the subject mask as the level {name}, {height:.2} mm up: give it filaments of its own with \"Its own…\" on its row")));
+        self.levels.said = Some((false, format!("Added the subject as the level {name}, {height:.2} mm up. Give it filaments of its own under Filaments below.")));
         self.levels.push(name, height, mask, picked_within, file);
         self.levels.show_when_planned = true;
         self.rebuild_maps();
@@ -346,7 +394,7 @@ impl App {
                     (row.mask, row.picked_within, row.pick, row.tint) = (mask, picked, None, None);
                     self.levels.said = Some((false, format!("Touched up {}", row.name)));
                 } else {
-                    let said = format!("{}'s mask is of another size than the photo, so what was picked is a level of its own", row.name);
+                    let said = format!("{}'s mask is not the size of the photo, so the pick became a new level.", row.name);
                     let (name, height) = (self.levels.new_name(), self.levels.new_height());
                     self.levels.push(name, height, mask, picked, None);
                     self.levels.said = Some((true, said));
@@ -355,7 +403,7 @@ impl App {
             // A new level, or one for a level removed while picking.
             _ => {
                 let (name, height) = (self.levels.new_name(), self.levels.new_height());
-                self.levels.said = Some((false, format!("Picked a new level, {height:.2} mm up: name it and set its height in the list")));
+                self.levels.said = Some((false, format!("Picked a new level, {height:.2} mm up. Name it and set its height below.")));
                 self.levels.push(name, height, mask, picked, None);
                 if let Some(row) = self.levels.rows.last_mut() {
                     row.pick = kept;
@@ -431,11 +479,11 @@ impl App {
         let count = self.settings.levels.len();
         if count > 0 {
             self.settings.levels.clear();
-            self.note(false, format!("The settings named {count} level(s), left out: levels come with their masks from a levels file"));
+            self.note(false, format!("Left out the {count} level(s) the settings named. Levels come with their masks, from a levels file."));
         }
     }
 
-    /// What the levels' heights cost in tool changes, in a sentence, and
+    /// What the levels' heights cost in tool changes, in words, and
     /// whether it is worth a warning: levels further apart than a stack of
     /// color layers put their colors in printed layers of their own.
     pub fn level_cost_words(&self) -> Option<(String, bool)> {
@@ -448,43 +496,68 @@ impl App {
         let layers = |mm: f64| (mm / config.layer_height_mm).round().max(0.0) as usize;
         let rises: Vec<usize> = std::iter::once(0).chain(self.levels.rows.iter().map(|r| layers(r.height_mm))).collect();
         let with_color = layers_with_color(&rises, stack);
-        let apart = format!(
-            "levels within {stack} layers ({:.2} mm) of each other share printed layers",
-            stack as f64 * config.layer_height_mm
-        );
-        let texture = if settings.texture_mm > 0.0 && self.depth.is_some() { "; texture spreads them further" } else { "" };
+        let texture = if settings.texture_mm > 0.0 && self.depth.is_some() { " Texture spreads the colors over more layers." } else { "" };
         if with_color == stack {
-            return Some((format!("Every level's colors lie in the same {stack} printed layers, so the levels add no tool changes{texture}."), false));
+            return Some((format!("Every level's colors lie in the same {stack} printed layers, so the levels add no tool changes.{texture}"), false));
         }
         let times = with_color as f64 / stack as f64;
+        let apart = stack as f64 * config.layer_height_mm;
         Some((
             format!(
-                "Colors lie in {with_color} printed layers instead of {stack}, so expect about {times:.1} times the tool changes \
-                 of this print without levels; {apart}{texture}."
+                "Colors lie in {with_color} printed layers instead of {stack}, so expect about {times:.1} times the tool changes. \
+                 Levels within {apart:.2} mm of each other share layers.{texture}"
             ),
             times >= 2.0,
         ))
     }
 
-    /// The levels' section, under the maps: the list, bottom first, with a
-    /// name, height, color and ways to change each, and what the heights
-    /// cost.
+    /// The Levels panel: what can be done with all the levels, the list of
+    /// them, bottom first, what they cost and what stops them printing as
+    /// asked, then the selected level's details and its filaments.
     pub(super) fn levels_section(&mut self, ui: &mut Ui) {
-        // Wrapped within the part of the panel in view: a wide row above
-        // (the cutout's) can make the panel's contents wider than it shows,
-        // and a refusal or a height to raise to cut off at the edge would
-        // not be read.
-        let in_view = ui.clip_rect().right() - ui.cursor().left() - 4.0;
-        ui.scope(|ui| {
-            if in_view > 100.0 && in_view < ui.available_width() {
-                ui.set_max_width(in_view);
-            }
-            self.levels_list(ui);
-        });
+        self.show_levels_when_planned();
+        let unavailable = self.host.why_no_model(ModelUse::Pick);
+        let free = self.making.is_none() && self.picking.is_none() && self.image.is_some() && unavailable.is_none();
+        let why_not = match (&unavailable, &self.image) {
+            (Some(why), _) => capitalize(why),
+            (_, None) => "Open an image first.".to_string(),
+            _ if self.making.is_some() => "One model runs at a time. Wait for it, or stop it.".to_string(),
+            _ => "Finish the picking in the middle first.".to_string(),
+        };
+        self.levels_actions(ui, free, &why_not);
+        if self.levels.rows.is_empty() {
+            ui::notice(ui, Kind::Next, "Pick an object in the photo to raise it to a level of its own.");
+            self.levels_said(ui);
+            return;
+        }
+        // Where a level stands too low for the printer to hold its colors'
+        // filaments beside those of the colors below it, the least height
+        // that clears them.
+        let count = self.levels.rows.len();
+        let least = if self.levels.any_own() { self.level_least_mm() } else { vec![None; count] };
+        let low: Vec<Option<f64>> = least.iter().enumerate().map(|(i, mm)| mm.filter(|&mm| self.too_low(i, mm))).collect();
+        let selected = self.levels.selected_index();
+        let mut asked = None;
+        self.levels_list(ui, selected, &low, &mut asked);
+        ui.add_space(ui.spacing().item_spacing.y);
+        ui::prop::toggle(
+            ui,
+            "Smooth edges",
+            "Prints each level's edge as a smooth curve, not in steps of a pixel, and the cutout's outline with it. \
+             The flat pictures here still show steps.",
+            &mut self.settings.smooth_outline,
+        )
+        .accessible_name("Smooth the levels' edges");
+        self.levels_notices(ui);
+        if let Some(i) = selected {
+            self.level_details(ui, i, free, &why_not, low[i], &mut asked);
+            self.level_filaments(ui, i, &mut asked);
+        }
+        self.answer_levels(asked);
     }
 
-    fn levels_list(&mut self, ui: &mut Ui) {
-        // The picture of the levels is shown once a plan with them is.
+    /// Shows the picture of the levels once a plan with them is made.
+    fn show_levels_when_planned(&mut self) {
         if self.levels.show_when_planned
             && let Some(shown) = &self.shown
             && shown.outcome.summary.pictures.has(Picture::Levels)
@@ -495,336 +568,468 @@ impl App {
                 self.left = Picture::Levels;
             }
         }
-        let unavailable = self.host.why_no_model(ModelUse::Pick);
-        let free = self.making.is_none() && self.picking.is_none() && self.image.is_some() && unavailable.is_none();
-        let why_not = match (&unavailable, &self.image) {
-            (Some(why), _) => capitalize(why),
-            (_, None) => "Open an image first".to_string(),
-            _ if self.making.is_some() => "One model runs at a time: wait for it, or stop it".to_string(),
-            _ => "Picking now, in the middle".to_string(),
-        };
-        let help = "Stand chosen objects, or parts of one, on flat sheets of their own height, as cut paper: \
-                    pick each by clicking it. They are laid down in order, a later one over an earlier one where they overlap. \
-                    With a depth map, each gets the texture's height over its own range of depth";
-        let mut asked: Option<(usize, Asked)> = None;
+    }
+
+    /// The panel's actions on all the levels: the two ways to make one, and
+    /// the files of levels in a menu.
+    fn levels_actions(&mut self, ui: &mut Ui, free: bool, why_not: &str) {
+        let none = self.levels.rows.is_empty();
         ui.horizontal(|ui| {
-            ui.label("Levels:").on_hover_text(help);
+            // With no levels yet, picking one is what the panel is for.
+            let words = "Pick a level…";
+            let button = if none && free { ui::button::primary(words) } else { egui::Button::new(words) };
             let pick = ui
-                .add_enabled(free, egui::Button::new("Pick a level…"))
-                .on_hover_text("Click an object in the photo to stand it on a level of its own, over those already here")
-                .on_disabled_hover_text(&why_not)
+                .add_enabled(free, button)
+                .on_hover_text("Raise an object to a level of its own by clicking it in the photo. It lies over the levels already here.")
+                .on_disabled_hover_text(why_not)
                 .accessible_name("Pick a new level by clicking an object");
             if pick.clicked() {
                 self.pick_level(ForLevel::New);
             }
-            let open = ui
-                .button("Open…")
-                .on_hover_text("Open a levels file, which takes the place of the levels here, or one object's mask as one more level")
-                .accessible_name("Open levels or a level's mask");
-            if open.clicked() {
-                self.host.pick(FileKind::Levels);
-            }
             let subject = ui
                 .add_enabled(self.mask.is_some(), egui::Button::new("Subject as a level"))
-                .on_hover_text(
-                    "Stand the subject mask (from \"Find\", \"Pick…\" or \"Open…\" above) on a level of its own, over those already here, \
-                     whether or not the print is cut out to it; then give it filaments of its own with \"Its own…\" on its row",
-                )
-                .on_disabled_hover_text("Find, pick or open a subject mask first, in the Subject mask row above")
+                .on_hover_text("Raise the subject mask to a level of its own, whether or not the print is cut out to it.")
+                .on_disabled_hover_text("Find, pick or open a subject mask in the Image panel first.")
                 .accessible_name("Add the subject mask as a level");
             if subject.clicked() {
                 self.subject_as_level();
             }
-            if !self.levels.rows.is_empty()
-                && ui
-                    .button("Save…")
-                    .on_hover_text("Write every level, with its name, height, mask and any filaments of its own, as one levels file, to open here again or plan with `photogen simulate --levels`")
-                    .accessible_name("Save the levels as a levels file")
-                    .clicked()
-            {
-                self.save_levels();
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let more = ui::button::icon(ui, Icon::More, "Open or save levels");
+                egui::Popup::menu(&more).show(|ui| {
+                    let open = ui
+                        .button("Open levels or a mask…")
+                        .on_hover_text("Open a levels file in place of these levels, or one mask as one more level.")
+                        .accessible_name("Open levels or a level's mask");
+                    if open.clicked() {
+                        self.host.pick(FileKind::Levels);
+                    }
+                    let save = ui
+                        .add_enabled(!none, egui::Button::new("Save the levels…"))
+                        .on_hover_text(
+                            "Save every level, with its name, height, mask and filaments, in one file. \
+                             Open it here again, or plan it with `photogen simulate --levels`.",
+                        )
+                        .on_disabled_hover_text("Make a level first.")
+                        .accessible_name("Save the levels as a levels file");
+                    if save.clicked() {
+                        self.save_levels();
+                    }
+                });
+            });
+        });
+    }
+
+    /// The levels, one row each, bottom first: its color, its name, any
+    /// filaments of its own, its height and its layers, the selected one
+    /// marked. Clicking a row selects it; dragging it lays the level down
+    /// at another place, over those before it and under those after.
+    fn levels_list(&self, ui: &mut Ui, selected: Option<usize>, low: &[Option<f64>], asked: &mut Option<Asked>) {
+        let layer_mm = self.job_settings().layer_height_mm;
+        let body = egui::TextStyle::Body.resolve(ui.style());
+        let small = theme::small_font();
+        let measure = |text: &str, font: &egui::FontId| ui.painter().layout_no_wrap(text.to_string(), font.clone(), color::TEXT).size().x;
+        // The columns, from the right: layers, then height, then the name
+        // in what is left after the level's color.
+        let inset = theme::PAD / 2.0;
+        let gap = theme::PAD;
+        let chip = theme::SMALL;
+        let dot = (theme::SMALL * 0.7).round();
+        let layers_width = measure("Layers", &small).max(measure("000", &body));
+        let height_width = measure("Height", &small).max(measure("10.00 mm", &body));
+        let width = ui.available_width();
+        let dragging = egui::DragAndDrop::payload::<Dragged>(ui.ctx()).map(|d| d.0);
+
+        ui.scope(|ui| {
+            // The rows touch, as the lines of one table.
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let (head, _) = ui.allocate_exact_size(vec2(width, ui::table::HEADING), Sense::hover());
+            let layers_right = head.right() - inset;
+            let height_right = layers_right - layers_width - gap;
+            let name_left = head.left() + inset + chip + gap;
+            let name_right = height_right - height_width - gap;
+            if ui.is_rect_visible(head) {
+                let painter = ui.painter();
+                let y = head.center().y;
+                painter.text(pos2(name_left, y), egui::Align2::LEFT_CENTER, "Level", small.clone(), color::WEAK);
+                painter.text(pos2(height_right, y), egui::Align2::RIGHT_CENTER, "Height", small.clone(), color::WEAK);
+                painter.text(pos2(layers_right, y), egui::Align2::RIGHT_CENTER, "Layers", small.clone(), color::WEAK);
+            }
+            for (i, row) in self.levels.rows.iter().enumerate() {
+                let number = i + 1;
+                let chosen = selected == Some(i);
+                let (rect, response) = ui.allocate_exact_size(vec2(width, ui::table::ROW), Sense::click_and_drag());
+                let label = format!("Level {number}: {}, {:.2} mm", row.name, row.height_mm);
+                response.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListItem, true, chosen, &label));
+                response.dnd_set_drag_payload(Dragged(i));
+                if ui.is_rect_visible(rect) {
+                    let painter = ui.painter();
+                    let radius = egui::CornerRadius::same(theme::RADIUS);
+                    let fill = match () {
+                        _ if chosen => Some(color::ACCENT_FILL),
+                        _ if dragging == Some(i) || (dragging.is_none() && response.hovered()) => Some(color::FIELD),
+                        _ if i % 2 == 1 => Some(color::STRIPE),
+                        _ => None,
+                    };
+                    if let Some(fill) = fill {
+                        painter.rect_filled(rect, radius, fill);
+                    }
+                    let y = rect.center().y;
+                    let [r, g, b] = level_color(number);
+                    let swatch = Rect::from_center_size(pos2(rect.left() + inset + chip / 2.0, y), vec2(chip, chip));
+                    painter.rect_filled(swatch, egui::CornerRadius::same(2), Color32::from_rgb(r, g, b));
+                    let ink = if chosen { color::STRONG } else { color::TEXT };
+                    // Its own filaments' colors, and a mark where it stands
+                    // too low for them, at the end of its name.
+                    let mut end = name_right;
+                    if low[i].is_some() {
+                        let at = pos2(end - dot / 2.0, y);
+                        let up = [at + vec2(0.0, -dot / 2.0), at + vec2(dot / 2.0, dot / 2.0 - 1.0), at + vec2(-dot / 2.0, dot / 2.0 - 1.0)];
+                        painter.add(egui::Shape::convex_polygon(up.to_vec(), color::WARN, egui::Stroke::NONE));
+                        end -= dot + gap / 2.0;
+                    }
+                    for c in self.own_colors(&row.own).iter().rev() {
+                        let at = Rect::from_center_size(pos2(end - dot / 2.0, y), vec2(dot, dot));
+                        painter.rect_filled(at, egui::CornerRadius::same(2), Color32::from_rgb(c[0], c[1], c[2]));
+                        end -= dot + 2.0;
+                    }
+                    let mut job = egui::text::LayoutJob::simple_singleline(row.name.clone(), body.clone(), ink);
+                    job.wrap = egui::text::TextWrapping::truncate_at_width((end - gap / 2.0 - name_left).max(0.0));
+                    let galley = painter.layout_job(job);
+                    painter.galley(pos2(name_left, y - galley.size().y / 2.0), galley, ink);
+                    painter.text(pos2(height_right, y), egui::Align2::RIGHT_CENTER, format!("{:.2} mm", row.height_mm), body.clone(), ink);
+                    let layers = if layer_mm > 0.0 { (row.height_mm / layer_mm).round().max(0.0) } else { 0.0 };
+                    painter.text(pos2(layers_right, y), egui::Align2::RIGHT_CENTER, format!("{layers}"), body.clone(), color::WEAK);
+                }
+                let response = match low[i] {
+                    Some(mm) => response.on_hover_text(format!("Too low for its own filaments. It clears the colors below from {mm:.2} mm.")),
+                    None => response,
+                };
+                if response.dragged() {
+                    ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+                }
+                if response.clicked() || response.drag_started() {
+                    *asked = Some(Asked::Select(i));
+                }
+                // Held over this row, the dragged one goes before it from
+                // its upper half and after it from its lower half.
+                let to = |from: usize| {
+                    let pointer = ui.ctx().pointer_interact_pos()?;
+                    let before = pointer.y < rect.center().y;
+                    let slot = if before { i } else { i + 1 };
+                    let to = if slot > from { slot - 1 } else { slot };
+                    Some((to, if before { rect.top() } else { rect.bottom() }))
+                };
+                if let Some(from) = response.dnd_hover_payload::<Dragged>()
+                    && let Some((to, y)) = to(from.0)
+                    && to != from.0
+                {
+                    ui.painter().hline(rect.x_range(), y, egui::Stroke::new(2.0, color::ACCENT));
+                }
+                if let Some(from) = response.dnd_release_payload::<Dragged>()
+                    && let Some((to, _)) = to(from.0)
+                    && to != from.0
+                {
+                    *asked = Some(Asked::MoveTo(from.0, to));
+                }
             }
         });
-        if self.levels.rows.is_empty() {
-            ui.weak("None. Pick an object to stand it on a level of its own.").on_hover_text(help);
-        }
-        if !self.levels.rows.is_empty() {
-            ui.checkbox(&mut self.settings.smooth_outline, "Smooth the levels' edges").on_hover_text(
-                "Print the cliff round each level as a curve, by moving it up to half a pixel, instead of as a wall with a step at every pixel. \
-                 The flat pictures here still show it in steps. A cutout's outline is smoothed or stepped with it",
-            );
-        }
-        if self.settings.mode != Mode::Flat && !self.levels.rows.is_empty() {
-            ui.colored_label(ui.visuals().warn_fg_color, "Left out in relief: a relief's height already carries its tones.");
-        }
-        let layer_mm = self.job_settings().layer_height_mm;
-        let crop = self.settings.crop;
-        let count = self.levels.rows.len();
-        // Where a level stands too low for the printer to hold its colors'
-        // filaments beside those of the colors below it, the least height
-        // that clears them.
-        let least = if self.levels.any_own() { self.level_least_mm() } else { vec![None; count] };
-        let low: Vec<Option<f64>> = least.iter().enumerate().map(|(i, mm)| mm.filter(|&mm| self.too_low(i, mm))).collect();
-        let swatches: Vec<Vec<([u8; 3], String)>> = self.levels.rows.iter().map(|r| self.own_swatches(&r.own)).collect();
-        let holder = self.settings.printer.holder();
-        for (i, row) in self.levels.rows.iter_mut().enumerate() {
-            let number = i + 1;
-            ui.horizontal(|ui| {
-                let [r, g, b] = level_color(number);
-                let (swatch, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
-                ui.painter().rect_filled(swatch, 2.0, Color32::from_rgb(r, g, b));
-                ui.add(egui::TextEdit::singleline(&mut row.name).desired_width(110.0))
-                    .on_hover_text("What the level is called in the statistics and in a levels file")
-                    .accessible_name(format!("Name of level {number}"));
-                ui.add(egui::DragValue::new(&mut row.height_mm).range(0.0..=MAX_LEVEL_MM).speed(0.02).fixed_decimals(2).suffix(" mm"))
-                    .on_hover_text("How far the level's sheet stands above the ground, in whole layers")
-                    .accessible_name(format!("Height of level {number} in mm"));
-                ui.weak(format!("{} layers", (row.height_mm / layer_mm).round().max(0.0)));
-                let remove = ui
-                    .add(egui::Button::new("Remove").small())
-                    .on_hover_text("Take this level away; the ground takes its place")
-                    .accessible_name(format!("Remove level {number}"));
-                if remove.clicked() {
-                    asked = Some((i, Asked::Remove));
-                }
-                if let Some(path) = &row.file {
-                    ui.weak("(opened)").on_hover_text(path.display().to_string());
-                }
-            });
-            ui.push_id(("level", row.id), |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    let mut button = |ui: &mut Ui, enabled: bool, words: &str, hover: &str, what: Asked| {
-                        let response = ui
-                            .add_enabled(enabled, egui::Button::new(words).small())
-                            .on_hover_text(hover)
-                            .accessible_name(format!("{words} level {number}"));
-                        if response.clicked() {
-                            asked = Some((i, what));
-                        }
-                    };
-                    button(ui, i > 0, "Earlier", "Lay it down before the one above it in the list, so that one lies over it", Asked::Earlier);
-                    button(ui, i + 1 < count, "Later", "Lay it down after the one below it in the list, so that it lies over that one", Asked::Later);
-                    let again = match row.pick {
-                        Some(_) => "Pick this level's object again, in place of its mask: the view opens with the clicks and strokes it was picked with",
-                        None => "Pick this level's object again, in place of its mask",
-                    };
-                    button(ui, free, "Pick again…", again, Asked::Again);
-                    button(
-                        ui,
-                        free,
-                        "Touch up…",
-                        "Keep its mask and add to it, by picking another object or part, or mend it with the brush: paint parts in or out by hand",
-                        Asked::Add,
-                    );
-                    button(ui, true, "Save…", "Write this level's mask as a PNG, the form `photogen simulate --level MASK:MM` reads", Asked::Save);
-                });
-                // Its filaments: the print's, or its own, and the way to
-                // choose them.
-                ui.horizontal_wrapped(|ui| {
-                    ui.weak("Filaments:").on_hover_text("What its colors are planned with: the print's, or its own, the base making its slab");
-                    if swatches[i].is_empty() {
-                        ui.weak("the print's");
-                    }
-                    for (color, name) in &swatches[i] {
-                        super::filaments::swatch(ui, *color);
-                        ui.weak(name);
-                    }
-                    let words = if swatches[i].is_empty() { "Its own…" } else { "Change…" };
-                    let choose = ui
-                        .add(egui::Button::new(words).small())
-                        .on_hover_text(format!(
-                            "Plan this level's colors with filaments of its own, in place of the print's: where it stands clear of the colors \
-                             below it, the print pauses there for them to be put in the {holder}s"
-                        ))
-                        .accessible_name(format!("Choose filaments of its own for level {number}"));
-                    if choose.clicked() {
-                        asked = Some((i, Asked::Filaments));
-                    }
-                });
-                if let Some(mm) = low[i] {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.colored_label(ui.visuals().warn_fg_color, format!("Too low: it stands clear of the colors below it from {mm:.2} mm"))
-                            .on_hover_text(format!(
-                                "Where its colors share printed layers with colors of other filaments, the {holder}s cannot hold them all at once. \
-                                 From this height they lie above those, and the print can pause between them"
-                            ));
-                        let raise = ui
-                            .add(egui::Button::new(format!("Raise to {mm:.2} mm")).small())
-                            .on_hover_text("Set its height to the least at which it stands clear")
-                            .accessible_name(format!("Raise level {number} to {mm:.2} mm"));
-                        if raise.clicked() {
-                            asked = Some((i, Asked::Raise(mm)));
-                        }
-                    });
-                }
-                if let Some(within) = row.picked_within
-                    && within != crop
-                {
-                    ui.colored_label(ui.visuals().warn_fg_color, "Picked within a different crop")
-                        .on_hover_text("Nothing outside the crop it was picked within is in its mask; picking it again within the new crop may fit it better");
-                }
-            });
-        }
-        if let Some((words, warn)) = self.level_cost_words() {
-            let color = if warn { ui.visuals().warn_fg_color } else { ui.visuals().weak_text_color() };
-            ui.add(egui::Label::new(RichText::new(words).color(color)).wrap()).on_hover_text(
-                "Tool changes happen in the printed layers that hold color. Each level's colors lie in the few layers just above it, \
-                 so levels further apart than that each take layers of their own, and the layers between, holding the base alone, need none",
-            );
+    }
+
+    /// What the panel says of all the levels: that this mode leaves them
+    /// out, what their heights cost, a refusal to plan them, and what was
+    /// last done.
+    fn levels_notices(&self, ui: &mut Ui) {
+        if self.settings.mode != Mode::Flat {
+            ui::notice(ui, Kind::Warning, "Only a flat print has levels. This one leaves them out.");
+        } else if let Some((words, warn)) = self.level_cost_words() {
+            ui::notice(ui, if warn { Kind::Warning } else { Kind::Note }, &words)
+                .on_hover_text("Tool changes happen in the layers that hold color. Levels far apart each need color layers of their own.");
         }
         // A refusal of levels with filaments of their own is said here too,
         // where the heights that would cure it are set, and in full.
         if self.levels.any_own()
             && let Some(error) = &self.plan_error
         {
-            ui.add(egui::Label::new(RichText::new(format!("Cannot plan this: {error}")).color(ui.visuals().error_fg_color)).wrap());
+            ui::notice(ui, Kind::Error, &format!("Cannot plan this: {error}"));
         }
+        self.levels_said(ui);
+    }
+
+    /// What was last done to the levels, or what failed.
+    fn levels_said(&self, ui: &mut Ui) {
         if let Some((error, said)) = &self.levels.said {
-            let color = if *error { ui.visuals().error_fg_color } else { ui.visuals().weak_text_color() };
-            ui.add(egui::Label::new(RichText::new(said).color(color)).wrap());
+            ui::notice(ui, if *error { Kind::Error } else { Kind::Done }, said);
         }
+    }
+
+    /// The level at `index`, selected: its name, height and place in the
+    /// order, where its mask came from, and what can be done with it.
+    /// `low` is the least height that clears the colors below it, where it
+    /// stands lower.
+    fn level_details(&mut self, ui: &mut Ui, index: usize, free: bool, why_not: &str, low: Option<f64>, asked: &mut Option<Asked>) {
+        let layer_mm = self.job_settings().layer_height_mm;
+        let crop = self.settings.crop;
+        let holder = self.settings.printer.holder().to_string();
+        let count = self.levels.rows.len();
+        let number = index + 1;
+        let body = egui::TextStyle::Body.resolve(ui.style());
+        let layers_width = ui.painter().layout_no_wrap("000 layers".to_string(), body, color::TEXT).size().x;
+        let row = &mut self.levels.rows[index];
+        let title = if row.name.trim().is_empty() { format!("Level {number}") } else { row.name.clone() };
+        let id = row.id;
+        ui.add_space(ui.spacing().item_spacing.y);
+        Section::new("level", &title).show(ui, |ui| {
+            ui.push_id(("level", id), |ui| {
+                ui::prop::row(ui, "Name", "Names the level in the statistics and in a levels file.", |ui| {
+                    ui.add(egui::TextEdit::singleline(&mut row.name).desired_width(f32::INFINITY)).accessible_name(format!("Name of level {number}"));
+                });
+                ui::prop::row(ui, "Height", "Raises the level above the ground by this much, in whole layers.", |ui| {
+                    let layers = if layer_mm > 0.0 { (row.height_mm / layer_mm).round().max(0.0) } else { 0.0 };
+                    let words = if layers == 1.0 { "1 layer".to_string() } else { format!("{layers} layers") };
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.add_sized([layers_width, theme::ROW], egui::Label::new(RichText::new(words).color(color::WEAK)).selectable(false));
+                        let mut field = NumberField::new(&mut row.height_mm, 0.0..=MAX_LEVEL_MM).suffix(" mm").decimals(2);
+                        if layer_mm > 0.0 {
+                            field = field.step(layer_mm);
+                        }
+                        ui.add(field).accessible_name(format!("Height of level {number} in mm"));
+                    });
+                });
+                if let Some(mm) = low {
+                    ui::prop::note(ui, Kind::Warning, "Too low for its filaments.");
+                    ui::prop::row(ui, "", "", |ui| {
+                        let raise = ui
+                            .button(format!("Raise to {mm:.2} mm"))
+                            .on_hover_text(format!(
+                                "Set the least height that clears the colors below. Any lower, its colors share layers with more filaments than the {holder}s hold."
+                            ))
+                            .accessible_name(format!("Raise level {number} to {mm:.2} mm"));
+                        if raise.clicked() {
+                            *asked = Some(Asked::Raise(index, mm));
+                        }
+                    });
+                }
+                ui::prop::row(ui, "Order", "Later levels lie over earlier ones where they overlap. Dragging a row of the list moves it too.", |ui| {
+                    ui.add_enabled_ui(index > 0, |ui| {
+                        let up = ui::button::icon(ui, Icon::Up, "Move earlier, under the level before it").accessible_name(format!("Earlier level {number}"));
+                        if up.clicked() {
+                            *asked = Some(Asked::Earlier(index));
+                        }
+                    });
+                    ui.add_enabled_ui(index + 1 < count, |ui| {
+                        let down = ui::button::icon(ui, Icon::Down, "Move later, over the level after it").accessible_name(format!("Later level {number}"));
+                        if down.clicked() {
+                            *asked = Some(Asked::Later(index));
+                        }
+                    });
+                    ui.add(egui::Label::new(RichText::new(format!("{number} of {count}")).color(color::WEAK)).selectable(false));
+                });
+                let (name, whole) = match &row.file {
+                    Some(path) => (Some(file_name(path)), Some(path.display().to_string())),
+                    None => (None, None),
+                };
+                ui::file::row(ui, "Mask", "", name.as_deref(), whole.as_deref(), "made here", |ui| {
+                    let save = ui
+                        .button("Save…")
+                        .on_hover_text("Save this level's mask as a PNG, for `photogen simulate --level MASK:MM`.")
+                        .accessible_name(format!("Save… level {number}"));
+                    if save.clicked() {
+                        *asked = Some(Asked::Save(index));
+                    }
+                });
+                if let Some(within) = row.picked_within
+                    && within != crop
+                {
+                    ui::prop::note(ui, Kind::Warning, "Picked within another crop. Pick it again to fit this one.");
+                }
+                ui.horizontal(|ui| {
+                    let again = match row.pick {
+                        Some(_) => "Pick this level's object again, in place of its mask. The view opens with the clicks and strokes it was picked with.",
+                        None => "Pick this level's object again, in place of its mask.",
+                    };
+                    let response = ui
+                        .add_enabled(free, egui::Button::new("Pick again…"))
+                        .on_hover_text(again)
+                        .on_disabled_hover_text(why_not)
+                        .accessible_name(format!("Pick again… level {number}"));
+                    if response.clicked() {
+                        *asked = Some(Asked::Again(index));
+                    }
+                    let response = ui
+                        .add_enabled(free, egui::Button::new("Touch up…"))
+                        .on_hover_text("Add another object or part to this level's mask, or paint parts in or out with the brush.")
+                        .on_disabled_hover_text(why_not)
+                        .accessible_name(format!("Touch up… level {number}"));
+                    if response.clicked() {
+                        *asked = Some(Asked::Add(index));
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let remove = ui.button("Remove").on_hover_text("Delete this level.").accessible_name(format!("Remove level {number}"));
+                        if remove.clicked() {
+                            *asked = Some(Asked::Remove(index));
+                        }
+                    });
+                });
+            });
+        });
+    }
+
+    /// The selected level's filaments: the print's, or its own, chosen from
+    /// the library as the print's are, with its base and those never on top.
+    fn level_filaments(&mut self, ui: &mut Ui, index: usize, asked: &mut Option<Asked>) {
+        let tools = self.settings.printer.filaments;
+        let holder = self.settings.printer.holder().to_string();
+        // Asked for from elsewhere, the section opens, and is scrolled to
+        // below.
+        let reveal = std::mem::take(&mut self.levels.reveal);
+        if reveal {
+            let id = ui.make_persistent_id(("section", "level filaments"));
+            let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true);
+            state.set_open(true);
+            state.store(ui.ctx());
+        }
+        let top = ui.cursor().top();
+        let row = &self.levels.rows[index];
+        let mut own = row.own_shown || !row.own.chosen.is_empty();
+        let mut chose = None;
+        Section::new("level filaments", "Filaments").show(ui, |ui| {
+            let choices = [
+                (false, "The print's", "Print this level with the print's filaments."),
+                (true, "Its own", "Print this level with filaments of its own, loaded at a pause."),
+            ];
+            if ui::prop::choice(ui, "Print with", "", &mut own, &choices) {
+                *asked = Some(Asked::Own(index, own));
+            }
+            if !own {
+                return;
+            }
+            ui::notice(
+                ui,
+                Kind::Note,
+                &format!(
+                    "Choose up to {tools}, one per {holder}, and the one that makes its base. \
+                     The print pauses to load them where this level clears the colors below."
+                ),
+            );
+            let suggest = ui
+                .add_enabled(self.image.is_some(), egui::Button::new("Suggest…"))
+                .on_hover_text("Rank sets of your filaments by how well they print this level.")
+                .on_disabled_hover_text("Open an image first.")
+                .accessible_name(format!("Suggest filaments for {}", row.name));
+            if suggest.clicked() {
+                *asked = Some(Asked::Suggest(index));
+            }
+            if row.own.chosen.is_empty() {
+                ui::notice(ui, Kind::Next, "Tick its filaments below. Until then it prints with the print's.");
+            }
+            match &self.library {
+                Some(library) => chose = choose_filaments(ui, library, &row.own, tools, None, true, &format!("{}: ", row.name)),
+                None => {
+                    ui::notice(ui, Kind::Note, "Reading the library…");
+                }
+            }
+        });
+        if reveal {
+            let shown = Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=ui.cursor().top());
+            ui.scroll_to_rect(shown, None);
+        }
+        if let Some(chose) = chose {
+            chose.apply(&mut self.levels.rows[index].own, tools);
+        }
+    }
+
+    /// Does what the panel was asked, once it is drawn.
+    fn answer_levels(&mut self, asked: Option<Asked>) {
+        let Some(asked) = asked else { return };
         match asked {
-            Some((i, Asked::Earlier)) => self.move_level(i, false),
-            Some((i, Asked::Later)) => self.move_level(i, true),
-            Some((i, Asked::Again)) => {
+            Asked::Select(i) => self.select_level(i),
+            Asked::MoveTo(from, to) => {
+                self.select_level(from);
+                self.move_level_to(from, to);
+            }
+            Asked::Earlier(i) => self.move_level(i, false),
+            Asked::Later(i) => self.move_level(i, true),
+            Asked::Again(i) => {
                 if let Some(id) = self.level_id(i) {
                     self.pick_level(ForLevel::Replace(id));
                 }
             }
-            Some((i, Asked::Add)) => {
+            Asked::Add(i) => {
                 if let Some(id) = self.level_id(i) {
                     self.pick_level(ForLevel::Add(id));
                 }
             }
-            Some((i, Asked::Save)) => self.save_level_mask(i),
-            Some((i, Asked::Remove)) => self.remove_level(i),
-            Some((i, Asked::Filaments)) => self.choose_level_filaments(i),
-            Some((i, Asked::Raise(mm))) => {
+            Asked::Save(i) => self.save_level_mask(i),
+            Asked::Remove(i) => self.remove_level(i),
+            Asked::Raise(i, mm) => {
                 if let Some(row) = self.levels.rows.get_mut(i) {
                     row.height_mm = mm.clamp(0.0, MAX_LEVEL_MM);
                 }
             }
-            None => {}
+            Asked::Own(i, true) => {
+                self.own_labels(i);
+                if let Some(row) = self.levels.rows.get_mut(i) {
+                    row.own_shown = true;
+                }
+            }
+            Asked::Own(i, false) => {
+                if let Some(row) = self.levels.rows.get_mut(i) {
+                    (row.own, row.own_shown) = (Choice::default(), false);
+                }
+            }
+            Asked::Suggest(i) => {
+                if let Some(id) = self.level_id(i) {
+                    self.open_level_suggestions(id);
+                }
+            }
         }
     }
 
-    /// The swatch and name of each of a level's own filaments, its base
-    /// marked; a name the library does not have, as it is.
-    fn own_swatches(&self, own: &Choice) -> Vec<([u8; 3], String)> {
+    /// The colors of a level's own filaments, in the order chosen; gray for
+    /// a name the library does not have.
+    fn own_colors(&self, own: &Choice) -> Vec<[u8; 3]> {
         own.chosen
             .iter()
-            .map(|label| {
-                let found = self.library.as_ref().and_then(|l| l.filaments.iter().find(|f| f.label() == *label));
-                let (color, name) = found.map_or(([128, 128, 128], label.clone()), |f| (f.color, f.name.clone()));
-                (color, if own.is_base(label) { format!("{name} (base)") } else { name })
-            })
+            .map(|label| self.library.as_ref().and_then(|l| l.filaments.iter().find(|f| f.label() == *label)).map_or([128, 128, 128], |f| f.color))
             .collect()
     }
 
-    /// Opens the window that chooses the own filaments of the level at
-    /// `index`.
+    /// Makes the names of the own filaments of the level at `index`, as a
+    /// levels file opened before the library was read gave them, the
+    /// library's labels, so that its list shows them chosen.
+    fn own_labels(&mut self, index: usize) {
+        if let Some(set) = self.levels.rows.get(index).and_then(Row::own_set) {
+            let own = self.own_choice(set);
+            self.levels.rows[index].own = own;
+        }
+    }
+
+    /// Shows the own filaments of the level at `index` to choose: the level
+    /// is selected, the dock opens on the levels, and its filaments are
+    /// offered and scrolled into view.
     pub fn choose_level_filaments(&mut self, index: usize) {
         let Some(id) = self.level_id(index) else { return };
-        // Names opened before the library was read become its labels now.
-        if let Some(row) = self.levels.rows.get(index) {
-            let set = row.own_set();
-            if let Some(set) = set {
-                let own = self.own_choice(set);
-                self.levels.rows[index].own = own;
-            }
-        }
-        self.levels.choosing = Some(id);
+        self.own_labels(index);
+        self.levels.rows[index].own_shown = true;
+        self.levels.selected = Some(id);
+        self.levels.reveal = true;
+        self.dock = Some(Dock::Levels);
     }
 
-    /// Closes the window that chooses a level's own filaments.
+    /// Shows each level's filaments as they are planned: one with none of
+    /// its own chosen shows the print's again.
     pub fn close_level_filaments(&mut self) {
-        self.levels.choosing = None;
+        self.levels.reveal = false;
+        for row in &mut self.levels.rows {
+            row.own_shown = false;
+        }
     }
 
-    /// The window in which one level's own filaments are chosen from the
-    /// library, as the print's are, with its base and those never on top.
-    pub(super) fn level_filaments_window(&mut self, ctx: &egui::Context) {
-        let Some(id) = self.levels.choosing else { return };
-        let Some(index) = self.levels.position(id) else {
-            self.levels.choosing = None;
-            return;
-        };
-        let least = self.level_least_mm().get(index).copied().flatten().filter(|&mm| self.too_low(index, mm));
-        let printer = self.settings.printer.clone();
-        let tools = printer.filaments;
-        let name = self.levels.rows[index].name.clone();
-        let mut open = true;
-        let mut asked = None;
-        let mut raise = false;
-        let mut suggest = false;
-        let mut clear = false;
-        egui::Window::new(format!("Filaments of {name}"))
-            .id(egui::Id::unique(("level filaments", id)))
-            .open(&mut open)
-            .collapsible(false)
-            .default_width(460.0)
-            .max_height(ctx.content_rect().height() - 140.0)
-            .default_pos(ctx.content_rect().left_top() + vec2(self.left_width + 30.0, 90.0))
-            .show(ctx, |ui| {
-                ui.add(
-                    egui::Label::new(format!(
-                        "Plan this level's colors with filaments of its own, in place of the print's: up to {tools}, one per {} of the {}. \
-                         The base makes the slab its colors lie on. Where it stands clear of the colors below it, the print pauses there \
-                         for these to be put in; the export says what to change, and when.",
-                        printer.holder(),
-                        printer.name
-                    ))
-                    .wrap(),
-                );
-                ui.horizontal(|ui| {
-                    let ranks = ui
-                        .add_enabled(self.image.is_some(), egui::Button::new("Suggest…"))
-                        .on_hover_text("Rank sets of your filaments by how closely they would print this level's part of the picture")
-                        .on_disabled_hover_text("Open an image to have filaments suggested for it")
-                        .accessible_name(format!("Suggest filaments for {name}"));
-                    suggest = ranks.clicked();
-                    let own = !self.levels.rows[index].own.chosen.is_empty();
-                    clear = ui
-                        .add_enabled(own, egui::Button::new("Use the print's filaments"))
-                        .on_hover_text("Plan this level with the print's filaments, as a level without its own is")
-                        .accessible_name(format!("Plan {name} with the print's filaments"))
-                        .clicked();
-                });
-                if self.levels.rows[index].own.chosen.is_empty() {
-                    ui.weak("None chosen: it is planned with the print's filaments.");
-                }
-                if let Some(mm) = least {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.colored_label(ui.visuals().warn_fg_color, format!("At its height its colors share printed layers with others: it stands clear from {mm:.2} mm"));
-                        raise = ui.button(format!("Raise to {mm:.2} mm")).accessible_name(format!("Raise {name} to {mm:.2} mm")).clicked();
-                    });
-                }
-                ui.separator();
-                let Some(library) = &self.library else {
-                    ui.weak("Reading the library…");
-                    return;
-                };
-                egui::ScrollArea::vertical().id_salt(("level filaments", id)).show(ui, |ui| {
-                    asked = choose_filaments(ui, library, &self.levels.rows[index].own, tools, None, true, &format!("{name}: "));
-                });
-            });
-        let row = &mut self.levels.rows[index];
-        if let Some(asked) = asked {
-            asked.apply(&mut row.own, tools);
-        }
-        if clear {
-            row.own = Choice::default();
-        }
-        if let Some(mm) = least.filter(|_| raise) {
-            row.height_mm = mm.clamp(0.0, MAX_LEVEL_MM);
-        }
-        if suggest {
-            self.open_level_suggestions(id);
-        }
-        if !open {
-            self.levels.choosing = None;
-        }
-    }
+    /// Drawn with the screen's floating windows every frame. A level's own
+    /// filaments are chosen in the Levels panel, so there is no window to
+    /// draw.
+    pub(super) fn level_filaments_window(&mut self, _ctx: &egui::Context) {}
 
     /// The name and mask of a level, and its own filaments, by its id.
     pub(super) fn level_parts(&self, id: u64) -> Option<(&str, &SubjectMask, &Choice)> {
@@ -861,18 +1066,27 @@ impl App {
     }
 }
 
-/// What a button on a level's row asked for, done once drawing is over.
+/// What the panel was asked to do, with the place in the list of the level
+/// it was asked of, done once drawing is over.
 enum Asked {
-    Earlier,
-    Later,
-    Again,
-    Add,
-    Save,
-    Remove,
-    Filaments,
+    Select(usize),
+    /// From one place to another, by dragging its row.
+    MoveTo(usize, usize),
+    Earlier(usize),
+    Later(usize),
+    Again(usize),
+    Add(usize),
+    Save(usize),
+    Remove(usize),
     /// To the least height, in mm, at which it stands clear.
-    Raise(f64),
+    Raise(usize, f64),
+    /// With filaments of its own, or the print's.
+    Own(usize, bool),
+    Suggest(usize),
 }
+
+/// The place in the list of the level whose row is being dragged.
+struct Dragged(usize);
 
 /// What a level made from the subject mask is called.
 const SUBJECT_LEVEL: &str = "Subject";
@@ -1235,6 +1449,189 @@ mod tests {
         frame(&ctx, &mut app, 5.0);
         frame(&ctx, &mut app, 6.0);
         assert!(calls.borrow().suggestions.last().unwrap().options.keep.is_none());
+    }
+
+    /// The names of the levels on screen, bottom first.
+    fn names(app: &App) -> Vec<String> {
+        app.levels_on_screen().into_iter().map(|l| l.name).collect()
+    }
+
+    /// A level of `name` 1 mm up over the left half of the picture.
+    fn level(name: &str) -> SavedLevel {
+        SavedLevel::new(name, 1.0, mask(60, 45, |x, _| x < 30))
+    }
+
+    #[test]
+    fn a_level_made_is_selected_and_the_selection_stays_with_it_as_it_moves() {
+        let (ctx, mut app, calls) = started();
+        frame(&ctx, &mut app, 0.0);
+        assert_eq!(app.selected_level(), None);
+        answer(&calls, Event::Levels { path: "levels.json".into(), levels: vec![level("ground"), level("leaf"), level("frog")] });
+        frame(&ctx, &mut app, 0.1);
+        assert_eq!(app.selected_level(), Some(2), "the last level opened is selected");
+        // Moved, by a button or by dragging, it stays selected.
+        app.select_level(0);
+        app.move_level(0, true);
+        assert_eq!((names(&app), app.selected_level()), (vec!["leaf".into(), "ground".into(), "frog".into()], Some(1)));
+        app.move_level_to(1, 2);
+        assert_eq!((names(&app), app.selected_level()), (vec!["leaf".into(), "frog".into(), "ground".into()], Some(2)));
+        // Removed, the selection passes to the level that takes its place,
+        // or to the one before it at the end of the list.
+        app.remove_level(2);
+        assert_eq!(app.selected_level(), Some(1));
+        app.select_level(0);
+        app.remove_level(0);
+        assert_eq!((names(&app), app.selected_level()), (vec!["frog".into()], Some(0)));
+        // A mask opened as one more level is selected.
+        answer(&calls, Event::Levels { path: "stone.png".into(), levels: vec![level("stone")] });
+        frame(&ctx, &mut app, 0.2);
+        assert_eq!(app.selected_level(), Some(1));
+        app.remove_level(1);
+        app.remove_level(0);
+        assert_eq!(app.selected_level(), None);
+    }
+
+    /// The screen started as `started` starts it, with red and blue in its
+    /// library too, and the levels `levels` opened, in a window to be
+    /// driven with the pointer.
+    fn screen_with(levels: Vec<SavedLevel>) -> egui_kittest::Harness<'static, App> {
+        let (_, app, calls) = started();
+        answer(&calls, super::super::tests::own_library(crate::report::tests::six()));
+        let mut harness = egui_kittest::Harness::builder().with_size(vec2(1600.0, 1000.0)).build_ui_state(|ui, app: &mut App| app.show(ui), app);
+        harness.run_steps(2);
+        answer(&calls, Event::Levels { path: "levels.json".into(), levels });
+        harness.run_steps(3);
+        assert_eq!(harness.state().dock(), Some(Dock::Levels));
+        harness
+    }
+
+    #[test]
+    fn clicking_a_row_selects_its_level_and_dragging_it_lays_it_down_elsewhere() {
+        use egui_kittest::kittest::Queryable;
+        let mut harness = screen_with(vec![level("leaf"), level("frog"), level("top")]);
+        assert_eq!(harness.state().selected_level(), Some(2));
+        harness.get_by_label("Level 1: leaf, 1.00 mm").click();
+        harness.run_steps(2);
+        assert_eq!(harness.state().selected_level(), Some(0));
+        assert!(harness.query_by_label("Name of level 1").is_some(), "the leaf's details are under the list");
+        assert!(harness.query_by_label("Name of level 3").is_none(), "and no other level's");
+
+        // The top level dragged from the foot of the list over the upper
+        // half of the first row is laid down first, and selected.
+        let from = harness.get_by_label("Level 3: top, 1.00 mm").rect().center();
+        let first = harness.get_by_label("Level 1: leaf, 1.00 mm").rect();
+        let to = pos2(first.center().x, first.top() + 3.0);
+        harness.hover_at(from);
+        harness.drag_at(from);
+        harness.step();
+        for step in 1..=10 {
+            harness.hover_at(from.lerp(to, step as f32 / 10.0));
+            harness.step();
+        }
+        harness.drop_at(to);
+        harness.run_steps(2);
+        assert_eq!(names(harness.state()), ["top", "leaf", "frog"]);
+        assert_eq!(harness.state().selected_level(), Some(0));
+
+        // Its buttons move it a place at a time.
+        harness.get_by_label("Later level 1").click();
+        harness.run_steps(2);
+        assert_eq!(names(harness.state()), ["leaf", "top", "frog"]);
+        assert_eq!(harness.state().selected_level(), Some(1));
+        harness.get_by_label("Earlier level 2").click();
+        harness.run_steps(2);
+        assert_eq!(names(harness.state()), ["top", "leaf", "frog"]);
+    }
+
+    #[test]
+    fn a_levels_own_filaments_are_chosen_in_the_dock() {
+        use egui_kittest::kittest::Queryable;
+        let mut harness = screen_with(vec![level("top")]);
+        let tick = "Tick its filaments below. Until then it prints with the print's.";
+        assert!(harness.query_by_label(tick).is_none(), "planned with the print's, no list is shown");
+        // Switched to its own, the list is in the dock; until one is ticked
+        // the level is planned with the print's.
+        harness.get_by_label("Its own").click();
+        harness.run_steps(2);
+        assert!(harness.query_by_label(tick).is_some());
+        assert!(harness.state().levels_on_screen()[0].filaments.is_none());
+        // Chosen in the dock, the base is the level's own.
+        harness.state_mut().set_level_filaments(0, &["Test Red", "Test Blue"], None);
+        harness.run_steps(2);
+        harness.get_by_label("top: Blue makes the base").click();
+        harness.run_steps(2);
+        let own = harness.state().levels_on_screen()[0].filaments.clone().expect("its own");
+        assert_eq!((own.filaments, own.base.as_deref()), (vec!["Test Red".to_string(), "Test Blue".to_string()], Some("Test Blue")));
+        // The print's again.
+        harness.get_by_label("The print's").click();
+        harness.run_steps(2);
+        assert!(harness.state().levels_on_screen()[0].filaments.is_none());
+        assert!(harness.query_by_label(tick).is_none());
+
+        // Asked for from elsewhere, the level's filaments open in the dock,
+        // on the levels though it showed the statistics, and no window opens.
+        harness.state_mut().set_statistics_open(true);
+        harness.run_steps(2);
+        harness.state_mut().choose_level_filaments(0);
+        harness.run_steps(3);
+        assert_eq!(harness.state().dock(), Some(Dock::Levels));
+        assert!(harness.query_by_label(tick).is_some());
+        assert!(harness.query_by_label("Filaments of top").is_none());
+        harness.state_mut().close_level_filaments();
+        harness.run_steps(2);
+        assert!(harness.query_by_label(tick).is_none());
+    }
+
+    /// The Levels panel drawn, to be looked at: empty, then with four
+    /// levels, one with a long name and one with filaments of its own that
+    /// stands too low for them, its filaments open; each in a dock of the
+    /// default width and dragged to its narrowest. Saved in
+    /// `out/ui/levels/`.
+    #[test]
+    #[ignore = "draws pictures to look at; run it by name"]
+    fn pictures_of_the_panel() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../out/ui/levels");
+        std::fs::create_dir_all(&dir).unwrap();
+        for narrow in [false, true] {
+            let (_, app, calls) = started();
+            answer(&calls, super::super::tests::own_library(crate::report::tests::six()));
+            let mut harness = egui_kittest::Harness::builder().with_size(vec2(1280.0, 800.0)).wgpu().build_ui_state(|ui, app: &mut App| app.show(ui), app);
+            harness.run_steps(2);
+            harness.state_mut().set_levels_open(true);
+            harness.run_steps(2);
+            if narrow {
+                // The dock, the rightmost panel, made as narrow as it goes.
+                use egui_kittest::kittest::Queryable;
+                for _ in 0..4 {
+                    let edges = harness.get_all_by_label("Resize panel").collect::<Vec<_>>();
+                    let dock = edges.into_iter().max_by(|a, b| a.rect().left().total_cmp(&b.rect().left())).expect("the dock's edge");
+                    dock.decrement_accesskit();
+                    harness.run_steps(2);
+                }
+            }
+            let width = if narrow { "narrow" } else { "default" };
+            let save = |harness: &mut egui_kittest::Harness<'_, App>, name: &str| {
+                let path = dir.join(format!("{name}-{width}.png"));
+                harness.render().expect("drawn").save(&path).unwrap();
+                println!("wrote {}", path.display());
+            };
+            save(&mut harness, "empty");
+            let mut stone = level("the stone at the back of the pond, behind the reeds");
+            stone.height_mm = 0.4;
+            answer(&calls, Event::Levels { path: "levels.json".into(), levels: vec![stone, level("leaf"), level("frog"), level("eye")] });
+            harness.run_steps(3);
+            let app = harness.state_mut();
+            app.set_level(1, "leaf", 1.04);
+            app.set_level(2, "frog", 0.24);
+            app.set_level(3, "eye", 2.4);
+            app.set_level_filaments(2, &["Test White", "Test Red", "Test Blue"], Some("Test Red"));
+            app.select_level(1);
+            harness.run_steps(4);
+            save(&mut harness, "list");
+            harness.state_mut().choose_level_filaments(2);
+            harness.run_steps(6);
+            save(&mut harness, "own");
+        }
     }
 
     /// A leaf in the middle of the picture and a frog over its left half.
