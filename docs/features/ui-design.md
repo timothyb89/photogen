@@ -289,10 +289,10 @@ Foundation
 
 Panels
 
-- [ ] The Image panel is the photo and its maps, four rows
+- [x] The Image panel is the photo and its maps, four rows
 - [x] The cutout's controls are a section of Settings
-- [ ] Settings is grouped into folding sections
-- [ ] No row is built by hand: every setting is a property row
+- [x] Settings is grouped into folding sections
+- [x] No row is built by hand: every setting is a property row
 - [x] The Filaments panel lists the chosen filaments first, in tool order
 - [ ] With a mask and a level at 1600 x 1000, the chosen filaments and the first Settings section are all in view
 

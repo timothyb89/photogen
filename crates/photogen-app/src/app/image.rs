@@ -1,224 +1,251 @@
-//! The Image panel: the photo, its maps, the cutout's controls under a
-//! subject mask, and the levels.
+//! The Image panel: the photo and its three maps, a row each; and the
+//! cutout's rows, which the Settings panel shows under a subject mask.
 
+use super::settings::number;
 use super::*;
+use crate::ui::{self, Kind, prop};
+
+/// What the photo's row is for.
+const PHOTO_HELP: &str = "The photo the print is made from";
 
 impl App {
-    /// The buttons in the Image panel's heading, from the right.
+    /// The buttons in the Image panel's heading, from the right. Every
+    /// action of the panel is on the row of the file it acts on.
     pub(super) fn image_actions(&mut self, _ui: &mut Ui) {}
 
-    /// The Image panel: the image and its maps.
+    /// The Image panel: the photo, then its depth map, shading map and
+    /// subject mask.
     pub(super) fn image_panel(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            if ui.button("Open…").on_hover_text(OPEN_HELP).accessible_name("Open an image").clicked() {
-                self.host.pick(FileKind::Image);
-            }
-            match &self.image {
-                Some((path, image)) => {
-                    ui.weak(format!("{} x {} px", image.width, image.height));
-                    ui.add(egui::Label::new(file_name(path)).truncate()).on_hover_text(path.display().to_string());
-                }
-                None => {
-                    ui.weak("none");
-                }
-            }
+        let name = self.image.as_ref().map(|(path, image)| {
+            (file_name(path), format!("{}\n{} × {} px", path.display(), image.width, image.height))
         });
+        let mut open = false;
+        ui::file::row(ui, "Photo", PHOTO_HELP, name.as_ref().map(|n| n.0.as_str()), name.as_ref().map(|n| n.1.as_str()), "none", |ui| {
+            open = ui.button("Open…").on_hover_text(OPEN_HELP).accessible_name("Open an image").clicked();
+        });
+        if open {
+            self.host.pick(FileKind::Image);
+        }
         self.map_rows(ui);
     }
 
-    /// The cutout's controls, a section of the settings that a subject
-    /// mask brings.
+    /// The cutout's rows, in the Cutout section of the settings, which a
+    /// subject mask brings and whose heading turns the cutout on. Rows for
+    /// a way of hanging the piece show only while it hangs that way.
     pub(super) fn cutout_controls(&mut self, ui: &mut Ui) {
         let mut place = None;
         // Widths the nozzle cannot print, or prints as one fragile line,
-        // noted on a row of their own under their controls, the sentence
-        // saying why on hovering.
+        // noted under their rows, the sentence saying why on hovering.
         let warnings = width_warnings(&self.settings);
         let thin_tab = self.shown.as_ref().and_then(|shown| shown.outcome.summary.report.tab_warning.clone());
-        let note = |ui: &mut Ui, whats: &[Width]| {
+        let notes = |ui: &mut Ui, whats: &[Width]| {
             for warning in warnings.iter().filter(|w| whats.contains(&w.what)) {
-                ui.label("");
-                ui.colored_label(ui.visuals().warn_fg_color, &warning.short).on_hover_text(&warning.words);
-                ui.end_row();
+                warning_row(ui, &warning.short, &warning.words);
             }
         };
         let s = &mut self.settings;
-        ui.checkbox(&mut s.cutout, "Cut the print to the subject's outline").on_hover_text(
-            "Print only the subject, cut to its outline, as the subject mask gives it; nothing is printed elsewhere, not even the base",
-        );
-        ui.add_enabled_ui(s.cutout, |ui| {
-            ui.checkbox(&mut s.fit_to_subject, "Size the print by the subject").on_hover_text(
-                "Crop the print to the subject and its border, so that the printed width is the piece's own and not the whole image's",
-            );
-            ui.checkbox(&mut s.smooth_outline, "Smooth the printed outline").on_hover_text(
-                "Print the outline as a curve, by moving it up to half a pixel, instead of in pixel-sized steps. \
-                 The pictures here still show it in steps. The edges of levels are smoothed or stepped with it",
-            );
-            egui::Grid::new("cutout").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
-                ui.label("Narrowest part").on_hover_text(
-                    "Parts of the outline narrower than this, in mm, are dropped, since they would not print or would snap off",
-                );
-                ui.add(slider(&mut s.cutout_min_width_mm, 0.0..=5.0).suffix(" mm").step_by(0.1).max_decimals(2))
-                    .accessible_name("Narrowest part of the outline kept, in mm");
-                ui.end_row();
+        let help = "Crop the print to the subject and its border, so that the printed width is the piece's own";
+        prop::toggle(ui, "Size by subject", help, &mut s.fit_to_subject);
+        let help = "Print the outline, and the edges of levels, as curves instead of pixel steps. The pictures here still show the steps";
+        prop::toggle(ui, "Smooth outline", help, &mut s.smooth_outline);
+        let help = "Drop parts of the outline narrower than this, which would not print or would snap off";
+        number(ui, "Narrowest part", help, &mut s.cutout_min_width_mm, 0.0..=5.0, |f| f.suffix(" mm").step(0.1))
+            .accessible_name("Narrowest part of the outline kept, in mm");
+        let help = "Put a border of one filament round the subject, as on a sticker. 0 turns it off";
+        number(ui, "Border", help, &mut s.border_mm, 0.0..=5.0, |f| f.suffix(" mm").step(0.1)).accessible_name("Border width in mm");
+        notes(ui, &[Width::Border]);
 
-                ui.label("Border").on_hover_text("Width in mm of a border of one filament around the subject, as a sticker has. 0 for none");
-                ui.add(slider(&mut s.border_mm, 0.0..=5.0).suffix(" mm").step_by(0.1).max_decimals(2))
-                    .accessible_name("Border width in mm");
-                ui.end_row();
-                note(ui, &[Width::Border]);
+        // The border's own rows stay in place, greyed, while there is no
+        // border, so that the rows under them do not jump as it is dragged
+        // to 0 and back.
+        let mut picked = None;
+        ui.add_enabled_ui(s.border_mm > 0.0, |ui| {
+            let help = "Choose which of the chosen filaments prints the border. Auto takes the lightest neutral one";
+            let lightest = "Auto: the lightest";
+            let current = self.choice.border().map(str::to_string);
+            prop::row(ui, "Border filament", help, |ui| {
+                egui::ComboBox::from_id_salt("border filament")
+                    .selected_text(current.as_deref().unwrap_or(lightest))
+                    .width(ui.available_width())
+                    .show_ui(ui, |ui| {
+                        if ui.selectable_label(current.is_none(), lightest).clicked() {
+                            picked = Some(None);
+                        }
+                        for label in &self.choice.chosen {
+                            if ui.selectable_label(current.as_deref() == Some(label), label).clicked() {
+                                picked = Some(Some(label.clone()));
+                            }
+                        }
+                    })
+                    .response
+                    .accessible_name("Border filament");
+            });
+            let heights = [
+                (BorderHeight::Follow, "Follow", "Rise and fall with the subject beside it, ramping gently where the subject steps"),
+                (BorderHeight::Level, "Level", "Stand at one height all the way round"),
+            ];
+            let help = "Choose whether the border of a textured or relief cutout follows the subject's height or stands level";
+            prop::choice(ui, "Border height", help, &mut s.border_height, &heights);
+            let help = "Raise the border by this share of the subject's rise. 1 matches the subject, above 1 stands proud as a lip, 0 as on a level print";
+            number(ui, "Border rise", help, &mut s.border_rise, 0.0..=1.5, |f| f.suffix(" ×").step(0.05))
+                .accessible_name("Border rise, as a share of the subject's");
+        });
+        if let Some(picked) = picked {
+            self.choice.set_border(picked.as_deref());
+        }
+        let s = &mut self.settings;
 
-                ui.label("Border filament").on_hover_text("Which of the chosen filaments makes the border");
-                let lightest = "lightest (the planner's choice)";
-                let current = self.choice.border().map(str::to_string);
-                let shown = current.as_deref().map_or(lightest, |label| label);
-                let mut picked = None;
-                ui.add_enabled_ui(s.border_mm > 0.0, |ui| {
-                    egui::ComboBox::new("border filament", "")
-                        .selected_text(shown)
-                        .show_ui(ui, |ui| {
-                            if ui.selectable_label(current.is_none(), lightest).clicked() {
-                                picked = Some(None);
-                            }
-                            for label in &self.choice.chosen {
-                                if ui.selectable_label(current.as_deref() == Some(label), label).clicked() {
-                                    picked = Some(Some(label.clone()));
-                                }
-                            }
-                        })
-                        .response
-                        .accessible_name("Border filament");
-                });
-                if let Some(picked) = picked {
-                    self.choice.set_border(picked.as_deref());
+        let hangs = [
+            (Hang::None, "None", ""),
+            (Hang::Hole, "Hole", "Make a round hole through the piece, base and all, with at least 1.2 mm of the piece round it"),
+            (Hang::Loop, "Loop", "Join a ring of the border's filament to the outline, at least 1.6 mm tall, climbing gently from the piece"),
+            (Hang::Tab, "Tab", "Swell the outline into a rounded tab round a hole, with no neck and no corner"),
+        ];
+        prop::choice(ui, "Hang by", "Add something to hang the piece by, as a keychain or an ornament", &mut s.hang, &hangs);
+        if s.hang == Hang::None {
+            return;
+        }
+        let help = "Set the diameter of the hole, or of the loop's opening";
+        number(ui, "Hole", help, &mut s.hole_mm, 0.4..=8.0, |f| f.suffix(" mm").step(0.1)).accessible_name("Hole diameter in mm");
+        notes(ui, &[Width::Hole, Width::HoleWall]);
+        match s.hang {
+            Hang::Loop => {
+                number(ui, "Loop ring", "Set the width of the loop's ring", &mut s.loop_width_mm, 0.4..=4.0, |f| f.suffix(" mm").step(0.1))
+                    .accessible_name("Loop ring width in mm");
+                notes(ui, &[Width::LoopRing]);
+            }
+            Hang::Tab => {
+                number(ui, "Tab width", "Set the tab's width round its hole", &mut s.tab_wall_mm, 0.4..=5.0, |f| f.suffix(" mm").step(0.1))
+                    .accessible_name("Tab width round its hole in mm");
+                notes(ui, &[Width::TabWall]);
+                let help = "Round the corners where the tab meets the outline to this radius";
+                number(ui, "Tab fillet", help, &mut s.tab_blend_mm, 0.4..=6.0, |f| f.suffix(" mm").step(0.1))
+                    .accessible_name("Tab fillet radius in mm");
+                let mut raised = s.tab_least_mm.is_some();
+                let heights = [
+                    (false, "As border", "Stand as tall as the border beside it"),
+                    (true, "At least", "Stand at least as tall as set here, base included, the border climbing to it gently"),
+                ];
+                if prop::choice(ui, "Tab height", "Choose how tall the tab stands", &mut raised, &heights) {
+                    s.tab_least_mm = raised.then_some(photogen_core::cutout::LOOP_MIN_HEIGHT_MM);
                 }
-                ui.end_row();
-
-                ui.label("Border height").on_hover_text(
-                    "On a textured or relief cutout: whether the border follows the subject's height, changing gently along its length, or stands level all round",
-                );
-                ui.add_enabled_ui(s.border_mm > 0.0, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.radio_value(&mut s.border_height, BorderHeight::Follow, "Follows the subject")
-                            .on_hover_text("Rises and falls with the subject beside it, ramping gently where the subject steps");
-                        ui.radio_value(&mut s.border_height, BorderHeight::Level, "Level")
-                            .on_hover_text("One height all the way round");
-                    });
-                });
-                ui.end_row();
-
-                ui.label("Border rise").on_hover_text(
-                    "How much of the subject's rise the border takes: of the subject beside it when following, of its highest point when level. 0 as on a level print, 1 the subject's height, above 1 a lip standing proud of it",
-                );
-                ui.add_enabled_ui(s.border_mm > 0.0, |ui| {
-                    ui.add(slider(&mut s.border_rise, 0.0..=1.5).suffix(" ×").step_by(0.05).max_decimals(2))
-                        .accessible_name("Border rise, as a share of the subject's");
-                });
-                ui.end_row();
-
-                ui.label("Hang by").on_hover_text("Something to hang the piece by, as a keychain or an ornament");
-                ui.horizontal(|ui| {
-                    ui.radio_value(&mut s.hang, Hang::None, "Nothing");
-                    ui.radio_value(&mut s.hang, Hang::Hole, "A hole")
-                        .on_hover_text("A round hole through the piece, base and all, with at least 1.2 mm of the piece round it");
-                    ui.radio_value(&mut s.hang, Hang::Loop, "A loop").on_hover_text(
-                        "A ring joined to the outline from outside, of the border's filament, standing at least 1.6 mm and climbing gently from the piece",
-                    );
-                    ui.radio_value(&mut s.hang, Hang::Tab, "A tab").on_hover_text(
-                        "The outline swells into a rounded tab round a hole, with fillets where it meets the outline: no neck and no corner",
-                    );
-                });
-                ui.end_row();
-
-                let hanging = s.hang != Hang::None;
-                ui.label("Hole").on_hover_text("Diameter in mm of the hole, or of the loop's opening");
-                ui.add_enabled_ui(hanging, |ui| {
-                    ui.add(slider(&mut s.hole_mm, 0.4..=8.0).suffix(" mm").step_by(0.1).max_decimals(2))
-                        .accessible_name("Hole diameter in mm");
-                });
-                ui.end_row();
-                note(ui, &[Width::Hole, Width::HoleWall]);
-
-                ui.label("Loop ring").on_hover_text("Width in mm of the loop's ring");
-                ui.add_enabled_ui(s.hang == Hang::Loop, |ui| {
-                    ui.add(slider(&mut s.loop_width_mm, 0.4..=4.0).suffix(" mm").step_by(0.1).max_decimals(2))
-                        .accessible_name("Loop ring width in mm");
-                });
-                ui.end_row();
-                note(ui, &[Width::LoopRing]);
-
-                ui.label("Tab").on_hover_text("Width in mm of the tab round its hole, and the radius in mm of the fillets where it meets the outline");
-                ui.add_enabled_ui(s.hang == Hang::Tab, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.add(slider(&mut s.tab_wall_mm, 0.4..=5.0).suffix(" mm").step_by(0.1).max_decimals(2))
-                            .on_hover_text("Width of the tab round its hole")
-                            .accessible_name("Tab width round its hole in mm");
-                        ui.add(slider(&mut s.tab_blend_mm, 0.4..=6.0).suffix(" mm").step_by(0.1).max_decimals(2))
-                            .on_hover_text("Radius of the fillets where the tab meets the outline")
-                            .accessible_name("Tab fillet radius in mm");
-                    });
-                });
-                ui.end_row();
-                note(ui, &[Width::TabWall]);
-
-                ui.label("Tab height").on_hover_text(
-                    "How tall the tab stands: as the border beside it, or at least a height you choose, base included, the border climbing to it gently",
-                );
-                ui.add_enabled_ui(s.hang == Hang::Tab, |ui| {
-                    ui.horizontal(|ui| {
-                        let mut raised = s.tab_least_mm.is_some();
-                        let asked = ui
-                            .checkbox(&mut raised, "at least")
-                            .on_hover_text("Raise the tab to at least this height, base included; the border climbs to it gently");
-                        if asked.changed() {
-                            s.tab_least_mm = raised.then_some(photogen_core::cutout::LOOP_MIN_HEIGHT_MM);
-                        }
-                        match &mut s.tab_least_mm {
-                            Some(mm) => {
-                                ui.add(slider(mm, 0.4..=5.0).suffix(" mm").step_by(0.04).max_decimals(2))
-                                    .accessible_name("Least tab height, base included, in mm");
-                            }
-                            None => {
-                                ui.weak("as the border");
-                            }
-                        }
-                    });
-                });
-                ui.end_row();
+                if let Some(mm) = &mut s.tab_least_mm {
+                    let help = "Raise the tab to at least this height, base included";
+                    number(ui, "Least height", help, mm, 0.4..=5.0, |f| f.suffix(" mm").step(0.04))
+                        .accessible_name("Least tab height, base included, in mm");
+                }
                 // A tab thinner than holds a key ring, as last planned.
-                if s.hang == Hang::Tab
-                    && let Some((short, words)) = &thin_tab
-                {
-                    ui.label("");
-                    ui.colored_label(ui.visuals().warn_fg_color, short).on_hover_text(words);
-                    ui.end_row();
+                if let Some((short, words)) = &thin_tab {
+                    warning_row(ui, short, words);
                 }
-
-                ui.label("Place").on_hover_text("Where on the outline the hole, loop or tab goes");
-                ui.add_enabled_ui(hanging, |ui| {
-                    ui.horizontal(|ui| {
-                        let words = match s.hang_at {
-                            None => "above the centre".to_string(),
-                            Some([x, y]) => format!("near {:.0}%, {:.0}%", 100.0 * x, 100.0 * y),
-                        };
-                        ui.label(words);
-                        if ui
-                            .add(egui::Button::selectable(self.placing, "On the picture"))
-                            .on_hover_text("Show the whole image and click where the piece should hang from")
-                            .clicked()
-                        {
-                            place = Some(!self.placing);
-                        }
-                        if s.hang_at.is_some() && ui.small_button("Centre").on_hover_text("Back to straight above the subject's centre").clicked() {
-                            s.hang_at = None;
-                        }
-                    });
+            }
+            Hang::Hole | Hang::None => {}
+        }
+        prop::row(ui, "Place", "Choose where on the outline the hole, loop or tab goes", |ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if s.hang_at.is_some() && ui.button("Centre").on_hover_text("Hang it straight above the subject's centre").clicked() {
+                    s.hang_at = None;
+                }
+                let on = ui.add(egui::Button::new("On the picture").selected(self.placing))
+                    .on_hover_text("Show the whole image, and click where the piece should hang from");
+                if on.clicked() {
+                    place = Some(!self.placing);
+                }
+                let words = match s.hang_at {
+                    None => "above centre".to_string(),
+                    Some([x, y]) => format!("near {:.0}%, {:.0}%", 100.0 * x, 100.0 * y),
+                };
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(egui::Label::new(words).truncate().selectable(false));
                 });
-                ui.end_row();
             });
         });
         if let Some(placing) = place {
             self.set_placing(placing);
         }
+    }
+}
+
+/// A short warning under the row it is about, which says why in full on
+/// hovering.
+fn warning_row(ui: &mut Ui, short: &str, words: &str) {
+    ui.scope(|ui| prop::note(ui, Kind::Warning, short)).response.on_hover_text(words);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::settings::tests::press;
+    use super::super::tests::started;
+    use super::*;
+    use egui_kittest::kittest::Queryable;
+
+    fn mask(width: usize, height: usize) -> SubjectMask {
+        SubjectMask::new(width, height, (0..width * height).map(|i| if i % width < width / 2 { 1.0 } else { 0.0 }).collect()).unwrap()
+    }
+
+    /// The screen with its image and a subject mask, drawn by a harness
+    /// that finds controls by name.
+    fn with_mask() -> egui_kittest::Harness<'static, App> {
+        let (_ctx, mut app, _calls) = started();
+        app.close_wizard();
+        app.set_mask(Some((MapSource::File("frog-mask.png".into()), mask(60, 45))));
+        let mut harness = egui_kittest::Harness::builder().with_size(egui::vec2(1280.0, 1600.0)).build_ui_state(|ui, app: &mut App| app.show(ui), app);
+        harness.run_steps(3);
+        harness
+    }
+
+    #[test]
+    fn the_image_panel_is_a_row_for_the_photo_and_each_map() {
+        let harness = with_mask();
+        for row in ["Photo", "Depth map", "Shading map", "Subject mask"] {
+            assert!(harness.query_by_label(row).is_some(), "{row}");
+        }
+        assert!(harness.query_by_label("frog.jpg").is_some(), "the photo's name");
+        assert!(harness.query_by_label("frog-mask.png").is_some(), "the mask's name");
+        // Used most: making a depth map, opening one, touching up the mask.
+        for button in ["Make a depth map", "Open a depth map", "Open a shading map", "Touch up the subject mask", "More for the subject mask"] {
+            assert!(harness.query_by_label(button).is_some(), "{button}");
+        }
+        // The rest are in the mask's menu until it is opened.
+        assert!(harness.query_by_label("Clear the subject mask").is_none());
+    }
+
+    #[test]
+    fn the_mask_s_menu_holds_its_other_actions_and_clears_it() {
+        let mut harness = with_mask();
+        press(&mut harness, "More for the subject mask");
+        harness.run_steps(3);
+        for item in ["Find the subject", "Pick the subject by clicking it", "Open a subject mask", "Clear the subject mask"] {
+            assert!(harness.query_by_label(item).is_some(), "{item}");
+        }
+        press(&mut harness, "Clear the subject mask");
+        harness.run_steps(3);
+        assert!(harness.state().maps_on_screen().1.is_none());
+    }
+
+    #[test]
+    fn the_cutout_is_switched_in_its_heading_and_shows_only_the_rows_of_how_it_hangs() {
+        let mut harness = with_mask();
+        assert!(harness.state().settings.cutout, "a mask brings its cutout");
+        assert!(harness.query_by_label("Border width in mm").is_some());
+        assert!(harness.query_by_label("Hole diameter in mm").is_none(), "hung by nothing, so no hole");
+
+        press(&mut harness, "Tab");
+        harness.run_steps(3);
+        assert_eq!(harness.state().settings.hang, Hang::Tab);
+        for row in ["Hole diameter in mm", "Tab width round its hole in mm", "Tab fillet radius in mm"] {
+            assert!(harness.query_by_label(row).is_some(), "{row}");
+        }
+        assert!(harness.query_by_label("Loop ring width in mm").is_none());
+        assert!(harness.query_by_label("Least tab height, base included, in mm").is_none(), "as tall as the border");
+        press(&mut harness, "At least");
+        harness.run_steps(3);
+        assert_eq!(harness.state().settings.tab_least_mm, Some(photogen_core::cutout::LOOP_MIN_HEIGHT_MM));
+        assert!(harness.query_by_label("Least tab height, base included, in mm").is_some());
+
+        press(&mut harness, "Cutout on");
+        harness.run_steps(3);
+        assert!(!harness.state().settings.cutout);
+        assert!(harness.query_by_label("Border width in mm").is_none(), "switched off, the section is its heading");
     }
 }
