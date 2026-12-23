@@ -28,6 +28,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Plans and their pictures handed between a browser page and its worker.
 postcard = { version = "1", default-features = false, features = ["alloc"] }
+# Lists whose column headings stay in place while their rows scroll.
+egui_extras = { version = "0.38", default-features = false }
 
 # The desktop: threads for planning, the system's file dialogs, the models
 # fetched and run, drawn through wgpu.
