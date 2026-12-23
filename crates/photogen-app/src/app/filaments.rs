@@ -8,6 +8,7 @@ use photogen_core::recipe::StackConfig;
 
 use super::*;
 use crate::library::{self, Change, Form, LibraryFile, Target};
+use crate::ui::{self, Kind, table::Column, theme::{self, color}};
 use photogen_io::start::{Better, polymaker};
 use crate::suggestions::{Ask, Bought, SuggestJob, Suggested};
 use photogen_core::suggest::WORTHWHILE_GAIN;
@@ -293,9 +294,215 @@ fn bought_rows(ui: &mut Ui, list: &[Suggested], best: Option<f32>, for_level: bo
 #[serde(default)]
 pub struct PanelState {}
 
+/// What the Manage… button does, wherever it is.
+const MANAGE_HELP: &str = "Add, change and remove filaments, or bring them in from another library.";
+
+/// What the calibration row is for.
+const CALIBRATION_HELP: &str = "Plan with filaments measured from a printed chart in place of estimates from their color and TD.";
+
+/// What the columns of a list of filaments mean, said on hovering them.
+const TD_HELP: &str = "How far light gets through the filament (its transmission distance), in mm.";
+const BASE_HELP: &str = "Print the base slab in this filament.";
+const COVER_HELP: &str = "Keep this filament out of the top layer. An opaque filament on top shows only its own matte \
+    surface, and under a translucent layer it keeps the print's depth.";
+const MEASURED_HELP: &str = "Planned from measurements of a printed chart, not estimated from color and TD.";
+
+/// The filaments a list offers, as places in `library`: those chosen
+/// first, in the order chosen, which is the order the printer's tools are
+/// numbered in; then the others the user has, in the library's order. A
+/// chosen filament the library no longer holds is left out.
+pub(super) fn listed(library: &Library, choice: &Choice) -> (Vec<usize>, Vec<usize>) {
+    let chosen = choice.chosen.iter().filter_map(|label| library.filaments.iter().position(|f| f.label() == *label)).collect();
+    let rest = library
+        .filaments
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| f.owned && !choice.is_chosen(&f.label()))
+        .map(|(at, _)| at)
+        .collect();
+    (chosen, rest)
+}
+
+/// The mark of a filament measured from a printed chart.
+fn measured_mark(ui: &mut Ui) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(theme::SMALL, theme::ROW), Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, "measured"));
+    if ui.is_rect_visible(rect) {
+        ui.painter().circle_filled(rect.center(), theme::SMALL / 4.0, color::GOOD);
+    }
+    response.on_hover_text(MEASURED_HELP)
+}
+
+/// A column's heading at the right of its column, as its numbers are.
+fn heading_right(ui: &mut Ui, text: &str) {
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui::table::heading(ui, text));
+}
+
+/// The list [`choose_filaments`] shows: the chosen filaments first, in tool
+/// order, and under a rule the others the user has. Each row is the tool
+/// it goes in (when `numbered`), its swatch, tick and name, whether it was
+/// measured, its TD, and once chosen whether it makes the base and, when
+/// `flat`, whether it is never on top. The list does not scroll by itself:
+/// the panel or window it is in does.
+pub(super) fn filament_table(
+    ui: &mut Ui,
+    library: &Library,
+    choice: &Choice,
+    tools: usize,
+    numbered: Option<&str>,
+    flat: bool,
+    named: &str,
+) -> Option<Chose> {
+    let (chosen, rest) = listed(library, choice);
+    if chosen.is_empty() && rest.is_empty() {
+        return None;
+    }
+    let filaments = &library.filaments;
+    let td = |at: usize| format!("{}", filaments[at].td_mm);
+
+    // The narrow columns are as wide as their headings or what they hold,
+    // so the name has all the room that is left.
+    let small = theme::small_font();
+    let body = egui::TextStyle::Body.resolve(ui.style());
+    let width = |text: &str, font: &egui::FontId| ui.painter().layout_no_wrap(text.to_string(), font.clone(), color::TEXT).size().x;
+    // A tick or a round button with no words is one control's height wide.
+    let tick = ui.spacing().interact_size.y;
+    let holder = numbered.map(capitalize);
+    let tool_width = holder.as_deref().map(|h| width(h, &small).max(width(&tools.to_string(), &body)));
+    let td_width = chosen.iter().chain(&rest).map(|&at| width(&td(at), &body)).fold(width("TD mm", &small), f32::max);
+    let base_width = width("Base", &small).max(tick);
+    let cover_width = width("Never on top", &small).max(tick);
+    let any_measured = chosen.iter().chain(&rest).any(|&at| filaments[at].measured.is_some());
+    let centred = |ui: &mut Ui, column: f32| ui.add_space(((column - tick) / 2.0).max(0.0));
+
+    let mut asked = None;
+    let mut table = ui::table::table(ui, &format!("filaments {named}")).vscroll(false);
+    if let Some(w) = tool_width {
+        table = table.column(Column::exact(w));
+    }
+    table = table.column(Column::remainder().clip(true)).column(Column::exact(td_width)).column(Column::exact(base_width));
+    if flat {
+        table = table.column(Column::exact(cover_width));
+    }
+    table
+        .header(ui::table::HEADING, |mut row| {
+            if let (Some(holder), Some(tool)) = (&holder, numbered) {
+                row.col(|ui| heading_right(ui, holder))
+                    .1
+                    .on_hover_text(format!("The {tool} each filament goes in, numbered in the order ticked."));
+            }
+            row.col(|ui| {
+                ui::table::heading(ui, "Filament");
+                if any_measured {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        measured_mark(ui);
+                        ui::table::heading(ui, "measured");
+                    });
+                }
+            });
+            row.col(|ui| heading_right(ui, "TD mm")).1.on_hover_text(TD_HELP);
+            row.col(|ui| ui::table::heading(ui, "Base")).1.on_hover_text(BASE_HELP);
+            if flat {
+                row.col(|ui| ui::table::heading(ui, "Never on top")).1.on_hover_text(COVER_HELP);
+            }
+        })
+        .body(|mut body| {
+            let rows = chosen.iter().map(|&at| (at, true)).chain(rest.iter().map(|&at| (at, false)));
+            for (n, (at, is_chosen)) in rows.enumerate() {
+                let f = &filaments[at];
+                let label = f.label();
+                let tool = choice.chosen.iter().position(|c| *c == label);
+                body.row(ui::table::ROW, |mut row| {
+                    // A rule between the chosen filaments and the rest.
+                    row.set_overline(!is_chosen && n == chosen.len() && n > 0);
+                    if tool_width.is_some() {
+                        row.col(|ui| {
+                            if let Some(t) = tool {
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(format!("{}", t + 1)));
+                            }
+                        });
+                    }
+                    row.col(|ui| {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if f.measured.is_some() {
+                                measured_mark(ui);
+                            }
+                            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                swatch(ui, f.color);
+                                let full = !is_chosen && choice.chosen.len() >= tools;
+                                let spoken = match (tool, numbered) {
+                                    (Some(t), Some(holder)) => format!("{} ({holder} {})", f.name, t + 1),
+                                    _ => f.name.clone(),
+                                };
+                                let taken = format!("All {tools} are chosen. Untick one to choose this one.");
+                                ui.add_enabled_ui(!full, |ui| {
+                                    // A long name is cut short; hovering gives it whole.
+                                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                                    let mut on = is_chosen;
+                                    let tick = ui
+                                        .add(egui::Checkbox::new(&mut on, f.name.as_str()))
+                                        .on_hover_text(report::describe(f))
+                                        .on_disabled_hover_text(&taken)
+                                        .accessible_name(spoken);
+                                    if tick.changed() {
+                                        asked = Some(Chose::Toggle(label.clone()));
+                                    }
+                                });
+                            });
+                        });
+                    });
+                    row.col(|ui| {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(td(at)));
+                    });
+                    row.col(|ui| {
+                        if is_chosen {
+                            centred(ui, base_width);
+                            let radio = ui.add(egui::RadioButton::new(choice.is_base(&label), ())).on_hover_text(BASE_HELP);
+                            if radio.accessible_name(format!("{named}{} makes the base", f.name)).clicked() {
+                                asked = Some(Chose::Base(label.clone()));
+                            }
+                        }
+                    });
+                    if flat {
+                        row.col(|ui| {
+                            if is_chosen {
+                                centred(ui, cover_width);
+                                let mut covered = choice.is_covered(&label);
+                                if ui
+                                    .add(egui::Checkbox::without_text(&mut covered))
+                                    .on_hover_text(COVER_HELP)
+                                    .accessible_name(format!("{named}{} never on top", f.name))
+                                    .changed()
+                                {
+                                    asked = Some(Chose::Cover(label.clone()));
+                                }
+                            }
+                        });
+                    }
+                });
+            }
+        });
+    asked
+}
+
 impl App {
     /// The buttons in the Filaments panel's heading, from the right.
-    pub(super) fn filaments_actions(&mut self, _ui: &mut Ui) {}
+    pub(super) fn filaments_actions(&mut self, ui: &mut Ui) {
+        if ui::button::quiet(ui, "Manage…").on_hover_text(MANAGE_HELP).clicked() {
+            self.open_library_window(false);
+        }
+        // Sets are ranked from the filaments listed, for the image open.
+        if self.library.is_some() && !self.no_library {
+            let suggest = ui
+                .add_enabled_ui(self.image.is_some(), |ui| ui::button::quiet(ui, "Suggest…"))
+                .inner
+                .on_hover_text("Rank sets of your filaments by how closely they print this image.")
+                .on_disabled_hover_text("Open an image to have filaments suggested for it.");
+            if suggest.clicked() {
+                self.open_suggestions();
+            }
+        }
+    }
 
     /// The Filaments panel: the library, the calibration and the filaments
     /// to print with.
@@ -304,61 +511,64 @@ impl App {
         self.filament_list(ui);
     }
 
+    /// The library and the calibration the filaments are planned from, each
+    /// a file's row.
     pub(super) fn library_controls(&mut self, ui: &mut Ui) {
-        egui::Grid::new("library").num_columns(2).show(ui, |ui| {
-            ui.label("Library:");
-            ui.horizontal(|ui| {
-                let own = self.host.own_library_path();
-                let (name, help) = filaments::library_words(
-                    self.library_path.as_deref(),
-                    self.library_file.as_ref(),
-                    self.no_library,
-                    own.as_deref(),
-                );
-                ui.add(egui::Label::new(name).truncate()).on_hover_text(help);
-                if ui.small_button("Open…").on_hover_text("A filament library file: photogen's own or HueForge's").clicked() {
-                    self.host.pick(FileKind::Library);
-                }
-                if self.library_path.is_some() && ui.small_button("Yours").on_hover_text("Go back to your own library").clicked() {
-                    self.library_path = None;
-                    self.reload_library();
-                }
-                if ui
-                    .small_button("Manage…")
-                    .on_hover_text("Add, change and remove filaments, or bring them in from another library")
-                    .clicked()
-                {
-                    self.open_library_window(false);
-                }
-            });
-            ui.end_row();
-            ui.label("Calibration:");
-            ui.horizontal(|ui| {
-                let name = self.calibration_path.as_deref().map_or("none".to_string(), file_name);
-                ui.label(name).on_hover_text(
-                    self.calibration_path
-                        .as_ref()
-                        .map_or("Filaments are estimated from color and TD".into(), |p| p.display().to_string()),
-                );
-                if ui
-                    .small_button("Open…")
-                    .on_hover_text("Measured filament optics to use in place of estimates from color and TD")
-                    .clicked()
-                {
-                    self.host.pick(FileKind::Calibration);
-                }
-                if self.calibration_path.is_some() && ui.small_button("Clear").clicked() {
-                    self.calibration_path = None;
-                    self.reload_library();
-                }
-            });
-            ui.end_row();
+        let own = self.host.own_library_path();
+        let (name, whole) =
+            filaments::library_words(self.library_path.as_deref(), self.library_file.as_ref(), self.no_library, own.as_deref());
+        let elsewhere = self.library_path.is_some();
+        let (mut open, mut yours) = (false, false);
+        ui::file::row(ui, "Library", "", Some(&name), Some(&whole), "", |ui| {
+            open = ui
+                .button("Open…")
+                .on_hover_text("Plan from another library file, photogen's own or HueForge's.")
+                .accessible_name("Open a filament library")
+                .clicked();
+            if elsewhere {
+                yours = ui
+                    .button("Yours")
+                    .on_hover_text("Go back to your own library.")
+                    .accessible_name("Go back to your own library")
+                    .clicked();
+            }
         });
-        for label in self.unmatched.clone() {
-            ui.weak(format!("Calibration for {label} matches no filament in the library"));
+        if open {
+            self.host.pick(FileKind::Library);
+        }
+        if yours {
+            self.library_path = None;
+            self.reload_library();
+        }
+
+        let name = self.calibration_path.as_deref().map(file_name);
+        let whole = self.calibration_path.as_ref().map(|p| p.display().to_string());
+        let calibrated = self.calibration_path.is_some();
+        let (mut open, mut clear) = (false, false);
+        ui::file::row(ui, "Calibration", CALIBRATION_HELP, name.as_deref(), whole.as_deref(), "none", |ui| {
+            open = ui.button("Open…").on_hover_text(CALIBRATION_HELP).accessible_name("Open a calibration").clicked();
+            if calibrated {
+                clear = ui
+                    .button("Clear")
+                    .on_hover_text("Estimate every filament from its color and TD again.")
+                    .accessible_name("Clear the calibration")
+                    .clicked();
+            }
+        });
+        if open {
+            self.host.pick(FileKind::Calibration);
+        }
+        if clear {
+            self.calibration_path = None;
+            self.reload_library();
+        }
+        for label in &self.unmatched {
+            ui::prop::note(ui, Kind::Warning, &format!("The calibration's {label} matches no filament in the library, so it is not used."));
         }
     }
 
+    /// The filaments to print with: what to do next, the list, and what is
+    /// worth knowing about it.
     pub(super) fn filament_list(&mut self, ui: &mut Ui) {
         if self.no_library {
             self.first_run(ui);
@@ -366,38 +576,21 @@ impl App {
         }
         if self.library.is_none() {
             match &self.library_error {
-                Some(e) => ui.colored_label(ui.visuals().error_fg_color, e),
-                None => ui.weak("Reading the library…"),
+                Some(e) => ui::notice(ui, Kind::Error, e),
+                None => ui::notice(ui, Kind::Note, "Reading the library…"),
             };
             return;
         }
         let printer = self.settings.printer.clone();
         let tools = printer.filaments;
-        ui.horizontal(|ui| {
-            let suggest = ui
-                .add_enabled(self.image.is_some(), egui::Button::new("Suggest…"))
-                .on_hover_text("Rank sets of your filaments by how closely they would print this image")
-                .on_disabled_hover_text("Open an image to have filaments suggested for it");
-            if suggest.clicked() {
-                self.open_suggestions();
-            }
-            let holder = printer.holder();
-            let words = format!(
-                "Choose up to {tools}, one per {holder} of the {}. {}s are numbered in the order chosen.",
-                printer.name,
-                capitalize(holder)
-            );
-            ui.add(egui::Label::new(RichText::new(words).weak()).wrap())
-                .on_hover_text("The printer is chosen with the Printer button at the top right");
-        });
         if self.choice.chosen.len() > tools {
             let words = format!(
-                "{} filaments are chosen but the {} holds {tools}: untick some. A level can have filaments of its own \
-                 instead (\"Its own…\" on its row of the levels), put in at a pause in the print.",
+                "{} filaments are chosen but the {} holds {tools}. Untick some, or give a level filaments of its own, \
+                 put in at a pause in the print.",
                 self.choice.chosen.len(),
                 printer.name
             );
-            ui.add(egui::Label::new(RichText::new(words).color(ui.visuals().warn_fg_color)).wrap());
+            ui::notice(ui, Kind::Warning, &words);
         }
         self.filaments_next_step(ui);
         let Some(library) = &self.library else {
@@ -408,6 +601,7 @@ impl App {
         if let Some(asked) = asked {
             asked.apply(&mut self.choice, tools);
         }
+        self.filaments_notes(ui);
     }
 
     /// What may be done with the library on screen.
@@ -1002,49 +1196,43 @@ impl App {
         used
     }
 
-    /// The first-run offer in the filaments section, when there is no
-    /// library at all.
+    /// The first-run offer in the Filaments panel, when there is no library
+    /// at all: three ways to start one, each a button and what it does.
     pub(super) fn first_run(&mut self, ui: &mut Ui) {
-        let wrapped = |ui: &mut Ui, text: &str| {
-            ui.add(egui::Label::new(text).wrap());
-        };
-        let weak = |ui: &mut Ui, text: &str| {
-            ui.add(egui::Label::new(RichText::new(text).weak()).wrap());
-        };
-        ui.label(RichText::new("No filaments yet").strong());
-        wrapped(
+        ui::notice(
             ui,
-            "photogen plans a print from the filaments you will print it with: each one's color, and how much light \
-             gets through it (its TD, transmission distance, in mm). Start your filament library one of these ways:",
+            Kind::Next,
+            "No filaments yet. photogen plans from each filament's color and TD (how far light gets through it, in mm), \
+             so start a library of the ones you print with.",
         );
         let busy = self.saving.is_some();
-        ui.add_space(4.0);
+        ui.add_space(theme::PAD / 2.0);
         let guide = ui
             .add_enabled(!busy, egui::Button::new(RichText::new("Choose your filaments…").strong()))
-            .on_hover_text("From HueForge's library, or from Polymaker's published colors and TDs, then mark the ones you have");
+            .on_hover_text("Open the set-up guide.");
         if guide.clicked() {
             self.open_wizard();
         }
-        weak(ui, "The set-up guide: bring in HueForge's library, or choose from Polymaker's published list, then tick the filaments you have.");
-        ui.add_space(4.0);
+        ui::notice(ui, Kind::Note, "Bring in HueForge's library or pick from Polymaker's published list, then tick the ones you have.");
+        ui.add_space(theme::PAD / 2.0);
         if ui
             .add_enabled(!busy, egui::Button::new("Import a library file…"))
-            .on_hover_text("A HueForge library (personal_library.json, or one of its vendor files), or another of photogen's")
+            .on_hover_text("HueForge's personal_library.json or one of its vendor files, or another photogen library.")
             .clicked()
         {
             self.host.pick(FileKind::ImportLibrary);
         }
-        weak(ui, "If you use HueForge, bring in its filament library; the filaments you marked as owned there come with it.");
-        ui.add_space(4.0);
+        ui::notice(ui, Kind::Note, "Bring in a HueForge or photogen library file, with the filaments you marked as owned there.");
+        ui.add_space(theme::PAD / 2.0);
         if ui.add_enabled(!busy, egui::Button::new("Add a filament by hand…")).clicked() {
             self.open_library_window(true);
         }
         let by_hand = match self.host.can_read_meter() {
-            true => "Type in its color and TD from the maker's page or HueForge's lists, or read them with a TD1S meter \
+            true => "Type in a color and TD from the maker's page or HueForge's lists, or read them with a TD1S meter \
                      plugged in by USB.",
-            false => "Type in its color and TD from the maker's page or HueForge's lists.",
+            false => "Type in a color and TD from the maker's page or HueForge's lists.",
         };
-        weak(ui, by_hand);
+        ui::notice(ui, Kind::Note, by_hand);
         if busy {
             ui.horizontal(|ui| {
                 ui.spinner();
@@ -1100,41 +1288,52 @@ impl App {
         self.next_step(source).map(|(words, _)| words)
     }
 
-    /// The next step toward a plan, where the filaments are listed: none
-    /// owned, none chosen, or fewer than the tools could print.
+    /// The next step toward a plan, over the list of filaments: none marked
+    /// as the user's, or none chosen.
     pub(super) fn filaments_next_step(&self, ui: &mut Ui) {
         let Some(library) = &self.library else {
             return;
         };
+        let text = if !library.filaments.iter().any(|f| f.owned) {
+            "No filament in the library is marked as yours. Mark the ones you have under Manage… to list them here."
+        } else if !self.choice.chosen.is_empty() {
+            return;
+        } else if self.image.is_none() {
+            "Open an image above, then tick the filaments to print with or let Suggest… pick them."
+        } else {
+            "Tick the filaments to print with, or let Suggest… rank sets of them for this image."
+        };
+        ui::notice(ui, Kind::Next, text);
+    }
+
+    /// What is worth knowing about the list, under it: how many filaments
+    /// the printer takes, or how many of its tools are used, and which are
+    /// planned from a maker's figures.
+    pub(super) fn filaments_notes(&self, ui: &mut Ui) {
+        let Some(library) = &self.library else {
+            return;
+        };
+        let printer = &self.settings.printer;
+        let tools = printer.filaments;
+        let holder = printer.holder();
+        let chosen = self.choice.chosen.len();
+        let owned = library.filaments.iter().filter(|f| f.owned).count();
+        if owned == 0 {
+            return;
+        }
+        if chosen > 0 && chosen < tools.min(owned) {
+            ui::notice(ui, Kind::Note, &format!("{chosen} of {tools} {holder}s used. More filaments give the print more colors to mix."));
+        } else {
+            ui::notice(ui, Kind::Note, &format!("Tick up to {tools}, one per {holder} of the {}.", printer.name))
+                .on_hover_text("Change the printer with Printer in the toolbar.");
+        }
         // Owned filaments planned from a maker's figures say whose they are.
         let published = photogen_io::start::polymaker();
         let makers = library.filaments.iter().filter(|f| f.owned && f.measured.is_none() && published.holds(f)).count();
         if makers > 0 {
-            let words = format!(
-                "{makers} of these are planned from {}'s published color and TD, a weaker guide than a measurement.",
-                published.owner
-            );
-            ui.add(egui::Label::new(RichText::new(words).weak()).wrap()).on_hover_text(makers_figures_words());
+            let words = format!("{makers} of these use {}'s published color and TD, a rougher guide than a measurement.", published.owner);
+            ui::notice(ui, Kind::Note, &words).on_hover_text(makers_figures_words());
         }
-        let tools = self.settings.printer.filaments;
-        let holder = self.settings.printer.holder();
-        let chosen = self.choice.chosen.len();
-        let text = if !library.filaments.iter().any(|f| f.owned) {
-            "None of these filaments is marked as one you have, so none is offered. Tick the ones you have under Manage…"
-                .to_string()
-        } else if chosen == 0 && self.image.is_none() {
-            "Next: open an image above. Then tick the filaments to print with, or let Suggest… pick them.".to_string()
-        } else if chosen == 0 {
-            format!(
-                "Next: tick up to {tools} filaments to print with, one per {holder}, or press Suggest… to rank sets of \
-                 them by how closely they print this image."
-            )
-        } else if chosen < tools.min(library.filaments.iter().filter(|f| f.owned).count()) {
-            format!("{chosen} of {tools} {holder}s used: more filaments give more colors to mix.")
-        } else {
-            return;
-        };
-        ui.add(egui::Label::new(RichText::new(text).color(ui.visuals().warn_fg_color)).wrap());
     }
 
     /// The library window: what can be done with the library, then the
@@ -1788,5 +1987,118 @@ pub(super) fn library_words(path: Option<&Path>, file: Option<&LibraryFile>, non
             "your library".into(),
             own.map_or("Your own filament library".into(), |p| format!("Your own filament library, {}", p.display())),
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+    use photogen_core::filament::Filament;
+
+    /// A library of five, all but Yellow marked as the user's.
+    fn library() -> Library {
+        let filament = |name: &str| Filament {
+            brand: "Acme".into(),
+            name: name.into(),
+            material: "PLA".into(),
+            color: [128, 128, 128],
+            td_mm: 1.5,
+            owned: name != "Yellow",
+            measured: None,
+            readings: Vec::new(),
+        };
+        let names = ["Black", "White of a very long and wordy name indeed", "Yellow", "Cyan", "Magenta"];
+        Library { filaments: names.map(filament).to_vec() }
+    }
+
+    /// Cyan, Black and Yellow, chosen in that order.
+    fn choice() -> Choice {
+        let mut choice = Choice::default();
+        for label in ["Acme Cyan", "Acme Black", "Acme Yellow"] {
+            choice.toggle(label, 4);
+        }
+        choice
+    }
+
+    #[test]
+    fn the_chosen_come_first_in_tool_order_then_the_rest_in_the_librarys() {
+        let library = library();
+        let mut choice = choice();
+        // A filament the library no longer holds has no row.
+        choice.chosen.push("Acme Gone".into());
+        let (chosen, rest) = listed(&library, &choice);
+        let names = |at: &[usize]| at.iter().map(|&i| library.filaments[i].name.as_str()).collect::<Vec<_>>();
+        // Yellow is not the user's, but it is listed because it is chosen.
+        assert_eq!(names(&chosen), ["Cyan", "Black", "Yellow"]);
+        assert_eq!(names(&rest), ["White of a very long and wordy name indeed", "Magenta"]);
+
+        let (chosen, rest) = listed(&library, &Choice::default());
+        assert!(chosen.is_empty());
+        assert_eq!(names(&rest), ["Black", "White of a very long and wordy name indeed", "Cyan", "Magenta"]);
+    }
+
+    struct Page {
+        library: Library,
+        choice: Choice,
+        numbered: bool,
+    }
+
+    fn page(ui: &mut Ui, page: &mut Page) {
+        theme::install(ui.ctx());
+        let numbered = page.numbered.then_some("tool");
+        ui::panel::body(ui, "list", |ui| {
+            if let Some(asked) = choose_filaments(ui, &page.library, &page.choice, 4, numbered, true, "") {
+                asked.apply(&mut page.choice, 4);
+            }
+        });
+    }
+
+    fn harness(numbered: bool) -> Harness<'static, Page> {
+        let mut harness = Harness::builder()
+            .with_size(vec2(320.0, 400.0))
+            .build_ui_state(page, Page { library: library(), choice: choice(), numbered });
+        harness.run();
+        harness
+    }
+
+    #[test]
+    fn a_320_point_panel_lists_the_chosen_first_in_tool_order_and_holds_every_column() {
+        let mut harness = harness(true);
+        let rect = |name: &str| harness.get_by_label(name).rect();
+        let rows = ["Cyan (tool 1)", "Black (tool 2)", "Yellow (tool 3)", "White of a very long and wordy name indeed", "Magenta"];
+        for pair in rows.windows(2) {
+            assert!(rect(pair[0]).top() < rect(pair[1]).top(), "{} is listed before {}", pair[0], pair[1]);
+        }
+        // Every control is inside the panel, and the long name is cut short
+        // of the columns beside it.
+        for name in ["Black makes the base", "Black never on top"] {
+            assert!(rect(name).right() <= 320.0, "{name} at {:?}", rect(name));
+        }
+        assert!(rect("White of a very long and wordy name indeed").right() < rect("Black makes the base").left());
+        // Only the chosen have a base and a cover to choose.
+        assert!(harness.query_by_label("Magenta makes the base").is_none());
+
+        // Ticking a filament gives it the next tool; it moves up among the chosen.
+        harness.get_by_label("Magenta").click();
+        harness.run();
+        assert_eq!(harness.state().choice.chosen.last().map(String::as_str), Some("Acme Magenta"));
+        harness.run();
+        assert!(harness.get_by_label("Magenta (tool 4)").rect().top() < harness.get_by_label("White of a very long and wordy name indeed").rect().top());
+        harness.get_by_label("Black never on top").click();
+        harness.run();
+        harness.get_by_label("Black makes the base").click();
+        harness.run();
+        let choice = &harness.state().choice;
+        assert!(choice.is_covered("Acme Black") && choice.is_base("Acme Black"));
+    }
+
+    #[test]
+    fn a_levels_list_is_in_the_same_order_and_unnumbered() {
+        let harness = harness(false);
+        let top = |name: &str| harness.get_by_label(name).rect().top();
+        assert!(top("Cyan") < top("Black") && top("Black") < top("Yellow") && top("Yellow") < top("Magenta"));
+        assert!(harness.query_by_label("Cyan (tool 1)").is_none());
     }
 }

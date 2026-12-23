@@ -293,7 +293,7 @@ Panels
 - [x] The cutout's controls are a section of Settings
 - [ ] Settings is grouped into folding sections
 - [ ] No row is built by hand: every setting is a property row
-- [ ] The Filaments panel lists the chosen filaments first, in tool order
+- [x] The Filaments panel lists the chosen filaments first, in tool order
 - [ ] With a mask and a level at 1600 x 1000, the chosen filaments and the first Settings section are all in view
 
 Levels

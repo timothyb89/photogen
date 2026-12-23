@@ -1056,7 +1056,8 @@ impl Chose {
 }
 
 /// The owned filaments of `library`, and any chosen, to choose up to
-/// `tools` of: each with its swatch and TD, and once chosen, whether it
+/// `tools` of: the chosen first, in the order their tools are numbered in,
+/// then the rest, each with its swatch and TD, and once chosen, whether it
 /// makes the base and, on a flat print, whether it is never on top. With
 /// `numbered`, each chosen is numbered by the tool or slot it goes in.
 /// `named` starts the names a screen reader gives the base and cover
@@ -1071,65 +1072,7 @@ fn choose_filaments(
     flat: bool,
     named: &str,
 ) -> Option<Chose> {
-    let mut asked = None;
-    egui::Grid::new(("filaments", named)).num_columns(4).striped(true).show(ui, |ui| {
-        ui.weak("Filament");
-        ui.weak("TD mm");
-        ui.weak("Base");
-        ui.weak(if flat { "Never on top" } else { "" });
-        ui.end_row();
-        for f in library.filaments.iter().filter(|f| f.owned || choice.is_chosen(&f.label())) {
-            let label = f.label();
-            let chosen = choice.is_chosen(&label);
-            ui.horizontal(|ui| {
-                let (rect, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
-                ui.painter().rect_filled(rect, 2.0, Color32::from_rgb(f.color[0], f.color[1], f.color[2]));
-                let tool = choice.chosen.iter().position(|c| *c == label);
-                let mut on = chosen;
-                let full = !chosen && choice.chosen.len() >= tools;
-                let text = match (tool, numbered) {
-                    (Some(t), Some(holder)) => format!("{} ({holder} {})", f.name, t + 1),
-                    _ => f.name.clone(),
-                };
-                let response = ui.add_enabled(!full, egui::Checkbox::new(&mut on, text));
-                let response = response.on_hover_text(report::describe(f));
-                if response.changed() {
-                    asked = Some(Chose::Toggle(label.clone()));
-                }
-                if f.measured.is_some() {
-                    ui.label(RichText::new("measured").small().strong())
-                        .on_hover_text("Measured from a printed chart; not estimated from color and TD");
-                }
-            });
-            ui.label(format!("{}", f.td_mm));
-            if chosen {
-                let radio = ui.radio(choice.is_base(&label), "").on_hover_text("Makes the base slab");
-                if radio.accessible_name(format!("{named}{} makes the base", f.name)).clicked() {
-                    asked = Some(Chose::Base(label.clone()));
-                }
-                if flat {
-                    let mut covered = choice.is_covered(&label);
-                    if ui
-                        .checkbox(&mut covered, "")
-                        .on_hover_text(
-                            "Never a stack's top layer. An opaque filament on top shows only its own matte surface; under a layer of a translucent one it keeps the depth of the rest of the print",
-                        )
-                        .accessible_name(format!("{named}{} never on top", f.name))
-                        .changed()
-                    {
-                        asked = Some(Chose::Cover(label.clone()));
-                    }
-                } else {
-                    ui.label("");
-                }
-            } else {
-                ui.label("");
-                ui.label("");
-            }
-            ui.end_row();
-        }
-    });
-    asked
+    filaments::filament_table(ui, library, choice, tools, numbered, flat, named)
 }
 
 /// A slider over `range` that leaves a value from outside it alone (from a
