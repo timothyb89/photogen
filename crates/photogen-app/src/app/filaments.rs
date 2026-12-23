@@ -287,6 +287,120 @@ fn bought_rows(ui: &mut Ui, list: &[Suggested], best: Option<f32>, for_level: bo
 }
 
 impl App {
+    /// The Filaments panel: the library, the calibration and the filaments
+    /// to print with.
+    pub(super) fn filaments_panel(&mut self, ui: &mut Ui) {
+        ui.heading("Filaments");
+        self.library_controls(ui);
+        self.filament_list(ui);
+    }
+
+    pub(super) fn library_controls(&mut self, ui: &mut Ui) {
+        egui::Grid::new("library").num_columns(2).show(ui, |ui| {
+            ui.label("Library:");
+            ui.horizontal(|ui| {
+                let own = self.host.own_library_path();
+                let (name, help) = filaments::library_words(
+                    self.library_path.as_deref(),
+                    self.library_file.as_ref(),
+                    self.no_library,
+                    own.as_deref(),
+                );
+                ui.add(egui::Label::new(name).truncate()).on_hover_text(help);
+                if ui.small_button("Open…").on_hover_text("A filament library file: photogen's own or HueForge's").clicked() {
+                    self.host.pick(FileKind::Library);
+                }
+                if self.library_path.is_some() && ui.small_button("Yours").on_hover_text("Go back to your own library").clicked() {
+                    self.library_path = None;
+                    self.reload_library();
+                }
+                if ui
+                    .small_button("Manage…")
+                    .on_hover_text("Add, change and remove filaments, or bring them in from another library")
+                    .clicked()
+                {
+                    self.open_library_window(false);
+                }
+            });
+            ui.end_row();
+            ui.label("Calibration:");
+            ui.horizontal(|ui| {
+                let name = self.calibration_path.as_deref().map_or("none".to_string(), file_name);
+                ui.label(name).on_hover_text(
+                    self.calibration_path
+                        .as_ref()
+                        .map_or("Filaments are estimated from color and TD".into(), |p| p.display().to_string()),
+                );
+                if ui
+                    .small_button("Open…")
+                    .on_hover_text("Measured filament optics to use in place of estimates from color and TD")
+                    .clicked()
+                {
+                    self.host.pick(FileKind::Calibration);
+                }
+                if self.calibration_path.is_some() && ui.small_button("Clear").clicked() {
+                    self.calibration_path = None;
+                    self.reload_library();
+                }
+            });
+            ui.end_row();
+        });
+        for label in self.unmatched.clone() {
+            ui.weak(format!("Calibration for {label} matches no filament in the library"));
+        }
+    }
+
+    pub(super) fn filament_list(&mut self, ui: &mut Ui) {
+        if self.no_library {
+            self.first_run(ui);
+            return;
+        }
+        if self.library.is_none() {
+            match &self.library_error {
+                Some(e) => ui.colored_label(ui.visuals().error_fg_color, e),
+                None => ui.weak("Reading the library…"),
+            };
+            return;
+        }
+        let printer = self.settings.printer.clone();
+        let tools = printer.filaments;
+        ui.horizontal(|ui| {
+            let suggest = ui
+                .add_enabled(self.image.is_some(), egui::Button::new("Suggest…"))
+                .on_hover_text("Rank sets of your filaments by how closely they would print this image")
+                .on_disabled_hover_text("Open an image to have filaments suggested for it");
+            if suggest.clicked() {
+                self.open_suggestions();
+            }
+            let holder = printer.holder();
+            let words = format!(
+                "Choose up to {tools}, one per {holder} of the {}. {}s are numbered in the order chosen.",
+                printer.name,
+                capitalize(holder)
+            );
+            ui.add(egui::Label::new(RichText::new(words).weak()).wrap())
+                .on_hover_text("The printer is chosen with the Printer button at the top right");
+        });
+        if self.choice.chosen.len() > tools {
+            let words = format!(
+                "{} filaments are chosen but the {} holds {tools}: untick some. A level can have filaments of its own \
+                 instead (\"Its own…\" on its row of the levels), put in at a pause in the print.",
+                self.choice.chosen.len(),
+                printer.name
+            );
+            ui.add(egui::Label::new(RichText::new(words).color(ui.visuals().warn_fg_color)).wrap());
+        }
+        self.filaments_next_step(ui);
+        let Some(library) = &self.library else {
+            return;
+        };
+        let flat = self.settings.mode == Mode::Flat;
+        let asked = choose_filaments(ui, library, &self.choice, tools, Some(printer.holder()), flat, "");
+        if let Some(asked) = asked {
+            asked.apply(&mut self.choice, tools);
+        }
+    }
+
     /// What may be done with the library on screen.
     pub fn library_target(&self) -> Target {
         if self.library.is_none() && !self.no_library {
@@ -975,36 +1089,6 @@ impl App {
     /// says it: for the image when `source`, otherwise for the rest.
     pub fn next_step_words(&self, source: bool) -> Option<String> {
         self.next_step(source).map(|(words, _)| words)
-    }
-
-    /// The next step drawn in an empty picture pane, where the eye goes on a
-    /// first run, with its button.
-    pub(super) fn next_step_pane(&mut self, ui: &mut Ui, pane: Rect, source: bool) {
-        let Some((text, step)) = self.next_step(source) else {
-            return;
-        };
-        let inner = pane.shrink2(vec2((pane.width() * 0.12).min(80.0), 0.0));
-        let mut taken = None;
-        ui.scope_builder(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::top_down(egui::Align::Center)), |ui| {
-            ui.add_space(inner.height() * 0.35);
-            ui.add(egui::Label::new(RichText::new(text).size(16.0).color(ui.visuals().weak_text_color())).wrap());
-            ui.add_space(8.0);
-            let words = match step {
-                Some(NextStep::OpenImage) => "Open an image…".to_string(),
-                Some(NextStep::SetUp) => "Choose your filaments…".into(),
-                Some(NextStep::Suggest) => "Suggest filaments…".into(),
-                None => return,
-            };
-            if ui.add_enabled(self.saving.is_none(), egui::Button::new(RichText::new(words).size(15.0))).clicked() {
-                taken = step;
-            }
-        });
-        match taken {
-            Some(NextStep::OpenImage) => self.host.pick(FileKind::Image),
-            Some(NextStep::SetUp) => self.open_wizard(),
-            Some(NextStep::Suggest) => self.open_suggestions(),
-            None => {}
-        }
     }
 
     /// The next step toward a plan, where the filaments are listed: none
