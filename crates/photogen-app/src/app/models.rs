@@ -475,70 +475,59 @@ impl App {
         let megabytes = missing.iter().map(|s| s.model.size).sum::<u64>() as f64 / 1e6;
         let mut answer = None;
         let mut open = true;
-        egui::Window::new("Fetch a model?")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .default_width(560.0)
-            .default_pos(ctx.content_rect().center() - vec2(280.0, 150.0))
-            .show(ctx, |ui| {
-                let what = model_use.doing();
-                let described: Vec<String> = missing
-                    .iter()
-                    .map(|s| format!("{}, a model file of {:.0} MB published under the {} licence", s.model.name, s.model.size as f64 / 1e6, s.model.licence))
-                    .collect();
-                let them = if missing.len() == 1 { "It is" } else { "They are" };
-                ui.add(
-                    egui::Label::new(format!(
-                        "{what} needs {}. {them} fetched once from Hugging Face and kept where shown, for next time. \
-                         The photo never leaves this machine.",
-                        described.join(", and ")
-                    ))
-                    .wrap(),
-                );
-                ui.add_space(4.0);
-                egui::Grid::new("fetch").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
-                    for state in &missing {
-                        if missing.len() > 1 {
-                            ui.strong(state.model.name);
-                            ui.end_row();
+        use crate::ui::{self, Kind, Section};
+        let window = ui::window::place(ui::window::window("Fetch a model?", Some(&mut open)), ctx, 520.0);
+        window.show(ctx, |ui| {
+            let them = match missing.len() {
+                1 => "a model file that is not on this machine yet. It is",
+                _ => "model files that are not on this machine yet. They are",
+            };
+            let lead = format!(
+                "{} needs {them} fetched once from Hugging Face and kept for next time. The photo never leaves this machine.",
+                model_use.doing()
+            );
+            ui::window::lead(ui, &lead);
+            for state in &missing {
+                let model = state.model;
+                Section::new(model.file_name, model.name).show(ui, |ui| {
+                    let size = format!("{:.0} MB, under the {} licence", model.size as f64 / 1e6, model.licence);
+                    ui::prop::row(ui, "File", "", |ui| ui.add(egui::Label::new(size).truncate()));
+                    let url = model.url();
+                    ui::file::row(ui, "From", "The address it is fetched from.", Some(&url), Some(&url), "", |ui| {
+                        let copy = ui.button("Copy").on_hover_text("Copy the address.").accessible_name(format!("Copy the address of {}", model.name));
+                        if copy.clicked() {
+                            ui.ctx().copy_text(url.clone());
                         }
-                        ui.weak("From");
-                        ui.add(egui::Label::new(state.model.url()).wrap());
-                        ui.end_row();
-                        ui.weak("Kept at");
-                        match &state.path {
-                            Some(path) => ui.add(egui::Label::new(path.display().to_string()).wrap()),
-                            None => ui.colored_label(
-                                ui.visuals().error_fg_color,
-                                "No folder can be found to keep it in; set PHOTOGEN_MODELS to one",
-                            ),
-                        };
-                        ui.end_row();
-                        if takes_files {
-                            ui.weak("Or");
-                            if ui
-                                .button("Pick the file…")
-                                .on_hover_text("Use a copy downloaded from the address above; it is checked before it is kept")
-                                .accessible_name(format!("Pick a downloaded copy of {}", state.model.name))
-                                .clicked()
-                            {
-                                take = Some(state.model);
+                    });
+                    match &state.path {
+                        Some(path) => {
+                            let whole = path.display().to_string();
+                            ui::file::row(ui, "Kept at", "Where it is kept for next time.", Some(&file_name(path)), Some(&whole), "", |_| {});
+                        }
+                        None => {
+                            ui::prop::row(ui, "Kept at", "", |ui| ui::notice::line(ui, Kind::Error, "No folder can be found to keep it in. Set PHOTOGEN_MODELS to one."));
+                        }
+                    }
+                    if takes_files {
+                        let help = "Use a copy downloaded from the address above. It is checked before it is kept.";
+                        ui::prop::row(ui, "Or", help, |ui| {
+                            let pick = ui.button("Pick the file…").accessible_name(format!("Pick a downloaded copy of {}", model.name));
+                            if pick.clicked() {
+                                take = Some(model);
                             }
-                            ui.end_row();
-                        }
+                        });
                     }
                 });
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    if ui.button(format!("Fetch {megabytes:.0} MB and run")).clicked() {
-                        answer = Some(true);
-                    }
-                    if ui.button("Not now").clicked() {
-                        answer = Some(false);
-                    }
-                });
+            }
+            super::printer::foot(ui, |ui| {
+                if ui.add(ui::button::primary(&format!("Fetch {megabytes:.0} MB and run"))).clicked() {
+                    answer = Some(true);
+                }
+                if ui.button("Not now").on_hover_text("Close, and fetch nothing.").clicked() {
+                    answer = Some(false);
+                }
             });
+        });
         if !open {
             answer = Some(false);
         }

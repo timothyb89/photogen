@@ -6,6 +6,7 @@
 use photogen_core::printer::{Kind, MEASURED_AT, MOST_FILAMENTS, NOZZLES_MM, TEMPLATES};
 
 use super::*;
+use crate::ui::{self, NumberField, theme};
 
 /// What the template list shows for a printer that is none of them.
 const YOUR_OWN: &str = "Your own";
@@ -52,23 +53,16 @@ impl App {
         if !self.printer_window {
             return;
         }
-        let mut open = true;
-        egui::Window::new("Printer")
-            .id(egui::Id::unique("printer window"))
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .default_width(460.0)
-            .pivot(egui::Align2::RIGHT_TOP)
-            .default_pos(ctx.content_rect().right_top() + vec2(-20.0, 40.0))
-            .show(ctx, |ui| {
-                self.printer_editor(ui);
-                ui.add_space(4.0);
-                if ui.button("Close").clicked() {
-                    self.printer_window = false;
-                }
+        let (mut open, mut done) = (true, false);
+        let window = ui::window::place(ui::window::window("Printer", Some(&mut open)), ctx, WIDTH).id(egui::Id::unique("printer window"));
+        window.show(ctx, |ui| {
+            ui::window::lead(ui, LEAD);
+            self.printer_editor(ui);
+            foot(ui, |ui| {
+                done = ui.add(ui::button::primary("Done")).on_hover_text("Close this window. Changes are already in use.").clicked();
             });
-        if !open {
+        });
+        if !open || done {
             self.printer_window = false;
         }
     }
@@ -78,18 +72,14 @@ impl App {
     pub(super) fn printer_editor(&mut self, ui: &mut Ui) {
         let mut printer = self.settings.printer.clone();
         let own = self.own_printer.clone();
-        let weak = |ui: &mut Ui, text: &str| {
-            ui.add(egui::Label::new(RichText::new(text).weak()).wrap());
-        };
-        egui::Grid::new("printer").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
-            ui.label("Printer").on_hover_text("A printer to start from, as its maker specifies it, or yours as you describe it");
+        ui::prop::row(ui, "Start from", START_HELP, |ui| {
             let shown = match printer.template() {
                 Some(t) => t.printer.name.to_string(),
                 None => format!("{YOUR_OWN}: {}", printer.name),
             };
             egui::ComboBox::from_id_salt("printer template")
                 .selected_text(shown)
-                .width(300.0)
+                .width(ui.available_width())
                 .show_ui(ui, |ui| {
                     for t in &TEMPLATES {
                         let on = printer == t.printer;
@@ -107,66 +97,84 @@ impl App {
                 })
                 .response
                 .accessible_name("Printer to start from");
-            ui.end_row();
+        });
 
-            ui.label("Name");
+        ui::prop::row(ui, "Name", "", |ui| {
             let mut name = printer.name.to_string();
-            if ui.add(egui::TextEdit::singleline(&mut name).desired_width(300.0)).accessible_name("The printer's name").changed() {
+            let edit = egui::TextEdit::singleline(&mut name).desired_width(ui.available_width());
+            if ui.add(edit).accessible_name("The printer's name").changed() {
                 printer.name = name.into();
             }
-            ui.end_row();
-
-            ui.label("Changes filament").on_hover_text("How the printer goes from one filament to the next");
-            ui.vertical(|ui| {
-                ui.radio_value(&mut printer.kind, Kind::Toolchanger, "With a toolhead for each filament")
-                    .on_hover_text("A toolchanger, such as the Snapmaker U1 or the Prusa XL: each filament has its own nozzle");
-                ui.radio_value(&mut printer.kind, Kind::FedNozzle, "Through one nozzle, fed by a filament changer")
-                    .on_hover_text("An AMS and the like: one filament is pulled back and the nozzle purged with the next");
-            });
-            ui.end_row();
-
-            ui.label("Filaments held").on_hover_text("How many filaments it holds without a manual swap: one a toolhead, or the slots of its filament changers");
-            ui.add(egui::DragValue::new(&mut printer.filaments).range(1..=MOST_FILAMENTS))
-                .accessible_name("Filaments the printer holds without a manual swap");
-            ui.end_row();
-
-            ui.label("Bed").on_hover_text("The printable area, width by depth, in mm: the largest print");
-            ui.horizontal(|ui| {
-                ui.add(egui::DragValue::new(&mut printer.bed_mm[0]).range(20.0..=1000.0).suffix(" mm").max_decimals(0))
-                    .accessible_name("Bed width in mm");
-                ui.label("x");
-                ui.add(egui::DragValue::new(&mut printer.bed_mm[1]).range(20.0..=1000.0).suffix(" mm").max_decimals(0))
-                    .accessible_name("Bed depth in mm");
-            });
-            ui.end_row();
-
-            ui.label("Nozzle").on_hover_text("Its diameter: the narrowest line it prints, and the size of a printed pixel unless one is set");
-            ui.horizontal(|ui| {
-                for size in NOZZLES_MM {
-                    ui.selectable_value(&mut printer.nozzle_mm, size, format!("{size}"))
-                        .accessible_name(format!("{size} mm nozzle"));
-                }
-                ui.label("or");
-                ui.add(egui::DragValue::new(&mut printer.nozzle_mm).range(0.1..=2.0).speed(0.01).suffix(" mm").max_decimals(2))
-                    .accessible_name("Nozzle diameter in mm");
-            });
-            ui.end_row();
         });
+
+        let kinds = [(Kind::Toolchanger, "Toolchanger", TOOLCHANGER_HELP), (Kind::FedNozzle, "One nozzle", FED_HELP)];
+        ui::prop::choice(ui, "Changes filament", KIND_HELP, &mut printer.kind, &kinds);
+
+        ui::prop::row(ui, "Filaments held", HELD_HELP, |ui| {
+            ui.add(NumberField::new(&mut printer.filaments, 1..=MOST_FILAMENTS)).accessible_name("Filaments the printer holds without a manual swap")
+        });
+
+        ui::prop::row(ui, "Bed", BED_HELP, |ui| {
+            let by = ui.painter().layout_no_wrap("x".into(), egui::TextStyle::Body.resolve(ui.style()), theme::color::WEAK).size().x;
+            let each = ((ui.available_width() - by - 2.0 * ui.spacing().item_spacing.x) / 2.0).max(40.0);
+            let [width, depth] = &mut printer.bed_mm;
+            fn field(value: &mut f64, each: f32) -> NumberField<'_> {
+                NumberField::new(value, 20.0..=1000.0).suffix(" mm").decimals(0).width(each)
+            }
+            ui.add(field(width, each)).accessible_name("Bed width in mm");
+            ui.label(RichText::new("x").color(theme::color::WEAK));
+            ui.add(field(depth, each)).accessible_name("Bed depth in mm");
+        });
+
+        ui::prop::row(ui, "Nozzle", NOZZLE_HELP, |ui| {
+            let names = NOZZLES_MM.map(|size| format!("{size}"));
+            let sizes: Vec<_> = NOZZLES_MM.iter().zip(&names).map(|(&size, name)| (size, name.as_str(), "")).collect();
+            ui::segmented::segmented_compact(ui, &mut printer.nozzle_mm, &sizes);
+            let field = NumberField::new(&mut printer.nozzle_mm, 0.1..=2.0).suffix(" mm").fixed_decimals(2);
+            ui.add(field).accessible_name("Nozzle diameter in mm");
+        });
+
         if printer != self.settings.printer {
             self.set_printer(printer);
         }
         let printer = &self.settings.printer;
+        ui.add_space(theme::PAD / 2.0);
         if let Some(t) = printer.template() {
-            weak(ui, &format!("The numbers are {}'s own published specification, with the nozzle it ships with: {}", maker(&t.printer), t.source));
+            let words = format!("The numbers are {}'s published specification, with the nozzle it ships with.", maker(&t.printer));
+            ui::notice(ui, ui::Kind::Note, &words).on_hover_text(format!("From {}", t.source));
         }
-        let measured = format!("{MEASURED_AT}. Plans at another nozzle or layer height are the model's predictions, untested by a print.");
-        let color = if printer.nozzle_mm != 0.4 { ui.visuals().warn_fg_color } else { ui.visuals().weak_text_color() };
-        ui.add(egui::Label::new(RichText::new(measured).color(color)).wrap());
+        // Every measurement was printed at one nozzle: another one plans
+        // from the model alone.
+        let kind = if printer.nozzle_mm != 0.4 { ui::Kind::Warning } else { ui::Kind::Note };
+        ui::notice(ui, kind, &format!("{MEASURED_AT}. Plans at another nozzle or layer height are the model's predictions, untested by a print."));
         if let Some(note) = printer.changes_note() {
-            ui.add(egui::Label::new(RichText::new(format!("{note}."))).wrap());
+            ui::notice(ui, ui::Kind::Note, &format!("{note}."));
         }
     }
 }
+
+/// The foot of a window, as [`ui::window::footer`] draws it, kept to the
+/// height of its buttons: given all the height left, a window that
+/// fits what it holds would keep the height of whatever it last held.
+pub(super) fn foot(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    let height = 14.0 + theme::ROW;
+    ui.allocate_ui(vec2(ui.available_width(), height), |ui| ui::window::footer(ui, add));
+}
+
+/// How wide the printer's window opens.
+const WIDTH: f32 = 460.0;
+
+/// What the printer's window is for.
+const LEAD: &str = "Plans use as many filaments as the printer holds without a manual swap, and are sized for its bed and nozzle. \
+    Start from a printer like yours and change what differs.";
+
+const START_HELP: &str = "Fill in a printer as its maker specifies it, or the one you described before.";
+const KIND_HELP: &str = "Choose how the printer goes from one filament to the next. It decides what each change costs.";
+const TOOLCHANGER_HELP: &str = "Each filament has a toolhead of its own, as on the Snapmaker U1 or the Prusa XL.";
+const FED_HELP: &str = "One nozzle is fed by a filament changer, such as an AMS. Each change pulls one filament back and purges the nozzle with the next.";
+const HELD_HELP: &str = "Set how many filaments the printer holds without a manual swap: one a toolhead, or the slots of its filament changers.";
+const BED_HELP: &str = "Set the printable area, width by depth. A print larger than this is not planned.";
+const NOZZLE_HELP: &str = "Set the nozzle's diameter. It is the narrowest line printed, and a printed pixel's size unless Pixel size is set.";
 
 /// A printer's numbers in a line.
 pub(super) fn summary(printer: &Printer) -> String {
@@ -184,4 +192,33 @@ pub(super) fn summary(printer: &Printer) -> String {
 fn maker(printer: &Printer) -> &str {
     let name = printer.name.as_ref();
     ["Snapmaker", "Bambu Lab", "Prusa"].into_iter().find(|m| name.starts_with(m)).unwrap_or(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::started;
+    use super::*;
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+
+    #[test]
+    fn the_printers_window_changes_how_it_feeds_and_its_nozzle_and_done_closes_it() {
+        let (_, app, _) = started();
+        let mut harness = Harness::builder().with_size(vec2(1024.0, 700.0)).build_ui_state(|ui, app: &mut App| app.show(ui), app);
+        harness.run_steps(3);
+        harness.state_mut().set_printer_window(true);
+        harness.run_steps(3);
+        assert_eq!(harness.state().printer().kind, Kind::Toolchanger);
+        harness.get_by_label("One nozzle").click();
+        harness.run_steps(2);
+        harness.get_by_label("0.6").click();
+        harness.run_steps(2);
+        let printer = harness.state().printer().clone();
+        assert_eq!((printer.kind, printer.nozzle_mm), (Kind::FedNozzle, 0.6));
+        assert!(harness.query_by_label_contains("feeds one nozzle").is_some(), "a fed nozzle says what its changes cost");
+        assert!(harness.get_by_label("Done").rect().bottom() <= 700.0);
+        harness.get_by_label("Done").click();
+        harness.run_steps(2);
+        assert!(harness.query_by_label("Start from").is_none(), "closed");
+    }
 }
