@@ -7,6 +7,7 @@ use photogen_models::Step;
 use super::*;
 use crate::maps::{Made, MapJob, MapKind, ModelUse, step_words};
 use crate::pick::Target;
+use crate::ui;
 
 /// Where a depth map or subject mask on screen came from.
 #[derive(Clone, Debug, PartialEq)]
@@ -32,28 +33,27 @@ pub(super) struct Making {
     stopping: bool,
 }
 
-/// What each row says it is doing when the subject model runs within a crop.
-const FIND_HELP: &str = "Find the photo's subject with BiRefNet lite, run on this machine; it takes about half a minute. \
-    It looks within the crop if one is set: cropping to the subject first gives a better mask, \
-    since on a wider view the model may take in what the subject sits on or in";
+/// What finding the subject does, for its button.
+const FIND_HELP: &str = "Find the subject with a model run on this machine, in about half a minute. \
+    It looks within the crop, so crop close to the subject for a cleaner mask";
 
-const PICK_HELP: &str = "Pick the subject yourself by clicking it, with MobileSAM run on this machine: \
-    a click says \"this is it\", a right-click or Shift-click \"not this\", and the mask shows at once; \
-    a brush paints in or out what the model will not be told. \
-    It looks within the crop if one is set. In a browser it is slower, and slower still on one thread";
+const PICK_HELP: &str = "Pick the subject by clicking it: click to take a part in, right-click or Shift-click to leave one out, \
+    and paint by hand with the brush. It looks within the crop if one is set, and is slower in a browser";
 
-const PICK_KEPT_HELP: &str = "This mask was picked here: the view opens with the clicks and strokes it was picked with, to go on from. ";
+const PICK_KEPT_HELP: &str = "Go on from the clicks and strokes this mask was picked with. ";
 
-const MEND_HELP: &str = "Keep the mask as it is and add to it, by picking another part with clicks, \
-    or mend it with the brush: paint parts in or out by hand";
+const MEND_HELP: &str = "Add to the mask by picking another part, or paint parts in or out with the brush";
 
-/// What a shading map is and where one comes from, for its row.
-const SHADING_HELP: &str = "A picture of the light falling on the scene: white where it is fully lit, darker in shade. \
-     With one, hard shadows are lifted before planning. No model here makes it: \
-     `uv run tools/shading_map.py PHOTO OUT.png` does, on a computer with Python";
+/// What a shading map is for and where one comes from, for its row.
+const SHADING_HELP: &str = "Lift hard shadows, given a picture of the light on the scene, white where fully lit. \
+     Make one with `uv run tools/shading_map.py PHOTO OUT.png`";
 
-const MAKE_HELP: &str = "Estimate how near each part of the photo is with Depth Anything V2 Small, run on this machine; \
-    it takes a few seconds, longer in a browser. The whole photo is used, whatever the crop";
+const MAKE_HELP: &str = "Make a depth map with a model run on this machine, in a few seconds, longer in a browser. \
+    It uses the whole photo, whatever the crop";
+
+/// What the depth map's and the subject mask's rows are for.
+const DEPTH_HELP: &str = "Let a flat print's surface rise and fall with the scene. Lighter is nearer";
+const MASK_HELP: &str = "Cut the print to the subject's outline. White is the subject, black the rest";
 
 /// A button's help, with the host's remark on how the models run there.
 fn with_note(help: &str, note: &Option<String>) -> String {
@@ -61,6 +61,44 @@ fn with_note(help: &str, note: &Option<String>) -> String {
         Some(note) => format!("{help}.\n\n{note}."),
         None => help.to_string(),
     }
+}
+
+/// What a map's row was asked to do this frame, done once the row is drawn.
+#[derive(Clone, Copy)]
+enum Asked {
+    Open,
+    Make,
+    Pick(Target),
+    Save,
+    Clear,
+}
+
+/// A button on a map's row that runs a model: whether it can now, what it
+/// does, and why it cannot when it cannot.
+#[derive(Clone)]
+struct Action {
+    free: bool,
+    help: String,
+    why_not: String,
+}
+
+impl Action {
+    /// The button, saying `words` and known to a screen reader as `name`.
+    /// Returns whether it was pressed.
+    fn button(&self, ui: &mut Ui, words: &str, name: &str) -> bool {
+        ui.add_enabled(self.free, egui::Button::new(words))
+            .on_hover_text(&self.help)
+            .on_disabled_hover_text(&self.why_not)
+            .accessible_name(name)
+            .clicked()
+    }
+}
+
+/// The "…" button at the right of a row, and the menu of the row's rarer
+/// actions it opens.
+fn more_menu(ui: &mut Ui, name: &str, items: impl FnOnce(&mut Ui)) {
+    let button = ui::button::icon(ui, ui::icon::Icon::More, name);
+    egui::Popup::menu(&button).align(egui::RectAlign::BOTTOM_END).show(items);
 }
 
 impl App {
@@ -222,237 +260,235 @@ impl App {
         }
     }
 
-    /// The rows for the depth map and the subject mask, each with what it
-    /// is, ways to open, make, clear and save it, and a run's progress, with
-    /// the shading map's rows between them: the subject mask comes last so
-    /// that the cutout's controls stand under it.
+    /// The rows for the depth map, the shading map and the subject mask,
+    /// each with its file's name and what can be done with it, a run's
+    /// progress under it while a model makes it, and what the run said.
     pub(super) fn map_rows(&mut self, ui: &mut Ui) {
-        egui::Grid::new("maps").num_columns(2).show(ui, |ui| {
-            let depth_help = "A grayscale picture of the image in which lighter is nearer; flat prints then rise to follow the scene";
-            self.map_row(ui, MapKind::Depth, "Depth map", depth_help);
-            ui.end_row();
-            self.shading_rows(ui);
-            let mask_help = "A grayscale picture of the image, white where the subject is and black elsewhere; the print is then cut to the subject's outline";
-            self.map_row(ui, MapKind::Subject, "Subject mask", mask_help);
-            ui.end_row();
-        });
+        self.map_row(ui, MapKind::Depth, "Depth map", DEPTH_HELP);
+        self.shading_row(ui);
+        self.map_row(ui, MapKind::Subject, "Subject mask", MASK_HELP);
     }
 
-    /// The rows for the shading map: what it is, ways to open and clear it
-    /// and, with one open, how much of the scene's shading the print keeps.
-    /// No model here makes one; a helper outside the screen does.
-    fn shading_rows(&mut self, ui: &mut Ui) {
-        ui.label("Shading map:").on_hover_text(SHADING_HELP);
-        ui.horizontal(|ui| {
-            if ui.button("Open…").on_hover_text(SHADING_HELP).accessible_name("Open a shading map").clicked() {
-                self.host.pick(FileKind::Shading);
-            }
-            if self.shading.is_some() && ui.button("Clear").accessible_name("Clear the shading map").clicked() {
-                self.set_shading(None);
-            }
-            match &self.shading {
-                None => {
-                    ui.weak("none");
-                }
-                Some((path, _)) => {
-                    ui.add(egui::Label::new(file_name(path)).truncate()).on_hover_text(path.display().to_string());
-                }
+    /// The shading map's row: its file, opened and cleared. No model here
+    /// makes one; a helper outside the screen does. How much of the
+    /// shading the print keeps is in the settings.
+    fn shading_row(&mut self, ui: &mut Ui) {
+        let name = self.shading.as_ref().map(|(path, _)| (file_name(path), path.display().to_string()));
+        let (mut open, mut clear) = (false, false);
+        let open_button = |ui: &mut Ui, words: &str| {
+            ui.button(words).on_hover_text(SHADING_HELP).accessible_name("Open a shading map").clicked()
+        };
+        ui::file::row(ui, "Shading map", SHADING_HELP, name.as_ref().map(|n| n.0.as_str()), name.as_ref().map(|n| n.1.as_str()), "none", |ui| {
+            if name.is_some() {
+                more_menu(ui, "More for the shading map", |ui| {
+                    open |= open_button(ui, "Open another…");
+                    clear |= ui.button("Clear").on_hover_text("Plan without the shading map").accessible_name("Clear the shading map").clicked();
+                });
+            } else {
+                open = open_button(ui, "Open…");
             }
         });
-        ui.end_row();
-        if self.shading.is_none() {
-            return;
+        if open {
+            self.host.pick(FileKind::Shading);
         }
-        {
-            let has_mask = self.mask.is_some();
-            let s = &mut self.settings;
-            ui.label("");
-            let mut percent = (s.shading_kept * 100.0).round();
-            let kept = ui
-                .add(egui::Slider::new(&mut percent, 0.0..=100.0).step_by(5.0).suffix("%").text("of the shading kept"))
-                .on_hover_text(
-                    "How much of the scene's shading the print keeps: 100% is the photo as it is, 0% as if evenly lit. \
-                     Less lifts hard shadows, which otherwise print as dark patches, across a face for one; \
-                     near 0% faces turn pale and lose their form",
-                );
-            if kept.changed() {
-                s.shading_kept = percent / 100.0;
-            }
-            ui.end_row();
-            ui.label("");
-            let mut subject_only = has_mask && !s.shade_everywhere;
-            let only = ui
-                .add_enabled(has_mask, egui::Checkbox::new(&mut subject_only, "Lift shade on the subject only"))
-                .on_hover_text(
-                    "Lift shade only where the subject mask is white. A shading map calls the sky dark, and lifting that bleaches it",
-                )
-                .on_disabled_hover_text("With a subject mask, shade can be lifted on the subject alone, leaving the sky as it is");
-            if only.changed() {
-                s.shade_everywhere = !subject_only;
-            }
-            ui.end_row();
+        if clear {
+            self.set_shading(None);
         }
     }
 
+    /// The row of a depth map or subject mask: where it came from, the
+    /// buttons that open, make, find or pick it (those used most on the
+    /// row, the rest in its menu), and under it a run's progress, what the
+    /// run said, or that the mask was found within another crop.
     fn map_row(&mut self, ui: &mut Ui, kind: MapKind, what: &str, help: &str) {
-        ui.label(format!("{what}:")).on_hover_text(help);
         let noun = kind.noun();
         let source = match kind {
             MapKind::Depth => self.depth.as_ref().map(|(s, _)| s.clone()),
             MapKind::Subject => self.mask.as_ref().map(|(s, _)| s.clone()),
         };
-        // How "Touch up…" stands, under the subject mask's row once there
-        // is a mask: whether it can be used, and what it says if not.
-        let mut mend = None;
-        ui.vertical(|ui| {
-            ui.horizontal(|ui| {
-                if ui.button("Open…").on_hover_text(help).accessible_name(format!("Open a {noun}")).clicked() {
-                    self.host.pick(match kind {
-                        MapKind::Depth => FileKind::Depth,
-                        MapKind::Subject => FileKind::Mask,
-                    });
-                }
-                let (words, make_help) = match kind {
-                    MapKind::Depth => ("Make", MAKE_HELP),
-                    MapKind::Subject => ("Find", FIND_HELP),
-                };
-                let note = self.host.model_note();
-                let unavailable = self.host.why_no_model(ModelUse::Map(kind));
-                let idle = self.making.is_none() && self.picking.is_none() && self.image.is_some();
-                let why_not = match (&self.making, &self.image) {
-                    _ if unavailable.is_some() => capitalize(unavailable.as_deref().unwrap_or_default()),
-                    (_, None) => "Open an image first".to_string(),
-                    (Some(m), _) => format!("One model runs at a time: wait for the {} or stop it", m.kind.noun()),
-                    _ if self.picking.is_some() => "One model runs at a time: finish picking first".to_string(),
-                    _ => String::new(),
-                };
-                let make = ui
-                    .add_enabled(idle && unavailable.is_none(), egui::Button::new(words))
-                    .on_hover_text(with_note(make_help, &note))
-                    .on_disabled_hover_text(why_not)
-                    .accessible_name(match kind {
-                        MapKind::Depth => "Make a depth map",
-                        MapKind::Subject => "Find the subject",
-                    });
-                if make.clicked() {
-                    self.make_map(kind);
-                }
-                if kind == MapKind::Subject {
-                    let unavailable = self.host.why_no_model(ModelUse::Pick);
-                    let why_not = match (&self.making, &self.image) {
-                        _ if unavailable.is_some() => capitalize(unavailable.as_deref().unwrap_or_default()),
-                        (_, None) => "Open an image first".to_string(),
-                        (Some(m), _) => format!("One model runs at a time: wait for the {} or stop it", m.kind.noun()),
-                        _ => "Picking now, in the middle".to_string(),
-                    };
-                    let help = match self.subject_pick_kept() {
-                        true => format!("{PICK_KEPT_HELP}{PICK_HELP}"),
-                        false => PICK_HELP.to_string(),
-                    };
-                    let pick = ui
-                        .add_enabled(idle && unavailable.is_none(), egui::Button::new("Pick…"))
-                        .on_hover_text(with_note(&help, &note))
-                        .on_disabled_hover_text(&why_not)
-                        .accessible_name("Pick the subject by clicking it");
-                    if pick.clicked() {
-                        self.pick(Target::Subject);
-                    }
-                    if source.is_some() {
-                        mend = Some((idle && unavailable.is_none(), with_note(MEND_HELP, &note), why_not));
-                    }
-                }
-                if source.is_some() && ui.button("Clear").accessible_name(format!("Clear the {noun}")).clicked() {
-                    match kind {
-                        MapKind::Depth => self.set_depth(None),
-                        MapKind::Subject => self.set_mask(None),
-                    }
-                }
-                match &source {
-                    None => {
-                        ui.weak("none");
-                    }
-                    Some(MapSource::File(path)) => {
-                        ui.add(egui::Label::new(file_name(path)).truncate()).on_hover_text(path.display().to_string());
-                    }
-                    Some(MapSource::Made { saved, crop, picked }) => {
-                        if ui.button("Save…").on_hover_text(format!("Write the {noun} as a PNG, to use again or touch up elsewhere")).accessible_name(format!("Save the {noun}")).clicked() {
-                            self.save_made(kind);
-                        }
-                        let made = match (kind, crop, picked) {
-                            (MapKind::Subject, Some(_), true) => "picked here, within the crop",
-                            (MapKind::Subject, None, true) => "picked here",
-                            (MapKind::Subject, Some(_), false) => "made here, within the crop",
-                            _ => "made here",
-                        };
-                        let shown = match saved {
-                            Some(path) => format!("{made}; saved as {}", file_name(path)),
-                            None => made.to_string(),
-                        };
-                        let hover = saved.as_ref().map_or_else(|| "Not saved: Save… writes it as a PNG".to_string(), |p| p.display().to_string());
-                        ui.add(egui::Label::new(shown).truncate()).on_hover_text(hover);
-                    }
-                }
-            });
-            if let Some((free, help, why_not)) = mend {
-                let touch_up = ui
-                    .add_enabled(free, egui::Button::new("Touch up…"))
-                    .on_hover_text(help)
-                    .on_disabled_hover_text(why_not)
-                    .accessible_name("Touch up the subject mask");
-                if touch_up.clicked() {
-                    self.pick(Target::Mend);
+        let note = self.host.model_note();
+        let idle = self.making.is_none() && self.picking.is_none() && self.image.is_some();
+        // Why a model cannot be run now, said on hovering over its button.
+        let busy = |unavailable: &Option<String>| match (&self.making, &self.image) {
+            _ if unavailable.is_some() => capitalize(unavailable.as_deref().unwrap_or_default()),
+            (_, None) => "Open an image first".to_string(),
+            (Some(m), _) => format!("Wait for the {} to be made, or stop it. One model runs at a time", m.kind.noun()),
+            _ if self.picking.is_some() => "Finish picking first. One model runs at a time".to_string(),
+            _ => String::new(),
+        };
+        let unavailable = self.host.why_no_model(ModelUse::Map(kind));
+        let make = Action { free: idle && unavailable.is_none(), help: with_note(match kind {
+            MapKind::Depth => MAKE_HELP,
+            MapKind::Subject => FIND_HELP,
+        }, &note), why_not: busy(&unavailable) };
+        let unavailable = self.host.why_no_model(ModelUse::Pick);
+        let pick_help = match self.subject_pick_kept() {
+            true => format!("{PICK_KEPT_HELP}{PICK_HELP}"),
+            false => PICK_HELP.to_string(),
+        };
+        let pick = Action { free: idle && unavailable.is_none(), help: with_note(&pick_help, &note), why_not: busy(&unavailable) };
+        let mend = Action { help: with_note(MEND_HELP, &note), ..pick.clone() };
+        let stale = kind == MapKind::Subject && self.mask_stale();
+        let picked = matches!(source, Some(MapSource::Made { picked: true, .. }));
+
+        // What the row names: the file, or where the map was made.
+        let (name, whole) = match &source {
+            None => (None, None),
+            Some(MapSource::File(path)) => (Some(file_name(path)), Some(path.display().to_string())),
+            Some(MapSource::Made { saved, crop, picked }) => {
+                // The row names it shortly; hovering says the rest.
+                let made = if *picked { "picked here" } else { "made here" };
+                let within = if crop.is_some() { ", within the crop" } else { "" };
+                match saved {
+                    Some(path) => (Some(file_name(path)), Some(format!("{}{within}, saved to {}", capitalize(made), path.display()))),
+                    None => (Some(made.to_string()), Some(format!("{}{within}. Save it from the row's menu to keep it as a PNG", capitalize(made)))),
                 }
             }
-            if let Some(making) = self.making.as_ref().filter(|m| m.kind == kind) {
-                let stopping = making.stopping;
-                let (words, share) = match making.step {
-                    Some(step) => step_words(kind.model().name, step),
-                    None => ("Starting…".to_string(), None),
-                };
-                ui.horizontal(|ui| {
-                    if ui.add_enabled(!stopping, egui::Button::new("Stop")).accessible_name(format!("Stop making the {noun}")).clicked() {
-                        self.stop_making();
+        };
+
+        let mut asked = None;
+        ui::file::row(ui, what, help, name.as_deref(), whole.as_deref(), "none", |ui| {
+            let open = |ui: &mut Ui, words: &str| ui.button(words).on_hover_text(help).accessible_name(format!("Open a {noun}")).clicked();
+            let make_words = match (kind, source.is_some()) {
+                (MapKind::Depth, false) => "Make",
+                (MapKind::Depth, true) => "Make again",
+                (MapKind::Subject, false) => "Find",
+                (MapKind::Subject, true) => "Find again",
+            };
+            let make_name = match kind {
+                MapKind::Depth => "Make a depth map",
+                MapKind::Subject => "Find the subject",
+            };
+            let pick_words = if source.is_some() { "Pick again…" } else { "Pick…" };
+            match (kind, &source) {
+                (MapKind::Depth, None) => {
+                    if make.button(ui, make_words, make_name) {
+                        asked = Some(Asked::Make);
                     }
-                    let words = if stopping { "Stopping…".to_string() } else { words };
+                    if open(ui, "Open…") {
+                        asked = Some(Asked::Open);
+                    }
+                }
+                (MapKind::Subject, None) => {
+                    more_menu(ui, "More for the subject mask", |ui| {
+                        if open(ui, "Open…") {
+                            asked = Some(Asked::Open);
+                        }
+                    });
+                    if make.button(ui, make_words, make_name) {
+                        asked = Some(Asked::Make);
+                    }
+                    if pick.button(ui, pick_words, "Pick the subject by clicking it") {
+                        asked = Some(Asked::Pick(Target::Subject));
+                    }
+                }
+                (_, Some(source)) => {
+                    let made = matches!(source, MapSource::Made { .. });
+                    more_menu(ui, &format!("More for the {noun}"), |ui| {
+                        if make.button(ui, make_words, make_name) {
+                            asked = Some(Asked::Make);
+                        }
+                        if kind == MapKind::Subject {
+                            if pick.button(ui, pick_words, "Pick the subject by clicking it") {
+                                asked = Some(Asked::Pick(Target::Subject));
+                            }
+                            // On the row itself unless finding or picking
+                            // again has its place there.
+                            if stale && mend.button(ui, "Touch up…", "Touch up the subject mask") {
+                                asked = Some(Asked::Pick(Target::Mend));
+                            }
+                        }
+                        if open(ui, "Open another…") {
+                            asked = Some(Asked::Open);
+                        }
+                        if made
+                            && ui
+                                .button("Save…")
+                                .on_hover_text(format!("Save the {noun} as a PNG, to use again or touch up in another program"))
+                                .accessible_name(format!("Save the {noun}"))
+                                .clicked()
+                        {
+                            asked = Some(Asked::Save);
+                        }
+                        if ui.button("Clear").on_hover_text(format!("Plan without the {noun}")).accessible_name(format!("Clear the {noun}")).clicked() {
+                            asked = Some(Asked::Clear);
+                        }
+                    });
+                    // A mask found or picked within another crop is found
+                    // or picked again; any other is touched up.
+                    if kind == MapKind::Subject {
+                        let again = match (stale, picked) {
+                            (true, true) => pick.button(ui, "Pick again", "Pick the subject again within this crop").then_some(Asked::Pick(Target::Subject)),
+                            (true, false) => make.button(ui, "Find again", "Find the subject again within this crop").then_some(Asked::Make),
+                            (false, _) => mend.button(ui, "Touch up…", "Touch up the subject mask").then_some(Asked::Pick(Target::Mend)),
+                        };
+                        asked = again.or(asked);
+                    }
+                }
+            }
+        });
+
+        // A run of the model making this map: how far it has got, and its stop.
+        if let Some(making) = self.making.as_ref().filter(|m| m.kind == kind) {
+            let stopping = making.stopping;
+            let (words, share) = match making.step {
+                Some(step) => step_words(kind.model().name, step),
+                None => ("Starting…".to_string(), None),
+            };
+            let words = if stopping { "Stopping…".to_string() } else { words };
+            let mut stop = false;
+            ui::prop::row(ui, "", "", |ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    stop = ui.add_enabled(!stopping, egui::Button::new("Stop")).accessible_name(format!("Stop making the {noun}")).clicked();
                     match share {
                         Some(share) if !stopping => {
-                            let text = format!("{words}, {:.0}%", share * 100.0);
-                            ui.add(egui::ProgressBar::new(share).text(text.clone()).desired_width(ui.available_width()))
+                            let percent = format!("{:.0}%", share * 100.0);
+                            let text = format!("{words}, {percent}");
+                            // The share alone when the words do not fit in the bar.
+                            let font = egui::TextStyle::Body.resolve(ui.style());
+                            let room = ui.available_width() - 2.0 * ui.spacing().button_padding.x;
+                            let fits = ui.painter().layout_no_wrap(text.clone(), font, ui::theme::color::TEXT).size().x <= room;
+                            let shown = if fits { text.clone() } else { percent };
+                            ui.add(egui::ProgressBar::new(share).text(shown).desired_width(ui.available_width()).desired_height(ui::theme::ROW))
                                 .on_hover_text(text);
                         }
                         _ => {
-                            ui.spinner();
-                            ui.add(egui::Label::new(words.clone()).truncate()).on_hover_text(words);
+                            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                ui.spinner();
+                                ui.add(egui::Label::new(words.clone()).truncate()).on_hover_text(words);
+                            });
                         }
                     }
                 });
-            } else if let Some((error, said)) = self.map_said.get(&kind) {
-                match error {
-                    true => ui.add(egui::Label::new(RichText::new(said).color(ui.visuals().error_fg_color)).wrap()),
-                    false => ui.weak(said),
-                };
+            });
+            if stop {
+                self.stop_making();
             }
-            if kind == MapKind::Subject && self.mask_stale() {
-                let picked = matches!(source, Some(MapSource::Made { picked: true, .. }));
-                ui.horizontal_wrapped(|ui| {
-                    let free = self.making.is_none() && self.picking.is_none();
-                    if picked {
-                        ui.label(RichText::new("Picked within a different crop").color(ui.visuals().warn_fg_color))
-                            .on_hover_text("The crop has changed since the subject was picked; picking it again within the new crop may fit it better");
-                        if ui.add_enabled(free, egui::Button::new("Pick again")).on_hover_text(PICK_HELP).clicked() {
-                            self.pick(Target::Subject);
-                        }
-                    } else {
-                        ui.label(RichText::new("Found within a different crop").color(ui.visuals().warn_fg_color))
-                            .on_hover_text("The crop has changed since the subject was found; finding it again within the new crop may fit it better");
-                        let free = free && self.host.why_no_model(ModelUse::Map(MapKind::Subject)).is_none();
-                        if ui.add_enabled(free, egui::Button::new("Find again")).on_hover_text(FIND_HELP).clicked() {
-                            self.make_map(MapKind::Subject);
-                        }
-                    }
-                });
-            }
-        });
+        } else if let Some((error, said)) = self.map_said.get(&kind) {
+            ui::prop::note(ui, if *error { ui::Kind::Error } else { ui::Kind::Note }, said);
+        }
+        if stale {
+            let said = match picked {
+                true => "Picked within another crop. Pick it again to fit this one.",
+                false => "Found within another crop. Find it again to fit this one.",
+            };
+            ui::prop::note(ui, ui::Kind::Warning, said);
+        }
+
+        match asked {
+            Some(Asked::Open) => self.host.pick(match kind {
+                MapKind::Depth => FileKind::Depth,
+                MapKind::Subject => FileKind::Mask,
+            }),
+            Some(Asked::Make) => self.make_map(kind),
+            Some(Asked::Pick(target)) => self.pick(target),
+            Some(Asked::Save) => self.save_made(kind),
+            Some(Asked::Clear) => match kind {
+                MapKind::Depth => self.set_depth(None),
+                MapKind::Subject => self.set_mask(None),
+            },
+            None => {}
+        }
     }
 
     /// Asks before a model is first fetched: what, how big, from where and
