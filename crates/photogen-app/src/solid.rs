@@ -585,18 +585,24 @@ pub fn show(ui: &Ui, response: &Response, painter: &Painter, solid: &Solid, surf
     painter.add(Shape::mesh(solid.mesh(orbit, pane, surface)));
 }
 
-/// The controls of the 3D view: how much heights are stretched, and going
-/// back to the first view.
+/// The controls that stand over the 3D view: how much its heights are
+/// stretched, to make low steps easy to see, and going back to the first
+/// view, whose hover says how to look round the print.
 pub fn controls(ui: &mut Ui, orbit: &mut Orbit) {
-    ui.label("Height").on_hover_text("How many times taller than true the 3D view draws the print");
-    ui.add(egui::Slider::new(&mut orbit.exaggeration, 1.0..=MAX_EXAGGERATION).step_by(0.5).suffix(" ×"))
-        .on_hover_text("1 is true scale")
+    const HEIGHT: &str = "Draw the heights this many times taller than true, to see low steps. 1 is true scale.";
+    const FRONT: &str = "Turn the print back to the first view. Drag to turn, right-drag to move, scroll to zoom.";
+    ui.weak("Height").on_hover_text(HEIGHT);
+    ui.add(crate::ui::NumberField::new(&mut orbit.exaggeration, 1.0..=MAX_EXAGGERATION).step(0.5).decimals(1).suffix(" ×").width(EXAGGERATION_FIELD))
+        .on_hover_text(HEIGHT)
         .accessible_name("Height exaggeration of the 3D view");
-    if ui.add_enabled(orbit.camera != Camera::START, egui::Button::new("Front view")).clicked() {
+    let moved = orbit.camera != Camera::START;
+    if ui.add_enabled(moved, egui::Button::new("Front view")).on_hover_text(FRONT).on_disabled_hover_text(FRONT).clicked() {
         orbit.camera = Camera::START;
     }
-    ui.weak("Drag to turn, right-drag to move");
 }
+
+/// The width of the field that stretches the 3D view's heights.
+const EXAGGERATION_FIELD: f32 = 76.0;
 
 #[cfg(test)]
 mod tests {
