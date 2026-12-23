@@ -1928,9 +1928,12 @@ struct SetsPlanned {
 /// set over the ground and the levels without, and each other level with
 /// its set on its slab, every one from the picture with the rest of it
 /// filled in with its own mean color, as a cutout is planned, so that each
-/// set's tones are fitted to its own part. All of them are seen against one
-/// black, that of the set that prints the darkest tone, since they are seen
-/// together.
+/// set's tones are fitted to its own part. Each is planned against its own
+/// black, the least its own filaments reflect where they lie, as it would
+/// be printed alone, so that choosing other filaments for one part leaves
+/// the plan of the rest as it was. The picture of the whole print, and what
+/// the plan says of lightness, is seen against one black: that of the set
+/// that prints the darkest tone.
 fn plan_sets(job: &SetsJob, watch: Watch) -> Result<SetsPlanned, Error> {
     let SetsJob { source, labels, filaments, settings, config, params, bands, slabs, .. } = *job;
     let depth = config.color_layers;
@@ -1952,11 +1955,11 @@ fn plan_sets(job: &SetsJob, watch: Watch) -> Result<SetsPlanned, Error> {
             groups.push(Group { level: i + 1, allowed: &own.filaments, base: own.base, cover: &own.cover, under });
         }
     }
-    // Seen together, the sets share one black: that of whichever prints
-    // the darkest tone, the print's own unless a level's is clearly darker.
-    // (The least any of them reflects in any one channel would let a
-    // saturated filament of one set, dark in one channel only, turn
-    // another set's black to gray.)
+    // Seen together, the sets are shown against one black: that of
+    // whichever prints the darkest tone, the print's own unless a level's
+    // is clearly darker. (The least any of them reflects in any one channel
+    // would let a saturated filament of one set, dark in one channel only,
+    // turn another set's black to gray.)
     let mut darkest = &groups[0];
     for group in &groups[1..] {
         let tone = |g: &Group| on_base.darkest_tone(g.allowed, g.under, depth);
@@ -1975,7 +1978,8 @@ fn plan_sets(job: &SetsJob, watch: Watch) -> Result<SetsPlanned, Error> {
         let region: Vec<bool> = labels.iter().map(|&l| l != levels::OUTSIDE && group_of(l) == g).collect();
         let any = region.contains(&true);
         let spec = SetSpec { allowed: group.allowed, base: group.base, order: None, covered: group.cover };
-        let on = model.standing_on(group.under);
+        let seen = model.standing_on(group.under);
+        let on = seen.with_black_level(on_base.darkest(group.allowed, group.under, depth));
         let (palette, slab_order) = match settings.order {
             Order::Free => (Palette::build_on(filaments, on, config, &spec)?, None),
             Order::Slabs => {
@@ -1987,8 +1991,10 @@ fn plan_sets(job: &SetsJob, watch: Watch) -> Result<SetsPlanned, Error> {
                 (palette, Some(order))
             }
         };
+        // How dark and how light the set's colors are in the whole print.
+        let range = (0..palette.len()).map(|c| linear_to_oklab(seen.color(palette.recipe(c)))[0]).fold([f32::INFINITY, f32::NEG_INFINITY], |[low, high], l| [low.min(l), high.max(l)]);
         if g == 0 {
-            detail = Some(Detail::Flat { colors: palette.len(), lightness: palette.lightness_range(), slab_order: slab_order.clone() });
+            detail = Some(Detail::Flat { colors: palette.len(), lightness: range, slab_order: slab_order.clone() });
         } else {
             let (level, band) = (group.level, &bands[group.level]);
             let from = slabs.from[level];
@@ -2003,7 +2009,7 @@ fn plan_sets(job: &SetsJob, watch: Watch) -> Result<SetsPlanned, Error> {
                 filaments: group.allowed.to_vec(),
                 base: group.base,
                 colors: palette.len(),
-                lightness: palette.lightness_range(),
+                lightness: range,
                 slab_order,
                 slab_layers: band.rise - from,
                 stands_on,
@@ -3564,6 +3570,41 @@ mod tests {
         let framed = wide.export(&filaments, "own", true).unwrap();
         assert_eq!(framed.description.swatches_px.len(), 4);
         assert_eq!(framed.schedule.as_ref().map(Schedule::pauses), Some(1));
+    }
+
+    #[test]
+    fn a_levels_filaments_leave_the_grounds_plan_as_it_was() {
+        // The print's own four have no black; the level's set has, or has
+        // not.
+        let mut filaments = six();
+        filaments.swap(0, 4);
+        let image = image(120, 90);
+        let (maps, settings) = own_level();
+        let with = |own: OwnSet| {
+            let level = Level { filaments: Some(own), ..settings.levels[0].clone() };
+            run(&image, &maps, &filaments, &Settings { base: 1, levels: vec![level], ..settings.clone() }).unwrap()
+        };
+        let dark = with(OwnSet { filaments: vec![1, 4, 5], base: 4, cover: Vec::new() });
+        let pale = with(OwnSet { filaments: vec![1, 2, 5], base: 1, cover: Vec::new() });
+        // The picture of the whole print is seen against the black of the
+        // set that prints the darkest tone, the level's where it holds the
+        // black...
+        assert!(dark.model.black_level() < 0.8 * pale.model.black_level(), "{} {}", dark.model.black_level(), pale.model.black_level());
+        // ...but the ground is planned against its own, so it is the same
+        // print under either level.
+        let labels = &dark.levels.as_ref().unwrap().labels;
+        assert!(labels == &pale.levels.as_ref().unwrap().labels);
+        let depth = dark.plan.depth;
+        assert_eq!(depth, pale.plan.depth);
+        let ground = |planned: &Planned| -> Vec<u8> {
+            (0..labels.len()).filter(|&p| labels[p] == 0).flat_map(|p| planned.plan.stacks[p * depth..(p + 1) * depth].to_vec()).collect()
+        };
+        assert!(ground(&dark).len() > 1000 * depth && ground(&dark) == ground(&pale));
+        // The level itself is planned with what it was given.
+        let on_level = |planned: &Planned| -> Vec<u8> {
+            (0..labels.len()).filter(|&p| labels[p] == 1).flat_map(|p| planned.plan.stacks[p * depth..(p + 1) * depth].to_vec()).collect()
+        };
+        assert!(on_level(&dark) != on_level(&pale));
     }
 
     #[test]

@@ -46,10 +46,14 @@ height.
   planned for what the slab, as thick as it is, reflects over what is
   under it, and the plan says how light the bare slab is beside a whole
   base of the same filament.
-- **One black.** The sets are seen together, so every color is judged
-  against one black: that of the set that prints the darkest plain tone,
-  the print's own unless a level's is clearly darker
-  ([findings](../findings.md), 2026-12-17).
+- **Each set's own black for planning, one for the picture.** A set is
+  planned against the least its own filaments reflect where they lie, as
+  it would be printed alone, so choosing other filaments for a level
+  leaves the ground's plan as it was. The picture of the whole print,
+  the errors and the lightness the plan reports are seen against one
+  black, that of the set that prints the darkest plain tone, the print's
+  own unless a level's is clearly darker ([findings](../findings.md),
+  2026-12-17 and 2026-12-22).
 - **What must hold.** In every layer the filaments needed, colors, slabs
   and a cutout's border, are at most what the printer holds. Levels whose
   colors share layers must therefore share filaments or fit the printer
@@ -171,13 +175,14 @@ Predictions, then one print ([findings](../findings.md), 2026-12-17):
   fewer tools change: on one of the user's photos a subject's set a
   tenth behind the best shares three filaments with the ground's
   ([findings](../findings.md), 2026-12-22).
-- **A level's set moves the ground.** Because the sets share one black,
-  changing only a level's set, or its base where that changes its
-  darkest tone, plans the ground again: on one photo 72% of the ground's
-  pixels with the black taken going from 5.8% to 4.7%, its predicted
-  picture moving by 6.3 on average, and nothing between two sets with
-  the same black ([findings](../findings.md), 2026-12-22). Whether sets
-  should share a black is open.
+- **A part is not planned for the black beside it.** Each set is planned
+  against its own black, so a ground with no dark filament is planned as
+  if its darkest tone were black even next to a subject that prints one:
+  judged against the darker black its error is higher than a plan aimed
+  at that black would give (5.1 against 4.0 on one photo's ground beside
+  a set whose black is 1.0% by library values), and by its own no
+  different. Which the eye does has not been tested against a print
+  ([findings](../findings.md), 2026-12-22).
 - **A thin slab lets what is under it show.** The plan accounts for it
   and says how light the slab is; nothing advises a height from it.
 - **A set with a saturated, unmeasured filament can lose its blacks**,
@@ -214,7 +219,6 @@ Predictions, then one print ([findings](../findings.md), 2026-12-17):
   by hand, on top of what loading at the screen purges?
 - Should a level's slab reach lower by lowering the ground's colors, or
   by giving up a filament of the ground's set?
-- Should each set be planned against its own black, so that the ground
-  does not change with a level's filaments, with the shared black kept
-  for the picture of the whole print? Sharing it is what the eye is
-  taken to do, and it has not been tested against a print.
+- Does a part with no dark filament read as planned beside one that
+  prints black? Each set is planned against its own black (the user's
+  decision, 2026-12-22); a print with both would say.

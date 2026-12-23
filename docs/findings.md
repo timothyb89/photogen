@@ -5289,3 +5289,49 @@ the user's to decide; it is listed in the roadmap. Outputs are in
 `out/personal/pxl-0704/` (a folder for each plan, `sets-as-seen.png`,
 `sets-as-seen-2.png`, the new rankings, and the 32-pixel ones in
 `ranking-at-32px/`).
+
+## 2026-12-22: each filament set planned against its own black
+
+The user agreed to it ("Agreed on the shared black change, I think").
+`plan_sets` now plans each set against the least its own filaments
+reflect where they lie, as that set would be planned alone; the picture
+of the whole print, the errors and the lightness reported keep the one
+black of the set with the darkest plain tone. All numbers are the
+model's predictions; nothing is printed.
+
+**The hillside photo** (as above: 100 mm, the subject on a level 1 mm
+up, the print's set Translucent Magenta as base, Cyan, Yellow, Cotton
+White), ground pixels compared by their top five layers clear of the
+subject's edge:
+
+| Subject's own set | Black for the picture | Ground error | Subject error | Ground pixels differing from the row above |
+|---|---|---|---|---|
+| Translucent Cyan (base), Yellow, Cotton White, Magenta | 4.7% | 3.5 | 6.7 | |
+| Cotton White (base), Translucent Cyan, Charcoal Black, Translucent Magenta | 4.7% | 3.5 | 6.4 | 0.4% |
+| Pastel Ice (base), Translucent Yellow, Army Blue, Translucent Magenta | 1.0% | 5.1 | 6.1 | 0.3% (from the first) |
+
+- The ground is the same print under each: as a calibrated photo would
+  show it, it moves by 0.1 on average (CIELAB) between them, where the
+  shared black moved it by 6.3 and 8.5. The few pixels that differ were
+  not looked at.
+- The subject's plans are as they were (0.1% of its pixels differ from
+  the plans made with the shared black): each of these sets was already
+  the one whose black was shared, or had the same.
+- The ground's error beside the Pastel Ice set is 5.1 where the shared
+  black gave 4.0: the error is judged against the picture's black, 1.0%
+  from Army Blue's library values, and the ground is no longer planned
+  for it. Against a 4.7% black it is 3.5, as it was 3.4 and 3.8.
+
+**The amaryllis** (80 mm wide, the flower 0.8 mm up, the print's set
+Translucent Cyan as base, Translucent Yellow, Charcoal Black, Cotton
+White, today's `calibration.json`), where the print's set holds the
+black and the flower's is planned against its own for the first time:
+
+| The flower's filaments | Flower, shared black | Flower, its own black |
+|---|---|---|
+| Panchroma Yellow (slab), Red, Orange, Charcoal Black | 6.6 | 6.7 |
+| Panchroma Orange (slab), Translucent Magenta, Translucent Yellow, Cotton White | 6.1 | 6.1 |
+| Cotton White (slab), Translucent Magenta, Panchroma Orange, Charcoal Black | 8.5 | 8.6 |
+
+The ground is 7.3 in all six. The "shared black" column is the build
+of 2026-12-20. Outputs: `out/personal/pxl-0704/n-*` and `out/own-black/`.

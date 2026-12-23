@@ -253,6 +253,7 @@ Made by the user:
 | 2026-12-19 | The jig is reprinted with 12 mm more between the LEDs and the insert, about 17 mm in all, after the first photo showed 5 mm too uneven to measure with. |
 | 2026-12-20 | The desktop app is to be published as files on GitHub releases, for Windows and Linux at a minimum; macOS can wait if it needs attestation or developer credentials. |
 | 2026-12-20 | photogen is licensed MIT OR Apache-2.0, copyright Tim Buckley. The desktop packages' identifier is `industries.cursed.photogen`. |
+| 2026-12-22 | Filament sets printed together are each planned against their own black, so that the ground does not change with a level's filaments; one shared black is kept for the picture of the whole print ("agreed, I think"). |
 
 Open, waiting on the user:
 
@@ -273,12 +274,6 @@ Open, waiting on the user:
   wide wells (`joint-wide.json`, 2.7)
   ([rear-lit prints](features/lithophane.md)).
 
-- Whether filament sets printed together share one black (2026-12-22).
-  They do, as the agent built it, so a level's set moves the ground's
-  plan: 72% of the ground's pixels on one photo for a black going from
-  5.8% to 4.7%. The alternative is each set planned against its own
-  black, with the shared one kept for the picture of the whole print
-  ([manual swaps](features/manual-swaps.md)).
 - The amaryllis after Panchroma Yellow and Red were charted (2026-12-18):
   print it again from the measurements
   (`out/calibrate-new/amaryllis-measured.3mf`, flower predicted at 6.0
@@ -290,8 +285,9 @@ Open, waiting on the user:
   filaments replace the print's for that level, the first named making
   its slab; a pause comes as late as it can, just under the first layer
   that needs a new filament; the tool given up at a pause is any the
-  rest of the print does not use, the lowest numbered first; the sets
-  share the black of whichever prints the darkest tone; a level too low
+  rest of the print does not use, the lowest numbered first; the picture
+  of the whole print is seen against the black of whichever set prints
+  the darkest tone; a level too low
   to stand clear is refused with the height that works, not raised for
   the user; a cutout's border defaults to the lightest filament every set
   has; a framed print shows only the print's own filaments' swatches;
