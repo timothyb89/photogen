@@ -132,7 +132,7 @@ pub struct Remembered {
 }
 
 /// The left column's width, in points, until the user drags it.
-const LEFT_WIDTH: f32 = 450.0;
+const LEFT_WIDTH: f32 = 400.0;
 
 /// A crop being dragged: the handle held, the crop when the drag began,
 /// and the crop as dragged so far. The settings take it when the drag ends.
@@ -1073,13 +1073,6 @@ fn choose_filaments(
     named: &str,
 ) -> Option<Chose> {
     filaments::filament_table(ui, library, choice, tools, numbered, flat, named)
-}
-
-/// A slider over `range` that leaves a value from outside it alone (from a
-/// settings file, say) until the user moves it: the range is only for
-/// dragging.
-fn slider<Num: egui::emath::Numeric>(value: &mut Num, range: std::ops::RangeInclusive<Num>) -> egui::Slider<'_> {
-    egui::Slider::new(value, range).clamping(egui::SliderClamping::Edits)
 }
 
 /// Pictures are smoothed when shrunk and shown as blocks when magnified:

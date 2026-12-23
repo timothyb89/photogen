@@ -120,7 +120,9 @@ impl Widget for NumberField<'_> {
             painter.rect_filled(rect, radius, if hovered { color::FIELD_HOVER } else { color::FIELD });
             if filled > 0.0 {
                 let part = rect.with_max_x(rect.left() + rect.width() * filled);
-                let fill = if hovered { theme::mix(color::ACCENT_FILL, color::ACCENT, 0.35) } else { color::ACCENT_FILL };
+                // Quieter than a chosen button: a panel of fields should not
+                // read as a wall of the accent color.
+                let fill = theme::mix(color::FIELD, color::ACCENT_FILL, if hovered { 1.0 } else { 0.7 });
                 let fill = if enabled { fill } else { theme::mix(color::FIELD, fill, 0.35) };
                 painter.with_clip_rect(part.intersect(painter.clip_rect())).rect_filled(rect, radius, fill);
             }
@@ -142,6 +144,9 @@ impl Widget for NumberField<'_> {
         };
         let field = DragValue::from_get_set(stepped)
             .range(low..=high)
+            // A value from a settings file beyond the range is shown as it
+            // is, and changes only when the user moves the field.
+            .clamp_existing_to_range(false)
             .speed(speed)
             .max_decimals(self.decimals)
             .min_decimals(if self.fixed { self.decimals } else { 0 })

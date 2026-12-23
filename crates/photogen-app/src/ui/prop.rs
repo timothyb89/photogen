@@ -55,7 +55,8 @@ pub fn number<N: Numeric>(
 
 /// A row for a number the planner chooses unless the user does: the field
 /// shows the value in force, and "Auto" at its right hands the choice back
-/// to the planner. `value` is `None` while the planner chooses.
+/// to the planner. `value` is `None` while the planner chooses. Returns the
+/// field's response, for a name of its own or more to say on hovering.
 pub fn number_auto<N: Numeric>(
     ui: &mut Ui,
     label: &str,
@@ -64,13 +65,13 @@ pub fn number_auto<N: Numeric>(
     in_force: N,
     range: RangeInclusive<N>,
     field: impl FnOnce(NumberField<'_>) -> NumberField<'_>,
-) {
+) -> Response {
     row(ui, label, help, |ui| {
         let auto_width = 46.0;
         let field_width = (ui.available_width() - auto_width - ui.spacing().item_spacing.x).max(48.0);
         let mut shown = value.unwrap_or(in_force);
         let before = shown.to_f64();
-        ui.add(field(NumberField::new(&mut shown, range)).width(field_width)).accessible_name(label);
+        let response = ui.add(field(NumberField::new(&mut shown, range)).width(field_width)).accessible_name(label);
         // Moving the field takes the choice from the planner.
         if shown.to_f64() != before {
             *value = Some(shown);
@@ -84,7 +85,8 @@ pub fn number_auto<N: Numeric>(
             auto = !auto;
             *value = if auto { None } else { Some(shown) };
         }
-    });
+        response
+    })
 }
 
 /// A row whose control is a box to tick. The label says what is turned
@@ -100,11 +102,13 @@ pub fn choice<T: PartialEq + Copy>(ui: &mut Ui, label: &str, help: &str, current
 }
 
 /// A line under a row, in the control column, for what must be said about
-/// the row above it: a warning, or what a value amounts to.
-pub fn note(ui: &mut Ui, kind: super::Kind, text: &str) {
+/// the row above it: a warning, or what a value amounts to. Returns the
+/// line's response, for more to say on hovering.
+pub fn note(ui: &mut Ui, kind: super::Kind, text: &str) -> Response {
     let indent = theme::LABEL.min(ui.available_width() * 0.45) + ui.spacing().item_spacing.x;
     ui.horizontal(|ui| {
         ui.add_space(indent);
-        super::notice(ui, kind, text);
-    });
+        super::notice(ui, kind, text)
+    })
+    .inner
 }

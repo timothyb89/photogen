@@ -72,7 +72,7 @@ pub fn fixed<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
 fn inset<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     let pad = theme::PAD as i8;
     Frame::NONE
-        .inner_margin(Margin { left: pad, right: pad, top: pad - 2, bottom: pad })
+        .inner_margin(Margin::same(pad))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             add(ui)
