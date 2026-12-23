@@ -12,6 +12,7 @@ use photogen_core::filament::{Agreement, Reading, Taken};
 use super::*;
 use crate::host::{Found, MeterNews};
 use crate::library::Change;
+use crate::ui::{self, Kind, theme};
 
 /// What the screen knows of the meter.
 #[derive(Default)]
@@ -140,71 +141,71 @@ impl App {
         }
     }
 
-    /// The meter's row in the library window: where it is, where readings
-    /// go, and the last one beside the values it would replace.
+    /// The meter's rows in the library window: where it is and its port,
+    /// where readings go, and the last one beside the values it would
+    /// replace.
     pub(super) fn meter_row(&mut self, ui: &mut Ui, editable: bool) {
-        ui.horizontal_wrapped(|ui| {
-            ui.strong("TD1S").on_hover_text(
-                "A BIQU AJAX TD1S filament meter, on USB: push a strand through it and its TD and color come here",
-            );
-            if !self.host.can_read_meter() {
-                ui.add(egui::Label::new(RichText::new(self.host.why_no_meter()).weak()).wrap());
-                return;
-            }
-            let (words, error) = match (&self.meter.status, &self.meter.found) {
-                (Some(Status::Listening(port)), _) => (format!("listening on {port}"), false),
-                (Some(Status::Lost { port, why }), _) => (format!("{port} could not be read: {why}; trying again"), true),
-                (None, Some(found)) if found.port.is_none() && self.meter.port.is_none() => {
-                    (format!("not found: {}", found.note.as_deref().unwrap_or("it is not plugged in")), false)
-                }
-                _ => ("looking for it…".to_string(), false),
-            };
-            match error {
-                true => ui.colored_label(ui.visuals().error_fg_color, words),
-                false => ui.label(words),
-            };
-            // Where the user picks the meter from the browser's own list, the
-            // list is the browser's, opened by this button.
-            if self.host.meter_chosen_by_hand() {
-                let listening = matches!(self.meter.status, Some(Status::Listening(_)));
-                let button = ui
-                    .add_enabled(!listening, egui::Button::new("Choose the meter…"))
-                    .on_hover_text("The browser lists the serial ports it may open; choose the TD1S. It remembers the choice");
-                if button.clicked() {
-                    self.choose_meter();
-                }
-                return;
-            }
-            let ports: Vec<String> = self.meter.found.as_ref().map_or_else(Vec::new, |f| f.ports.iter().map(|p| p.name.clone()).collect());
-            let listed = self.meter.found.as_ref().map_or_else(|| "none yet".into(), Found::ports_in_words);
-            let mut chosen = self.meter.port.clone();
-            egui::ComboBox::from_id_salt("meter port")
-                .selected_text(chosen.clone().unwrap_or_else(|| "found by USB ids".into()))
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut chosen, None, "Found by USB ids");
-                    for port in ports {
-                        ui.selectable_value(&mut chosen, Some(port.clone()), port);
-                    }
-                })
-                .response
-                .on_hover_text(format!("The meter's port. Serial ports here: {listed}"))
-                .accessible_name("The TD1S's port");
-            if chosen != self.meter.port {
-                self.choose_meter_port(chosen);
-            }
-        });
         if !self.host.can_read_meter() {
+            let why = self.host.why_no_meter();
+            ui::prop::row(ui, "Meter", "", |ui| ui::notice::line(ui, Kind::Note, &why));
             return;
         }
-        let into = match (&self.manage.form, &self.meter.target) {
-            (Some(form), _) if form.editing.is_none() => "Readings fill the new filament's form.".to_string(),
-            (Some(form), _) => format!("Readings go to {}, whose form is open.", form.title_label()),
-            (None, Some((brand, name))) => format!("Readings go to {}.", format!("{brand} {name}").trim()),
-            (None, None) => "Choose a filament with the circle by its name, and its readings are kept with it.".into(),
+        let (words, kind) = match (&self.meter.status, &self.meter.found) {
+            (Some(Status::Listening(port)), _) => (format!("Listening on {port}"), Kind::Done),
+            (Some(Status::Lost { port, why }), _) => (format!("{port} could not be read: {why}. Trying again."), Kind::Error),
+            (None, Some(found)) if found.port.is_none() && self.meter.port.is_none() => {
+                (format!("Not found: {}", found.note.as_deref().unwrap_or("it is not plugged in")), Kind::Note)
+            }
+            _ => ("Looking for it…".to_string(), Kind::Note),
         };
-        ui.weak(into);
+        let by_hand = self.host.meter_chosen_by_hand();
+        let listening = matches!(self.meter.status, Some(Status::Listening(_)));
+        let ports: Vec<String> = self.meter.found.as_ref().map_or_else(Vec::new, |f| f.ports.iter().map(|p| p.name.clone()).collect());
+        let listed = self.meter.found.as_ref().map_or_else(|| "none yet".into(), Found::ports_in_words);
+        let mut chosen = self.meter.port.clone();
+        let mut choose = false;
+        ui::prop::row(ui, "Meter", "", |ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                // Where the user picks the meter from the browser's own list,
+                // the list is the browser's, opened by this button.
+                if by_hand {
+                    choose = ui
+                        .add_enabled(!listening, egui::Button::new("Choose the meter…"))
+                        .on_hover_text("Choose the TD1S from the serial ports the browser lists. The browser remembers the choice.")
+                        .clicked();
+                } else {
+                    egui::ComboBox::from_id_salt("meter port")
+                        .width(theme::LABEL)
+                        .selected_text(chosen.clone().unwrap_or_else(|| "found by USB ids".into()))
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut chosen, None, "Found by USB ids");
+                            for port in ports {
+                                ui.selectable_value(&mut chosen, Some(port.clone()), port);
+                            }
+                        })
+                        .response
+                        .on_hover_text(format!("The port the meter is read on. Serial ports here: {listed}."))
+                        .accessible_name("The TD1S's port");
+                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| ui::notice::line(ui, kind, &words));
+            });
+        });
+        if choose {
+            self.choose_meter();
+        }
+        if !by_hand && chosen != self.meter.port {
+            self.choose_meter_port(chosen);
+        }
+
+        let (kind, into) = match (&self.manage.form, &self.meter.target) {
+            (Some(form), _) if form.editing.is_none() => (Kind::Note, "Readings fill the new filament's form.".to_string()),
+            (Some(form), _) => (Kind::Note, format!("Readings go to {}, whose form is open.", form.title_label())),
+            (None, Some((brand, name))) => (Kind::Note, format!("Readings go to {}.", format!("{brand} {name}").trim())),
+            (None, None) => (Kind::Next, "Choose a filament with the circle in its TD1S column to keep its readings with it.".into()),
+        };
+        ui::prop::note(ui, kind, &into);
         if let Some((line, why)) = &self.meter.unreadable {
-            ui.colored_label(ui.visuals().warn_fg_color, format!("A line from the meter did not read, as {why}: {line:?}"));
+            ui::prop::note(ui, Kind::Warning, &format!("A line from the meter did not read, as {why}: {line:?}"));
         }
         let Some((reading, goes_to)) = self.meter.last.clone() else {
             return;
@@ -217,108 +218,140 @@ impl App {
         // How the filament's kept readings agree, once this one is kept
         // with them.
         let agreed = now.as_ref().and_then(|f| f.agreement().map(|a| (a, f.readings.iter().position(|r| *r == reading))));
-        let mut used = None;
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Last reading:");
-            filaments::swatch(ui, reading.color);
-            ui.label(reading_words(&reading)).on_hover_text(format!("Taken {}; the meter sent {:?}", reading.taken, reading.line));
-            if reading.at_ceiling() {
-                ui.colored_label(ui.visuals().warn_fg_color, "the meter's ceiling: suspect")
-                    .on_hover_text("The meter gives no TD above this; one reading of a TD 5.3 filament gave it");
-            }
-            match (&goes_to, &now) {
-                (Some(_), Some(f)) => {
-                    ui.label(format!("for {}.", f.label()));
-                    if let Some((agreed, Some(at))) = &agreed
-                        && agreed.set_aside.contains(at)
-                    {
-                        ui.colored_label(ui.visuals().warn_fg_color, "Set aside: it disagrees with the others.");
-                    }
+        let in_new_form = self.manage.form.as_ref().is_some_and(|f| f.editing.is_none());
+        let mut add = false;
+        ui::prop::row(ui, "Last reading", "", |ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if goes_to.is_none() && !in_new_form {
+                    add = ui
+                        .add_enabled(editable, egui::Button::new("Add a filament with it…"))
+                        .on_hover_text("Open the form for a new filament, filled in from this reading.")
+                        .clicked();
                 }
-                (Some(_), None) => {
-                    ui.weak("for a filament that is no longer in the library.");
-                }
-                (None, _) if self.manage.form.as_ref().is_some_and(|f| f.editing.is_none()) => {
-                    ui.weak("in the new filament's form.");
-                }
-                (None, _) => {
-                    ui.weak("for no filament.");
-                    if ui.add_enabled(editable, egui::Button::new("Add a filament with it…")).clicked() {
-                        let mut form = crate::library::Form::new_filament();
-                        form.take_reading(reading.clone());
-                        self.manage.form = Some(form);
-                    }
-                }
-            }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    filaments::swatch(ui, reading.color);
+                    ui.label(reading_words(&reading)).on_hover_text(format!("Taken {}; the meter sent {:?}", reading.taken, reading.line));
+                    let weak = |text: &str| RichText::new(text).color(theme::color::WEAK);
+                    let whose = match (&goes_to, &now) {
+                        (Some(_), Some(f)) => RichText::new(format!("for {}", f.label())),
+                        (Some(_), None) => weak("for a filament no longer in the library"),
+                        (None, _) if in_new_form => weak("in the new filament's form"),
+                        (None, _) => weak("for no filament"),
+                    };
+                    ui.add(egui::Label::new(whose).truncate());
+                });
+            });
         });
+        if add {
+            let mut form = crate::library::Form::new_filament();
+            form.take_reading(reading.clone());
+            self.manage.form = Some(form);
+        }
+        if reading.at_ceiling() {
+            ui::prop::note(ui, Kind::Warning, "At the meter's ceiling, so suspect: it gives no TD above this, and one reading of a TD 5.3 filament gave it.");
+        }
+        if let Some((agreed, Some(at))) = &agreed
+            && agreed.set_aside.contains(at)
+        {
+            ui::prop::note(ui, Kind::Warning, "Set aside: it disagrees with the others.");
+        }
         let (Some(f), Some((agreed, _))) = (&now, &agreed) else {
             return;
         };
-        ui.horizontal_wrapped(|ui| {
-            ui.label(agreement_words(agreed));
-            if agreed.settled() {
-                filaments::swatch(ui, agreed.color);
-                ui.label(format!("TD {} mm, {}; it has", agreed.td_mm, to_hex(agreed.color)));
-                filaments::swatch(ui, f.color);
-                ui.label(format!("TD {} mm, {}.", f.td_mm, to_hex(f.color)));
-            } else {
-                ui.weak("Push it through again.");
-            }
-            let has_td = agreed.settled() && f.td_mm == agreed.td_mm;
-            let has_both = has_td && f.color == agreed.color;
-            // With its form open, the form's own buttons put it there.
-            let free = editable && !busy && agreed.settled() && self.manage.form.is_none();
-            let why_not = |has: bool, what: &str| match (agreed.settled(), self.manage.form.is_some()) {
-                (false, _) => format!("Not settled: {} readings must agree, and {} do", agreed.needed, agreed.agreeing.len()),
-                (true, true) => "Use it in the open form, or close the form first".to_string(),
-                (true, false) if has => format!("Its {what} the settled value already"),
-                (true, false) => "The library is being written".to_string(),
-            };
-            let charted = match f.measured.is_some() {
-                true => " It is measured from a chart, and planning keeps using its measured optics either way.",
-                false => "",
-            };
-            // The TD is the meter's sound number; its color is of light
-            // through the strand, and is for a filament with none better.
-            let td = ui
-                .add_enabled(free && !has_td, egui::Button::new(if has_td { "TD in use" } else { "Use its TD" }))
-                .on_disabled_hover_text(why_not(has_td, "TD is"))
-                .on_hover_text(format!(
-                    "Take the median TD of the readings that agree as the filament's TD, and leave its color as it is. \
-                     The meter's TD agrees with filaments measured from charts.{charted}"
-                ))
-                .accessible_name(format!("Use the settled TD1S value as {}'s TD", f.label()));
-            let both = ui
-                .add_enabled(free && !has_both, egui::Button::new(if has_both { "Color and TD in use" } else { "Use its color and TD" }))
-                .on_disabled_hover_text(why_not(has_both, "color and TD are"))
-                .on_hover_text(format!(
-                    "Take the meter's color as well as its TD. The meter gives the color of light through the strand, which is \
-                     paler or bluer than the filament looks when printed: worth taking only where the filament has no \
-                     published color.{charted}"
-                ))
-                .accessible_name(format!("Use the settled TD1S value as {}'s color and TD", f.label()));
-            used = match (td.clicked(), both.clicked()) {
-                (true, _) => Some(Taken::Td),
-                (_, true) => Some(Taken::ColorAndTd),
-                _ => None,
-            };
+        let has_td = agreed.settled() && f.td_mm == agreed.td_mm;
+        let has_both = has_td && f.color == agreed.color;
+        // With its form open, the form's own buttons put it there.
+        let free = editable && !busy && agreed.settled() && self.manage.form.is_none();
+        let why_not = |has: bool, what: &str| match (agreed.settled(), self.manage.form.is_some()) {
+            (false, _) => format!("Not settled: {} readings must agree, and {} do.", agreed.needed, agreed.agreeing.len()),
+            (true, true) => "Use it in the open form, or close the form first.".to_string(),
+            (true, false) if has => format!("Its {what} the settled value already."),
+            (true, false) => "The library is being written.".to_string(),
+        };
+        let charted = match f.measured.is_some() {
+            true => " It is measured from a chart, so planning keeps its measured optics either way.",
+            false => "",
+        };
+        let mut used = None;
+        ui::prop::row(ui, "Readings", "", |ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                // The TD is the meter's sound number; its color is of light
+                // through the strand, and is for a filament with none better.
+                let both = ui
+                    .add_enabled(free && !has_both, egui::Button::new(if has_both { "Color and TD in use" } else { "Use its color and TD" }))
+                    .on_disabled_hover_text(why_not(has_both, "color and TD are"))
+                    .on_hover_text(format!(
+                        "Take the meter's color as well as its TD. Its color is of light through the strand, paler or bluer than \
+                         the printed filament: take it only where there is no published color.{charted}"
+                    ))
+                    .accessible_name(format!("Use the settled TD1S value as {}'s color and TD", f.label()));
+                let td = ui
+                    .add_enabled(free && !has_td, egui::Button::new(if has_td { "TD in use" } else { "Use its TD" }))
+                    .on_disabled_hover_text(why_not(has_td, "TD is"))
+                    .on_hover_text(format!(
+                        "Take the median TD of the readings that agree as the filament's TD, its color as it is. The meter's TD \
+                         agrees with filaments measured from charts.{charted}"
+                    ))
+                    .accessible_name(format!("Use the settled TD1S value as {}'s TD", f.label()));
+                used = match (td.clicked(), both.clicked()) {
+                    (true, _) => Some(Taken::Td),
+                    (_, true) => Some(Taken::ColorAndTd),
+                    _ => None,
+                };
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(egui::Label::new(agreement_words(agreed)).truncate());
+                });
+            });
         });
+        if agreed.settled() {
+            ui::prop::row(ui, "Settled on", "The median of the readings that agree, and what the library holds now.", |ui| {
+                filaments::swatch(ui, agreed.color);
+                ui.label(format!("TD {} mm, {}", agreed.td_mm, to_hex(agreed.color)));
+                ui.label(RichText::new("in the library").color(theme::color::WEAK));
+                filaments::swatch(ui, f.color);
+                ui.add(egui::Label::new(format!("TD {} mm, {}", f.td_mm, to_hex(f.color))).truncate());
+            });
+        } else {
+            ui::prop::note(ui, Kind::Next, "Push it through again.");
+        }
         if let Some(taken) = used {
             self.use_settled(taken);
         }
     }
 }
 
-/// How far a filament's readings agree, in words: `6 readings agree; 2
-/// set aside. Settled on`, or `2 of 3 readings agree; 1 set aside.`
+/// What the TD1S meter is, said on hovering its section.
+pub(super) const METER_HELP: &str = "A BIQU AJAX TD1S filament meter on USB. Push a strand through it to read its TD and color.";
+
+/// How far a filament's readings agree, in words: `6 agree, 2 set aside`
+/// once they settle, or `2 of the 3 needed agree, 1 set aside`.
 pub(super) fn agreement_words(agreed: &Agreement) -> String {
     let aside = match agreed.set_aside.len() {
         0 => String::new(),
-        n => format!("; {n} set aside"),
+        n => format!(", {n} set aside"),
     };
     let have = agreed.agreeing.len().min(agreed.needed);
     match agreed.settled() {
-        true => format!("{} readings agree{aside}. Settled on", agreed.agreeing.len()),
-        false => format!("{have} of {} readings agree{aside}.", agreed.needed),
+        true => format!("{} agree{aside}", agreed.agreeing.len()),
+        false => format!("{have} of the {} needed agree{aside}", agreed.needed),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn how_far_readings_agree_is_said_in_a_few_words() {
+        let agreed = |agreeing: usize, needed: usize, aside: usize| Agreement {
+            agreeing: (0..agreeing).collect(),
+            set_aside: (agreeing..agreeing + aside).collect(),
+            needed,
+            td_mm: 3.9,
+            color: [236, 232, 220],
+        };
+        assert_eq!(agreement_words(&agreed(4, 3, 1)), "4 agree, 1 set aside");
+        assert_eq!(agreement_words(&agreed(3, 3, 0)), "3 agree");
+        assert_eq!(agreement_words(&agreed(2, 3, 1)), "2 of the 3 needed agree, 1 set aside");
     }
 }
