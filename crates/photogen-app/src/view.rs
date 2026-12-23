@@ -82,19 +82,14 @@ pub fn checker_uv(rect: Rect) -> Rect {
     Rect::from_min_max((rect.min.to_vec2() / tile).to_pos2(), (rect.max.to_vec2() / tile).to_pos2())
 }
 
-/// Two panes for pictures of `size` pixels in `area`, side by side or one
-/// above the other, whichever shows them larger, `gap` points apart.
-pub fn arrange(area: Rect, gap: f32, size: [usize; 2]) -> [Rect; 2] {
-    let beside = vec2((area.width() - gap) / 2.0, area.height());
-    let above = vec2(area.width(), (area.height() - gap) / 2.0);
-    let fit = |pane: Vec2| drawn_size(Rect::from_min_size(Pos2::ZERO, pane), size, 1.0).x;
-    if fit(beside) >= fit(above) {
-        let second = pos2(area.min.x + beside.x + gap, area.min.y);
-        [Rect::from_min_size(area.min, beside), Rect::from_min_size(second, beside)]
-    } else {
-        let second = pos2(area.min.x, area.min.y + above.y + gap);
-        [Rect::from_min_size(area.min, above), Rect::from_min_size(second, above)]
-    }
+/// Whether two panes show pictures of `size` pixels larger one above the
+/// other than side by side in `area`, `gap` points apart, each pane giving
+/// `header` points of its height to its header.
+pub fn stacked(area: Rect, gap: f32, header: f32, size: [usize; 2]) -> bool {
+    let beside = vec2((area.width() - gap) / 2.0, area.height() - header);
+    let above = vec2(area.width(), (area.height() - gap) / 2.0 - header);
+    let fit = |pane: Vec2| drawn_size(Rect::from_min_size(Pos2::ZERO, pane.max(Vec2::ZERO)), size, 1.0).x;
+    fit(above) > fit(beside)
 }
 
 fn drawn_size(pane: Rect, [width, height]: [usize; 2], scale: f32) -> Vec2 {
@@ -163,14 +158,23 @@ mod tests {
     #[test]
     fn wide_pictures_go_one_above_the_other_in_a_tall_area_and_beside_in_a_wide_one() {
         let tall = Rect::from_min_size(pos2(10.0, 20.0), vec2(800.0, 900.0));
-        let [first, second] = arrange(tall, 6.0, [450, 300]);
-        assert_eq!((first.width(), first.height()), (800.0, 447.0));
-        assert_eq!(second.min, pos2(10.0, 20.0 + 447.0 + 6.0));
+        assert!(stacked(tall, 6.0, 0.0, [450, 300]));
         let wide = Rect::from_min_size(pos2(0.0, 0.0), vec2(1600.0, 500.0));
-        let [first, second] = arrange(wide, 6.0, [450, 300]);
-        assert_eq!((first.width(), first.height()), (797.0, 500.0));
-        assert_eq!(second.min, pos2(803.0, 0.0));
-        assert_eq!(second.max, wide.max);
+        assert!(!stacked(wide, 6.0, 0.0, [450, 300]));
+        // Tall pictures go beside each other where wide ones would not.
+        assert!(!stacked(tall, 6.0, 0.0, [300, 450]));
+    }
+
+    #[test]
+    fn the_headers_count_against_stacking_the_panes() {
+        // A stacked pair gives two headers' height out of the area's
+        // height, the pair side by side only one.
+        let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 560.0));
+        assert!(stacked(area, 6.0, 0.0, [300, 100]));
+        assert!(!stacked(area, 6.0, 200.0, [300, 100]), "with headers that tall, stacked panes keep little room for the picture");
+        // Even pictures alike either way go side by side.
+        let square = Rect::from_min_size(pos2(0.0, 0.0), vec2(806.0, 806.0));
+        assert!(!stacked(square, 6.0, 0.0, [100, 100]));
     }
 
     #[test]

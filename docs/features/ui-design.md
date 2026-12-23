@@ -306,10 +306,10 @@ Levels
 
 Views
 
-- [ ] Each pane has a header with buttons for the common pictures, 3D among them
-- [ ] A pane's own controls (layer, 3D, Fit) are in its header and do not move the other pane
-- [ ] The split is automatic until dragged, is remembered, and goes back to automatic on a double-click
-- [ ] A pane can be maximized and restored
+- [x] Each pane has a header with buttons for the common pictures, 3D among them
+- [x] A pane's own controls (layer, 3D, Fit) are in its header and do not move the other pane
+- [x] The split is automatic until dragged, is remembered, and goes back to automatic on a double-click
+- [x] A pane can be maximized and restored
 
 Toolbar, status and messages
 
