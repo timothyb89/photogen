@@ -256,9 +256,19 @@ Made by the user:
 | 2026-12-22 | Filament sets printed together are each planned against their own black, so that the ground does not change with a level's filaments; one shared black is kept for the picture of the whole print ("agreed, I think"). |
 | 2026-12-23 | A print is to be traceable to what it was planned from without recalling it: the exported 3MF keeps a snapshot (the photo, maps and settings), and may serve as the project's own file, opened here again, any 3MF not exported here being refused (the user's request and suggestion). |
 | 2026-12-23 | An export may leave its pictures out, but keeps them unless asked; the settings always stay in the file, for looking into a print later, with enough to put the project together again when the original files are at hand. |
+| 2026-12-23 | The screen gets a design pass, planned before it is built and cut so that several agents can work on it at once: panels with headers, consistent controls, deliberate scroll points, a Levels panel, plainer wording ([interface design](features/ui-design.md)). |
+| 2026-12-23 | The two views keep their automatic split as the default, and the split becomes resizable. |
 
 Open, waiting on the user:
 
+- The interface design plan ([features/ui-design.md](features/ui-design.md)),
+  to approve or change before it is built. Its four choices: the left
+  column as stacked panels with fixed headers (proposed) or as tabs;
+  Levels in a right dock beside Statistics (proposed) or in the left
+  column; the chosen filaments listed first (proposed) or the list as
+  it is; egui's font (proposed) or a bundled one such as Inter (SIL
+  Open Font License). Two sentences of the review were cut short (on
+  Blender and on Levels) and may hold more.
 - Prints that keep their projects: the agent's choices in building
   them, to keep or change. What "the pictures" are: the photo, the depth
   map and the shading map; the subject mask and the levels' masks stay

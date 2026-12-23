@@ -5555,3 +5555,50 @@ same manifold solid of 100 x 74.8 x 3.24 mm in 20,738 parts.
 
 Outputs: `out/app/project/` (the exports, `beside/lean.3mf` among them,
 and the picture of the export's window).
+
+## 2026-12-23: the screen reviewed by the user, and audited
+
+**The user's judgment of the screen as it is** (data, in their words
+where quoted):
+
+- Parameters and panels: "labels and controls are all sized differently,
+  controls are frequently piled next to each other, and panels don't have
+  proper headers".
+- Scrolling "is strange and scrolls to hide the header"; scroll points
+  should be chosen deliberately.
+- Look and feel: some of it is egui's limits, but a few components of our
+  own could tidy it. Blender is their reference for showing this much
+  function.
+- Levels "is functional, but renders very strangely" and "might deserve a
+  panel of its own".
+- Tooltips and option wording: "strangely worded descriptions, hedging,
+  and quasi-passive voice with strange word and sentence ordering"; "very
+  LLM-coded". That every option has a useful description is "excellent".
+- The automatic split of the two views is "useful and a good default"
+  but should be resizable. A new user "might never think to check the
+  drop-down to find the 3D view", which is "extremely useful
+  functionality that's easy to miss"; a selector on each view might help.
+
+**The audit** (counts from the code at commit `e1a7a81`; what is seen,
+from the screenshot harness's pictures in `out/app/`):
+
+- No theme is set: fonts, spacing and colors are egui's defaults.
+- The left column's three panels each hold their heading inside their
+  scroll area.
+- Six grids on the main screen (maps, cutout, library, filament list,
+  settings, color error) each size their own label column.
+- 89 buttons, 26 of them small; 218 tooltips; 9 floating windows; 12
+  pictures in each view's drop-down, 3D the last.
+- `project-opened.png` (1600 x 1000, the frog with a depth map, a subject
+  mask and one level): the Image panel takes 45% of the column, the most it may; the
+  Filaments panel shows one row of its list; Settings ends at "Order",
+  with Smoothness, Smallest region and the texture rows out of view; the
+  levels list is not in view at all.
+- `own-levels.png` (1600 x 1600): one level takes three wrapped lines
+  and its own filaments a window over the picture.
+- The app's tests drive the screen by events and state; the screenshot
+  harness finds controls by label in 4 places. Rewording is not caught by
+  a test.
+
+The plan made from both is
+[features/ui-design.md](features/ui-design.md). Nothing was built.
