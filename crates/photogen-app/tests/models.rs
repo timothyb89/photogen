@@ -74,7 +74,7 @@ fn keeping_the_click_model() {
     for clicks in [vec![Click::on(0.594, 0.508)], vec![Click::on(0.105, 0.6), Click::not(0.594, 0.508)], vec![Click::on(0.594, 0.508), Click::on(0.5, 0.6), Click::not(0.1, 0.6)]] {
         for _ in 0..2 {
             let started = Instant::now();
-            let answer = answer(1, &clicks, &kept).unwrap();
+            let answer = answer(1, &clicks, None, &kept).unwrap();
             mark(&format!("{} clicks answered in {:.3} s, {} guesses", clicks.len(), started.elapsed().as_secs_f64(), answer.guesses.len()));
         }
     }

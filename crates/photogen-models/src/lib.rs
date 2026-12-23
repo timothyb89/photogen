@@ -436,6 +436,52 @@ mod with_models {
     }
 
     #[test]
+    #[ignore = "needs the click model; see the module's note"]
+    fn clicks_answered_in_turn_each_start_from_the_mask_before() {
+        let image = disc(300, 200);
+        let objects = Objects::load(&model(&OBJECT_ENCODER), &model(&OBJECT_DECODER), &unwatched).unwrap();
+        let seen = objects.see(&image, &unwatched).unwrap();
+        // On the disc and off it, eight clicks, a "not this" first.
+        let clicks = [
+            Click::not(0.1, 0.1),
+            Click::on(0.5, 0.5),
+            Click::not(0.9, 0.9),
+            Click::on(0.45, 0.4),
+            Click::not(0.1, 0.9),
+            Click::on(0.55, 0.6),
+            Click::not(0.9, 0.1),
+            Click::on(0.5, 0.35),
+        ];
+        // One at a time by hand: the first question is the clicks up to
+        // the first on the disc, and each later one starts from the mask
+        // kept of the answer before.
+        let mut by_hand = objects.answer(&seen, &clicks[..2], &unwatched).unwrap();
+        for upto in 3..=clicks.len() {
+            let kept = by_hand.choose(Choice::Auto).unwrap();
+            let before = by_hand.guesses[kept].low.clone();
+            by_hand = objects.answer_after(&seen, &clicks[..upto], Some(&before), &unwatched).unwrap();
+        }
+        let in_turn = objects.answer_in_turn(&seen, &clicks, &unwatched).unwrap();
+        assert_eq!(in_turn, by_hand);
+        // The mask to start from changes the answer, and it is still the
+        // disc, 13% of the photo.
+        let at_once = objects.answer(&seen, &clicks, &unwatched).unwrap();
+        assert!(in_turn != at_once);
+        let share = |answer: &Answer| {
+            let mask = answer.mask(answer.choose(Choice::Auto).unwrap());
+            mask.coverage.iter().filter(|&&v| v > 0.5).count() as f32 / (300.0 * 200.0)
+        };
+        let confidence = |answer: &Answer| answer.guesses[answer.choose(Choice::Auto).unwrap()].confidence;
+        println!("in turn: {:.3} of the photo at confidence {:.2}; at once: {:.3} at {:.2}", share(&in_turn), confidence(&in_turn), share(&at_once), confidence(&at_once));
+        assert!((0.12..0.14).contains(&share(&in_turn)), "{}", share(&in_turn));
+        assert!(confidence(&in_turn) > 0.9, "{}", confidence(&in_turn));
+        // A mask of the wrong size is refused, as is one with no click on
+        // the object.
+        assert!(objects.answer_after(&seen, &clicks[..2], Some(&[0.0; 16]), &unwatched).is_err());
+        assert!(objects.answer_in_turn(&seen, &clicks[..1], &unwatched).is_err());
+    }
+
+    #[test]
     #[ignore = "needs the depth and click models; see the module's note"]
     fn models_read_from_their_bytes_answer_as_read_from_their_files() {
         // As a browser reads them, having kept the files itself.

@@ -38,8 +38,14 @@ const FIND_HELP: &str = "Find the photo's subject with BiRefNet lite, run on thi
     since on a wider view the model may take in what the subject sits on or in";
 
 const PICK_HELP: &str = "Pick the subject yourself by clicking it, with MobileSAM run on this machine: \
-    a click says \"this is it\", a right-click or Shift-click \"not this\", and the mask shows at once. \
+    a click says \"this is it\", a right-click or Shift-click \"not this\", and the mask shows at once; \
+    a brush paints in or out what the model will not be told. \
     It looks within the crop if one is set. In a browser it is slower, and slower still on one thread";
+
+const PICK_KEPT_HELP: &str = "This mask was picked here: the view opens with the clicks and strokes it was picked with, to go on from. ";
+
+const MEND_HELP: &str = "Keep the mask as it is and add to it, by picking another part with clicks, \
+    or mend it with the brush: paint parts in or out by hand";
 
 /// What a shading map is and where one comes from, for its row.
 const SHADING_HELP: &str = "A picture of the light falling on the scene: white where it is fully lit, darker in shade. \
@@ -295,6 +301,9 @@ impl App {
             MapKind::Depth => self.depth.as_ref().map(|(s, _)| s.clone()),
             MapKind::Subject => self.mask.as_ref().map(|(s, _)| s.clone()),
         };
+        // How "Touch up…" stands, under the subject mask's row once there
+        // is a mask: whether it can be used, and what it says if not.
+        let mut mend = None;
         ui.vertical(|ui| {
             ui.horizontal(|ui| {
                 if ui.button("Open…").on_hover_text(help).accessible_name(format!("Open a {noun}")).clicked() {
@@ -336,13 +345,20 @@ impl App {
                         (Some(m), _) => format!("One model runs at a time: wait for the {} or stop it", m.kind.noun()),
                         _ => "Picking now, in the middle".to_string(),
                     };
+                    let help = match self.subject_pick_kept() {
+                        true => format!("{PICK_KEPT_HELP}{PICK_HELP}"),
+                        false => PICK_HELP.to_string(),
+                    };
                     let pick = ui
                         .add_enabled(idle && unavailable.is_none(), egui::Button::new("Pick…"))
-                        .on_hover_text(with_note(PICK_HELP, &note))
-                        .on_disabled_hover_text(why_not)
+                        .on_hover_text(with_note(&help, &note))
+                        .on_disabled_hover_text(&why_not)
                         .accessible_name("Pick the subject by clicking it");
                     if pick.clicked() {
                         self.pick(Target::Subject);
+                    }
+                    if source.is_some() {
+                        mend = Some((idle && unavailable.is_none(), with_note(MEND_HELP, &note), why_not));
                     }
                 }
                 if source.is_some() && ui.button("Clear").accessible_name(format!("Clear the {noun}")).clicked() {
@@ -377,6 +393,16 @@ impl App {
                     }
                 }
             });
+            if let Some((free, help, why_not)) = mend {
+                let touch_up = ui
+                    .add_enabled(free, egui::Button::new("Touch up…"))
+                    .on_hover_text(help)
+                    .on_disabled_hover_text(why_not)
+                    .accessible_name("Touch up the subject mask");
+                if touch_up.clicked() {
+                    self.pick(Target::Mend);
+                }
+            }
             if let Some(making) = self.making.as_ref().filter(|m| m.kind == kind) {
                 let stopping = making.stopping;
                 let (words, share) = match making.step {

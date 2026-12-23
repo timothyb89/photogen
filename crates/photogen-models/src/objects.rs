@@ -4,6 +4,12 @@
 //! (the decoder) with several guesses at what was meant, from a part to the
 //! whole, each with the model's confidence.
 //!
+//! Clicks are answered in turn: the model is given the mask it answered
+//! the clicks before with, and so corrects that mask with each new click,
+//! as it was trained to. Asked about many clicks at once with no mask, it
+//! is less and less sure and its mask breaks up (see
+//! [`Objects::answer_in_turn`]).
+//!
 //! `tools/object_mask.py` was the first to run the model and remains the
 //! reference for what it is fed and what is made of its answers. The model
 //! file's own last step, enlarging the masks to the photo, cannot be run by
@@ -79,6 +85,13 @@ pub fn auto_guess(confidences: &[f32], clicks: usize) -> usize {
         }
     }
     best
+}
+
+/// How many of `clicks` the model is first asked about, when they are
+/// answered in turn: those up to the first on the object, which it needs,
+/// with any "not this" made before it. None while no click is on the object.
+pub fn first_question(clicks: &[Click]) -> Option<usize> {
+    clicks.iter().position(|c| c.object).map(|first| first + 1)
 }
 
 /// The guess `choice` names, given the model's confidences and the number
@@ -346,11 +359,39 @@ impl Objects {
         Ok(Seen { embedding: embedding.values, width: part_width, height: part_height })
     }
 
-    /// Runs the decoder on `clicks` on a photo already seen: the quick half,
-    /// once a set of clicks. At least one click must be on the object.
+    /// Runs the decoder on `clicks` on a photo already seen, all at once
+    /// and with no mask to start from: the quick half, once a set of
+    /// clicks. At least one click must be on the object.
     pub fn answer(&self, seen: &Seen, clicks: &[Click], watch: Watch) -> Result<Answer, Error> {
+        self.answer_after(seen, clicks, None, watch)
+    }
+
+    /// Answers `clicks` one after another, as a person makes them: first
+    /// those up to the first on the object ([`first_question`]), then each
+    /// later click together with the mask kept from the answer before it
+    /// (the guess [`auto_guess`] names), which the model then corrects.
+    /// Returns the answer to the last.
+    pub fn answer_in_turn(&self, seen: &Seen, clicks: &[Click], watch: Watch) -> Result<Answer, Error> {
+        let Some(first) = first_question(clicks) else {
+            return Err(Error::Model("at least one click must be on the object".into()));
+        };
+        let mut answer = self.answer(seen, &clicks[..first], watch)?;
+        for upto in first + 1..=clicks.len() {
+            let kept = answer.choose(Choice::Auto).unwrap_or(0);
+            answer = self.answer_after(seen, &clicks[..upto], Some(&answer.guesses[kept].low), watch)?;
+        }
+        Ok(answer)
+    }
+
+    /// [`Objects::answer`] with a mask for the model to start from:
+    /// `before`, one guess's `low` mask from its answer to the clicks made
+    /// so far, [`LOW_SIDE`] square in logits.
+    pub fn answer_after(&self, seen: &Seen, clicks: &[Click], before: Option<&[f32]>, watch: Watch) -> Result<Answer, Error> {
         if !clicks.iter().any(|c| c.object) {
             return Err(Error::Model("at least one click must be on the object".into()));
+        }
+        if before.is_some_and(|mask| mask.len() != LOW_SIDE * LOW_SIDE) {
+            return Err(Error::Model(format!("the mask to start from must be {LOW_SIDE} x {LOW_SIDE}")));
         }
         let (points, labels) = model_points(clicks, fitted_size(seen.width, seen.height));
         let count = labels.len();
@@ -358,8 +399,8 @@ impl Objects {
             runtime::Values { shape: vec![1, 256, 64, 64], values: seen.embedding.clone() },
             runtime::Values { shape: vec![1, count, 2], values: points },
             runtime::Values { shape: vec![1, count], values: labels },
-            runtime::Values { shape: vec![1, 1, LOW_SIDE, LOW_SIDE], values: vec![0.0; LOW_SIDE * LOW_SIDE] },
-            runtime::Values { shape: vec![1], values: vec![0.0] },
+            runtime::Values { shape: vec![1, 1, LOW_SIDE, LOW_SIDE], values: before.map_or_else(|| vec![0.0; LOW_SIDE * LOW_SIDE], <[f32]>::to_vec) },
+            runtime::Values { shape: vec![1], values: vec![if before.is_some() { 1.0 } else { 0.0 }] },
             // Read only by the enlarging step cut off the file; given all
             // the same, since the file still declares it.
             runtime::Values { shape: vec![2], values: vec![seen.height as f32, seen.width as f32] },
@@ -419,6 +460,14 @@ mod tests {
         // Points off the photo are brought back onto it.
         let (points, _) = model_points(&[Click::on(-0.2, 1.5)], (630, 1024));
         assert_eq!(&points[..2], &[0.0, 1024.0]);
+    }
+
+    #[test]
+    fn the_first_question_is_the_clicks_up_to_the_first_on_the_object() {
+        assert_eq!(first_question(&[]), None);
+        assert_eq!(first_question(&[Click::not(0.1, 0.1), Click::not(0.2, 0.2)]), None);
+        assert_eq!(first_question(&[Click::on(0.5, 0.5), Click::not(0.1, 0.1), Click::on(0.6, 0.5)]), Some(1));
+        assert_eq!(first_question(&[Click::not(0.1, 0.1), Click::not(0.2, 0.2), Click::on(0.5, 0.5), Click::on(0.6, 0.5)]), Some(3));
     }
 
     #[test]

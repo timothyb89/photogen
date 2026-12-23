@@ -1,23 +1,67 @@
 //! Picking the subject by clicking it: "Pick…" on the subject mask's row
 //! opens a view of the photo within the crop in the middle, where a click
-//! says "this is it", a right-click or Shift-click "not this", and the
-//! model's guess shows over the photo as a tint as soon as it answers.
-//! "Use" makes it the subject mask, as a mask found or opened would be.
+//! says "this is it", a right-click or Shift-click "not this", and what
+//! the mask would keep shows as soon as the model answers: the rest of the
+//! photo dimmed, and a line along the mask's edge. A brush paints parts in
+//! and out by hand where the model will not be told. "Use" makes it the
+//! subject mask, as a mask found or opened would be; what it was picked
+//! with is kept, so that "Pick…" opens it again as it was left, and
+//! "Touch up…" opens any mask to be added to or painted on.
 
-use photogen_models::{Choice, objects::LOW_SIDE, objects::SIDE, objects::fitted_size};
+use photogen_models::Choice;
 
 use super::*;
 use crate::maps::{ModelUse, step_words, subject_rect};
-use crate::pick::{ForLevel, PickJob, Picking, Sight, Target};
+use crate::pick::{Drawn, ForLevel, Kept, PickJob, Picking, Sight, Target, Used, drawn};
 
-/// The tint over what the guess in use takes in, and how strong it is
-/// where the model is sure.
-const TINT: [u8; 3] = [40, 150, 255];
-const TINT_ALPHA: f32 = 130.0;
+/// How dark the photo is made where the mask would not keep it, of 255.
+const VEIL: u8 = 120;
+
+/// The brush's radius when the view first opens, and the least and most
+/// it can be set to, as shares of the longer side of the part shown.
+pub(super) const BRUSH: f32 = 0.02;
+const BRUSH_RANGE: std::ops::RangeInclusive<f32> = 0.003..=0.15;
+
+/// What the pointer does on the photo while picking.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PickTool {
+    /// A click tells the model what the object is, or is not.
+    #[default]
+    Click,
+    /// A drag paints the photo under it into the mask, or out of it.
+    Brush,
+}
+
+/// What the model has said that a picture of the mask follows from: the
+/// picking, and the model's answer and guess in use (none before it
+/// answers).
+type Answered = (u64, Option<(u64, usize)>);
+
+/// The picture of what the mask would keep, drawn over the photo while
+/// picking, and what it was made from, so that it is made again only when
+/// that changes.
+#[derive(Default)]
+pub(super) struct PickShown {
+    /// What the mask covers before the strokes, and what of the model's
+    /// it follows from.
+    covered: Option<(Answered, Option<SubjectMask>)>,
+    /// The picture, for the picking, its count of edits and the width of
+    /// the line along the edge.
+    texture: Option<((u64, u64, usize), Option<TextureHandle>)>,
+}
+
+impl PickShown {
+    /// The model's answer and guess the picture now shows, by picking.
+    #[cfg(test)]
+    pub(super) fn of(&self) -> Option<Answered> {
+        self.covered.as_ref().map(|(key, _)| *key)
+    }
+}
 
 /// What the picking view says for what is being picked.
 struct PickWords {
-    /// What the picking is for, above the buttons, when it is a level.
+    /// What the picking is for, above the buttons, when not plainly the
+    /// subject.
     heading: Option<String>,
     /// What to click, as "the subject".
     what: &'static str,
@@ -27,9 +71,13 @@ struct PickWords {
 }
 
 impl PickWords {
-    /// Says how to click, under the picking view's buttons.
-    fn how(&self) -> String {
-        format!("Click {}. Right-click, or Shift-click, what is not part of it. Ctrl+Z undoes a click.", self.what)
+    /// Says how to mark the photo with `tool`, under the picking view's
+    /// buttons.
+    fn how(&self, tool: PickTool) -> String {
+        match tool {
+            PickTool::Click => format!("Click {}. Right-click, or Shift-click, what is not part of it. Ctrl+Z undoes a click.", self.what),
+            PickTool::Brush => "Drag to paint the photo into the mask. Right-drag, or Shift-drag, paints it out. Ctrl+Z undoes a stroke.".to_string(),
+        }
     }
 }
 
@@ -62,6 +110,7 @@ impl App {
     }
 
     /// Starts a picking: the photo within the crop is seen by the model.
+    /// A mask picked before opens with what it was picked with.
     pub(super) fn start_picking(&mut self) {
         let Some((_, image)) = &self.image else {
             return;
@@ -78,12 +127,43 @@ impl App {
         let ticket = self.map_tickets;
         let size = (image.width, image.height);
         let job = PickJob { ticket, image: image.clone(), crop };
-        self.picking = Some(Picking::new(self.pick_target, ticket, self.loads[0], size, crop, rect));
-        self.pick_tint = None;
+        let mut picking = Picking::new(self.pick_target, ticket, self.loads[0], size, crop, rect);
+        if let Some(kept) = self.pick_kept_for(self.pick_target) {
+            picking.resume(kept);
+        }
+        self.picking = Some(picking);
+        self.pick_shown = PickShown::default();
+        self.pick_tool = PickTool::Click;
         self.set_cropping(false);
         self.placing = false;
         self.map_said.remove(&MapKind::Subject);
         self.host.see_for_picking(job);
+    }
+
+    /// What the mask `target` picks again was picked with, if it was
+    /// picked here and is still that mask.
+    fn pick_kept_for(&self, target: Target) -> Option<&Kept> {
+        match target {
+            Target::Subject => self.pick_kept.as_ref().filter(|_| self.mask.is_some()),
+            Target::Level(ForLevel::Replace(id)) => self.level_kept(id),
+            _ => None,
+        }
+    }
+
+    /// Whether "Pick…" opens the subject's mask as it was left, with its
+    /// clicks and strokes, and not an empty view.
+    pub fn subject_pick_kept(&self) -> bool {
+        self.pick_kept_for(Target::Subject).is_some()
+    }
+
+    /// The mask already there that what is picked for `target` is laid
+    /// over, when it is kept: the whole image's.
+    fn mask_under(&self, target: Target) -> Option<&SubjectMask> {
+        match target {
+            Target::Mend => self.mask.as_ref().map(|(_, mask)| mask),
+            Target::Level(ForLevel::Add(id)) => self.level_mask(id),
+            _ => None,
+        }
     }
 
     /// The picking going on, if the view is open.
@@ -99,7 +179,28 @@ impl App {
         }
     }
 
-    /// Takes back the last click, or the clearing of them.
+    /// A brush stroke through `points`, shares of the part of the photo
+    /// shown, with the brush as it is set: painting the photo into the
+    /// mask, or with `keep` false out of it.
+    pub fn pick_stroke(&mut self, points: &[[f32; 2]], keep: bool) {
+        let radius = self.pick_brush;
+        if let Some(picking) = &mut self.picking
+            && let Some((&[x, y], rest)) = points.split_first()
+        {
+            picking.stroke(x, y, radius, keep);
+            for &[x, y] in rest {
+                picking.stroke_to(x, y);
+            }
+            picking.end_stroke();
+        }
+    }
+
+    /// Chooses what the pointer does on the photo while picking.
+    pub fn set_pick_tool(&mut self, tool: PickTool) {
+        self.pick_tool = tool;
+    }
+
+    /// Takes back the last click or stroke, or the clearing of them.
     pub fn pick_undo(&mut self) {
         if let Some(picking) = &mut self.picking {
             picking.undo();
@@ -119,11 +220,52 @@ impl App {
         }
     }
 
-    /// Makes the guess in use the mask it is picked for, once it answers
-    /// the clicks as they are; the view closes when the mask arrives.
+    /// Makes what is picked the mask it is picked for: the guess in use,
+    /// once it answers the clicks as they are, with the strokes over it.
+    /// The view closes when the mask is made.
     pub fn use_pick(&mut self) {
-        if let Some(pick) = self.picking.as_mut().and_then(Picking::take) {
-            self.host.make_picked(pick);
+        match self.picking.as_mut().and_then(Picking::take) {
+            Some(Used::Guess(pick)) => self.host.make_picked(pick),
+            Some(Used::Painted) => self.finish_pick(None),
+            None => {}
+        }
+    }
+
+    /// Closes the picking view with what was picked made the mask it was
+    /// picked for: the model's `guess` at the whole image's size, if it
+    /// had a say, over the mask already there when that is kept, with the
+    /// strokes painted over both.
+    fn finish_pick(&mut self, guess: Option<SubjectMask>) {
+        let Some(picking) = self.picking.take() else {
+            return;
+        };
+        // Strokes alone do not wait for the model to see the photo.
+        if matches!(picking.sight, Sight::Seeing { .. }) {
+            self.host.stop_seeing(picking.ticket());
+        }
+        self.pick_shown = PickShown::default();
+        let (target, crop, (width, height)) = (picking.target, picking.crop(), picking.size());
+        let mut mask = guess.unwrap_or_else(|| SubjectMask { width, height, coverage: vec![0.0; width * height] });
+        // A mask of another size than the photo cannot be laid under it.
+        let mut mended = false;
+        if let Some(under) = self.mask_under(target).filter(|under| (under.width, under.height) == (mask.width, mask.height)) {
+            for (value, under) in mask.coverage.iter_mut().zip(&under.coverage) {
+                *value = value.max(*under);
+            }
+            mended = true;
+        }
+        mask.paint(&picking.marks().strokes);
+        // What a mask laid over another was picked with would not make
+        // it again; such a mask is touched up from what it is.
+        let kept = (!target.mends()).then(|| picking.keep());
+        match target {
+            Target::Subject | Target::Mend => {
+                self.set_mask(Some((MapSource::Made { crop, saved: None, picked: true }, mask)));
+                self.pick_kept = kept;
+                let said = if target == Target::Mend { "Touched up" } else { "Picked" };
+                self.map_said.insert(MapKind::Subject, (false, said.into()));
+            }
+            Target::Level(for_level) => self.level_picked(for_level, mask, crop, mended, kept),
         }
     }
 
@@ -134,7 +276,7 @@ impl App {
         {
             self.host.stop_seeing(picking.ticket());
         }
-        self.pick_tint = None;
+        self.pick_shown = PickShown::default();
     }
 
     /// How long the model took to answer the last clicks, in seconds.
@@ -142,8 +284,6 @@ impl App {
         self.pick_seconds
     }
 
-    /// Follows the image and crop under the picking, and asks the model
-    /// about clicks it has not answered.
     /// Makes the map and picks the subject asked for at start-up, one after
     /// the other, once the image is in: as the buttons would, so that a
     /// page driven by its address runs the models as a person would.
@@ -178,6 +318,8 @@ impl App {
         }
     }
 
+    /// Follows the image and crop under the picking, and asks the model
+    /// about clicks it has not answered.
     pub(super) fn step_picking(&mut self) {
         let Some(picking) = &mut self.picking else {
             return;
@@ -202,11 +344,11 @@ impl App {
             }
             self.map_tickets += 1;
             picking.recrop(self.map_tickets, crop, rect);
-            self.pick_tint = None;
+            self.pick_shown = PickShown::default();
             self.host.see_for_picking(PickJob { ticket: self.map_tickets, image: image.clone(), crop });
         }
-        if let Some((request, clicks)) = picking.next_request() {
-            self.host.answer_clicks(picking.ticket(), request, clicks);
+        if let Some(ask) = picking.next_request() {
+            self.host.answer_clicks(picking.ticket(), ask.request, ask.clicks, ask.before);
         }
     }
 
@@ -244,18 +386,7 @@ impl App {
                 picking.answered(ticket, request, result.map_err(|e| capitalize(&e)));
             }
             Event::PickMade { result, .. } => match result {
-                Ok(mask) => {
-                    let (target, crop) = (picking.target, picking.crop());
-                    self.picking = None;
-                    self.pick_tint = None;
-                    match target {
-                        Target::Subject => {
-                            self.set_mask(Some((MapSource::Made { crop, saved: None, picked: true }, mask)));
-                            self.map_said.insert(MapKind::Subject, (false, "Picked".into()));
-                        }
-                        Target::Level(for_level) => self.level_picked(for_level, mask, crop),
-                    }
-                }
+                Ok(mask) => self.finish_pick(Some(mask)),
                 Err(e) => picking.not_made(capitalize(&e)),
             },
             _ => {}
@@ -272,43 +403,53 @@ impl App {
                 used: "Make this the subject mask, and the print a cutout of it".into(),
                 cancelled: "Close, leaving the subject mask as it was",
             },
+            Target::Mend => PickWords {
+                heading: Some("Touching up the subject mask: what it has is kept, with what you pick or paint added, or painted out.".into()),
+                what: "what to add",
+                used: "Make this the subject mask".into(),
+                cancelled: "Close, leaving the subject mask as it was",
+            },
             Target::Level(for_level) => {
-                let (heading, used) = match (for_level, named_of(for_level).and_then(named)) {
+                let (heading, what, used) = match (for_level, named_of(for_level).and_then(named)) {
                     (ForLevel::Replace(_), Some(name)) => {
-                        (format!("Picking {name} again: its mask is not shown."), format!("Make this {name}'s mask, in place of the one it had"))
+                        (format!("Picking {name} again, in place of its mask."), "the object", format!("Make this {name}'s mask, in place of the one it had"))
                     }
-                    (ForLevel::Add(_), Some(name)) => {
-                        (format!("Adding a part to {name}, which is tinted in its color."), format!("Add this to {name}, to stand on the same level"))
-                    }
+                    (ForLevel::Add(_), Some(name)) => (
+                        format!("Touching up {name}: what it has is kept, with what you pick or paint added, or painted out."),
+                        "what to add",
+                        format!("Make this {name}'s mask"),
+                    ),
                     _ => (
                         "Picking a new level; the levels already made are tinted in their colors.".to_string(),
+                        "the object",
                         "Stand this on a level of its own, over the levels already made".to_string(),
                     ),
                 };
-                PickWords { heading: Some(heading), what: "the object", used, cancelled: "Close, leaving the levels as they were" }
+                PickWords { heading: Some(heading), what, used, cancelled: "Close, leaving the levels as they were" }
             }
         }
     }
 
     /// The middle while picking: buttons, what the model is doing, and the
-    /// photo within the crop with the clicks and the guess in use over it.
+    /// photo within the crop with the marks and what the mask would keep.
     pub(super) fn pick_panel(&mut self, ui: &mut Ui) {
         let Some(picking) = &self.picking else {
             return;
         };
         let words = self.pick_words(picking.target);
         let mut asked = None;
+        let (mut tool, mut brush) = (self.pick_tool, self.pick_brush);
         let width = ui.available_width();
         if let Some(heading) = &words.heading {
             ui.strong(heading);
         }
         ui.horizontal_wrapped(|ui| {
             ui.set_max_width(width);
-            if ui.add_enabled(picking.can_undo(), egui::Button::new("Undo")).on_hover_text("Take back the last click (Ctrl+Z)").clicked() {
+            if ui.add_enabled(picking.can_undo(), egui::Button::new("Undo")).on_hover_text("Take back the last click or stroke (Ctrl+Z)").clicked() {
                 asked = Some(Asked::Undo);
             }
-            let any = !picking.clicks().is_empty() && !picking.using();
-            if ui.add_enabled(any, egui::Button::new("Clear")).on_hover_text("Take every click away; Undo brings them back").clicked() {
+            let any = !picking.marks().is_empty() && !picking.using();
+            if ui.add_enabled(any, egui::Button::new("Clear")).on_hover_text("Take every click and stroke away; Undo brings them back").clicked() {
                 asked = Some(Asked::Clear);
             }
             ui.separator();
@@ -320,16 +461,29 @@ impl App {
             }
             ui.label(guess_words(picking));
             ui.separator();
-            let usable = picking.current() && !picking.answering() && !picking.using();
             let use_why = match picking.using() {
                 true => "Bringing it to the photo's size…".to_string(),
-                false => format!("Click {}, and wait for the model's answer", words.what),
+                false => format!("Click {}, and wait for the model's answer; or paint with the brush", words.what),
             };
-            if ui.add_enabled(usable, egui::Button::new("Use")).on_hover_text(&words.used).on_disabled_hover_text(use_why).clicked() {
+            if ui.add_enabled(picking.usable(), egui::Button::new("Use")).on_hover_text(&words.used).on_disabled_hover_text(use_why).clicked() {
                 asked = Some(Asked::Use);
             }
             if ui.button("Cancel").on_hover_text(words.cancelled).clicked() {
                 asked = Some(Asked::Cancel);
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.set_max_width(width);
+            ui.selectable_value(&mut tool, PickTool::Click, "Click")
+                .on_hover_text("Tell the model what the object is with clicks: it answers each with the whole mask, corrected");
+            ui.selectable_value(&mut tool, PickTool::Brush, "Brush")
+                .on_hover_text("Paint parts of the photo into the mask or out of it by hand, over whatever the model answers: for what it will not be told");
+            if tool == PickTool::Brush {
+                let mut percent = brush * 100.0;
+                let range = BRUSH_RANGE.start() * 100.0..=BRUSH_RANGE.end() * 100.0;
+                let slider = egui::Slider::new(&mut percent, range).logarithmic(true).fixed_decimals(1).suffix("%").text("brush");
+                ui.add(slider).on_hover_text("The brush's radius, as a share of the longer side of what is shown");
+                brush = (percent / 100.0).clamp(*BRUSH_RANGE.start(), *BRUSH_RANGE.end());
             }
         });
         ui.horizontal_wrapped(|ui| {
@@ -372,11 +526,11 @@ impl App {
                         Some(e) => {
                             ui.colored_label(ui.visuals().error_fg_color, e);
                         }
-                        None if !picking.clicks().is_empty() && !picking.has_object_click() => {
+                        None if tool == PickTool::Click && !picking.clicks().is_empty() && !picking.has_object_click() => {
                             ui.label(format!("Click on {} itself too: \"not\" points only say what to leave out.", words.what));
                         }
                         None => {
-                            ui.weak(words.how());
+                            ui.weak(words.how(tool));
                         }
                     }
                 }
@@ -385,6 +539,7 @@ impl App {
         if self.settings.crop.is_some() {
             ui.weak(format!("Picking within the crop. Cropping close to {} first helps the model.", words.what));
         }
+        (self.pick_tool, self.pick_brush) = (tool, brush);
         self.pick_picture(ui);
         match asked {
             Some(Asked::Undo) => self.pick_undo(),
@@ -409,8 +564,43 @@ impl App {
         }
     }
 
-    /// The photo within the crop, the guess in use tinted over it and the
-    /// clicks marked; clicks on it are taken.
+    /// The picture of what the mask would keep, `rim` of its pixels to
+    /// each side of the line along its edge: made again when the model
+    /// answers, another guess is used or a mark changes. None while there
+    /// is nothing to show.
+    fn shown_picture(&mut self, ctx: &egui::Context, rim: usize) -> Option<TextureHandle> {
+        let picking = self.picking.as_ref()?;
+        let answer = picking.shown().map(|(request, _, guess)| (request, guess));
+        let covered_for = (picking.ticket(), answer);
+        if self.pick_shown.covered.as_ref().is_none_or(|(key, _)| *key != covered_for) {
+            let covered = picking.covered(self.mask_under(picking.target));
+            self.pick_shown.covered = Some((covered_for, covered));
+            self.pick_shown.texture = None;
+        }
+        let texture_for = (picking.ticket(), picking.edits(), rim);
+        if self.pick_shown.texture.as_ref().is_none_or(|(key, _)| *key != texture_for) {
+            let covered = self.pick_shown.covered.as_ref().and_then(|(_, covered)| covered.as_ref());
+            let texture = picking.kept(covered).map(|kept| {
+                let (width, height) = picking.picture_size();
+                let pixels = drawn(&kept, width, rim)
+                    .into_iter()
+                    .map(|how| match how {
+                        Drawn::Inside => Color32::TRANSPARENT,
+                        Drawn::Outside => Color32::from_black_alpha(VEIL),
+                        Drawn::RimInside => Color32::WHITE,
+                        Drawn::RimOutside => Color32::BLACK,
+                    })
+                    .collect();
+                ctx.load_texture("pick shown", ColorImage::new([width, height], pixels), TextureOptions::LINEAR)
+            });
+            self.pick_shown.texture = Some((texture_for, texture));
+        }
+        self.pick_shown.texture.as_ref().and_then(|(_, texture)| texture.clone())
+    }
+
+    /// The photo within the crop, dimmed where the mask would not keep it,
+    /// with a line along the mask's edge and the clicks marked; clicks and
+    /// strokes on it are taken.
     fn pick_picture(&mut self, ui: &mut Ui) {
         let Some(texture) = self.image_preview.clone() else {
             return;
@@ -423,14 +613,20 @@ impl App {
         let Some(picking) = &self.picking else {
             return;
         };
+        let (tool, brush) = (self.pick_tool, self.pick_brush);
         let what = self.pick_words(picking.target).what;
         let area = ui.available_rect_before_wrap();
-        let response = ui
-            .allocate_rect(area, Sense::click())
-            .accessible_name(format!("The photo: click {what}; right-click or Shift-click what is not part of it"));
+        let (sense, name) = match tool {
+            PickTool::Click => (Sense::click(), format!("The photo: click {what}; right-click or Shift-click what is not part of it")),
+            PickTool::Brush => (Sense::drag(), "The photo: drag to paint it into the mask; right-drag or Shift-drag to paint it out".to_string()),
+        };
+        let response = ui.allocate_rect(area, sense).accessible_name(name);
         let image = View::FIT.placement(area.shrink(12.0), picking.part_size());
         let [l, t, r, b] = picking.part();
         let uv = Rect::from_min_max(pos2(l as f32, t as f32), pos2(r as f32, b as f32));
+        let part_size = picking.part_size();
+        let picture_width = picking.picture_size().0;
+        let clicks = picking.clicks_in_part();
         let painter = ui.painter_at(area);
         painter.rect_filled(area, 0.0, ui.visuals().extreme_bg_color);
         painter.image(texture.id(), image, uv, Color32::WHITE);
@@ -438,57 +634,66 @@ impl App {
             painter.image(tint.id(), image, uv, Color32::WHITE);
         }
 
-        // The tint, from the model's own low mask: its cells cover the
-        // photo seen and a little past its right and bottom edges.
-        if let Some((request, answer, guess)) = picking.shown() {
-            let key = (picking.ticket(), request, guess);
-            if self.pick_tint.as_ref().is_none_or(|(k, _)| *k != key) {
-                let preview = answer.preview(guess);
-                let pixels = preview
-                    .shares
-                    .iter()
-                    .map(|&s| Color32::from_rgba_unmultiplied(TINT[0], TINT[1], TINT[2], (s * TINT_ALPHA) as u8))
-                    .collect();
-                let tint = ColorImage::new([preview.width, preview.height], pixels);
-                let texture = ui.ctx().load_texture("pick tint", tint, TextureOptions::LINEAR);
-                self.pick_tint = Some((key, texture));
-            }
-            if let Some((_, tint)) = &self.pick_tint {
-                let (fit_width, fit_height) = fitted_size(answer.size().0, answer.size().1);
-                let [cells_x, cells_y] = tint.resolution();
-                let cell = (SIDE / LOW_SIDE) as f32;
-                let covered = vec2(cells_x as f32 * cell / fit_width as f32, cells_y as f32 * cell / fit_height as f32);
-                let over = Rect::from_min_size(image.min, image.size() * covered);
-                ui.painter_at(image).image(tint.id(), over, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), Color32::WHITE);
-            }
+        // What the mask would keep, as "Use" would make it: its edge a
+        // line about a point and a half wide to each side on the screen.
+        let rim = ((1.5 * picture_width as f32 / image.width().max(1.0)).ceil() as usize).clamp(1, 8);
+        if let Some(shown) = self.shown_picture(ui.ctx(), rim) {
+            ui.painter_at(image).image(shown.id(), image, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), Color32::WHITE);
         }
 
-        for click in picking.clicks_in_part() {
+        for click in clicks {
             let at = image.min + vec2(click.x, click.y) * image.size();
             let (fill, mark) = if click.object { (Color32::from_rgb(40, 190, 80), "+") } else { (Color32::from_rgb(220, 50, 50), "−") };
             painter.circle(at, 8.0, fill, egui::Stroke::new(2.0, Color32::WHITE));
             painter.text(at, egui::Align2::CENTER_CENTER, mark, egui::FontId::proportional(15.0), Color32::WHITE);
         }
 
-        if response.hovered() {
-            ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
-        }
-        let at = |pos: Pos2| {
-            let share = (pos - image.min) / image.size();
-            ((0.0..=1.0).contains(&share.x) && (0.0..=1.0).contains(&share.y)).then_some(share)
-        };
+        let at = |pos: Pos2| (pos - image.min) / image.size();
+        let on = |share: Vec2| (0.0..=1.0).contains(&share.x) && (0.0..=1.0).contains(&share.y);
         let shift = ui.input(|i| i.modifiers.shift);
-        let clicked = if response.clicked() {
-            Some(!shift)
-        } else if response.secondary_clicked() {
-            Some(false)
-        } else {
-            None
-        };
-        if let Some(object) = clicked
-            && let Some(share) = response.interact_pointer_pos().and_then(at)
-        {
-            self.pick_click(share.x, share.y, object);
+        match tool {
+            PickTool::Click => {
+                if response.hovered() {
+                    ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
+                }
+                let clicked = if response.clicked() {
+                    Some(!shift)
+                } else if response.secondary_clicked() {
+                    Some(false)
+                } else {
+                    None
+                };
+                if let Some(object) = clicked
+                    && let Some(share) = response.interact_pointer_pos().map(at).filter(|&share| on(share))
+                {
+                    self.pick_click(share.x, share.y, object);
+                }
+            }
+            PickTool::Brush => {
+                // The brush as a ring where it would paint.
+                let radius = brush * part_size[0].max(part_size[1]) as f32 * image.width() / part_size[0].max(1) as f32;
+                if let Some(pos) = response.hover_pos().or(response.interact_pointer_pos()) {
+                    ui.ctx().set_cursor_icon(CursorIcon::None);
+                    painter.circle_stroke(pos, radius, egui::Stroke::new(3.0, Color32::BLACK));
+                    painter.circle_stroke(pos, radius, egui::Stroke::new(1.5, Color32::WHITE));
+                }
+                let pos = response.interact_pointer_pos().map(at);
+                if let Some(picking) = &mut self.picking {
+                    if response.drag_started()
+                        && let Some(share) = pos.filter(|&share| on(share))
+                    {
+                        let out = shift || response.dragged_by(egui::PointerButton::Secondary);
+                        picking.stroke(share.x, share.y, brush, !out);
+                    } else if response.dragged()
+                        && let Some(share) = pos
+                    {
+                        picking.stroke_to(share.x, share.y);
+                    }
+                    if response.drag_stopped() {
+                        picking.end_stroke();
+                    }
+                }
+            }
         }
         let undo = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Z);
         if ui.ctx().memory(|m| m.focused().is_none()) && ui.input_mut(|i| i.consume_shortcut(&undo)) {

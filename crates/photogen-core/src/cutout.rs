@@ -45,6 +45,71 @@ impl SubjectMask {
     }
 }
 
+/// One stroke of a round brush over a picture, to mend its mask by hand:
+/// the model missed a part, or took in what is not the subject.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stroke {
+    /// Where the brush went, as shares of the picture's width and height
+    /// from its top left.
+    pub points: Vec<[f32; 2]>,
+    /// The brush's radius, as a share of the picture's longer side.
+    pub radius: f32,
+    /// Whether it paints the subject in, or out.
+    pub keep: bool,
+}
+
+impl SubjectMask {
+    /// Paints `strokes` over the mask, in the order made, a later one over
+    /// an earlier: wholly kept, or wholly discarded, under the brush, its
+    /// rim softened over a pixel. Values stay those an 8-bit file holds.
+    pub fn paint(&mut self, strokes: &[Stroke]) {
+        self.paint_within(strokes, [0.0, 0.0, 1.0, 1.0]);
+    }
+
+    /// [`SubjectMask::paint`] on a mask of only the part `part` (left, top,
+    /// right, bottom, as shares) of the picture the strokes were made on.
+    pub fn paint_within(&mut self, strokes: &[Stroke], part: [f64; 4]) {
+        let (wide, high) = ((part[2] - part[0]).max(1e-9), (part[3] - part[1]).max(1e-9));
+        // The mask's pixels to a whole picture's width and height.
+        let (across, down) = (self.width as f64 / wide, self.height as f64 / high);
+        for stroke in strokes {
+            let radius = (f64::from(stroke.radius) * across.max(down)) as f32;
+            let at = |[x, y]: [f32; 2]| [((f64::from(x) - part[0]) * across) as f32, ((f64::from(y) - part[1]) * down) as f32];
+            let points: Vec<[f32; 2]> = stroke.points.iter().map(|&p| at(p)).collect();
+            let Some(&first) = points.first() else { continue };
+            // A dab where it starts, then each stretch it was drawn along.
+            let ends = std::iter::once((first, first)).chain(points.windows(2).map(|pair| (pair[0], pair[1])));
+            for (a, b) in ends {
+                self.dab(a, b, radius, stroke.keep);
+            }
+        }
+    }
+
+    /// Paints everything within `radius` pixels of the line from `a` to `b`.
+    fn dab(&mut self, a: [f32; 2], b: [f32; 2], radius: f32, keep: bool) {
+        let reach = radius + 1.0;
+        let low = |v: f32, limit: usize| ((v - reach).floor().max(0.0) as usize).min(limit);
+        let high = |v: f32, limit: usize| ((v + reach).ceil().max(0.0) as usize).min(limit);
+        let (left, right) = (low(a[0].min(b[0]), self.width), high(a[0].max(b[0]), self.width));
+        let (top, bottom) = (low(a[1].min(b[1]), self.height), high(a[1].max(b[1]), self.height));
+        let along = [b[0] - a[0], b[1] - a[1]];
+        let length = along[0] * along[0] + along[1] * along[1];
+        for y in top..bottom {
+            for x in left..right {
+                let p = [x as f32 + 0.5 - a[0], y as f32 + 0.5 - a[1]];
+                let t = if length > 0.0 { ((p[0] * along[0] + p[1] * along[1]) / length).clamp(0.0, 1.0) } else { 0.0 };
+                let from = [p[0] - t * along[0], p[1] - t * along[1]];
+                let under = (radius - (from[0] * from[0] + from[1] * from[1]).sqrt() + 0.5).clamp(0.0, 1.0);
+                if under > 0.0 {
+                    let under = (under * 255.0).round() / 255.0;
+                    let value = &mut self.coverage[y * self.width + x];
+                    *value = if keep { value.max(under) } else { value.min(1.0 - under) };
+                }
+            }
+        }
+    }
+}
+
 /// What a pixel of a cutout print is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
@@ -1162,6 +1227,44 @@ mod tests {
 
     fn count(kept: &[bool]) -> usize {
         kept.iter().filter(|&&k| k).count()
+    }
+
+    #[test]
+    fn brush_strokes_paint_the_subject_in_and_out_in_the_order_made() {
+        // A picture twice as wide as high, its left half the subject.
+        let mut painted = mask(40, 20, |x, _| x < 20);
+        let stroke = |points: &[[f32; 2]], keep| Stroke { points: points.to_vec(), radius: 0.1, keep };
+        // A stroke along the middle, four pixels to either side (a tenth
+        // of the longer side), paints the right half in under it; a dab
+        // then takes a round bite out of the left, over the stroke.
+        painted.paint(&[stroke(&[[0.25, 0.5], [0.75, 0.5]], true), stroke(&[[0.25, 0.5]], false)]);
+        let at = |x: usize, y: usize| painted.coverage[y * 40 + x];
+        assert_eq!((at(25, 10), at(25, 7), at(25, 13)), (1.0, 1.0, 1.0));
+        assert_eq!((at(25, 4), at(25, 15), at(36, 10)), (0.0, 0.0, 0.0), "outside the brush");
+        assert_eq!((at(32, 10), at(35, 10), at(33, 13)), (1.0, 0.0, 0.0), "a round end");
+        assert_eq!((at(10, 10), at(10, 7), at(7, 10), at(12, 11)), (0.0, 0.0, 0.0, 0.0), "the bite");
+        assert_eq!((at(10, 3), at(3, 10), at(14, 10)), (1.0, 1.0, 1.0), "the left half round the bite");
+        // The rim is soft over a pixel, in steps an 8-bit file holds.
+        let mut dab = mask(40, 20, |_, _| false);
+        dab.paint(&[Stroke { points: vec![[0.5, 0.5]], radius: 0.08, keep: true }]);
+        let rim: Vec<f32> = dab.coverage.iter().copied().filter(|&c| c > 0.0 && c < 1.0).collect();
+        assert!(!rim.is_empty() && rim.iter().all(|c| ((c * 255.0).round() / 255.0 - c).abs() < 1e-6), "{rim:?}");
+        let area: f32 = dab.coverage.iter().sum();
+        assert!((area - std::f32::consts::PI * 3.2 * 3.2).abs() < 1.5, "{area}");
+
+        // On a mask of the right half of the picture only, the same strokes
+        // land where they do on the whole.
+        let mut part = mask(20, 20, |_, _| false);
+        part.paint_within(&[stroke(&[[0.25, 0.5], [0.75, 0.5]], true)], [0.5, 0.0, 1.0, 1.0]);
+        let mut whole = mask(40, 20, |_, _| false);
+        whole.paint(&[stroke(&[[0.25, 0.5], [0.75, 0.5]], true)]);
+        for y in 0..20 {
+            assert_eq!(part.coverage[y * 20..(y + 1) * 20], whole.coverage[y * 40 + 20..(y + 1) * 40]);
+        }
+        // A stroke with no points paints nothing.
+        let before = whole.clone();
+        whole.paint(&[stroke(&[], false)]);
+        assert!(whole == before);
     }
 
     #[test]

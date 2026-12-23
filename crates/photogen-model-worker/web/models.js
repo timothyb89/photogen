@@ -143,7 +143,7 @@ async function run(message) {
     case "see":
       return models.see(ticket, message.crop);
     case "answer":
-      return models.answer(ticket, message.request, new Float32Array(message.clicks));
+      return models.answer(ticket, message.request, new Float32Array(message.clicks), new Float32Array(message.before ?? []));
     case "use":
       return models.use_guess(ticket, new Uint8Array(message.bytes));
     default:

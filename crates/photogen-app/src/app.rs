@@ -43,6 +43,7 @@ use filaments::{Manage, Saving, SuggestKey};
 use meter::MeterState;
 use wizard::Wizard;
 pub use wizard::{Entry as GuideEntry, Source as GuideSource, Step as GuideStep};
+pub use picking::PickTool;
 use models::{MapSource, Making};
 use crate::pictures::{self, Picture};
 use crate::report::{self, Report};
@@ -208,8 +209,14 @@ pub struct App {
     levels: levels::Levels,
     /// What the next picking is for.
     pick_target: Target,
-    /// The tint drawn for the guess in use, by picking, request and guess.
-    pick_tint: Option<((u64, u64, usize), TextureHandle)>,
+    /// The picture of what the mask being picked would keep.
+    pick_shown: picking::PickShown,
+    /// What the pointer does on the photo while picking, and the brush's
+    /// radius, as a share of the longer side of the part shown.
+    pick_tool: picking::PickTool,
+    pick_brush: f32,
+    /// What the subject mask was picked with, while it is the mask picked.
+    pick_kept: Option<crate::pick::Kept>,
     /// How long the model took to answer the last clicks, in seconds.
     pick_seconds: Option<f64>,
     /// What each map's row last said of a run, and whether it failed.
@@ -368,7 +375,10 @@ impl App {
             picking: None,
             levels: levels::Levels::default(),
             pick_target: Target::Subject,
-            pick_tint: None,
+            pick_shown: Default::default(),
+            pick_tool: Default::default(),
+            pick_brush: picking::BRUSH,
+            pick_kept: None,
             pick_seconds: None,
             map_said: HashMap::new(),
             maps: Arc::new(Maps::default()),
@@ -682,6 +692,8 @@ impl App {
     fn set_mask(&mut self, mask: Option<(MapSource, SubjectMask)>) {
         self.settings.cutout = mask.is_some();
         self.mask = mask;
+        // Whatever the mask before was picked with would not make this one.
+        self.pick_kept = None;
         self.rebuild_maps();
     }
 
@@ -2375,6 +2387,8 @@ mod tests {
         /// request, clicks), stops asked for, and guesses to make masks of.
         pick_jobs: Vec<crate::pick::PickJob>,
         pub(super) pick_asks: Vec<(u64, u64, Vec<photogen_models::Click>)>,
+        /// Whether each of them came with a mask to start from.
+        pub(super) pick_befores: Vec<bool>,
         pick_stops: Vec<u64>,
         pub(super) pick_uses: Vec<crate::pick::UsePick>,
         /// The models cannot run here, as in an old browser.
@@ -2458,7 +2472,8 @@ mod tests {
         fn stop_seeing(&mut self, ticket: u64) {
             self.0.borrow_mut().pick_stops.push(ticket);
         }
-        fn answer_clicks(&mut self, ticket: u64, request: u64, clicks: Vec<photogen_models::Click>) {
+        fn answer_clicks(&mut self, ticket: u64, request: u64, clicks: Vec<photogen_models::Click>, before: Option<Vec<f32>>) {
+            self.0.borrow_mut().pick_befores.push(before.is_some());
             self.0.borrow_mut().pick_asks.push((ticket, request, clicks));
         }
         fn make_picked(&mut self, pick: crate::pick::UsePick) {
@@ -3958,7 +3973,7 @@ mod tests {
         frame(&ctx, &mut app, 0.4);
         // The tint is drawn from the guess in use; the most confident size.
         assert_eq!(app.picking().unwrap().shown().unwrap().2, 2);
-        assert!(app.pick_tint.as_ref().is_some_and(|((t, r, g), _)| (*t, *r, *g) == (ticket, request, 2)));
+        assert_eq!(app.pick_shown.of(), Some((ticket, Some((request, 2)))));
         assert_eq!(app.pick_seconds(), Some(0.045));
         app.pick_step(-1);
         frame(&ctx, &mut app, 0.5);
@@ -3987,6 +4002,83 @@ mod tests {
         frame(&ctx, &mut app, 2.1);
         assert!(app.mask_stale());
         assert_eq!(calls.borrow().pick_jobs.len(), 1, "nothing is picked again on its own");
+    }
+
+    #[test]
+    fn a_picked_mask_opens_again_as_it_was_left_and_any_mask_is_touched_up_by_hand() {
+        let (ctx, mut app, calls) = started();
+        with_models(&calls);
+        frame(&ctx, &mut app, 0.0);
+        app.pick(crate::pick::Target::Subject);
+        let ticket = calls.borrow().pick_jobs[0].ticket;
+        answer(&calls, Event::PickSeen { ticket, result: Ok(0.7) });
+        frame(&ctx, &mut app, 0.1);
+        // Two clicks: the second is asked about with the mask the model
+        // answered the first with.
+        app.pick_click(0.2, 0.5, true);
+        frame(&ctx, &mut app, 0.2);
+        let (_, request, _) = calls.borrow().pick_asks[0].clone();
+        answer(&calls, Event::PickAnswered { ticket, request, result: Ok((clicked(1), 0.05)) });
+        frame(&ctx, &mut app, 0.3);
+        app.pick_click(0.9, 0.5, false);
+        frame(&ctx, &mut app, 0.4);
+        let (_, request, clicks) = calls.borrow().pick_asks[1].clone();
+        assert_eq!(clicks.len(), 2);
+        assert_eq!(calls.borrow().pick_befores, [false, true]);
+        answer(&calls, Event::PickAnswered { ticket, request, result: Ok((clicked(2), 0.05)) });
+        frame(&ctx, &mut app, 0.5);
+        // A stroke down the right of the photo, six pixels to each side,
+        // paints in what the model's guess, the left quarter, leaves out.
+        app.pick_brush = 0.1;
+        app.pick_stroke(&[[0.8, 0.2], [0.8, 0.8]], true);
+        frame(&ctx, &mut app, 0.6);
+        app.use_pick();
+        let guess = SubjectMask::new(60, 45, (0..60 * 45).map(|i| if i % 60 < 15 { 1.0 } else { 0.0 }).collect()).unwrap();
+        answer(&calls, Event::PickMade { ticket, result: Ok(guess.clone()) });
+        frame(&ctx, &mut app, 0.7);
+        assert!(app.picking().is_none());
+        let at = |app: &App, x: usize, y: usize| app.mask.as_ref().unwrap().1.coverage[y * 60 + x];
+        assert_eq!((at(&app, 5, 20), at(&app, 48, 20), at(&app, 40, 20), at(&app, 48, 0)), (1.0, 1.0, 0.0, 0.0));
+
+        // "Pick…" opens it as it was left, the answer with it: nothing is
+        // asked again, and the stroke can be undone.
+        assert!(app.subject_pick_kept());
+        app.pick(crate::pick::Target::Subject);
+        let again = calls.borrow().pick_jobs[1].ticket;
+        answer(&calls, Event::PickSeen { ticket: again, result: Ok(0.0) });
+        frame(&ctx, &mut app, 0.8);
+        let picking = app.picking().unwrap();
+        assert_eq!((picking.clicks().len(), picking.marks().strokes.len()), (2, 1));
+        assert!(picking.current() && picking.usable());
+        assert_eq!(calls.borrow().pick_asks.len(), 2, "nothing is asked again");
+        app.pick_undo();
+        app.use_pick();
+        answer(&calls, Event::PickMade { ticket: again, result: Ok(guess) });
+        frame(&ctx, &mut app, 0.9);
+        assert_eq!((at(&app, 5, 20), at(&app, 48, 20)), (1.0, 0.0));
+
+        // "Touch up…" keeps the mask and starts with no marks; strokes
+        // alone are used without the model, even before it has seen the
+        // photo.
+        app.pick(crate::pick::Target::Mend);
+        let third = calls.borrow().pick_jobs[2].ticket;
+        frame(&ctx, &mut app, 1.0);
+        assert!(app.picking().unwrap().marks().is_empty() && !app.picking().unwrap().usable());
+        app.pick_stroke(&[[0.8, 0.5]], true);
+        app.pick_stroke(&[[0.1, 0.5]], false);
+        frame(&ctx, &mut app, 1.1);
+        let uses = calls.borrow().pick_uses.len();
+        app.use_pick();
+        assert!(app.picking().is_none());
+        assert_eq!(calls.borrow().pick_uses.len(), uses, "nothing of the model's to bring to size");
+        assert_eq!(calls.borrow().pick_stops.last(), Some(&third), "the photo need not be seen");
+        assert_eq!((at(&app, 48, 22), at(&app, 6, 22), at(&app, 6, 5), at(&app, 40, 5)), (1.0, 0.0, 1.0, 0.0));
+        assert!(matches!(&app.mask, Some((MapSource::Made { picked: true, .. }, _))));
+        // Touched up, it is no longer what the clicks alone made, so
+        // "Pick…" starts afresh; as it does once the mask is cleared.
+        assert!(!app.subject_pick_kept());
+        app.set_mask(None);
+        assert!(!app.subject_pick_kept());
     }
 
     #[test]

@@ -129,11 +129,12 @@ impl Models {
     }
 
     /// The answer to `clicks`, shares of the part seen, on the photo seen
-    /// for the picking `ticket`.
-    pub fn answer(&self, ticket: u64, clicks: &[Click]) -> Result<AnswerData, String> {
+    /// for the picking `ticket`, starting from the mask `before` if there
+    /// is one.
+    pub fn answer(&self, ticket: u64, clicks: &[Click], before: Option<&[f32]>) -> Result<AnswerData, String> {
         let model = self.objects.as_ref().ok_or("the click model is not loaded")?;
         let sight = self.sight.as_ref().filter(|s| s.ticket == ticket).ok_or("the photo is no longer seen; pick again")?;
-        let answer = model.answer(&sight.seen, clicks, &photogen_models::unwatched).map_err(said)?;
+        let answer = model.answer_after(&sight.seen, clicks, before, &photogen_models::unwatched).map_err(said)?;
         Ok(AnswerData::of(&answer))
     }
 }
@@ -166,7 +167,7 @@ mod tests {
         models.hold(image());
         assert!(models.see(1, None, &photogen_models::unwatched).unwrap_err().contains("not loaded"));
         assert!(!models.seen_already(1, None));
-        assert!(models.answer(1, &[]).is_err());
+        assert!(models.answer(1, &[], None).is_err());
         assert!(!models.loaded(Model::Objects));
         assert!(models.load(Model::Objects, &[b"one"], &photogen_models::unwatched).unwrap_err().contains("1 files"));
         assert_eq!(Model::named("objects"), Some(Model::Objects));

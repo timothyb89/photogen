@@ -21,7 +21,7 @@ use photogen_io::levels::{SavedLevel, SavedSet};
 
 use super::*;
 use crate::host::LevelsOut;
-use crate::pick::{ForLevel, Target};
+use crate::pick::{ForLevel, Kept, Target};
 use crate::pictures::level_color;
 
 /// The tallest a level may be set, in mm.
@@ -48,6 +48,9 @@ pub(super) struct Row {
     mask: SubjectMask,
     /// The crop it was last picked within, if it was picked here.
     picked_within: Option<Option<[f64; 4]>>,
+    /// What its mask was picked with, while it is the mask picked whole:
+    /// "Pick again…" opens with it.
+    pick: Option<Kept>,
     /// The file it was opened from.
     file: Option<PathBuf>,
     /// Its mask tinted in its color, for drawing over the photo while
@@ -132,7 +135,7 @@ impl Levels {
         self.next_id += 1;
         let height_mm = height_mm.clamp(0.0, MAX_LEVEL_MM);
         let own = Choice::default();
-        self.rows.push(Row { id: self.next_id, name, height_mm, mask, picked_within, file, tint: None, own });
+        self.rows.push(Row { id: self.next_id, name, height_mm, mask, picked_within, pick: None, file, tint: None, own });
     }
 
     fn position(&self, id: u64) -> Option<usize> {
@@ -148,16 +151,6 @@ impl Levels {
     fn new_height(&self) -> f64 {
         self.rows.iter().map(|r| r.height_mm).fold(0.0, f64::max) + LEVEL_STEP_MM
     }
-}
-
-/// The mask of one part and of another together: the more covered of the
-/// two at every pixel.
-fn joined(a: &SubjectMask, b: &SubjectMask) -> Option<SubjectMask> {
-    if (a.width, a.height) != (b.width, b.height) {
-        return None;
-    }
-    let coverage = a.coverage.iter().zip(&b.coverage).map(|(x, y)| x.max(*y)).collect();
-    SubjectMask::new(a.width, a.height, coverage).ok()
 }
 
 /// `mask` tinted in `color`, shrunk to fit `side` on its longest side, each
@@ -321,8 +314,21 @@ impl App {
         self.levels.position(id).map(|i| self.levels.rows[i].name.as_str())
     }
 
-    /// Takes a mask picked for a level, within `crop`.
-    pub(super) fn level_picked(&mut self, for_level: ForLevel, mask: SubjectMask, crop: Option<[f64; 4]>) {
+    /// What the level `id`'s mask was picked with, if it was picked whole
+    /// here.
+    pub(super) fn level_kept(&self, id: u64) -> Option<&Kept> {
+        self.levels.position(id).and_then(|i| self.levels.rows[i].pick.as_ref())
+    }
+
+    /// The level `id`'s mask.
+    pub(super) fn level_mask(&self, id: u64) -> Option<&SubjectMask> {
+        self.levels.position(id).map(|i| &self.levels.rows[i].mask)
+    }
+
+    /// Takes a mask picked for a level, within `crop`: `mended` when it
+    /// is the level's own with what was picked laid over it, and `kept`
+    /// what it was picked with when it was picked whole.
+    pub(super) fn level_picked(&mut self, for_level: ForLevel, mask: SubjectMask, crop: Option<[f64; 4]>, mended: bool, kept: Option<Kept>) {
         let picked = Some(crop);
         let at = match for_level {
             ForLevel::Replace(id) | ForLevel::Add(id) => self.levels.position(id),
@@ -331,22 +337,19 @@ impl App {
         match (for_level, at) {
             (ForLevel::Replace(_), Some(i)) => {
                 let row = &mut self.levels.rows[i];
-                (row.mask, row.picked_within, row.tint) = (mask, picked, None);
+                (row.mask, row.picked_within, row.pick, row.tint) = (mask, picked, kept, None);
                 self.levels.said = Some((false, format!("Picked {} again", row.name)));
             }
             (ForLevel::Add(_), Some(i)) => {
                 let row = &mut self.levels.rows[i];
-                match joined(&row.mask, &mask) {
-                    Some(both) => {
-                        (row.mask, row.picked_within, row.tint) = (both, picked, None);
-                        self.levels.said = Some((false, format!("Added a part to {}", row.name)));
-                    }
-                    None => {
-                        let said = format!("{}'s mask is of another size than the photo, so the part picked is a level of its own", row.name);
-                        let (name, height) = (self.levels.new_name(), self.levels.new_height());
-                        self.levels.push(name, height, mask, picked, None);
-                        self.levels.said = Some((true, said));
-                    }
+                if mended {
+                    (row.mask, row.picked_within, row.pick, row.tint) = (mask, picked, None, None);
+                    self.levels.said = Some((false, format!("Touched up {}", row.name)));
+                } else {
+                    let said = format!("{}'s mask is of another size than the photo, so what was picked is a level of its own", row.name);
+                    let (name, height) = (self.levels.new_name(), self.levels.new_height());
+                    self.levels.push(name, height, mask, picked, None);
+                    self.levels.said = Some((true, said));
                 }
             }
             // A new level, or one for a level removed while picking.
@@ -354,6 +357,9 @@ impl App {
                 let (name, height) = (self.levels.new_name(), self.levels.new_height());
                 self.levels.said = Some((false, format!("Picked a new level, {height:.2} mm up: name it and set its height in the list")));
                 self.levels.push(name, height, mask, picked, None);
+                if let Some(row) = self.levels.rows.last_mut() {
+                    row.pick = kept;
+                }
             }
         }
         self.levels.show_when_planned = true;
@@ -590,8 +596,18 @@ impl App {
                     };
                     button(ui, i > 0, "Earlier", "Lay it down before the one above it in the list, so that one lies over it", Asked::Earlier);
                     button(ui, i + 1 < count, "Later", "Lay it down after the one below it in the list, so that it lies over that one", Asked::Later);
-                    button(ui, free, "Pick again…", "Pick this level's object again, in place of its mask", Asked::Again);
-                    button(ui, free, "Add a part…", "Pick another object, or part, to stand on this same level", Asked::Add);
+                    let again = match row.pick {
+                        Some(_) => "Pick this level's object again, in place of its mask: the view opens with the clicks and strokes it was picked with",
+                        None => "Pick this level's object again, in place of its mask",
+                    };
+                    button(ui, free, "Pick again…", again, Asked::Again);
+                    button(
+                        ui,
+                        free,
+                        "Touch up…",
+                        "Keep its mask and add to it, by picking another object or part, or mend it with the brush: paint parts in or out by hand",
+                        Asked::Add,
+                    );
                     button(ui, true, "Save…", "Write this level's mask as a PNG, the form `photogen simulate --level MASK:MM` reads", Asked::Save);
                 });
                 // Its filaments: the print's, or its own, and the way to
@@ -816,10 +832,11 @@ impl App {
     }
 
     /// Each level's tint over the photo while picking, in its color: all of
-    /// them but the one being picked again.
+    /// them but the one being picked again or touched up, which shows as
+    /// what the mask would keep.
     pub(super) fn level_tints(&mut self, ctx: &egui::Context) -> Vec<TextureHandle> {
         let hidden = match self.picking.as_ref().map(|p| p.target) {
-            Some(Target::Level(ForLevel::Replace(id))) => Some(id),
+            Some(Target::Level(ForLevel::Replace(id) | ForLevel::Add(id))) => Some(id),
             _ => None,
         };
         let mut tints = Vec::new();
@@ -993,6 +1010,46 @@ mod tests {
         app.remove_level(0);
         pick(&ctx, &mut app, &calls, 0.4, ForLevel::Add(id), left);
         assert_eq!(app.level_count(), 1);
+    }
+
+    #[test]
+    fn a_level_picked_whole_opens_again_as_it_was_left_and_is_touched_up_with_the_brush() {
+        let (ctx, mut app, calls) = started();
+        with_click_model(&calls);
+        frame(&ctx, &mut app, 0.0);
+        let left = mask(60, 45, |x, _| x < 20);
+        pick(&ctx, &mut app, &calls, 0.1, ForLevel::New, left.clone());
+        let id = app.level_id(0).unwrap();
+        // Picked again, the view has the click it was picked with and the
+        // model's answer to it.
+        app.pick_level(ForLevel::Replace(id));
+        let ticket = app.picking().unwrap().ticket();
+        answer(&calls, Event::PickSeen { ticket, result: Ok(0.0) });
+        frame(&ctx, &mut app, 0.2);
+        let asked = calls.borrow().pick_asks.len();
+        assert!(app.picking().unwrap().clicks().len() == 1 && app.picking().unwrap().current());
+        frame(&ctx, &mut app, 0.3);
+        assert_eq!(calls.borrow().pick_asks.len(), asked, "nothing is asked again");
+        app.cancel_picking();
+
+        // Touched up with the brush alone: what it has stays, a part is
+        // painted in and a part out, a brush of six pixels.
+        app.pick_level(ForLevel::Add(id));
+        assert!(app.picking().unwrap().marks().is_empty());
+        app.pick_brush = 0.1;
+        app.pick_stroke(&[[0.8, 0.5]], true);
+        app.pick_stroke(&[[0.1, 0.5]], false);
+        app.use_pick();
+        assert!(app.picking().is_none());
+        let touched = &app.levels_on_screen()[0].mask;
+        let at = |x: usize, y: usize| touched.coverage[y * 60 + x];
+        assert_eq!((at(48, 22), at(6, 22), at(6, 5), at(30, 5)), (1.0, 0.0, 1.0, 0.0));
+        assert_eq!(app.level_count(), 1);
+        // It is no longer what the click alone made: picking it again
+        // starts afresh.
+        assert!(app.level_kept(id).is_none());
+        app.pick_level(ForLevel::Replace(id));
+        assert!(app.picking().unwrap().marks().is_empty());
     }
 
     #[test]

@@ -508,8 +508,8 @@ impl Host for Web {
         models::stop(&self.shared, &self.ctx, ticket);
     }
 
-    fn answer_clicks(&mut self, ticket: u64, request: u64, clicks: Vec<Click>) {
-        models::answer_clicks(&self.shared, &self.ctx, ticket, request, clicks);
+    fn answer_clicks(&mut self, ticket: u64, request: u64, clicks: Vec<Click>, before: Option<Vec<f32>>) {
+        models::answer_clicks(&self.shared, &self.ctx, ticket, request, clicks, before);
     }
 
     fn make_picked(&mut self, pick: UsePick) {

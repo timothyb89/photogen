@@ -221,8 +221,9 @@ pub fn see(job: &PickJob, kept: &KeptObjects, watch: photogen_models::Watch) -> 
 }
 
 /// The click model's answer to `clicks`, shares of the part seen, on the
-/// photo seen for the picking `ticket`.
-pub fn answer(ticket: u64, clicks: &[Click], kept: &KeptObjects) -> Result<Answer, photogen_models::Error> {
+/// photo seen for the picking `ticket`, starting from the mask `before`
+/// if there is one.
+pub fn answer(ticket: u64, clicks: &[Click], before: Option<&[f32]>, kept: &KeptObjects) -> Result<Answer, photogen_models::Error> {
     let (model, seen) = {
         let kept = kept.lock().expect("a run panicked");
         match (&kept.model, &kept.seen) {
@@ -230,7 +231,7 @@ pub fn answer(ticket: u64, clicks: &[Click], kept: &KeptObjects) -> Result<Answe
             _ => return Err(photogen_models::Error::Model("the photo is no longer seen; pick again".into())),
         }
     };
-    model.answer(&seen, clicks, &photogen_models::unwatched)
+    model.answer_after(&seen, clicks, before, &photogen_models::unwatched)
 }
 
 /// A picked guess at the whole image's size, placed back from the crop it
@@ -445,11 +446,11 @@ impl Host for Native {
         }
     }
 
-    fn answer_clicks(&mut self, ticket: u64, request: u64, clicks: Vec<Click>) {
+    fn answer_clicks(&mut self, ticket: u64, request: u64, clicks: Vec<Click>, before: Option<Vec<f32>>) {
         let kept = self.objects.clone();
         self.spawn(move || {
             let started = Instant::now();
-            let result = answer(ticket, &clicks, &kept).map(|a| (a, started.elapsed().as_secs_f64())).map_err(|e| e.to_string());
+            let result = answer(ticket, &clicks, before.as_deref(), &kept).map(|a| (a, started.elapsed().as_secs_f64())).map_err(|e| e.to_string());
             Event::PickAnswered { ticket, request, result }
         });
     }

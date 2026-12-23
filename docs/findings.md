@@ -5335,3 +5335,88 @@ black and the flower's is planned against its own for the first time:
 
 The ground is 7.3 in all six. The "shared black" column is the build
 of 2026-12-20. Outputs: `out/personal/pxl-0704/n-*` and `out/own-black/`.
+
+## 2026-12-23: picking by clicking tried by the user; clicks answered in turn, a brush, and masks taken up again
+
+**The user's report**, from picking subjects with a mouse on their own
+photos, the example a child in a pushchair to be picked without the
+pushchair, whose colors would spoil the set:
+
+- The model does worse as points are added, on the object or off it. In
+  the end it stops adding parts that lie almost under a point on the
+  object. A few points give a surer mask with a smooth edge; many, each
+  plain to the person clicking, give ragged edges and loose pieces
+  inside, or leave out what was clicked.
+- The blue tint does not say which pixels the mask will hold: it tints
+  in part what does not make it into the mask, and cannot be seen on a
+  blue subject.
+- Once a mask is used there is no going back to change what was clicked,
+  and no way to touch up what it misses.
+
+**Why many clicks did worse.** Every change to the clicks was asked of
+MobileSAM afresh: all the clicks at once, with no mask to start from.
+The model takes a mask with its clicks and is made to be given its own
+last answer with each further click, which it then corrects. Tried with a
+scratch script through ONNX Runtime on the pinned files, sixteen clicks,
+nine on the object and seven off it, added one at a time; the model's
+256-pixel mask cut at zero, its loose pieces and holes counted, and the
+length of its edge over that of the same mask opened and closed by two
+cells:
+
+| Photo | Asked about | Confidence | Pieces | Holes | Edge over smoothed |
+|---|---|---|---|---|---|
+| The user's (1080 x 1920) | all at once | 0.80 | 9 | 49 | 2.17 |
+| | in turn, from the mask before | 0.99 | 1 | 0 | 1.07 |
+| The frog | all at once | 0.95 | 7 | 45 | 1.79 |
+| | in turn, from the mask before | 1.00 | 2 | 0 | 1.02 |
+
+- At once, on the user's photo, confidence is highest at four to eight
+  clicks (0.93) and falls after them, to between 0.76 and 0.80 from the
+  twelfth; the holes grow from 6 at four clicks to 49 at sixteen. In turn it rises from the third click
+  (0.93) to 0.99, and from the ninth the mask is one or two pieces with
+  no hole. The same clicks in another order end the same in turn (8.7%
+  of the photo, one piece).
+- Keeping the most confident of the model's four guesses at each step,
+  in place of its single answer, ends no better (0.99, one piece).
+- By the tool itself (tract, `photogen object` with the same points, the
+  nine on the object first): confidence 0.99 in turn against 0.80 at
+  once on the user's photo, 1.00 against 0.95 on the frog; the masks it
+  writes, cut at one half at 256 pixels, are one piece with no hole in
+  turn, against two pieces with 11 holes and one piece with 8.
+- Sixteen clicks in turn take 2.4 to 2.6 s from the command line, the
+  model prepared once for each number of points. On the disc of the
+  model tests eight clicks give the disc both ways (13.0% of the photo,
+  confidence 1.00 in turn and 0.97 at once).
+- Not tried: a box dragged round the object as a prompt; more than
+  sixteen clicks; other photos; other click models.
+
+**Built.**
+
+- Clicks are answered in turn, each with the mask in use of the answer
+  before (`Objects::answer_after`, `answer_in_turn`), in the screen, the
+  browser's worker and `photogen object` (`--at-once` for the old way,
+  which is what the reference helper does). The screen keeps up to 32
+  answers, so Undo shows the answer before without asking.
+- What the mask would keep is drawn as it will be: the model's mask
+  enlarged as "Use" enlarges it and cut at one half, the rest of the
+  photo dimmed, a white line with a black one outside it along the edge.
+- A brush paints parts of the photo into the mask or out of it, over
+  whatever the model answers (`SubjectMask::paint`), undone with the
+  clicks.
+- What a mask was picked with is kept beside it: "Pick…" for the
+  subject and "Pick again…" for a level open the view as it was left.
+  "Touch up…" opens any mask to be added to by clicks or mended with the
+  brush; for a level it takes the place of "Add a part…".
+
+**Seen** in the screenshot harness (`mending`) on the user's photo, the
+desktop's own host and model: the sixteen clicks each answered 0.16 to
+0.22 s after it, confidence 0.90 at the second and 0.99 at the last,
+8.7% of the photo, the child without the pushchair; drags with the left
+and the right button through the pointer made strokes painting in and
+out; the mask used opened again with its clicks, stroke and answer, the
+model asked nothing; touched up, a stroke took part of it out. Not seen:
+any of it by hand, or in a browser, where the worker's program was built
+but not run.
+
+Outputs: `out/pick-in-turn/` (the frog's masks and the trial's
+pictures); those of the user's photo are kept out of the repository.

@@ -18,9 +18,11 @@ by a hole, a loop or a tab, planned and exported but not yet printed; the user f
 or with a button in the desktop screen; the browser page makes depth maps
 and picks by clicking in a worker, on threads where the page is isolated, but cannot run the subject
 model, which needs more memory than a page gets. The mask
-of a clicked object is made by the tool from the command line, agreeing
-with the reference helper, and in the desktop screen the subject is picked
-by clicking it, the model's guess shown within a click's 0.05 to 0.3 s.
+of a clicked object is made by the tool from the command line (agreeing
+with the reference helper when asked about its points all at once), and in
+the desktop screen the subject is picked by clicking it, each click
+answered in about 0.2 s from the mask answered before, mended with a
+brush where the model will not be told, and taken up again later.
 Objects on levels of their own, from those masks, plan and export from
 the command line and from the screen, where each level is made by
 clicking objects (one or several picks), named, given a height and saved
@@ -69,8 +71,11 @@ flat color, and a subject mask beside the image with cutouts from it.
   the width and height from the top left. It lists every guess with its
   share of the photo and the model's confidence, keeps one (`--guess N`
   another), writes each with `--candidates PREFIX` as `PREFIX_N.png`, and
-  times each half. `uv run tools/object_mask.py` with the same options
-  does it through ONNX Runtime and is the reference.
+  times each half. Several points are asked about in turn, as the screen
+  asks about clicks: each `--point`, then each `--not`, with the mask
+  answered before to start from. `--at-once` asks about them all together
+  with no mask, which is what `uv run tools/object_mask.py` does with the
+  same options through ONNX Runtime; it is the reference for that.
   - The model is two files kept apart (`Objects` in `photogen-models`):
     the encoder sees the photo once (`see`, or `see_within` for a crop of
     it, giving a `Seen` of about 4 MB to keep), shrunk with Pillow's
@@ -78,6 +83,14 @@ flat color, and a subject mask beside the image with cutouts from it.
     the decoder answers each set of clicks (`answer`), placed by the shrunk
     photo's own size, with four guesses (`Answer`), each a confidence and a
     256 x 256 mask.
+  - **In turn.** The decoder takes a mask to start from, and was made to
+    be given its own last answer with each further click, which it then
+    corrects. `answer_after` passes one; `answer_in_turn` asks first about
+    the clicks up to the first on the object (`first_question`), then
+    about each later click with the guess kept from the answer before.
+    Asked about many clicks at once with no mask, the model grows unsure
+    and its mask breaks into pieces and holes
+    ([findings](../findings.md), 2026-12-23).
   - The photo is shrunk in one pass (`prepare::srgb_8bit_shrunk`): each
     row of the part seen turned to 8-bit sRGB and resampled across, then
     down, the rows shared over the processors (none started where there
@@ -108,9 +121,12 @@ flat color, and a subject mask beside the image with cutouts from it.
   placed back in the whole image. "Pick…" beside "Find" opens a view of
   the photo within the crop where a click says "this is it" and a
   right-click or Shift-click "not this"; the click model sees the photo
-  once, answers each change to the clicks off the screen's thread, and its
-  guess in use shows as a tint at once, stepped smaller or larger; "Use"
-  makes it the subject mask as one from "Find" would be ([UI](ui.md)).
+  once and answers each click in turn off the screen's thread, and what
+  the mask would keep shows at once, the rest of the photo dimmed and a
+  line along the mask's edge, stepped smaller or larger. A brush paints
+  parts in and out by hand. "Use" makes it the subject mask as one from
+  "Find" would be; "Pick…" then opens it again as it was left, and "Touch
+  up…" adds to any mask or mends it with the brush ([UI](ui.md)).
 - **The models.** All three run in the `photogen-models` crate, which the
   command line and the desktop app use, through
   [tract](https://github.com/sonos/tract), an ONNX runtime written in
@@ -422,9 +438,10 @@ stacked cut paper, each chosen object a flat sheet at its own height.
   lines between levels settle onto the edges of the level print's colors.
   Settings never carry the screen's levels: they travel with their masks.
 - **In the screen** ([UI](ui.md)): "Pick a level…" opens the picking view,
-  and "Use" makes the guess a level of its own; "Add a part…" adds another
-  pick to a level (the more covered of the two masks at each pixel), and
-  "Pick again…" replaces it. The list names each level, sets its height,
+  and "Use" makes the guess a level of its own; "Touch up…" keeps a
+  level's mask and lays another pick over it (the more covered of the two
+  at each pixel) or mends it with the brush, and "Pick again…" replaces
+  it, opening with what it was picked with. The list names each level, sets its height,
   lays it earlier or later, saves its mask or removes it, tints it in its
   own color, and says in a sentence what the heights cost in tool changes
   (`levels::layers_with_color`: the printed layers that hold color, over
@@ -683,6 +700,13 @@ frog crop.
   processors it takes 0.07 s, with the same values. Loaded and after a
   photo and a click the model holds about 120 MB, with a peak of 266 MB
   while the encoder runs.
+- **Many clicks** ([findings](../findings.md), 2026-12-23, a trial
+  through ONNX Runtime): sixteen clicks on and off the object, asked
+  about at once, gave a mask in 9 pieces with 49 holes at confidence 0.80
+  on one of the user's photos and 7 pieces with 45 holes at 0.95 on the
+  frog; asked about in turn, 1 piece with no hole at 0.99, and 2 pieces
+  with none at 1.00. The tool's own masks agree: confidence 0.99 against
+  0.80, and 1.00 against 0.95.
 - **Picking in the desktop screen** ([findings](../findings.md),
   2026-12-10, with other work running on this desktop): the frog seen 1.0
   s after the view opens, the first tint 1.2 s; then a click's tint 0.05
@@ -1079,9 +1103,12 @@ Models in use:
 - **The click model's mask is a 256 x 256 answer enlarged**, so its edge
   is soft over several pixels of a large photo: each of its pixels spans
   four of the encoder's, about 20 of the frog's across.
-- **The previous mask is not passed back** to the click model with a new
-  click, which the model allows and might steady its answer; the
-  reference helper does not either, and it was not tried.
+- **The reference helper asks about all points at once**, so it agrees
+  with the tool only under `--at-once`; in turn, the tool's masks have
+  nothing to be compared with but the eye and the trial in
+  [findings](../findings.md) (2026-12-23), which was two photos of
+  sixteen clicks each. A box dragged round the object, which the model
+  also takes, was not tried.
 - **The tool's JPEG decoding differs from Pillow's** by a few levels in
   about one value in eight, so its masks differ from the helper's in a
   few pixels where the model is unsure (0.22% of the photo at most in the
@@ -1117,6 +1144,8 @@ Maps:
 - [x] Object mask from clicks made by the tool itself from the command line (`photogen object`), every guess listed with its share and confidence
 - [x] The subject mask made in the desktop screen by clicking the photo, the encoder run once a photo and the decoder on each click
 - [x] A way to show the model's guesses (whole, part, sub-part) and let the user pick, since confidence alone chooses a feather spot over a bird on some models
+- [x] Clicks answered in turn, each from the mask answered before, by the tool (`photogen object`), the screen and the browser's worker, so that many clicks keep one whole mask
+- [x] A picked mask mended by hand with a brush, taken up again with its clicks and strokes, and any mask touched up ([UI](ui.md))
 - [x] The click model's photo shrunk in one pass over the processors, with the same values (0.07 s for the frog against 0.45 s)
 - [x] The depth and click models read from their files' bytes, as a browser hands them over
 - [x] Depth and click models running in the browser page, in a worker program of their own, with the desktop's maps

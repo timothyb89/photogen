@@ -13,8 +13,13 @@ user opens (untried by hand, and in a browser). It plans and exports
 prints to be lit from behind as a third mode, "Rear-lit" (seen through
 the screenshot harness; untried by hand and in a browser). It makes depth maps
 and subject masks with the image models on this machine, and lets the user
-pick the subject by clicking it, the model's guess shown over the photo
-within a click's 0.05 to 0.3 s (untried with a mouse), and stands
+pick the subject by clicking it. The user tried that with a mouse and
+found it hard on a photo that takes many clicks; since then each click is
+answered from the mask answered before, what the mask would keep is
+shown by dimming the rest and lining its edge, a brush paints parts in
+and out, and a mask can be taken up again or touched up (seen in tests
+and the screenshot harness, pointer drags among them; untried by hand).
+It stands
 objects on levels of their own, each made by clicking objects, named and
 given a height in a list that says what the heights cost in tool
 changes, tinted over the picture and planned, shown and exported as the
@@ -45,8 +50,9 @@ worker's program, `photogen-worker`); the page and the worker's loader in
 crate (with `web/models.js`) for the image models in a browser; `job.rs` (`Settings`, `run`, `Planned`,
 `Exported`) and `watch.rs` (`Stage`) in the core; the `photogen-io` crate
 for files, read from paths or from bytes; `photogen-models` for the maps;
-`pick.rs` (one picking's state: clicks, undo, the model's answers and the
-guess in use) and `app/picking.rs` (its view) for picking by clicking;
+`pick.rs` (one picking's state: clicks and brush strokes, undo, the
+model's answers in turn and the guess in use, and what is kept of it
+beside the mask) and `app/picking.rs` (its view) for picking by clicking;
 `app/levels.rs` for objects on levels and their own filaments; `report.rs`
 for what the statistics say, pauses included.
 
@@ -275,29 +281,65 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
   crop in force, as "Find" looks within it. A click says "this is it"; a
   right-click or a Shift-click says "not this"; the view says so above the
   photo. Clicks are marked, green with a plus and red with a minus. Undo
-  (or Ctrl+Z) takes back the last click or the clearing of them, Clear
-  takes them all away. The model's guess shows over the photo as a blue
-  tint as soon as it answers, drawn from its own 256 x 256 mask, not
-  enlarged to the photo, with no outline. Smaller and Larger step through
+  (or Ctrl+Z) takes back the last click or stroke, or the clearing of
+  them; Clear takes them all away. What the mask would keep shows as soon
+  as the model answers: the rest of the photo is dimmed, and a white line
+  with a black one outside it runs along the mask's edge, so that it
+  reads on a subject of any color. It is drawn from the model's mask
+  enlarged as "Use" enlarges it and cut at one half, as a print's outline
+  is, at 1024 pixels on the longer side of what is shown
+  (`Picking::covered`, `kept`, `pick::drawn`): a pixel is plainly in or
+  out. Smaller and Larger step through
   the model's guesses by the share of the photo they cover; guesses with
   nine tenths of their cells in common are one size (on the frog two of
   the four are the whole frog), so a step always changes what is shown. The
   line beside them says which size is in use, of how many, its share, the
   model's confidence and whether it is the model's choice (`Choice::Auto`,
-  which a new click returns to) or the user's. "Use" makes the guess the
+  which a new click's answer starts as) or the user's; the size in use is
+  the mask the next click's answer starts from. "Use" makes the guess the
   subject mask: it is brought to the photo's size and placed back in the
   whole image off the screen's thread, rounded as its PNG would store it,
   and then is exactly a mask from "Find": the cutout comes on, the row says
   "picked here", "Save…" writes it, and a later crop marks it "Picked
   within a different crop" with "Pick again". "Cancel" leaves the masks as
   they were.
+  - **In turn.** The model is asked about one click more each time, with
+    the mask in use of its answer to the clicks before to start from
+    (`Picking::next_request`, `Host::answer_clicks`); the first question
+    is the clicks up to the first on the object. Asked about every click
+    afresh, as it was at first, its mask broke up as clicks were added
+    ([findings](../findings.md), 2026-12-23). Up to 32 answers are kept,
+    each with the clicks and sizes it follows from, so Undo goes back to
+    the answer shown before without asking, and clicks whose answers are
+    gone are asked about again in turn from the first.
+  - **The brush.** "Brush" beside "Click" turns the pointer into a round
+    brush, shown as a ring, its radius set by a slider (0.3% to 15% of the
+    longer side of what is shown, 2% to begin with). A drag paints the
+    photo under it into the mask; a right-drag or Shift-drag paints it
+    out. Strokes lie over whatever the model answers, in the order made,
+    and are undone one at a time with the clicks. With no click on the
+    object, "Use" makes the mask of the strokes alone, without the model.
+    On the mask, a stroke is wholly in or out with its rim softened over
+    a pixel (`SubjectMask::paint`).
+  - **Taken up again.** What a mask was picked with (the clicks, the
+    sizes, the strokes, what there is to undo, and the model's last
+    answer) is kept beside it (`pick::Kept`) while it is that mask:
+    "Pick…" then opens the view as it was left, asking the model nothing
+    unless the crop has changed, and "Clear" starts afresh. Finding,
+    opening or clearing a mask lets it go, as closing the app does.
+  - **Touched up.** "Touch up…", under the subject mask's row once there
+    is a mask, opens the view on the mask as it is, wherever it came from
+    (`Target::Mend`): what it has shows as kept, clicks lay the model's
+    answer over it (the more covered of the two at each pixel), and the
+    brush paints parts in and out of both. A mask made this way is
+    touched up again from what it is; "Pick…" on it starts afresh.
   - **Off the screen's thread.** Opening the view has the host see the
     photo within the crop (`Host::see_for_picking`): it fetches the two
     files if asked to, reads the model, shrinks the photo and runs the
     encoder on a thread of its own, showing the step and a Stop button as
-    "Make" and "Find" do. Each change to the clicks is asked about on a
+    "Make" and "Find" do. Each click is asked about on a
     thread of its own (`Host::answer_clicks`), one request at a time:
-    clicks made while one is answered are asked about together when it
+    clicks made while one is answered are asked about, in turn, when it
     returns, and the last answer stays drawn until the next replaces it.
     Answers carry the picking's ticket and a request number; others are
     let go.
@@ -316,9 +358,10 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
     closes, as the subject model does, with the last photo seen: about 160
     MB once clicks of one, two and three points have been answered. It
     runs on `objects::threads()`, half the processors.
-  - **For what.** A picking is made for a `Target`: the subject mask, or
-    a level (`ForLevel`: a new one, one picked again, or a part added to
-    one, the level known by an id that stays with it as it moves). The
+  - **For what.** A picking is made for a `Target`: the subject mask,
+    the subject mask touched up, or
+    a level (`ForLevel`: a new one, one picked again, or one touched
+    up, the level known by an id that stays with it as it moves). The
     view says which above its buttons, and its words ("click the object",
     what "Use" and "Cancel" do) follow.
 - **Objects on levels** (`app/levels.rs`), a "Levels:" row under the
@@ -327,7 +370,8 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
   - **Made by clicking.** "Pick a level…" opens the picking view; while
     picking for a level, the levels already made are tinted over the
     photo in their colors (each mask shrunk to 512 px on its longest side
-    once, when first drawn), all but the one being picked again. "Use"
+    once, when first drawn), all but the one being picked again or
+    touched up, which shows as what the mask would keep. "Use"
     makes the guess a level of its own, named "Level N" and a millimetre
     above the highest so far; the row then says "Picked a new level…".
     The mask is brought to the photo's size and rounded as its PNG
@@ -335,9 +379,11 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
   - **Each level** has a swatch of its color, its name (a text box), its
     height in mm (0 to 10, dragged or typed) with the whole layers it
     rounds to and "Remove"; under them "Earlier" and "Later" (its place
-    in the order), "Pick again…" (a new mask in place of its own), "Add a
-    part…" (another pick joined to its mask, the more covered of the two
-    at each pixel) and "Save…" (its mask as a PNG, the form `simulate
+    in the order), "Pick again…" (a new mask in place of its own, the
+    view opening with what it was picked with while its mask is that
+    pick), "Touch up…" (its mask kept, with another pick laid over it, the
+    more covered of the two at each pixel, or mended with the brush) and
+    "Save…" (its mask as a PNG, the form `simulate
     --level` reads). One picked within a crop other than the one now set
     says so.
   - **The cost** in a sentence under the list, from the heights and the
@@ -734,7 +780,12 @@ the photo, the click model and HueForge's library: it opens the picking
 view through the desktop's own host, clicks through the screen's own calls
 (not the pointer) on the frog, on the leaf and on the leaf with a "not" on
 the frog, times each from click to tint, uses the frog and checks its plan
-against its saved PNG's (`pick-*.png`). `levels` needs the same: it makes
+against its saved PNG's (`pick-*.png`). `mending` needs a photo and
+clicks on it (`PHOTOGEN_APP_MARKS`): it makes each click in turn and
+prints the model's confidence after it, drags the brush with the left and
+the right button through the pointer itself, uses the mask, opens it
+again and touches it up (`mend-*.png`). `levels` needs the same as
+`picking`: it makes
 a "leaf" level from two picks and a "frog" level over it, writes the
 list, the tints while picking, the levels picture and the 3D view
 (`levels*.png`), and the statistics, masks, levels file and 3MF to
@@ -787,6 +838,14 @@ From [findings](../findings.md), 2026-12-09:
   line for line and layer for layer the plan from the PNGs saved from
   them. A second mask with the subject model kept takes 14.6 s instead of
   23.3 s, for about 0.3 GB held.
+- Picking with many clicks ([findings](../findings.md), 2026-12-23, the
+  screenshot harness on one of the user's photos): sixteen clicks, nine
+  on a child and seven on the pushchair, blanket and snow round him, each
+  answered 0.16 to 0.22 s after it; the model's confidence rises from
+  0.90 at the second to 0.99 at the last, and the mask is the child
+  without the pushchair in one piece. Drags with the left and right
+  buttons made strokes painting in and out; the mask used opened again
+  with its clicks, stroke and answer, nothing asked of the model.
 - Picking the frog's subject by clicking it (2026-12-10, measured with
   other work running on this desktop): the photo is seen 1.0 s after the
   view opens, the model read first; the first click's tint follows 0.16 to
@@ -1129,16 +1188,23 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
   rendered pictures and the stand-in tests, not by hand; nothing was
   fetched in those runs (the models were already in the cache), so the
   download's progress has been seen only in tests of the step words.
-- **Picking by clicking** has been driven only through the screen's own
-  calls in tests and screenshots: no one has clicked with a mouse, so the
-  right-click, Shift-click, Ctrl+Z, the crosshair and where a click lands
-  on a real screen are untried. The view fits the photo within the crop
-  and cannot zoom, so a small object is picked at the size it is shown;
-  cropping close first is the way to a larger view. The tint is the
-  model's 256 x 256 mask drawn smooth, coarser than the mask "Use" makes
-  (each of its cells is about 20 of the frog's pixels across). The
-  previous mask is not passed back to the model with a new click, which
-  the model allows; the reference helper does not either. The first click
+- **Picking by clicking.** The user has picked with a mouse, and
+  reported what is now changed ([findings](../findings.md), 2026-12-23);
+  answering in turn, the picture of what is kept, the brush, taking a
+  mask up again and touching one up have been driven only through tests
+  and the screenshot harness, with pointer drags for the brush, so
+  Shift-drag, the ring under a real pointer, the slider and how the brush
+  feels are untried, as is all of it in a browser. The view fits the
+  photo within the crop and cannot zoom, so a small object is picked and
+  painted at the size it is shown; cropping close first is the way to a
+  larger view. The model's mask is 256 x 256 enlarged, so its edge is
+  smooth but coarse (each of its cells is about 20 of the frog's pixels
+  across); the brush is as fine as the photo. What a mask was picked
+  with is kept only while the app is open and the mask is that pick: a
+  saved mask opened again, or a level from a levels file, is touched up,
+  not taken up. "Touch up…" needs the click model on the machine even to
+  paint. A box dragged round the object, which the model also takes, is
+  not offered. The first click
   of each number of clicks (up to eight are kept prepared) waits about
   0.15 s more for the decoder to be prepared. Seeing the photo cannot be
   stopped while tract prepares the encoder for its shape (about 0.13 s).
@@ -1261,7 +1327,13 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - [x] A print to be lit from behind planned, shown (lit, light off, heights, layers, 3D) and exported from the screen, as the mode "Rear-lit", on the desktop and through the browser's worker
 - [ ] The rear-lit mode tried by hand, on the desktop and in a browser
 - [x] The subject picked in the app by clicking it: the model's guess shown at once as a tint, stepped smaller or larger, and used as a found mask is
-- [ ] Picking by clicking tried by hand with a mouse
+- [x] Picking by clicking tried by hand with a mouse (the user's report: it degrades with many clicks, the tint is unclear, and a mask cannot be gone back to)
+- [x] Each click answered from the mask answered before, so that many clicks keep one whole mask
+- [x] What the mask would keep shown as it will be: the rest of the photo dimmed, a light and dark line along its edge
+- [x] A brush that paints parts of the photo into the mask or out of it, over whatever the model answers
+- [x] A picked mask opened again with its clicks and strokes, for the subject and for a level, and any mask touched up
+- [ ] The reworked picking (many clicks, the brush, a mask taken up again and touched up) tried by hand, on the desktop and in a browser
+- [ ] A larger view while picking and painting (zoom), for small objects
 - [x] Objects on levels made in the screen by clicking them: a list with names, heights, order, colors and their cost in tool changes, tinted over the picture, planned and exported as `simulate --level` plans them, saved and opened as one levels file
 - [ ] Objects on levels made by hand with a mouse, on the desktop and in a real browser (the levels file downloaded and uploaded there)
 - [x] A level given filaments of its own in the screen, chosen from the library as the print's are, kept by label in the levels file and planned as `simulate --levels` plans that file

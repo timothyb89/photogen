@@ -171,12 +171,15 @@ pub fn see(ticket: u32, within: Option<Vec<f64>>) {
 
 /// Answers clicks on the photo seen for the picking `ticket`: three values
 /// each, x and y as shares of the part seen, and 1 on the object or 0 not.
+/// `before` is the mask the model starts from, as it gave it in an earlier
+/// answer, or empty for none.
 #[wasm_bindgen]
-pub fn answer(ticket: u32, request: u32, clicks: Vec<f32>) {
+pub fn answer(ticket: u32, request: u32, clicks: Vec<f32>, before: Vec<f32>) {
     let (ticket, request) = (u64::from(ticket), u64::from(request));
     let started = now();
     let clicks: Vec<Click> = clicks.as_chunks::<3>().0.iter().map(|&[x, y, on]| Click { x, y, object: on > 0.5 }).collect();
-    let result = MODELS.with(|m| m.borrow().answer(ticket, &clicks));
+    let before = (!before.is_empty()).then_some(before.as_slice());
+    let result = MODELS.with(|m| m.borrow().answer(ticket, &clicks, before));
     post(&Reply::Answered { ticket, request, result: result.map(|a| (a, now() - started)) });
 }
 

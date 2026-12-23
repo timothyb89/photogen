@@ -439,8 +439,10 @@ pub trait Host {
     /// Asks the seeing started with `ticket` to stop.
     fn stop_seeing(&mut self, ticket: u64);
     /// Answers `clicks`, shares of the part seen, on the photo seen under
-    /// `ticket`, off the screen's thread: [`Event::PickAnswered`].
-    fn answer_clicks(&mut self, ticket: u64, request: u64, clicks: Vec<Click>);
+    /// `ticket`, off the screen's thread: [`Event::PickAnswered`]. `before`
+    /// is the mask the model starts from: the guess in use of its answer
+    /// to the clicks before the last, as the model gave it.
+    fn answer_clicks(&mut self, ticket: u64, request: u64, clicks: Vec<Click>, before: Option<Vec<f32>>);
     /// Brings a picked guess to the photo's size and places it in the whole
     /// image, off the screen's thread: [`Event::PickMade`].
     fn make_picked(&mut self, pick: UsePick);

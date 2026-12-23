@@ -321,14 +321,17 @@ pub(super) fn see(shared: &Rc<RefCell<Shared>>, ctx: &egui::Context, job: PickJo
     }
 }
 
-/// Asks the worker to answer clicks on the photo it saw.
-pub(super) fn answer_clicks(shared: &Rc<RefCell<Shared>>, ctx: &egui::Context, ticket: u64, request: u64, clicks: Vec<Click>) {
+/// Asks the worker to answer clicks on the photo it saw, starting from
+/// the mask `before` if there is one.
+pub(super) fn answer_clicks(shared: &Rc<RefCell<Shared>>, ctx: &egui::Context, ticket: u64, request: u64, clicks: Vec<Click>, before: Option<Vec<f32>>) {
     let sent = (|| {
         let worker = shared.borrow().models.running.as_ref().map(|r| r.worker.clone()).ok_or("the photo is no longer seen; pick again")?;
         let message = run_message("answer", ticket, None)?;
         set(&message, "request", &(request as f64).into())?;
         let values: Vec<f32> = clicks.iter().flat_map(|c| [c.x, c.y, if c.object { 1.0 } else { 0.0 }]).collect();
         set(&message, "clicks", &Float32Array::from(values.as_slice()))?;
+        // No values for no mask.
+        set(&message, "before", &Float32Array::from(before.as_deref().unwrap_or(&[])))?;
         worker.post_message(&message).map_err(js_error)
     })();
     match sent {

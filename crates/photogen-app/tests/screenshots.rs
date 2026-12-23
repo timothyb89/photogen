@@ -18,10 +18,10 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use eframe::egui::epaint::{ClippedShape, TessellationOptions, Tessellator};
-use eframe::egui::{Pos2, Rect, Shape, TextureId, vec2};
+use eframe::egui::{self, PointerButton, Pos2, Rect, Shape, TextureId, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-use photogen_app::app::{App, GuideStep, Startup};
+use photogen_app::app::{App, GuideStep, PickTool, Startup};
 use photogen_core::printer::{SNAPMAKER_U1, template};
 use photogen_app::crop::Handle;
 use photogen_app::host::{Event, ExportRequest, FileKind, Host, Job, LevelsOut, MeterNews};
@@ -185,8 +185,8 @@ impl Host for Holding {
     fn stop_seeing(&mut self, ticket: u64) {
         self.native.stop_seeing(ticket);
     }
-    fn answer_clicks(&mut self, ticket: u64, request: u64, clicks: Vec<Click>) {
-        self.native.answer_clicks(ticket, request, clicks);
+    fn answer_clicks(&mut self, ticket: u64, request: u64, clicks: Vec<Click>, before: Option<Vec<f32>>) {
+        self.native.answer_clicks(ticket, request, clicks, before);
     }
     fn make_picked(&mut self, pick: UsePick) {
         self.native.make_picked(pick);
@@ -708,6 +708,125 @@ fn picking() {
     harness.state_mut().cancel_picking();
     harness.state_mut().settings_mut().crop = None;
     harness.run_steps(3);
+}
+
+/// Picking where one click is not enough: many clicks, on the object and
+/// off it, each answered in turn, with how sure the model is and how much
+/// it takes after each; the brush painting a part in; the mask used, and
+/// opened again as it was left; and a mask touched up. Needs the photo and
+/// PHOTOGEN_APP_MARKS, its clicks as "x,y,+;x,y,-;..." in shares of the
+/// photo; PHOTOGEN_APP_STROKE, "x,y;x,y;...", is a stroke to paint in.
+#[test]
+#[ignore = "needs a photo, clicks on it, the click model and a library; see the module's comment"]
+fn mending() {
+    let Ok(image) = std::env::var("PHOTOGEN_APP_IMAGE") else {
+        panic!("set PHOTOGEN_APP_IMAGE to a photo");
+    };
+    let numbers = |text: &str| -> Vec<f32> { text.split(',').take(2).map(|v| v.trim().parse().expect("a share of the photo")).collect() };
+    let marks: Vec<(f32, f32, bool)> = std::env::var("PHOTOGEN_APP_MARKS")
+        .expect("set PHOTOGEN_APP_MARKS to clicks, as x,y,+;x,y,-")
+        .split(';')
+        .map(|mark| (numbers(mark)[0], numbers(mark)[1], !mark.trim().ends_with('-')))
+        .collect();
+    let stroke: Vec<[f32; 2]> = std::env::var("PHOTOGEN_APP_STROKE").map(|s| s.split(';').map(|p| [numbers(p)[0], numbers(p)[1]]).collect()).unwrap_or_default();
+    let startup = Startup {
+        image: Some(image.into()),
+        calibration: Some(repository().join("calibration.json")),
+        filaments: FILAMENTS.split(',').map(String::from).collect(),
+        ..Startup::default()
+    };
+    let Screen { mut harness, .. } = screen(startup);
+    // Narrow enough for a photo that stands upright to fit the bed.
+    harness.state_mut().settings_mut().width_mm = 100.0;
+    wait_for_plan(&mut harness);
+    harness.state_mut().pick(Target::Subject);
+    harness.run_steps(2);
+    if harness.state().asking_fetch().is_some() {
+        println!("the click model is not on this machine; `photogen object` fetches it");
+        harness.state_mut().answer_fetch(false);
+        return;
+    }
+    let ready = |app: &App| matches!(app.picking().map(|p| &p.sight), Some(Sight::Ready(_)));
+    step_until(&mut harness, Duration::from_secs(120), ready);
+    let answered = |app: &App| app.picking().unwrap().current();
+    for (n, &(x, y, object)) in marks.iter().enumerate() {
+        let clicked = Instant::now();
+        harness.state_mut().pick_click(x, y, object);
+        if harness.state().picking().unwrap().has_object_click() {
+            step_until(&mut harness, Duration::from_secs(30), answered);
+            let picking = harness.state().picking().unwrap();
+            let (_, answer, guess) = picking.shown().unwrap();
+            println!(
+                "{} clicks: confidence {:.2}, {:.1}% of the photo, {:.2} s",
+                n + 1,
+                answer.guesses[guess].confidence,
+                100.0 * answer.share(guess),
+                clicked.elapsed().as_secs_f64()
+            );
+        }
+        if [1, 4, 8].contains(&(n + 1)) || n + 1 == marks.len() {
+            save(&mut harness, &format!("mend-clicks-{}", n + 1));
+        }
+    }
+    // The brush, with its size on the screen. From the pointer itself
+    // first, at the middle of the photo: a drag paints in, a right-drag
+    // paints out, each one stroke through where the pointer went; then
+    // both are undone.
+    harness.state_mut().set_pick_tool(PickTool::Brush);
+    harness.run_steps(2);
+    let middle = harness.ctx.content_rect().center() + vec2(225.0, 0.0);
+    for (button, keep) in [(PointerButton::Primary, true), (PointerButton::Secondary, false)] {
+        let press = |pos: Pos2, pressed: bool| egui::Event::PointerButton { pos, button, pressed, modifiers: Default::default() };
+        harness.hover_at(middle);
+        harness.step();
+        harness.event(press(middle, true));
+        harness.step();
+        for moved in 1..=4 {
+            harness.hover_at(middle + vec2(10.0 * moved as f32, 5.0 * moved as f32));
+            harness.step();
+        }
+        harness.event(press(middle + vec2(40.0, 20.0), false));
+        harness.step();
+        let picking = harness.state().picking().unwrap();
+        let drawn = picking.marks().strokes.last().expect("the drag made a stroke");
+        assert!(drawn.keep == keep && drawn.points.len() >= 4 && !picking.stroking(), "{drawn:?}");
+        println!("a {button:?} drag: a stroke of {} points, radius {:.3}, painting {}", drawn.points.len(), drawn.radius, if keep { "in" } else { "out" });
+    }
+    assert_eq!(harness.state().picking().unwrap().marks().strokes.len(), 2);
+    harness.state_mut().pick_undo();
+    harness.state_mut().pick_undo();
+    harness.remove_cursor();
+    if !stroke.is_empty() {
+        harness.state_mut().pick_stroke(&stroke, true);
+    }
+    harness.run_steps(3);
+    save(&mut harness, "mend-brush");
+    let marked = harness.state().picking().unwrap().marks().clone();
+    harness.state_mut().use_pick();
+    step_until(&mut harness, Duration::from_secs(60), |app| app.picking().is_none());
+    wait_for_plan(&mut harness);
+    save(&mut harness, "mend-used");
+
+    // Opened again, it is as it was left, with nothing asked of the model.
+    assert!(harness.state().subject_pick_kept());
+    harness.state_mut().pick(Target::Subject);
+    step_until(&mut harness, Duration::from_secs(120), ready);
+    let picking = harness.state().picking().unwrap();
+    assert!(picking.marks() == &marked && picking.current() && !picking.answering());
+    save(&mut harness, "mend-opened-again");
+    harness.state_mut().cancel_picking();
+
+    // Touched up: the mask as it is, with a stroke painting part of it out.
+    harness.state_mut().pick(Target::Mend);
+    step_until(&mut harness, Duration::from_secs(120), ready);
+    harness.state_mut().set_pick_tool(PickTool::Brush);
+    if let (Some(&from), Some(&to)) = (stroke.first(), stroke.last()) {
+        harness.state_mut().pick_stroke(&[from, to], false);
+    }
+    harness.run_steps(3);
+    save(&mut harness, "mend-touch-up");
+    harness.state_mut().use_pick();
+    assert!(harness.state().picking().is_none() && !harness.state().subject_pick_kept());
 }
 
 /// Objects on levels made by clicking them, with the click model if it is

@@ -119,6 +119,12 @@ struct ObjectArgs {
     /// clicks the model's single answer
     #[arg(long, value_name = "N")]
     guess: Option<usize>,
+    /// Ask the model about all the points at once, with no mask to start
+    /// from, instead of in turn (each --point, then each --not, with the
+    /// mask it answered the points before with), as the screen asks it.
+    /// With many points the mask breaks up
+    #[arg(long)]
+    at_once: bool,
     /// Also write each guess as PREFIX_N.png
     #[arg(long, value_name = "PREFIX")]
     candidates: Option<String>,
@@ -2970,8 +2976,16 @@ fn object(args: &ObjectArgs) -> Result<()> {
         .chain(args.away.iter().map(|&(x, y)| Click::not(x, y)))
         .collect();
     let started = Instant::now();
-    let answer = objects.answer(&seen, &clicks, &timed)?;
+    let answer = match args.at_once {
+        true => objects.answer(&seen, &clicks, &timed)?,
+        false => objects.answer_in_turn(&seen, &clicks, &timed)?,
+    };
     let [_, decoder_preparing, decoder_running] = phases(started);
+    // In turn, the model is prepared for each number of points as it comes.
+    let answering = match args.at_once || clicks.len() == 1 {
+        true => format!("answering the clicks {decoder_running:.3} (and {decoder_preparing:.3} preparing for their number)"),
+        false => format!("answering the {} clicks in turn {:.3}, preparing for each number of them included", clicks.len(), started.elapsed().as_secs_f64()),
+    };
     let choice = args.guess.map_or(Choice::Auto, Choice::Guess);
     let Some(kept) = answer.choose(choice) else {
         bail!("there is no guess {}: the model gave {}", args.guess.unwrap_or(0), answer.guesses.len());
@@ -3005,8 +3019,7 @@ fn object(args: &ObjectArgs) -> Result<()> {
     println!(
         "MobileSAM on {threads} threads, in seconds: reading the files {load_seconds:.2}; seeing the photo \
          {encoder_running:.2} (and {shrinking:.2} shrinking it, {encoder_preparing:.2} preparing for its shape); \
-         answering the clicks {decoder_running:.3} (and {decoder_preparing:.3} preparing for their number); \
-         enlarging the kept mask to the photo {enlarge_seconds:.3}"
+         {answering}; enlarging the kept mask to the photo {enlarge_seconds:.3}"
     );
     Ok(())
 }
