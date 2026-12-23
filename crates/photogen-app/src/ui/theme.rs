@@ -45,8 +45,9 @@ pub mod color {
     pub const FIELD_HOVER: Color32 = Color32::from_rgb(0x3b, 0x3e, 0x44);
     /// A control being pressed or dragged.
     pub const FIELD_ACTIVE: Color32 = Color32::from_rgb(0x47, 0x4a, 0x52);
-    /// Every other row of a list.
-    pub const STRIPE: Color32 = Color32::from_rgb(0x24, 0x25, 0x29);
+    /// Every other row of a list: a little lighter than whatever it lies
+    /// on, a panel or a window.
+    pub const STRIPE: Color32 = Color32::from_rgba_premultiplied(7, 7, 8, 7);
     /// Lines between panels and around windows.
     pub const BORDER: Color32 = Color32::from_rgb(0x38, 0x3a, 0x40);
     /// Lines within a panel.
