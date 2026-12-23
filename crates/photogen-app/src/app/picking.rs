@@ -13,6 +13,8 @@ use photogen_models::Choice;
 use super::*;
 use crate::maps::{ModelUse, step_words, subject_rect};
 use crate::pick::{Drawn, ForLevel, Kept, PickJob, Picking, Sight, Target, Used, drawn};
+use crate::ui::{self, NumberField, theme::{self, color}};
+use egui::{Align, Frame, Layout, Margin, Stroke, UiBuilder};
 
 /// How dark the photo is made where the mask would not keep it, of 255.
 const VEIL: u8 = 120;
@@ -60,9 +62,11 @@ impl PickShown {
 
 /// What the picking view says for what is being picked.
 struct PickWords {
-    /// What the picking is for, above the buttons, when not plainly the
-    /// subject.
-    heading: Option<String>,
+    /// What is being picked, at the head of the view.
+    title: String,
+    /// What else to know about it, under the view's buttons, when it is
+    /// not plainly the subject.
+    note: Option<String>,
     /// What to click, as "the subject".
     what: &'static str,
     /// What "Use" does, and what "Cancel" leaves.
@@ -71,15 +75,21 @@ struct PickWords {
 }
 
 impl PickWords {
-    /// Says how to mark the photo with `tool`, under the picking view's
-    /// buttons.
+    /// Says how to mark the photo with `tool`, over the photo.
     fn how(&self, tool: PickTool) -> String {
         match tool {
-            PickTool::Click => format!("Click {}. Right-click, or Shift-click, what is not part of it. Ctrl+Z undoes a click.", self.what),
-            PickTool::Brush => "Drag to paint the photo into the mask. Right-drag, or Shift-drag, paints it out. Ctrl+Z undoes a stroke.".to_string(),
+            PickTool::Click => format!("Click {}. Right-click or Shift-click what is not part of it.", self.what),
+            PickTool::Brush => "Drag to paint into the mask. Right-drag or Shift-drag paints out of it.".to_string(),
         }
     }
 }
+
+/// What the tools say when hovered.
+const CLICK_HELP: &str = "Click to tell the model what the object is, and what it is not. It answers each click with the whole mask.";
+const BRUSH_HELP: &str = "Paint parts of the photo into the mask or out of it by hand, over the model's answer. Use it where clicks do not get there.";
+
+/// The width of the brush's size in the view's strip.
+const BRUSH_FIELD: f32 = 76.0;
 
 /// What a button in the picking view asked for, done once drawing is over.
 enum Asked {
@@ -396,36 +406,39 @@ impl App {
     /// What the picking view says for `target`.
     fn pick_words(&self, target: Target) -> PickWords {
         let named = |id: u64| self.level_name(id).map(str::to_string);
+        let kept = |whose: &str| format!("What {whose} has is kept. What you pick or paint is added to it, or painted out of it.");
         match target {
             Target::Subject => PickWords {
-                heading: None,
+                title: "Pick the subject".into(),
+                note: None,
                 what: "the subject",
-                used: "Make this the subject mask, and the print a cutout of it".into(),
-                cancelled: "Close, leaving the subject mask as it was",
+                used: "Make this the subject mask, and the print a cutout of it.".into(),
+                cancelled: "Close, leaving the subject mask as it was.",
             },
             Target::Mend => PickWords {
-                heading: Some("Touching up the subject mask: what it has is kept, with what you pick or paint added, or painted out.".into()),
+                title: "Touch up the subject".into(),
+                note: Some(kept("the subject mask")),
                 what: "what to add",
-                used: "Make this the subject mask".into(),
-                cancelled: "Close, leaving the subject mask as it was",
+                used: "Make this the subject mask.".into(),
+                cancelled: "Close, leaving the subject mask as it was.",
             },
             Target::Level(for_level) => {
-                let (heading, what, used) = match (for_level, named_of(for_level).and_then(named)) {
-                    (ForLevel::Replace(_), Some(name)) => {
-                        (format!("Picking {name} again, in place of its mask."), "the object", format!("Make this {name}'s mask, in place of the one it had"))
-                    }
-                    (ForLevel::Add(_), Some(name)) => (
-                        format!("Touching up {name}: what it has is kept, with what you pick or paint added, or painted out."),
-                        "what to add",
-                        format!("Make this {name}'s mask"),
-                    ),
-                    _ => (
-                        "Picking a new level; the levels already made are tinted in their colors.".to_string(),
+                let (title, note, what, used) = match (for_level, named_of(for_level).and_then(named)) {
+                    (ForLevel::Replace(_), Some(name)) => (
+                        format!("Pick {name} again"),
+                        format!("What you pick takes the place of {name}'s mask."),
                         "the object",
-                        "Stand this on a level of its own, over the levels already made".to_string(),
+                        format!("Make this {name}'s mask, in place of the one it had."),
+                    ),
+                    (ForLevel::Add(_), Some(name)) => (format!("Touch up {name}"), kept(&name), "what to add", format!("Make this {name}'s mask.")),
+                    _ => (
+                        "Pick a new level".to_string(),
+                        "The levels already made are tinted in their colors.".to_string(),
+                        "the object",
+                        "Stand this on a level of its own, over the levels already made.".to_string(),
                     ),
                 };
-                PickWords { heading: Some(heading), what, used, cancelled: "Close, leaving the levels as they were" }
+                PickWords { title, note: Some(note), what, used, cancelled: "Close, leaving the levels as they were." }
             }
         }
     }
@@ -439,106 +452,127 @@ impl App {
         let words = self.pick_words(picking.target);
         let mut asked = None;
         let (mut tool, mut brush) = (self.pick_tool, self.pick_brush);
-        let width = ui.available_width();
-        if let Some(heading) = &words.heading {
-            ui.strong(heading);
-        }
-        ui.horizontal_wrapped(|ui| {
-            ui.set_max_width(width);
-            if ui.add_enabled(picking.can_undo(), egui::Button::new("Undo")).on_hover_text("Take back the last click or stroke (Ctrl+Z)").clicked() {
-                asked = Some(Asked::Undo);
-            }
-            let any = !picking.marks().is_empty() && !picking.using();
-            if ui.add_enabled(any, egui::Button::new("Clear")).on_hover_text("Take every click and stroke away; Undo brings them back").clicked() {
-                asked = Some(Asked::Clear);
-            }
-            ui.separator();
-            if ui.add_enabled(picking.can_step(-1), egui::Button::new("Smaller")).on_hover_text("The model's next smaller guess at what was meant: a part rather than the whole").clicked() {
-                asked = Some(Asked::Step(-1));
-            }
-            if ui.add_enabled(picking.can_step(1), egui::Button::new("Larger")).on_hover_text("The model's next larger guess at what was meant: the whole rather than a part").clicked() {
-                asked = Some(Asked::Step(1));
-            }
-            ui.label(guess_words(picking));
-            ui.separator();
+
+        // The strip: what is picked, the tools and what they need, and at
+        // the right the buttons that end the picking.
+        let [left, right] = strip(ui, &words.title);
+        let ending = in_rect(ui, right, Layout::right_to_left(Align::Center), |ui| {
             let use_why = match picking.using() {
                 true => "Bringing it to the photo's size…".to_string(),
-                false => format!("Click {}, and wait for the model's answer; or paint with the brush", words.what),
+                false => format!("Click {} and wait for the model's answer, or paint with the brush.", words.what),
             };
-            if ui.add_enabled(picking.usable(), egui::Button::new("Use")).on_hover_text(&words.used).on_disabled_hover_text(use_why).clicked() {
+            let used = ui.add_enabled(picking.usable(), ui::button::primary("Use")).on_hover_text(&words.used).on_disabled_hover_text(use_why);
+            if used.clicked() {
                 asked = Some(Asked::Use);
             }
             if ui.button("Cancel").on_hover_text(words.cancelled).clicked() {
                 asked = Some(Asked::Cancel);
             }
+            ui.min_rect()
         });
-        ui.horizontal_wrapped(|ui| {
-            ui.set_max_width(width);
-            ui.selectable_value(&mut tool, PickTool::Click, "Click")
-                .on_hover_text("Tell the model what the object is with clicks: it answers each with the whole mask, corrected");
-            ui.selectable_value(&mut tool, PickTool::Brush, "Brush")
-                .on_hover_text("Paint parts of the photo into the mask or out of it by hand, over whatever the model answers: for what it will not be told");
+        let left = left.with_max_x((ending.left() - theme::PAD).max(left.left()));
+        in_rect(ui, left, Layout::left_to_right(Align::Center), |ui| {
+            ui.shrink_clip_rect(left);
+            let tools = [(PickTool::Click, "Click", CLICK_HELP), (PickTool::Brush, "Brush", BRUSH_HELP)];
+            ui::segmented::segmented_compact(ui, &mut tool, &tools);
             if tool == PickTool::Brush {
                 let mut percent = brush * 100.0;
                 let range = BRUSH_RANGE.start() * 100.0..=BRUSH_RANGE.end() * 100.0;
-                let slider = egui::Slider::new(&mut percent, range).logarithmic(true).fixed_decimals(1).suffix("%").text("brush");
-                ui.add(slider).on_hover_text("The brush's radius, as a share of the longer side of what is shown");
+                let field = NumberField::new(&mut percent, range).logarithmic(0.1).fixed_decimals(1).suffix("%").width(BRUSH_FIELD);
+                ui.add(field)
+                    .on_hover_text("Set the brush's radius, as a share of the longer side of the photo shown.")
+                    .accessible_name("Brush size");
                 brush = (percent / 100.0).clamp(*BRUSH_RANGE.start(), *BRUSH_RANGE.end());
             }
-        });
-        ui.horizontal_wrapped(|ui| {
-            ui.set_max_width(width);
-            match &picking.sight {
-                Sight::Seeing { step, stopping } => {
-                    if ui.add_enabled(!stopping, egui::Button::new("Stop")).accessible_name("Stop seeing the photo").clicked() {
-                        asked = Some(Asked::Stop);
-                    }
-                    let (words, share) = match step {
-                        _ if *stopping => ("Stopping…".to_string(), None),
-                        Some(step) => step_words("MobileSAM", *step),
-                        None => ("Starting…".to_string(), None),
-                    };
-                    match share {
-                        Some(share) => {
-                            let text = format!("Seeing the photo: {words}, {:.0}%", share * 100.0);
-                            ui.add(egui::ProgressBar::new(share).text(text).desired_width(ui.available_width().min(420.0)));
-                        }
-                        None => {
-                            ui.spinner();
-                            ui.label(format!("Seeing the photo: {words}"));
-                        }
-                    }
-                }
-                Sight::Stopped | Sight::Failed(_) => {
-                    match &picking.sight {
-                        Sight::Failed(e) => ui.colored_label(ui.visuals().error_fg_color, e),
-                        _ => ui.label("Stopped before the photo was seen."),
-                    };
-                    if ui.button("Try again").clicked() {
-                        asked = Some(Asked::Again);
-                    }
-                }
-                Sight::Ready(_) => {
-                    if picking.answering() || picking.using() {
-                        ui.spinner();
-                    }
-                    match picking.failure() {
-                        Some(e) => {
-                            ui.colored_label(ui.visuals().error_fg_color, e);
-                        }
-                        None if tool == PickTool::Click && !picking.clicks().is_empty() && !picking.has_object_click() => {
-                            ui.label(format!("Click on {} itself too: \"not\" points only say what to leave out.", words.what));
-                        }
-                        None => {
-                            ui.weak(words.how(tool));
-                        }
-                    }
-                }
+            ui.add_space(theme::PAD);
+            let undo = ui.add_enabled(picking.can_undo(), egui::Button::new("Undo"));
+            if undo.on_hover_text("Take back the last click or stroke. Ctrl+Z does the same.").clicked() {
+                asked = Some(Asked::Undo);
+            }
+            let any = !picking.marks().is_empty() && !picking.using();
+            let clear = ui.add_enabled(any, egui::Button::new("Clear"));
+            if clear.on_hover_text("Take away every click and stroke. Undo brings them back.").clicked() {
+                asked = Some(Asked::Clear);
             }
         });
-        if self.settings.crop.is_some() {
-            ui.weak(format!("Picking within the crop. Cropping close to {} first helps the model.", words.what));
-        }
+
+        // Under it, the model: seeing the photo, or its guesses once it
+        // has; then what else there is to know.
+        below_strip(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.set_height(theme::ROW);
+                match &picking.sight {
+                    Sight::Seeing { step, stopping } => {
+                        let stop = ui.add_enabled(!stopping, egui::Button::new("Stop")).on_hover_text("Stop the model.");
+                        if stop.accessible_name("Stop seeing the photo").clicked() {
+                            asked = Some(Asked::Stop);
+                        }
+                        let (words, share) = match step {
+                            _ if *stopping => ("Stopping…".to_string(), None),
+                            Some(step) => step_words("MobileSAM", *step),
+                            None => ("Starting…".to_string(), None),
+                        };
+                        ui.label("Seeing the photo");
+                        match share {
+                            Some(share) => {
+                                let text = format!("{words}, {:.0}%", share * 100.0);
+                                ui.add(egui::ProgressBar::new(share).text(text).desired_width(ui.available_width().min(360.0)));
+                            }
+                            None => {
+                                ui.spinner();
+                                ui.add(egui::Label::new(RichText::new(words).color(color::WEAK)).truncate());
+                            }
+                        }
+                    }
+                    Sight::Stopped | Sight::Failed(_) => {
+                        if ui.button("Try again").on_hover_text("Start the model on the photo again.").clicked() {
+                            asked = Some(Asked::Again);
+                        }
+                        match &picking.sight {
+                            Sight::Failed(e) => ui::notice::line(ui, ui::Kind::Error, e),
+                            _ => ui::notice::line(ui, ui::Kind::Note, "Stopped before the photo was seen."),
+                        };
+                    }
+                    Sight::Ready(_) => {
+                        let smaller = ui.add_enabled(picking.can_step(-1), egui::Button::new("Smaller"));
+                        if smaller.on_hover_text("Use the model's next smaller guess, a part rather than the whole.").clicked() {
+                            asked = Some(Asked::Step(-1));
+                        }
+                        let larger = ui.add_enabled(picking.can_step(1), egui::Button::new("Larger"));
+                        if larger.on_hover_text("Use the model's next larger guess, the whole rather than a part.").clicked() {
+                            asked = Some(Asked::Step(1));
+                        }
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if picking.answering() || picking.using() {
+                                ui.spinner();
+                            }
+                            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                                let guess = guess_words(picking);
+                                ui.add(egui::Label::new(RichText::new(&guess).color(color::WEAK)).truncate()).on_hover_text(&guess);
+                            });
+                        });
+                    }
+                }
+            });
+            if matches!(picking.sight, Sight::Ready(_)) {
+                match picking.failure() {
+                    Some(e) => {
+                        ui::notice(ui, ui::Kind::Error, e);
+                    }
+                    None if tool == PickTool::Click && !picking.clicks().is_empty() && !picking.has_object_click() => {
+                        let words = format!("Click on {} itself too. Points marked \"not\" only say what to leave out.", words.what);
+                        ui::notice(ui, ui::Kind::Next, &words);
+                    }
+                    None => {}
+                }
+            }
+            if let Some(note) = &words.note {
+                ui::notice(ui, ui::Kind::Note, note);
+            }
+            if self.settings.crop.is_some() {
+                ui::notice(ui, ui::Kind::Note, &format!("Picking within the crop. Cropping close to {} first helps the model.", words.what));
+            }
+        });
         (self.pick_tool, self.pick_brush) = (tool, brush);
         self.pick_picture(ui);
         match asked {
@@ -614,7 +648,10 @@ impl App {
             return;
         };
         let (tool, brush) = (self.pick_tool, self.pick_brush);
-        let what = self.pick_words(picking.target).what;
+        let (what, how) = {
+            let words = self.pick_words(picking.target);
+            (words.what, words.how(tool))
+        };
         let area = ui.available_rect_before_wrap();
         let (sense, name) = match tool {
             PickTool::Click => (Sense::click(), format!("The photo: click {what}; right-click or Shift-click what is not part of it")),
@@ -647,6 +684,7 @@ impl App {
             painter.circle(at, 8.0, fill, egui::Stroke::new(2.0, Color32::WHITE));
             painter.text(at, egui::Align2::CENTER_CENTER, mark, egui::FontId::proportional(15.0), Color32::WHITE);
         }
+        caption_at(&painter, area, &how);
 
         let at = |pos: Pos2| (pos - image.min) / image.size();
         let on = |share: Vec2| (0.0..=1.0).contains(&share.x) && (0.0..=1.0).contains(&share.y);
@@ -719,14 +757,112 @@ fn guess_words(picking: &Picking) -> String {
         return "No guess yet".into();
     };
     let whose = match picking.choice() {
-        Choice::Auto => "the model's choice",
-        Choice::Guess(_) => "your choice",
+        Choice::Auto => "chosen by the model",
+        Choice::Guess(_) => "chosen by you",
     };
     format!(
-        "Size {} of {}: about {:.0}% of the picture, confidence {:.2}, {whose}",
+        "Size {} of {}, about {:.0}% of the picture. Confidence {:.2}, {whose}.",
         at + 1,
         sizes.len(),
         picking.share(guess).unwrap_or(0.0) * 100.0,
         answer.guesses[guess].confidence
     )
+}
+
+/// The strip over the picking view, in the look of the views' headers and
+/// of the crop's strip, with `title` at the left, cut short if it is long.
+/// Returns the room after the title and the room at the right, for the
+/// tools and for the buttons that end the picking.
+fn strip(ui: &mut Ui, title: &str) -> [Rect; 2] {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), theme::HEADER), Sense::hover());
+    let painter = ui.painter();
+    painter.rect_filled(rect, 0.0, color::HEADER);
+    painter.hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, color::BORDER));
+    let inner = rect.shrink2(vec2(theme::PAD, (theme::HEADER - theme::ROW) / 2.0));
+    let mut job = egui::text::LayoutJob::simple_singleline(title.to_string(), theme::heading_font(), color::STRONG);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(inner.width() * 0.4);
+    let galley = painter.layout_job(job);
+    let width = galley.size().x;
+    painter.galley(pos2(inner.left(), rect.center().y - galley.size().y / 2.0), galley, color::STRONG);
+    [inner.with_min_x(inner.left() + width + 2.0 * theme::PAD), inner]
+}
+
+/// The rows under the strip, for what the model is doing and notes.
+fn below_strip(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    let pad = theme::PAD as i8;
+    Frame::NONE.inner_margin(Margin { left: pad, right: pad, top: 4, bottom: 4 }).show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        add(ui);
+    });
+}
+
+/// Lays out `add` within `rect`.
+fn in_rect<R>(ui: &mut Ui, rect: Rect, layout: Layout, add: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.scope_builder(UiBuilder::new().max_rect(rect).layout(layout), add).inner
+}
+
+/// A small, quiet instruction at the top left of the photo, as the crop's.
+fn caption_at(painter: &egui::Painter, pane: Rect, text: &str) {
+    let gap = 6.0;
+    let galley = painter.layout_no_wrap(text.to_string(), theme::small_font(), color::TEXT);
+    let rect = Rect::from_min_size(pane.min + vec2(gap, gap), galley.size() + vec2(8.0, 4.0));
+    painter.rect_filled(rect, f32::from(theme::RADIUS), Color32::from_black_alpha(140));
+    painter.galley(rect.min + vec2(4.0, 2.0), galley, color::TEXT);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{answer, started};
+    use super::*;
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+
+    #[test]
+    fn in_a_small_window_the_picking_tools_stand_in_one_strip_over_the_model_and_the_photo() {
+        let (_, app, calls) = started();
+        calls.borrow_mut().cached = vec![&photogen_models::OBJECT_ENCODER, &photogen_models::OBJECT_DECODER];
+        let mut harness = Harness::builder().with_size(vec2(1024.0, 700.0)).build_ui_state(|ui, app: &mut App| app.show(ui), app);
+        harness.run_steps(3);
+        harness.state_mut().pick(Target::Level(ForLevel::New));
+        harness.run_steps(3);
+        let ticket = harness.state().picking().expect("the picking view is open").ticket();
+        assert!(harness.query_by_label("Stop seeing the photo").is_some(), "the model is seeing the photo");
+        answer(&calls, Event::PickSeen { ticket, result: Ok(0.5) });
+        harness.state_mut().set_pick_tool(PickTool::Brush);
+        harness.run_steps(4);
+        assert!(harness.query_by_label("Stop seeing the photo").is_none());
+
+        let rect = |name: &str| harness.get_by_label(name).rect();
+        let strip = ["Click", "Brush", "Brush size", "Undo", "Clear", "Cancel", "Use"].map(rect);
+        for (pair, names) in strip.windows(2).zip(["Click", "Brush", "Brush size", "Undo", "Clear", "Cancel"]) {
+            assert!(pair[0].right() <= pair[1].left(), "{names} stands left of the next, clear of it: {pair:?}");
+            assert!((pair[0].center().y - pair[1].center().y).abs() < 1.0, "{names} is in the one strip: {pair:?}");
+        }
+        assert!(strip[6].right() <= 1024.0, "Use is on the screen: {:?}", strip[6]);
+        let guesses = rect("Smaller");
+        assert!(guesses.top() > strip[0].bottom(), "the model's guesses are under the strip");
+        assert!(harness.query_by_label_contains("already made are tinted").is_some(), "a new level says what the tints are");
+        let photo = harness.get_by_label_contains("The photo: drag to paint").rect();
+        assert!(photo.top() > guesses.bottom(), "the photo is under them all: {photo:?}");
+    }
+
+    #[test]
+    fn picking_first_asks_to_fetch_the_click_model_naming_its_files_with_the_buttons_in_view() {
+        let (_, app, _) = started();
+        let mut harness = Harness::builder().with_size(vec2(1024.0, 700.0)).build_ui_state(|ui, app: &mut App| app.show(ui), app);
+        harness.run_steps(3);
+        harness.state_mut().pick(Target::Subject);
+        harness.run_steps(3);
+        assert_eq!(harness.state().asking_fetch(), Some(ModelUse::Pick));
+        for model in [&photogen_models::OBJECT_ENCODER, &photogen_models::OBJECT_DECODER] {
+            assert!(harness.query_by_label(&format!("Copy the address of {}", model.name)).is_some());
+            assert!(harness.query_by_label(model.file_name).is_some(), "where it is kept, by its name");
+        }
+        let fetch = harness.get_by_label_contains("and run").rect();
+        assert!(fetch.bottom() <= 700.0, "the button that fetches is on the screen: {fetch:?}");
+        assert!(harness.query_by_label_contains("Pick a downloaded copy").is_none(), "only a host that takes files offers to");
+        harness.get_by_label("Not now").click();
+        harness.run_steps(2);
+        assert!(harness.state().asking_fetch().is_none() && harness.state().picking().is_none());
+    }
 }
