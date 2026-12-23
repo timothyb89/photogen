@@ -964,37 +964,27 @@ mod tests {
     }
 
     #[test]
-    fn the_image_panel_grows_to_show_the_levels_made() {
+    fn a_level_made_opens_the_levels_beside_the_pictures() {
         let (ctx, mut app, calls) = started();
         with_click_model(&calls);
         for step in 0..3 {
             frame(&ctx, &mut app, f64::from(step) * 0.01);
         }
-        // With nothing remembered, the panel is as tall as what it holds.
-        let (image, filaments) = (app.image_height.unwrap(), app.filaments_height.unwrap());
-        let held = app.image_content.unwrap();
-        assert!(image >= held && image < held + 40.0, "{image} for {held}");
-
+        assert_eq!(app.dock(), None);
         pick(&ctx, &mut app, &calls, 0.1, ForLevel::New, mask(60, 45, |x, _| x < 30));
-        pick(&ctx, &mut app, &calls, 0.2, ForLevel::New, mask(60, 45, |x, y| (20..40).contains(&x) && (10..35).contains(&y)));
-        for step in 0..3 {
-            frame(&ctx, &mut app, 1.0 + f64::from(step) * 0.01);
-        }
-        // Two levels of two lines each and the sentence on their cost are
-        // all in view, and the Filaments panel gave the room.
-        let (taller, less) = (app.image_height.unwrap(), app.filaments_height.unwrap());
-        let held = app.image_content.unwrap();
-        assert!(taller > image + 80.0 && taller >= held, "{image} then {taller} for {held}");
-        assert!((taller + less - image - filaments).abs() < 2.0, "{image}+{filaments} then {taller}+{less}");
-
-        // Removed, the room goes back, but for the line saying so.
-        app.remove_level(1);
-        app.remove_level(0);
-        for step in 0..3 {
-            frame(&ctx, &mut app, 2.0 + f64::from(step) * 0.01);
-        }
-        let (back, more) = (app.image_height.unwrap(), app.filaments_height.unwrap());
-        assert!((back - image).abs() < 30.0 && (back + more - image - filaments).abs() < 2.0, "{image}+{filaments} then {taller}+{less} then {back}+{more}, holding {:?}", app.image_content);
+        frame(&ctx, &mut app, 1.0);
+        assert_eq!(app.dock(), Some(Dock::Levels), "its row and what can be done with it are in view");
+        // Closed, the dock stays closed while the levels are as they were.
+        app.set_levels_open(false);
+        frame(&ctx, &mut app, 1.1);
+        frame(&ctx, &mut app, 1.2);
+        assert_eq!(app.dock(), None);
+        // Another level opens it again, on the levels though it last showed the statistics.
+        app.set_statistics_open(true);
+        frame(&ctx, &mut app, 1.3);
+        pick(&ctx, &mut app, &calls, 1.4, ForLevel::New, mask(60, 45, |x, y| (20..40).contains(&x) && (10..35).contains(&y)));
+        frame(&ctx, &mut app, 2.0);
+        assert_eq!(app.dock(), Some(Dock::Levels));
     }
 
     #[test]

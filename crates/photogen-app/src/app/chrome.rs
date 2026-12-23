@@ -127,8 +127,7 @@ impl App {
                 self.set_cropping(cropping);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.toggle_value(&mut self.statistics_open, "Statistics")
-                    .on_hover_text("Everything `photogen simulate` says about the plan");
+                self.dock_buttons(ui);
                 ui.separator();
                 self.printer_button(ui);
             });

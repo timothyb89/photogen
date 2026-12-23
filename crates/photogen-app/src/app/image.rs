@@ -6,7 +6,6 @@ use super::*;
 impl App {
     /// The Image panel: the image and its maps.
     pub(super) fn image_panel(&mut self, ui: &mut Ui) {
-        ui.heading("Image");
         ui.horizontal(|ui| {
             if ui.button("Open…").on_hover_text(OPEN_HELP).accessible_name("Open an image").clicked() {
                 self.host.pick(FileKind::Image);
@@ -22,13 +21,10 @@ impl App {
             }
         });
         self.map_rows(ui);
-        if self.mask.is_some() {
-            ui.indent("cutout", |ui| self.cutout_controls(ui));
-        }
-        self.levels_section(ui);
     }
 
-    /// The cutout's controls, shown under the subject mask that brings them.
+    /// The cutout's controls, a section of the settings that a subject
+    /// mask brings.
     pub(super) fn cutout_controls(&mut self, ui: &mut Ui) {
         let mut place = None;
         // Widths the nozzle cannot print, or prints as one fragile line,

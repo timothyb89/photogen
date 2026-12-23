@@ -5602,3 +5602,69 @@ from the screenshot harness's pictures in `out/app/`):
 
 The plan made from both is
 [features/ui-design.md](features/ui-design.md). Nothing was built.
+
+## 2026-12-23: the screen's design pass, stage 0: components, a theme and a new frame
+
+**The user's choices** on the plan of the entry above: stacked panels
+("exactly what I had in mind"), worth extra effort to make them look
+good, with other toolkits as points of reference; Levels in the right
+dock as an experiment ("I could see that working best either way"); the
+chosen filaments first in tool order ("a great suggestion"); Inter, if
+its licence is compatible; the wording rules as a starting point, with a
+review pass on the labels later.
+
+**Inter's licence.** Inter 4.1 is under the SIL Open Font License 1.1,
+with no reserved font name (its `LICENSE.txt`, read from the project's
+repository). The licence allows bundling and redistributing the font
+with any software, asks that its copyright notice and licence go with it,
+and forbids only selling the font by itself. The packaging already
+accepts OFL-1.1 (`crates/photogen-app/about.toml`), since egui's built-in
+emoji font is under it. Two weights are bundled, Regular and SemiBold,
+411,640 and 419,744 bytes.
+
+**Built** (commits `7d4e9be`, `98cdb5f`, `92f4643` and the one this entry
+is in):
+
+- `ui/`: thirteen modules of shared components. `tests/kit.rs` draws them
+  on a page of their own and checks, among other things, that a panel's
+  heading keeps its place while 60 rows scroll under it, that every
+  number field of a column starts at the same x and is the same width,
+  that a field dragged a third of its width moves a third of its range,
+  and that a dragged divider is remembered. The page's picture is
+  `out/ui/kit.png`.
+- The frame (`app/shell.rs`): Image, Filaments and Settings as stacked
+  panels that fold, Image as tall as its rows, the edge between
+  Filaments and Settings draggable; Levels and Statistics as tabs in a
+  dock at the right, opened by a level being made. The cutout's controls
+  moved from the Image panel to a section at the foot of Settings.
+- `app.rs` went from 4,324 lines to 3,112 by a move of code alone into
+  `app/chrome.rs`, `image.rs`, `settings.rs`, `statistics.rs`, `views.rs`
+  and `filaments.rs` (an agent's work; the lines removed equal the lines
+  added).
+- The gallery: 12 surfaces at 1024 x 700, 1280 x 800 and 1600 x 1000, 36
+  pictures in 26 s.
+
+**Seen** in the gallery, before (`out/ui/before/`) and after
+(`out/ui/gallery/`), the frog with a depth map, a subject mask and one
+level at 1600 x 1000 (`maps-level.png`):
+
+| | Before | After |
+|---|---|---|
+| Image panel | 45% of the column, its levels below the fold | 5 rows, all in view |
+| Filament list rows in view | 1 | 6 |
+| Settings rows in view | 11, to "Order" | 13, to "Texture height" |
+| Levels | not in view | in the dock, all of it in view |
+
+At 1280 x 800 with the dock open the two views have 340 points between
+the column and the dock, and the old strip above them wraps.
+
+**Checks.** `just check`: 479 tests pass, 25 more ignored; clippy clean;
+the browser builds made. Adding `egui_extras` 0.38.1 (MIT or Apache-2.0,
+with `enum-map` 3.1.0, the same) moved egui, epaint, emath and ecolor in
+the lock file from 0.38.0 to 0.38.1.
+
+**Not checked.** Nothing by hand or in a browser. `cargo about` is not
+installed on this machine, so the notices were not regenerated to see
+Inter's paragraph and the licence's text in them. The rows inside the
+panels, the views' strip, the windows and all the wording are as they
+were.

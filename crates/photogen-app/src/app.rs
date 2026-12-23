@@ -39,6 +39,7 @@ mod picking;
 mod printer;
 mod project;
 mod settings;
+mod shell;
 mod statistics;
 mod views;
 mod wizard;
@@ -47,6 +48,7 @@ use crate::maps::{MapKind, ModelUse};
 use crate::pick::{Picking, Target};
 use filaments::{Manage, Saving, SuggestKey};
 use meter::MeterState;
+pub use shell::Dock;
 use wizard::Wizard;
 pub use wizard::{Entry as GuideEntry, Source as GuideSource, Step as GuideStep};
 pub use picking::PickTool;
@@ -108,14 +110,18 @@ pub struct Remembered {
     pub calibration: Option<PathBuf>,
     pub choice: Choice,
     pub settings: Settings,
-    /// Whether the statistics panel is open.
+    /// Whether the dock at the right is open on the statistics, or on the
+    /// levels.
     pub statistics_open: bool,
+    pub levels_open: bool,
     /// The left column's width, in points.
     pub left_width: Option<f32>,
-    /// The heights of the Image and Filaments panels above the settings,
-    /// in points.
-    pub image_height: Option<f32>,
+    /// The height of the Filaments panel above the settings, in points.
     pub filaments_panel_height: Option<f32>,
+    /// The panels of the left column that are folded to their headings.
+    pub image_folded: bool,
+    pub filaments_folded: bool,
+    pub settings_folded: bool,
     /// The printer the user last described, when it is none of the
     /// templates, to go back to after trying one.
     pub own_printer: Option<Printer>,
@@ -125,21 +131,6 @@ pub struct Remembered {
 
 /// The left column's width, in points, until the user drags it.
 const LEFT_WIDTH: f32 = 450.0;
-
-/// The shares of the left column's height the Image and Filaments panels
-/// take until the user drags their edges; the settings have the rest.
-const IMAGE_SHARE: f32 = 0.17;
-const FILAMENTS_SHARE: f32 = 0.43;
-
-/// The least height of the Image, Filaments and Settings panels, in points.
-const LEAST_PANEL: f32 = 90.0;
-
-/// The most of the left column the Image panel takes by itself to show
-/// all it holds (a cutout's controls, a list of levels), and the least it
-/// leaves the Filaments panel when it grows. Past the first it scrolls; a
-/// drag of its edge can still go further.
-const IMAGE_MOST: f32 = 0.45;
-const FILAMENTS_LEAST: f32 = 0.22;
 
 /// A crop being dragged: the handle held, the crop when the drag began,
 /// and the crop as dragged so far. The settings take it when the drag ends.
@@ -320,17 +311,22 @@ pub struct App {
     /// Notes and errors from loading files, newest last.
     messages: Vec<(bool, String)>,
 
-    statistics_open: bool,
+    /// What the dock at the right shows, if it is open, and what it last
+    /// showed, to open on again.
+    dock: Option<Dock>,
+    dock_last: Dock,
+    /// How many levels there were when the screen was last drawn: one
+    /// more opens the dock on them.
+    levels_seen: usize,
     left_width: f32,
-    /// The heights of the Image and Filaments panels; until the user drags
-    /// them, shares of the column.
-    image_height: Option<f32>,
+    /// Which of the left column's panels are open, the others folded to
+    /// their headings.
+    image_open: bool,
+    filaments_open: bool,
+    settings_open: bool,
+    /// The height of the Filaments panel; until the user drags its edge,
+    /// a share of the column.
     filaments_height: Option<f32>,
-    /// How tall the Image panel's contents were when last drawn, and the
-    /// panel height that would show all of them, set when that changes
-    /// and taken up by the next frame.
-    image_content: Option<f32>,
-    image_fit: Option<f32>,
     /// Whether the middle shows the whole image for choosing the crop.
     cropping: bool,
     crop_drag: Option<CropDrag>,
@@ -453,12 +449,18 @@ impl App {
             exported: None,
             export_window: false,
             messages: Vec::new(),
-            statistics_open: remembered.statistics_open,
+            dock: match (remembered.statistics_open, remembered.levels_open) {
+                (true, _) => Some(Dock::Statistics),
+                (false, true) => Some(Dock::Levels),
+                (false, false) => None,
+            },
+            dock_last: Dock::Statistics,
+            levels_seen: 0,
             left_width: remembered.left_width.unwrap_or(LEFT_WIDTH),
-            image_height: remembered.image_height,
+            image_open: !remembered.image_folded,
+            filaments_open: !remembered.filaments_folded,
+            settings_open: !remembered.settings_folded,
             filaments_height: remembered.filaments_panel_height,
-            image_content: None,
-            image_fit: None,
             cropping: false,
             crop_drag: None,
             crop_shape: false,
@@ -473,10 +475,13 @@ impl App {
             calibration: self.calibration_path.clone(),
             choice: self.choice.clone(),
             settings: self.settings.clone(),
-            statistics_open: self.statistics_open,
+            statistics_open: self.dock == Some(Dock::Statistics),
+            levels_open: self.dock == Some(Dock::Levels),
             left_width: Some(self.left_width),
-            image_height: self.image_height,
             filaments_panel_height: self.filaments_height,
+            image_folded: !self.image_open,
+            filaments_folded: !self.filaments_open,
+            settings_folded: !self.settings_open,
             own_printer: self.own_printer.clone(),
             leave_out_pictures: self.leave_out_pictures,
         }
@@ -487,9 +492,19 @@ impl App {
         self.export_window = false;
     }
 
-    /// Opens or closes the statistics panel.
+    /// Opens the dock at the right on the statistics, or closes it.
     pub fn set_statistics_open(&mut self, open: bool) {
-        self.statistics_open = open;
+        self.dock = open.then_some(Dock::Statistics);
+    }
+
+    /// Opens the dock at the right on the levels, or closes it.
+    pub fn set_levels_open(&mut self, open: bool) {
+        self.dock = open.then_some(Dock::Levels);
+    }
+
+    /// What the dock at the right shows, if it is open.
+    pub fn dock(&self) -> Option<Dock> {
+        self.dock
     }
 
     /// Shows the whole image in the middle for choosing the crop, or the
@@ -969,82 +984,21 @@ impl App {
     /// Draws the whole screen; what [`eframe::App::ui`] calls.
     pub fn show(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
+        crate::ui::theme::install(&ctx);
         self.step(&ctx);
         if let Some(file) = ctx.input(|i| i.raw.dropped_files.first().cloned()) {
             self.host.open_dropped(file);
         }
 
-        egui::Panel::top("toolbar").show(ui, |ui| self.toolbar(ui));
-        egui::Panel::bottom("status").show(ui, |ui| self.status(ui));
-        let left = egui::Panel::left("inputs").default_size(self.left_width).size_range(300.0..=720.0).show(ui, |ui| {
-            // The image, the filaments and the settings, each a panel of its
-            // own, their edges dragged to taste. Each scrolls within itself
-            // and fills its height, so the height is the user's and not that
-            // of whatever it held when first drawn.
-            let column = ui.available_height();
-            let before = self.image_height.unwrap_or((column * IMAGE_SHARE).round());
-            let most = (column - 2.0 * LEAST_PANEL).max(LEAST_PANEL);
-            // When what the Image panel holds has changed height (a mask
-            // brought its cutout controls, a level was added or removed),
-            // the panel takes that height for this frame, so nothing new
-            // is hidden below its edge; the Filaments panel gives or takes
-            // the difference. Between such changes the edges are the
-            // user's to drag.
-            let fit = self.image_fit.take().map(|fit| fit.clamp(LEAST_PANEL, most.min((column * IMAGE_MOST).round())));
-            let image_range = fit.map_or(LEAST_PANEL..=most, |fit| fit..=fit);
-            let image = egui::Panel::top("image").resizable(true).default_size(before).size_range(image_range).show(ui, |ui| {
-                egui::ScrollArea::vertical().id_salt("image").auto_shrink(false).show(ui, |ui| self.image_panel(ui))
-            });
-            let image_height = image.response.rect.height();
-            let (content, around) = (image.inner.content_size.y, image_height - image.inner.inner_rect.height());
-            if self.image_content.is_none_or(|was| (was - content).abs() > 1.0) {
-                // A height remembered from an earlier run is kept as it
-                // was left; anything later is a change in what is held.
-                let remembered = self.image_content.is_none() && self.image_height.is_some();
-                self.image_content = Some(content);
-                if !remembered {
-                    self.image_fit = Some((content + around).ceil());
-                    ui.ctx().request_repaint();
-                }
-            }
-            let filaments_height = self.filaments_height.unwrap_or((column * FILAMENTS_SHARE).round());
-            let filaments_most = (column - image_height - LEAST_PANEL).max(LEAST_PANEL);
-            let filaments_range = match fit {
-                Some(_) => {
-                    let least = (column * FILAMENTS_LEAST).round().clamp(LEAST_PANEL, filaments_most);
-                    let given = (filaments_height - (image_height - before)).clamp(least, filaments_most.max(least));
-                    given..=given
-                }
-                None => LEAST_PANEL..=filaments_most,
-            };
-            let filaments = egui::Panel::top("filaments")
-                .resizable(true)
-                .default_size(filaments_height)
-                .size_range(filaments_range)
-                .show(ui, |ui| {
-                    egui::ScrollArea::vertical()
-                        .id_salt("filaments")
-                        .auto_shrink(false)
-                        .show(ui, |ui| self.filaments_panel(ui));
-                });
-            // Kept once the user has dragged an edge, or once the column
-            // has been laid out, so the next run starts as this one ends.
-            self.image_height = Some(image_height);
-            self.filaments_height = Some(filaments.response.rect.height());
-            // Inset as the panels above it are, so the three headings line up.
-            let inset = egui::Frame::side_top_panel(ui.style());
-            egui::CentralPanel::no_frame().frame(inset).show(ui, |ui| {
-                egui::ScrollArea::vertical().id_salt("settings").auto_shrink(false).show(ui, |ui| self.settings_panel(ui));
-            });
-        });
-        self.left_width = left.response.rect.width();
-        let mut open = self.statistics_open;
-        egui::Panel::right("statistics")
-            .default_size(400.0)
-            .size_range(280.0..=700.0)
-            .show_collapsible(ui, &mut open, |ui| self.statistics_panel(ui));
-        self.statistics_open = open;
-        egui::CentralPanel::default().show(ui, |ui| match (self.picking.is_some(), self.cropping, self.placing && self.is_cutout()) {
+        // The toolbar and the status bar in the color of the panels' headings,
+        // the pictures on the darkest ground between them.
+        let bar = egui::Frame::NONE.fill(crate::ui::theme::color::HEADER);
+        egui::Panel::top("toolbar").frame(bar.inner_margin(egui::Margin::symmetric(8, 5))).show(ui, |ui| self.toolbar(ui));
+        egui::Panel::bottom("status").frame(bar.inner_margin(egui::Margin::symmetric(8, 3))).show(ui, |ui| self.status(ui));
+        self.left_column(ui);
+        self.dock_panel(ui);
+        let middle = egui::Frame::NONE.fill(crate::ui::theme::color::PANEL).inner_margin(6);
+        egui::CentralPanel::default().frame(middle).show(ui, |ui| match (self.picking.is_some(), self.cropping, self.placing && self.is_cutout()) {
             (true, ..) => self.pick_panel(ui),
             (false, true, _) => self.crop_panel(ui),
             (false, false, true) => self.place_panel(ui),
@@ -1678,42 +1632,46 @@ mod tests {
     }
 
     #[test]
-    fn the_statistics_start_closed_and_the_layout_is_remembered() {
+    fn the_dock_starts_closed_and_the_layout_is_remembered() {
         let (ctx, mut app, _) = started();
         frame(&ctx, &mut app, 0.0);
         let remembered = app.remembered();
-        assert!(!remembered.statistics_open);
-        // The column's width and the heights of the Image and Filaments
-        // panels, as drawn, to start from next time; the settings below
-        // them keep room of their own.
+        assert!(!remembered.statistics_open && !remembered.levels_open);
+        // The column's width and the height of the Filaments panel, as
+        // drawn, to start from next time; the settings below it keep room
+        // of their own, and no panel starts folded.
         let width = remembered.left_width.unwrap();
-        let (image, filaments) = (remembered.image_height.unwrap(), remembered.filaments_panel_height.unwrap());
+        let filaments = remembered.filaments_panel_height.unwrap();
         assert!((LEFT_WIDTH..=720.0).contains(&width), "{width}");
         let column = ctx.content_rect().height();
-        assert!(image >= LEAST_PANEL && filaments >= LEAST_PANEL, "{image} {filaments}");
-        assert!(filaments > image && image + filaments < column - LEAST_PANEL, "{image} {filaments} of {column}");
+        assert!(filaments >= shell::LEAST_PANEL && filaments < column - shell::LEAST_PANEL, "{filaments} of {column}");
+        assert!(!remembered.image_folded && !remembered.filaments_folded && !remembered.settings_folded);
 
         app.set_statistics_open(true);
-        app.image_height = Some(150.0);
         app.filaments_height = Some(260.0);
+        app.image_open = false;
         let again = App::new(Box::new(Fake(Rc::default())), Some(app.remembered()), Startup::default());
-        assert!(again.remembered().statistics_open);
+        assert_eq!(again.dock(), Some(Dock::Statistics));
         assert_eq!(again.remembered().left_width, Some(width));
-        assert_eq!((again.image_height, again.filaments_height), (Some(150.0), Some(260.0)));
-        // Heights left by an earlier run stay as they were left, though
-        // the Image panel holds less than fills it.
+        assert_eq!(again.filaments_height, Some(260.0));
+        assert!(!again.image_open && again.filaments_open && again.settings_open);
+        // A height left by an earlier run stays as it was left.
         let mut again = again;
         let fresh = egui::Context::default();
         for step in 0..3 {
             frame(&fresh, &mut again, f64::from(step) * 0.01);
         }
-        let (image, filaments) = (again.image_height.unwrap(), again.filaments_height.unwrap());
-        assert!((image - 150.0).abs() < 1.0 && (filaments - 260.0).abs() < 1.0, "{image} {filaments}");
-        // An older memory without them starts from the defaults, its
-        // split between the image and filaments and the settings let go.
-        let old: Remembered = serde_json::from_str(r#"{"settings": {}, "left_width": 500.0, "filaments_height": 470.0}"#).unwrap();
+        let filaments = again.filaments_height.unwrap();
+        assert!((filaments - 260.0).abs() < 1.0, "{filaments}");
+        // The dock open on the levels is remembered as that.
+        again.set_levels_open(true);
+        let third = App::new(Box::new(Fake(Rc::default())), Some(again.remembered()), Startup::default());
+        assert_eq!(third.dock(), Some(Dock::Levels));
+        // An older memory, from when the Image panel had a height of its
+        // own, starts from the defaults with every panel open.
+        let old: Remembered = serde_json::from_str(r#"{"settings": {}, "left_width": 500.0, "image_height": 150.0, "filaments_height": 470.0}"#).unwrap();
         assert!(!old.statistics_open && old.left_width == Some(500.0));
-        assert!(old.image_height.is_none() && old.filaments_panel_height.is_none());
+        assert!(old.filaments_panel_height.is_none() && !old.image_folded);
     }
 
     #[test]

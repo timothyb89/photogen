@@ -1391,8 +1391,7 @@ fn panels_and_printer() {
         save(&mut harness, name);
         let kept = harness.state().remembered();
         println!(
-            "{name}: Image {:.0} and Filaments {:.0} points high, the column {:.0} wide",
-            kept.image_height.unwrap(),
+            "{name}: Filaments {:.0} points high, the column {:.0} wide",
             kept.filaments_panel_height.unwrap(),
             kept.left_width.unwrap()
         );
@@ -1790,15 +1789,23 @@ const GALLERY_SIZES: [[f32; 2]; 3] = [[1024.0, 700.0], [1280.0, 800.0], [1600.0,
 
 /// Where the gallery looks for the frog photo and its maps when nothing
 /// names them: the main checkout, which a worktree's out/ and
-/// test-images/ do not hold. They are only read.
-const MAIN_CHECKOUT: &str = "C:/Users/Tim Buckley/projects/photogen";
+/// test-images/ do not hold. They are only read. A worktree's `.git` is
+/// a file naming its folder under the main checkout's `.git/worktrees`.
+fn main_checkout() -> PathBuf {
+    let here = repository();
+    let Ok(pointer) = std::fs::read_to_string(here.join(".git")) else {
+        return here;
+    };
+    let folder = pointer.trim().strip_prefix("gitdir:").map(|path| PathBuf::from(path.trim()));
+    folder.and_then(|folder| folder.ancestors().nth(3).map(PathBuf::from)).unwrap_or(here)
+}
 
 /// The frog photo: PHOTOGEN_APP_IMAGE, or the one in the test images.
 fn gallery_frog() -> Option<PathBuf> {
     if let Ok(image) = std::env::var("PHOTOGEN_APP_IMAGE") {
         return Some(image.into());
     }
-    [repository().join("test-images"), PathBuf::from(MAIN_CHECKOUT).join("test-images")].into_iter().find_map(|dir| {
+    [repository().join("test-images"), main_checkout().join("test-images")].into_iter().find_map(|dir| {
         let entries = std::fs::read_dir(dir).ok()?;
         entries
             .flatten()
@@ -1809,7 +1816,7 @@ fn gallery_frog() -> Option<PathBuf> {
 
 /// A map of the frog named by `variable`, or at `default`, if it is there.
 fn gallery_map(variable: &str, default: &str) -> Option<PathBuf> {
-    let path = std::env::var(variable).map_or_else(|_| PathBuf::from(MAIN_CHECKOUT).join(default), PathBuf::from);
+    let path = std::env::var(variable).map_or_else(|_| main_checkout().join(default), PathBuf::from);
     path.is_file().then_some(path)
 }
 

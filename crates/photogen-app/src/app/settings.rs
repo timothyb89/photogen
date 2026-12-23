@@ -4,21 +4,13 @@
 use super::*;
 
 impl App {
-    /// The bottom of the left column: the settings.
-    pub(super) fn settings_panel(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            ui.heading("Settings");
-            if ui.small_button("Load…").on_hover_text("Load settings from a JSON file").clicked() {
-                self.host.pick(FileKind::Settings);
-            }
-            if ui.small_button("Save…").on_hover_text("Save these settings as a JSON file").clicked() {
-                let settings = self.job_settings();
-                self.host.save_settings(&settings);
-            }
+    /// The buttons in the Settings panel's heading, from the right.
+    pub(super) fn settings_actions(&mut self, ui: &mut Ui) {
+        {
             let defaults = "Put every setting back to its default, as if the image's maps had just been opened: \
                             a depth map brings its texture, a subject mask its cutout and a shading map its lifted shadows. \
                             The filaments chosen, their base and the never-on-top marks stay as they are";
-            if ui.small_button("Defaults").on_hover_text(defaults).clicked() {
+            if crate::ui::button::quiet(ui, "Defaults").on_hover_text(defaults).clicked() {
                 self.settings = Settings::for_printer(self.settings.printer.clone());
                 if self.depth.is_some() {
                     self.settings.texture_mm = TEXTURE_WITH_DEPTH_MM;
@@ -28,10 +20,25 @@ impl App {
                     self.settings.shading_kept = SHADING_KEPT_WITH_MAP;
                 }
             }
-        });
+            if crate::ui::button::quiet(ui, "Save…").on_hover_text("Save these settings as a JSON file").clicked() {
+                let settings = self.job_settings();
+                self.host.save_settings(&settings);
+            }
+            if crate::ui::button::quiet(ui, "Load…").on_hover_text("Load settings from a JSON file").clicked() {
+                self.host.pick(FileKind::Settings);
+            }
+        }
+    }
+
+    /// The Settings panel: one control per setting, and under them the
+    /// cutout's, which a subject mask brings.
+    pub(super) fn settings_panel(&mut self, ui: &mut Ui) {
         let has_depth = self.depth.is_some();
         if settings_controls(ui, &mut self.settings, has_depth) {
             self.set_cropping(true);
+        }
+        if self.mask.is_some() {
+            crate::ui::Section::new("cutout", "Cutout").show(ui, |ui| self.cutout_controls(ui));
         }
     }
 }

@@ -290,7 +290,6 @@ impl App {
     /// The Filaments panel: the library, the calibration and the filaments
     /// to print with.
     pub(super) fn filaments_panel(&mut self, ui: &mut Ui) {
-        ui.heading("Filaments");
         self.library_controls(ui);
         self.filament_list(ui);
     }

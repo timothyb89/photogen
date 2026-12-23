@@ -6,13 +6,18 @@ easy to find and resize, and plain wording. What the screen does is
 described in [ui.md](ui.md); this plan changes how it is laid out, drawn
 and worded, not what it plans.
 
-**Status:** planned on 2026-12-23 from the user's review of the screen and
-an audit of the code and screenshots. Of stage 0, the panels have files of
-their own and the gallery is made; nothing else is built.
-**Code:** the `photogen-app` crate: the panels in `app/chrome.rs`,
-`app/image.rs`, `app/filaments.rs`, `app/settings.rs`, `app/statistics.rs`
-and `app/views.rs`, beside `app.rs`; the gallery is the `gallery` test in
-`tests/screenshots.rs`. A new `ui/` module of shared components is to come.
+**Status:** stage 0 is built (2026-12-23): the shared components and the
+theme, the screen's frame on them (three panels with fixed headings on the
+left, Levels and Statistics as tabs in a dock on the right), the panels in
+files of their own, and the gallery. What the panels hold is still drawn
+with the old rows and wording; stage 1 rebuilds it. Seen only in tests
+and the screenshot harness.
+**Code:** the `photogen-app` crate: `ui/` (the components; `ui/mod.rs`
+lists them, `tests/kit.rs` shows each in use and saves `out/ui/kit.png`),
+`app/shell.rs` (the frame), the panels in `app/chrome.rs`, `app/image.rs`,
+`app/filaments.rs`, `app/settings.rs`, `app/statistics.rs`, `app/levels.rs`
+and `app/views.rs`; the gallery is the `gallery` test in
+`tests/screenshots.rs`.
 
 ## Idea
 
@@ -163,8 +168,18 @@ components, in a new `ui/` module that every panel uses:
 | Window | One frame for every floating window: title, close, padding, a row of buttons at the foot |
 
 Blender is the reference for density and for the number field, panel and
-section. Nothing is copied from it (GPL); the components are written
-here.
+section; Lightroom's and OrcaSlicer's side panels for stacked panels with
+headings. Nothing is copied from them; the components are written here.
+
+The text is set in Inter 4.1, bundled as two weights (Regular for text,
+SemiBold for headings, 0.8 MB together) under the SIL Open Font License
+1.1. That licence lets a font be bundled and redistributed with software
+under any licence, provided its copyright notice and licence text go
+with it and the font is not sold by itself; it places nothing on the
+program. It is already among the licences the packaging accepts, because
+egui's built-in emoji font is under it. The licence text is beside the
+font (`assets/fonts/Inter-LICENSE.txt`) and Inter is named in the notices
+shipped with the app.
 
 ### Wording rules
 
@@ -214,6 +229,8 @@ one agent.
 
 Rules for an agent on a package:
 
+- Read `crates/photogen-app/src/ui/mod.rs` and `tests/kit.rs` first: they
+  list the components and show each in use.
 - Work in a worktree branched from the foundation's commit, and edit only
   the files the package owns. A change needed elsewhere (a new component,
   a theme value) is asked of whoever holds stage 0, not made in place.
@@ -253,30 +270,35 @@ Rules for an agent on a package:
 
 Foundation
 
-- [ ] A theme sets every size, spacing, color and text style; no panel sets its own
-- [ ] A panel's header stays in place while its body scrolls, shown by a test
-- [ ] Sections fold, and remember whether they are open
-- [ ] Property rows share one label column across the whole left column
-- [ ] A number field replaces a slider and a number box, with an "auto" variant
-- [ ] A segmented choice replaces a row of radio buttons
-- [ ] A file row shows a shortened name, the full path on hover and its actions
-- [ ] One notice style for notes, warnings and errors
-- [ ] A divider between two panes can be dragged
-- [ ] One frame for floating windows, and a table whose headings stay put
+- [x] A theme sets the sizes, spacing, colors and text styles, with Inter for the text
+- [ ] No panel sets a size, color or spacing of its own
+- [x] A panel's header stays in place while its body scrolls, shown by a test
+- [x] Sections fold, and remember whether they are open
+- [x] Property rows share one label column, shown by a test on the components' page
+- [ ] Every row of the left column is a property row
+- [x] A number field does the work of a slider and a number box, with an "auto" variant
+- [x] A segmented choice does the work of a row of radio buttons
+- [x] A file row shows a name shortened in the middle, the full path on hover and its actions
+- [x] One notice style for notes, next steps, warnings and errors
+- [ ] Every note, warning and error on the screen is a notice
+- [x] A divider between two panes can be dragged, and double-clicked back to automatic
+- [x] A table whose headings stay put (`egui_extras`), drawn on the components' page
+- [x] One frame for floating windows is written (`ui/window.rs`); no window uses it yet
 - [x] `app.rs` is split into one file per panel, with the tests passing unchanged
 - [x] The gallery saves every surface at 1024 x 700, 1280 x 800 and 1600 x 1000
 
 Panels
 
 - [ ] The Image panel is the photo and its maps, four rows
-- [ ] Settings is grouped into folding sections, and the cutout's controls are one of them
+- [x] The cutout's controls are a section of Settings
+- [ ] Settings is grouped into folding sections
 - [ ] No row is built by hand: every setting is a property row
 - [ ] The Filaments panel lists the chosen filaments first, in tool order
 - [ ] With a mask and a level at 1600 x 1000, the chosen filaments and the first Settings section are all in view
 
 Levels
 
-- [ ] Levels has a panel of its own in a right dock, in a tab beside Statistics
+- [x] Levels has a panel of its own in a right dock, in a tab beside Statistics, and a level made opens it
 - [ ] A level is one row; the selected level's details and actions are under the list
 - [ ] A level's own filaments are chosen in the dock, not in a floating window
 - [ ] Levels are reordered by dragging, or by buttons on the selected level
@@ -316,15 +338,16 @@ Review
 
 ## Open questions
 
-- Left column: stacked panels with fixed headers (proposed), or one panel
-  at a time behind tabs?
-- Levels in a right dock beside Statistics (proposed), or in the left
-  column?
-- Filaments: chosen first and the library under them (proposed), or the
-  list as it is?
-- Font: egui's built-in one (proposed), or a bundled interface font such
-  as Inter? Inter is under the SIL Open Font License, which is the
-  user's call under the license rule.
+The user chose on 2026-12-23: stacked panels, with extra care for how
+they look and other toolkits kept in mind; Levels in the right dock, as a
+trial; the chosen filaments first, in tool order; Inter, if its licence
+allows (it does, see above); the wording rules as the start, with a
+review pass on the labels later.
+
+- Whether the right dock suits Levels is to be judged once it is used.
+- At 1280 x 800 with the dock open, the two views have 340 points
+  between a 450-point left column and the dock. The column can narrow
+  once its rows are number fields; whether that is enough is to be seen.
 - Two sentences of the user's review were cut short: the comparison with
   Blender ("exposes similar functionality without…") and Levels ("might
   deserve a panel of its own, and we should…").

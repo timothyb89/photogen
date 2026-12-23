@@ -5,7 +5,6 @@ use super::*;
 
 impl App {
     pub(super) fn statistics_panel(&mut self, ui: &mut Ui) {
-        ui.heading("Statistics");
         let Some(shown) = &self.shown else {
             ui.weak("No plan yet.");
             return;
@@ -14,9 +13,7 @@ impl App {
             ui.colored_label(ui.visuals().warn_fg_color, "From earlier settings: the current ones are not planned yet.");
         }
         let r = &shown.outcome.summary.report;
-        egui::ScrollArea::vertical().id_salt("statistics").show(ui, |ui| {
-            // Keep text clear of the scroll bar.
-            ui.set_max_width(ui.available_width() - 12.0);
+        ui.scope(|ui| {
             ui.label(&r.print);
             ui.label("Filaments:");
             for f in &r.filaments {

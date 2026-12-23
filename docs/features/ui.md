@@ -65,8 +65,10 @@ beside the mask) and `app/picking.rs` (its view) for picking by clicking;
 `app/project.rs` for what an export keeps and the opening of it again
 (`photogen_io::project` holds the file's layout); `report.rs`
 for what the statistics say, pauses included. The screen's panels each
-have a file of their own beside `app.rs` (which holds the state, the
-planning and the layout): `app/chrome.rs` (toolbar, status line, Export
+have a file of their own beside `app.rs` (which holds the state and the
+planning) and `app/shell.rs` (the frame they stand in), and are built
+from the shared components and theme of `ui/`
+([interface design](ui-design.md)): `app/chrome.rs` (toolbar, status line, Export
 window), `app/image.rs`, `app/filaments.rs`, `app/settings.rs`,
 `app/statistics.rs` and `app/views.rs` (the middle of the screen).
 
