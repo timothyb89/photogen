@@ -5668,3 +5668,82 @@ installed on this machine, so the notices were not regenerated to see
 Inter's paragraph and the licence's text in them. The rows inside the
 panels, the views' strip, the windows and all the wording are as they
 were.
+
+## 2026-12-23: the screen's design pass, stages 1 and 2: every panel, view and window rebuilt, and one voice
+
+**Built**, on the foundation of the entry above, by eight agents working
+in parallel in worktrees of their own, each on files of its own, and a
+ninth after them on the wording alone (their commits are merged into the
+branch in that order):
+
+| Part | What it is now | Commit |
+|---|---|---|
+| Filaments panel | The library and calibration as file rows; one table, the chosen filaments first in tool order | `9149b8a` |
+| Toolbar, status bar, Export window | Commands only, Export's options in a menu; plan state, headline and messages in fixed places; the window in sections | `ad1b67b` |
+| Levels | One row per level, dragged to reorder; the selected level's details, actions and filaments under the list | `6bfcd17` |
+| Views | A header on each with buttons for Source, Print, 3D, Layers, Error and More; a divider that is dragged; maximize | `f577619` |
+| Image and Settings | Four file rows; settings in folding sections, every one a property row | `30b2297` |
+| Set-up guide, Printer, "Fetch a model?", picking | The shared window frame; the picking view's strip in the look of the views' headers | `182ae7d` |
+| Statistics | Labelled values in folding sections; `Report.facts` carries the numbers | `3357e08` |
+| Filament windows | Suggestions, library, update values and the filament form on the shared frame, their lists as tables | `d980245` |
+| Wording | About 380 strings brought to one glossary and one set of forms | `a03d46c` |
+
+**Counted** in `crates/photogen-app/src/app.rs` and `app/`, before
+(commit `e1a7a81`) and after:
+
+| | Before | After |
+|---|---|---|
+| Hand-built grids | 14 | 0 |
+| Radio buttons | 17 | 0 |
+| Small buttons | 26 | 0 |
+| Colored labels | 29 | 0 |
+| Sliders | not counted | 0 |
+| Floating windows on the shared frame | 0 of 9 | 8 of 8 (a level's filaments are in the dock) |
+| Notices | 0 | 107 |
+| Hover texts | 218 | 175 |
+| Lines of `app.rs` | 4,324 | 3,012 |
+
+**Seen** in the gallery (`out/ui/before/` and `out/ui/gallery/`): on the
+frog with a depth map, a subject mask and one level at 1600 x 1000, the
+new screen shows the four chosen filaments and five more, the whole
+Levels panel, and the Print, Layers and Color sections of the settings,
+where the old one showed one filament row, none of the levels and 11
+rows of settings. The agents and the lead looked at each part's pictures
+at 1024 x 700, 1280 x 800 and 1600 x 1000.
+
+**A fault found on the way.** The new number field pulled a value from
+outside its range into the range by showing it (egui's drag value does
+by default), so a settings file with a 400 mm width would have been
+changed by opening the Settings panel. A test now draws every setting in
+every mode with values beyond the fields' ranges and checks that none
+changes; the field leaves such a value alone until it is moved.
+
+**Wording.** Each agent reworded what it rebuilt by the rules of the
+plan; the last pass fixed one word per thing and one form per pattern
+(the glossary in [features/ui-design.md](features/ui-design.md)) and
+reworded the messages nobody had. Its choices that the user may want to
+look at first: "photo" for the picture opened, "picture" for what a view
+shows; a level's filaments are "Shared" or "Separate" (were "The
+print's" and "Its own"); "pick" only for clicking an object, "choose"
+for files and values; "Preparing the photo" (was "Seeing the photo").
+Every string as it now reads, by where it appears, is in
+`out/ui/wording/review.md`, with the changes in `out/ui/wording/changes.md`
+and each part's before-and-after table beside them (not in the
+repository). The sentences the command line shares (`Report::lines()`,
+the core's warnings) were left as they are.
+
+**Checks.** `just check`: 514 tests pass, 33 more ignored (171 unit
+tests in the app, 7 of the components' page); clippy clean; the browser
+builds made. The gallery: 36 pictures. Each part has a picture test of
+its own for states the gallery lacks.
+
+**Not checked.** Nothing by hand, with a real mouse, or in a browser.
+Hover texts were not looked at in pictures. Not drawn in any picture: a
+TD1S meter plugged in, an export with a sheet of filament changes, a
+read-only library, suggestions for a level, the set-up guide's "by hand"
+path. The user has read none of the new wording. Helpers copied between
+parts (the views' strip, the "measured" dot, a rimmed swatch, a window's
+foot and where it opens) are not yet shared.
+
+Outputs: `out/ui/gallery/`, `out/ui/before/`, `out/ui/kit.png`,
+`out/ui/wording/`.

@@ -237,7 +237,7 @@ Cutouts, with `simulate --keep MASK`:
     of one height it is exactly that height.
   - `level` ("Level"): one height all the way round.
 - **Border rise** (`--border-rise`, `Settings::border_rise`, 1 unless
-  given; a slider from 0 to 1.5 in the screen): how much of the subject's
+  given; a number field from 0 to 1.5 in the screen): how much of the subject's
   rise the border takes, of the subject beside it when following and of
   the subject's highest point when level. The rise counts from the color
   layers on a flat print, so 0 stands the border as on a level print, and
@@ -276,7 +276,7 @@ Cutouts, with `simulate --keep MASK`:
   shows its border at the height it was built.
 - **Total height.** Where texture, relief or a loop makes a print taller
   than its base and color layers, `simulate`'s `Print:` line, the desktop screen's
-  status line and its statistics give its size as width x depth x height
+  status bar and its statistics give its size as width x depth x height
   in mm, the height being the base and the tallest column
   (`Planned::total_height_mm`), as the export window and `--export`
   already did; the texture line still says how much of it is texture.
@@ -365,7 +365,7 @@ Cutouts, with `simulate --keep MASK`:
     depth map or the subject's surface. With no border, a tab climbs from
     the subject as a ring does, from the subject's own height.
   - **A least height for a tab** (`--tab-least MM`,
-    `Settings::tab_least_mm`, "Tab height: at least" in the screen; off
+    `Settings::tab_least_mm`, "Tab height" set to "At least" in the screen; off
     unless asked, "as the border", and off in older settings files) raises
     the tab to that height, base included, and the border climbs to it on
     either side no faster than 1.5 layers a pixel. The ring keeps its own
@@ -441,9 +441,10 @@ stacked cut paper, each chosen object a flat sheet at its own height.
   and "Use" makes the guess a level of its own; "Touch up…" keeps a
   level's mask and lays another pick over it (the more covered of the two
   at each pixel) or mends it with the brush, and "Pick again…" replaces
-  it, opening with what it was picked with. The list names each level, sets its height,
-  lays it earlier or later, saves its mask or removes it, tints it in its
-  own color, and says in a sentence what the heights cost in tool changes
+  it, opening with what it was picked with. The Levels tab lists each level, tinted in its
+  own color, and the selected level's section names it, sets its height,
+  moves it earlier or later, saves its mask or removes it; a notice says
+  what the heights cost in tool changes
   (`levels::layers_with_color`: the printed layers that hold color, over
   the stack's 5).
 
@@ -479,7 +480,7 @@ stacked cut paper, each chosen object a flat sheet at its own height.
   would with no cliff there; corners where three levels meet and corners
   on the image's edge stay put. A framed export keeps the curve, the
   frame unmoved round it. It is on unless `--stepped-outline` or the
-  screen's "Smooth the levels' edges" turns it off, together with a
+  screen's "Smooth edges" turns it off, together with a
   cutout's outline. Steps of texture within a level stay on the pixels.
 - **Height.** Each level rises its height in whole layers (1 mm is 13
   layers, 1.04 mm, at 0.08 mm), the base's filament under the same color

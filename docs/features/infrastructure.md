@@ -19,12 +19,12 @@ place.
   `photogen-models`, `photogen-model-worker` (the image models' worker
   program for the browser page, and what it says to the page),
   `photogen-td1s`, `photogen-cli` and `photogen-app`.
-- Tests: 253 unit tests in the core, 138 in the app and 6 of its shared
+- Tests: 253 unit tests in the core, 171 in the app and 7 of its shared
   components on a page of their own, 27 in the models crate,
   4 in the model worker crate, 23 in the file crate, 9 in the meter crate,
   3 in the command line, fourteen end-to-end tests that run the real binary
   on simulated photos of charts and prints, on pictures with masks and on
-  a replayed meter, and two that start the desktop app's program: 479 in all, 25 more ignored that need files on this
+  a replayed meter, and two that start the desktop app's program: 514 in all, 33 more ignored that need files on this
   machine (2026-12-23). All pass; clippy is clean; the
   core builds for `wasm32-unknown-unknown` without default features, and
   so do `photogen-models` (with or without its `run` feature, which

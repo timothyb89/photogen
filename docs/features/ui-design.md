@@ -1,185 +1,135 @@
 # Interface design
 
-Make the planning screen easy to read and tidy to look at: consistent
-panels and controls, predictable scrolling, a Levels panel, views that are
-easy to find and resize, and plain wording. What the screen does is
-described in [ui.md](ui.md); this plan changes how it is laid out, drawn
-and worded, not what it plans.
+How the planning screen is laid out, drawn and worded: consistent panels
+and controls, predictable scrolling, a Levels panel, views that are easy
+to find and resize, and plain wording. What the screen does is described
+in [ui.md](ui.md); this is how it looks and reads.
 
-**Status:** stage 0 is built (2026-12-23): the shared components and the
-theme, the screen's frame on them (three panels with fixed headings on the
-left, Levels and Statistics as tabs in a dock on the right), the panels in
-files of their own, and the gallery. What the panels hold is still drawn
-with the old rows and wording; stage 1 rebuilds it. Seen only in tests
-and the screenshot harness.
-**Code:** the `photogen-app` crate: `ui/` (the components; `ui/mod.rs`
-lists them, `tests/kit.rs` shows each in use and saves `out/ui/kit.png`),
-`app/shell.rs` (the frame), the panels in `app/chrome.rs`, `app/image.rs`,
-`app/filaments.rs`, `app/settings.rs`, `app/statistics.rs`, `app/levels.rs`
-and `app/views.rs`; the gallery is the `gallery` test in
-`tests/screenshots.rs`.
+**Status:** built on 2026-12-23 from the user's review of the old screen:
+shared components and a theme, and every panel, view and window rebuilt
+on them, with the wording brought to one set of rules. Seen in tests and
+the screenshot harness only. The user has not tried it by hand or read
+the new wording, and it has not been run in a browser.
+**Code:** the `photogen-app` crate. `ui/` holds the components and the
+theme (`ui/mod.rs` lists them; `tests/kit.rs` shows each in use and saves
+`out/ui/kit.png`). `app/shell.rs` is the frame. Each part of the screen
+has a file: `app/chrome.rs` (toolbar, status bar, Export window),
+`app/image.rs`, `app/filaments.rs`, `app/settings.rs`, `app/levels.rs`,
+`app/statistics.rs`, `app/views.rs`, `app/picking.rs`, `app/wizard.rs`,
+`app/printer.rs`. Pictures for judging the look come from the `gallery`
+test in `tests/screenshots.rs` and from `tests/chrome.rs`,
+`tests/views.rs`, `tests/setup.rs`, `tests/statistics.rs` and
+`tests/library_windows.rs`.
 
-## Idea
+## How it works
 
-### What is wrong today
-
-From the user's review and the audit
-([findings](../findings.md), 2026-12-23, "the screen reviewed"):
-
-**Layout**
-
-- The left column is three stacked panels (Image, Filaments, Settings).
-  Each puts its heading inside its own scroll area, so scrolling hides the
-  heading.
-- The Image panel grows to fit its contents and takes the room from the
-  panels below. At 1600 x 1000 with a subject mask and one level, the
-  Filaments panel shows one row of its list, Settings ends before
-  Smoothness, and the levels list is below the fold of the Image panel.
-- The Image panel holds four unrelated things: the photo, its maps, the
-  cutout's 14 controls (shown greyed when the cutout is off) and the
-  levels.
-- Settings is one flat list of about 20 rows with no grouping. Rows come
-  and go with the mode.
-- The toolbar mixes commands (Open, Export), export options (Frame for
-  photographing, Photo in the file), a tool (Crop), a setting (Printer)
-  and a view toggle (Statistics).
-
-**Controls**
-
-- Six grids on the main screen each size their own label column, so
-  labels and controls start at a different place in each block.
-- Rows are built by hand from different parts: a slider and a number box;
-  an "auto" checkbox, a slider and a number box; a checkbox, a button and
-  four unlabeled number boxes (Crop); a row of radio buttons; a checkbox
-  whose label repeats the row's label (Fit lightness).
-- Two button sizes are mixed in the same rows (26 small, 63 regular).
-- Labels end in a colon in Image and Filaments and not in Settings.
-- Hints, notes and warnings appear as weak text, orange text and captions
-  over the pictures, with no single style or place.
-- The app sets no theme: fonts, spacing and colors are egui's defaults.
-
-**Levels**
-
-- The list is the last thing in the Image panel. Each level is three
-  wrapped lines: name, height and Remove; five small buttons; its
-  filaments. A cost note and a status sentence follow as loose text.
-- A level's own filaments open in a floating window that covers the
-  picture being worked on.
-
-**Views**
-
-- Two drop-downs in a shared strip choose what the panes show. Nothing
-  ties a drop-down to its pane, and the strip calls them "first" and
-  "second".
-- 12 pictures are in each drop-down. 3D is the last entry.
-- The layer slider and the 3D controls appear in the shared strip and
-  push both panes down.
-- The split is chosen automatically (side by side or stacked, whichever
-  shows the pictures larger) and cannot be dragged.
-
-**Wording**
-
-- 218 tooltips, plus labels, notes and status messages. Many are long
-  chains of clauses ("Stand chosen objects, or parts of one, on flat
-  sheets of their own height, as cut paper: pick each by clicking it…"),
-  some restate the label ("Printed width": "Printed width in mm"), and
-  some describe the mechanism and not the effect ("Error-diffusion
-  strength from 0 (off) to 1").
-
-**Windows**
-
-- Nine floating windows (export report, suggestions, library, update
-  values, filament form, level filaments, model fetch, printer, set-up
-  guide) each lay themselves out. Some have a collapse triangle and some
-  do not. Long paths wrap mid-word. Lists scroll with their column
-  headings.
-- Statistics is a column of wrapped sentences with one table.
-
-### Target layout
+### The frame
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────┐
-│ Open…  Export… ▾ │ Crop │ Printer: Snapmaker U1         Levels  Statistics │
+│ Open…  Export… ▾ │ Crop                  Printer: Snapmaker U1 │ Levels  Statistics │
 ├──────────────────┬─────────────────────────────────────┬─────────────────┤
-│ ▾ IMAGE          │ Source│Print│3D│Layers│Error│More ▾  │ Levels│Statistics│
-│   Photo    …     │                                     │ Pick…  Open… Save…│
-│   Depth    …     │               pane 1                │ ■ Subject  0.40 mm│
-│   Shading  …     │                                     │ ■ Leaf     0.80 mm│
-│   Subject  …     ├══════════ drag to resize ═══════════┤ ─────────────────│
-│ ▾ FILAMENTS      │ Source│Print│3D│Layers│Error│More ▾  │ Subject          │
-│   1 ■ Black  base│                                     │   Height  0.40 mm│
-│   2 ■ White      │               pane 2                │   Filaments  …   │
-│   …              │                                     │   Pick again…    │
-│ ▾ SETTINGS       │                                     │   Touch up…      │
-│   ▸ Print        │                                     │                  │
-│   ▾ Layers       │                                     │                  │
-│      Layer height│                                     │                  │
+│ ▾ Image          │ Source│Print│3D│Layers│Error│More  Fit ▢│ Levels│Statistics│
+│   Photo     …    │                                     │ Pick a level…   ⋯ │
+│   Depth map …    │               view 1                │ ■ Subject 1.00 mm │
+│   Shading map …  │                                     │ ───────────────── │
+│   Subject mask … ├══════════ drag to resize ═══════════┤ ▾ Subject         │
+│ ▾ Filaments      │ Source│Print│3D│Layers│Error│More  Fit ▢│   Name   Height  │
+│   1 ■ Black    ● │                                     │   Order  Mask     │
+│   2 ■ White      │               view 2                │ ▾ Filaments       │
+│ ▾ Settings       │                                     │   The print's│Its own │
+│   ▾ Print        │                                     │                   │
+│   ▾ Layers       │                                     │                   │
 ├──────────────────┴─────────────────────────────────────┴─────────────────┤
-│ Planned in 0.7 s │ 100 × 75 × 3.24 mm · error 3.7 · 110 tool changes │ …   │
+│ Planned in 0.7 s ● Next: Export… │ 100 × 75 × 3.24 mm; error 3.7; 110 tool changes │ … │
 └──────────────────────────────────────────────────────────────────────────┘
 ```
 
-- **Left column: three panels with fixed headers.** Image, Filaments,
-  Settings. A header holds the title, a collapse arrow and the panel's
-  own actions, and never scrolls. Only the body scrolls.
-  - Image holds the photo and its three maps, four rows, and takes its
-    natural height.
-  - Filaments lists the chosen filaments first, in tool order, then the
-    rest of the library. Its height is the user's to drag.
-  - Settings takes the rest and is grouped into sections that fold:
-    Print (mode, width, crop, pixel size), Layers, Color, then Texture,
-    Shading, Cutout, Relief and Rear-lit when they apply. The cutout's
-    controls move here from the Image panel; its section's header holds
-    the on/off box, and the section folds when it is off.
-- **Right dock: Levels and Statistics as tabs.** Levels is a list of one
-  row per level (color, name, height) with the selected level's details
-  under it: height, its filaments, and the actions now on five small
-  buttons. A level's own filaments are chosen in the dock, not in a
-  floating window. The cost of the heights is one notice at the foot of
-  the list.
-- **Views: each pane has its own header.** The common pictures are
-  buttons (Source, Print, 3D, Layers, Error), the rest under "More". A
-  pane's own controls (the layer slider, the 3D controls, Fit) sit in its
-  header. The split stays automatic until the divider is dragged; a
-  dragged split is remembered, and double-clicking the divider goes back
-  to automatic. A pane can be maximized.
-- **Toolbar: commands only.** Export's two options move into a menu on
-  the Export button. Every item is one size.
-- **Status bar:** plan state on the left, the headline in the middle, the
-  latest message on the right. What to do next is said in one place.
+- **Left column:** Image, Filaments and Settings, stacked. Each has a
+  heading that stays in place, folds the panel, and holds the panel's own
+  buttons. Only the body under a heading scrolls, in one scroll area.
+  Image is as tall as its rows. The edge between Filaments and Settings
+  is dragged. A folded panel gives its room to the next one.
+- **Right dock:** Levels and Statistics as tabs, opened and closed from
+  the toolbar. Making, opening or receiving a level opens it on Levels.
+- **Middle:** two views, or the picking, crop or hole-placing view.
+- What is remembered between runs: the column's width, the Filaments
+  panel's height, which panels are folded, which tab the dock is open on,
+  the split between the views, and (by egui) which sections are folded.
 
-### Shared components
+### The components
 
-egui's stock widgets do most of this. The gaps worth filling with our own
-components, in a new `ui/` module that every panel uses:
+Every part of the screen is built from `ui/`, so sizes, colors and
+spacing are set once, in `ui/theme.rs`.
 
-| Component | What it is for |
+| Component | What it is |
 |---|---|
-| Theme | One place for sizes, spacing, colors and text styles: one row height, one button size, one label column width, an accent color, colors for notice, warning and error |
-| Panel | A fixed header (title, collapse, actions) over a body that scrolls. One scroll area per panel, none nested |
-| Section | A folding group inside a panel body, optionally with an on/off box in its header. Open or shut is remembered |
-| Property row | A label in a fixed column and a control that fills the rest. The tooltip belongs to the whole row |
-| Number field | One control in place of a slider and a number box: drag to change, a fill that shows where the value sits in its range, click to type, the unit inside. With an "auto" variant that shows the value in force |
-| Segmented choice | Two to five exclusive choices as joined buttons, in place of radio rows and for the panes' picture buttons |
-| File row | A file's name (shortened in the middle, full path on hover) with its actions; the rare ones in a "…" menu |
-| Notice | A one-line note, warning or error with one look, used wherever the screen speaks |
-| Split | A draggable divider between two panes, with an automatic position |
-| Table | Column headings that stay put over rows that scroll (`egui_extras`, MIT or Apache-2.0, is the likely base) |
-| Window | One frame for every floating window: title, close, padding, a row of buttons at the foot |
+| Theme | One row height (22), one label column (118), the colors, and the text set in Inter |
+| Panel | A heading (title, fold, actions) over a body that scrolls |
+| Section | A folding group inside a body, optionally with an on/off box in its heading |
+| Property row | A label in the label column and a control filling the rest; hovering the row says what it does |
+| Number field | Drag to change, click to type; the fill shows where the value sits in its range; an "Auto" variant hands the value back to the planner. A value outside the range, from a settings file, is left alone until the field is moved |
+| Segmented choice, tabs | Two to five exclusive choices as joined buttons; tabs for what a panel shows |
+| File row | A file name shortened in the middle, the whole path on hover, and its actions |
+| Notice | A note, next step, warning, error or "done", each with its mark; a one-line form for the status bar |
+| Split | A divider between two panes that is dragged, and double-clicked back to automatic |
+| Table | Column headings that stay while rows scroll (`egui_extras`) |
+| Window | One frame for floating windows: title, close, a lead line, buttons at the foot |
+| Buttons, icons | A highlighted button for what a window or the screen is for; quiet, tool and icon buttons; a few signs drawn here |
 
 Blender is the reference for density and for the number field, panel and
 section; Lightroom's and OrcaSlicer's side panels for stacked panels with
-headings. Nothing is copied from them; the components are written here.
+headings. Nothing is copied from them.
 
-The text is set in Inter 4.1, bundled as two weights (Regular for text,
-SemiBold for headings, 0.8 MB together) under the SIL Open Font License
-1.1. That licence lets a font be bundled and redistributed with software
-under any licence, provided its copyright notice and licence text go
-with it and the font is not sold by itself; it places nothing on the
-program. It is already among the licences the packaging accepts, because
-egui's built-in emoji font is under it. The licence text is beside the
-font (`assets/fonts/Inter-LICENSE.txt`) and Inter is named in the notices
-shipped with the app.
+The text is set in Inter 4.1, bundled as two weights (Regular and
+SemiBold, 0.8 MB together) under the SIL Open Font License 1.1. That
+licence lets a font be bundled and redistributed with software under any
+licence, provided its copyright notice and licence text go with it and
+the font is not sold by itself. The packaging already accepts it,
+because egui's built-in emoji font is under it. The licence text is
+beside the font (`assets/fonts/Inter-LICENSE.txt`) and Inter is named in
+the notices template.
+
+### The parts
+
+- **Image:** four file rows: photo, depth map, shading map, subject
+  mask. The common action is a button on the row; the rest are in a "…"
+  menu. A running model shows its progress under its row.
+- **Filaments:** the library and calibration as file rows, then one
+  table: the chosen filaments first, in tool order, then the rest of the
+  library. "Suggest…" and "Manage…" are in the heading. A level's own
+  filaments are listed by the same table.
+- **Settings:** folding sections: Print, Layers, Color, and Texture,
+  Shading and Cutout when the image has the map for them. The cutout is
+  switched on in its section's heading. Rows that depend on a choice in
+  the same section appear only under that choice.
+- **Levels:** actions for the list, then one row per level (color, name,
+  height, layers), dragged to reorder. Under the list, the selected
+  level: name, height, order, mask, its actions, and its filaments
+  (Shared with the print, or Separate and chosen there).
+- **Statistics:** folding sections of labelled values: Print, Color
+  error, Tool changes, Filaments, and Levels, Cutout, Texture, Relief,
+  Light and Layers when they apply. `report.rs` carries the numbers as
+  values (`Report.facts`) beside the sentences the command line shares.
+- **Views:** each has a header with buttons for Source, Print, 3D,
+  Layers and Error and a "More" menu for the others, "Fit" and a
+  maximize button. A narrow header keeps Print and 3D longest and falls
+  back to a drop-down. A view's own controls (the layer, the 3D height)
+  sit over its own picture, so neither view moves the other. The split
+  is automatic until the divider is dragged.
+- **Toolbar:** Open…, Export… (highlighted when there is a plan to
+  export) with its options in a menu beside it, Crop, the printer, and
+  the dock's two buttons.
+- **Status bar:** the plan's state and the next step at the left, the
+  print's headline in the middle, the latest message at the right with
+  the earlier ones on hover.
+- **Windows:** Export, Suggested filaments, Filament library, Update
+  filament values, the filament form, the set-up guide, Printer and
+  "Fetch a model?" all use the shared frame, with their lists as tables.
+  The filament windows open beside the left column where there is room.
+- **Picking, crop and hole placing:** a strip of tools and buttons in the
+  look of the views' headers, with the instruction as a caption over the
+  photo.
 
 ### Wording rules
 
@@ -191,110 +141,171 @@ For every tooltip, label, note and message:
 3. Do not restate the label. Do not describe the algorithm.
 4. Active voice, present tense, sentence case. No chains of clauses
    joined by semicolons or colons.
-5. One word per thing, from a glossary kept with the theme (level,
-   subject, cutout, base, tool, layer).
+5. One word per thing, from the glossary below.
 6. Units and "0 turns it off" go last.
 7. Every rewrite is checked against the code it describes.
 
-Examples of the change (to be checked against the code when applied):
+The glossary: one word for each thing.
 
-| Where | Now | Proposed |
-|---|---|---|
-| Levels | Stand chosen objects, or parts of one, on flat sheets of their own height, as cut paper: pick each by clicking it. They are laid down in order, a later one over an earlier one where they overlap. With a depth map, each gets the texture's height over its own range of depth | Raise parts of the picture to their own height, like layered cut paper. Later levels cover earlier ones where they overlap. |
-| Remove level | Take this level away; the ground takes its place | Delete this level. |
-| Dither | Error-diffusion strength from 0 (off) to 1 | Mixes neighbouring colors to suggest in-between tones. Higher is smoother from a distance and grainier up close. 0 turns it off. |
-| Smallest region | Absorb regions smaller than this area in mm²: of one filament in a layer when flat or lit from behind, of one ramp in relief (0 = off) | Merges specks smaller than this into their surroundings. Higher prints cleaner and loses fine detail. 0 turns it off. |
-| Defaults | Put every setting back to its default, as if the image's maps had just been opened: … | Reset all settings. Your filament choices are kept. |
-| Statistics | Everything `photogen simulate` says about the plan | Show the print's size, color accuracy and tool changes. |
+| Word | Means | Not |
+| --- | --- | --- |
+| photo | The picture the user opens and plans from | image (for that) |
+| picture | What a view shows (Source, Print, 3D, Layers…); also the printed picture inside a rear-lit frame | image |
+| depth map, shading map, subject mask | The three maps, by these names | depth image, light map, mask (alone, for the subject's) |
+| mask | A level's outline, and the subject mask in short |  |
+| subject | What the subject mask shows | object (for it) |
+| object | Something clicked in the photo while picking |  |
+| pick | Mark an object by clicking it in the photo (Pick…, Pick again…, Pick a level…) | pick (for choosing a file or a value) |
+| choose | Select a file, a value, a filament set or a printer | pick |
+| tick / untick | Set or clear a check box | check |
+| level | A part of the picture raised to its own height | layer (for it), sheet |
+| ground | Where no level is | base (for it) |
+| layer | One printed layer |  |
+| color layers | The layers that hold color, above the base |  |
+| base | The slab under the colors, and the filament that prints it | carrier (except the rear-lit statistics, which name it once) |
+| cutout | Printing only the subject, cut to its outline |  |
+| border | The rim of one filament around a cutout |  |
+| hole, loop, tab | The three ways to hang a cutout |  |
+| filament | A spool's material, by brand and name |  |
+| chosen filaments, the print's filaments | The filaments ticked in the Filaments panel | main filaments |
+| shared / separate filaments | Whether a level prints with the print's filaments or with a set chosen for it and loaded at a pause | "filaments of its own", "its own" |
+| library, your library | The filament list photogen keeps for the user | your own library |
+| read-only | A library photogen reads but does not change | "only read" |
+| calibration | The file of measured filament optics |  |
+| measured | Measured from a printed chart | calibrated |
+| maker's figures, published values | Colors and TDs from a maker's sheet |  |
+| TD | Transmission distance, in mm, named once in full where first met |  |
+| TD1S, the meter | The BIQU AJAX TD1S filament meter |  |
+| tool / slot | Where a filament sits: the printer's own word, `Printer::holder()` | tool (written in where the printer decides) |
+| tool changes | The cost of changing filament, for every printer | filament changes (for the count) |
+| pause | A stop in the print to load filaments |  |
+| plan / planned | What photogen works out; "Planned in 0.7 s" |  |
+| print | The object made, and the plan of it on screen |  |
+| export, 3MF | Writing the file for the slicer, and that file | exported print (for the file) |
+| set-up guide, the guide | The four-step window that makes a library | wizard |
+| model | A machine-learning model that runs on this machine |  |
 
-### Stages
+And one form for each pattern.
 
-The work is cut so that several agents can run at once without editing
-the same files. Stage 0 is what makes that possible and is done first, by
-one agent.
+| Pattern | Chosen form |
+| --- | --- |
+| Spelling | American: color, center, gray, neighboring, license, around (not "round"), halfway, toward |
+| Case | Sentence case for labels, buttons, headings and window titles |
+| Labels | No colon, no final period |
+| Tooltip on a control | Starts with a verb in the imperative ("Set…", "Choose…", "Print…"), then when to change it or what it costs; full sentences, ending with a period |
+| Tooltip on a value (statistics, file names) | A noun phrase or sentence saying what the value is, ending with a period |
+| Window lead | A sentence in the third person saying what the window does ("Ranks sets of…", "Adds a filament…") |
+| "0 turns it off" | Last, after the effect |
+| Button that opens a window, a dialog or a mode needing more input | Ends in "…" (Open…, Export…, Suggest…, Pick…, Touch up…, Manage…) |
+| Button that acts at once, or toggles a mode in place | No "…" (Crop, Draw, Find, Clear, Use) |
+| Ending a mode or an editor that applies as you go | Done (crop, hole, printer) |
+| Closing a window | Close; Cancel where the window would change something |
+| Disabled control | Its hover says what to do first, as an imperative sentence ("Open a photo first.", "Finish picking first. Only one model runs at a time.") |
+| Next step in a panel or window | A notice that starts with the verb ("Tick the filaments to print with…") |
+| Next step in the status bar | "Next: " then the step |
+| Sentences in notices and messages | End with a period; fragments ("Planned in 0.7 s", "Made in 3 s", "Planning…") do not |
+| Can not | "cannot", never "can't" |
+| Failure | "Could not read {file}: {why}"; "Cannot plan this print: {why}"; "Export failed: {why}" |
+| A reason inside a sentence | Lowercase, no final period, e.g. a meter's "the port closed (was the meter unplugged?)" |
+| A colon | Only before a value or an error's own text, never to join two clauses |
+| Semicolons | None |
+| Naming a control in text | Its label as shown, with its "…", no quotes: "let Suggest… pick them", "Tick Owned only first" |
+| File names | Bare, no quotes: "Wrote frog.3mf". Messages give the file's name where the user chose the place, and the full path where photogen chose it (your library, the calibration) |
+| Sizes | `180 x 120 mm`, `309 x 146 px`: an ASCII x with spaces |
+| A factor | `1.00 ×` in a number field (Border rise) |
+| Units | A space before mm, mm², px, MB, KB and s; none before % |
+| Decimals | As the planner gives them; mm to two places in levels and statistics |
+| Step counts | "Step 2 of 4" |
+| Counts shown of a list | "26 of 26 shown, 26 owned" |
 
-| Stage | Package | Owns | Runs |
-|---|---|---|---|
-| 0 | Foundation: the `ui/` components and theme; `app.rs` split into one file per panel with no change in behavior; a screenshot gallery of every surface at three window sizes | `ui/`, `app.rs`, new `app/*.rs` | alone, first |
-| 0 | Wording pilot: the glossary, and a before-and-after sheet for the Settings panel for the user to mark up. No code | `out/ui/wording/` | beside the foundation |
-| 1 | Image and Settings panels | `app/image.rs`, `app/settings.rs` | in parallel |
-| 1 | Filaments panel | the panel's part of `app/filaments.rs` | in parallel |
-| 1 | Levels panel and the right dock | `app/levels.rs`, `app/dock.rs` | in parallel |
-| 1 | Views: pane headers, picture buttons, the split | `app/views.rs`, `view.rs`, `solid.rs` | in parallel |
-| 1 | Toolbar, status bar and messages | `app/chrome.rs` | in parallel |
-| 2 | Windows and tables | `app/wizard.rs`, `app/printer.rs`, `app/models.rs`, `app/meter.rs`, the windows in `app/filaments.rs` | in parallel, after stage 1 is merged |
-| 2 | Statistics as grouped values | `app/statistics.rs`, `report.rs` | in parallel |
-| 2 | Wording applied everywhere, by one agent for one voice | strings in every file | after the two above |
-| 3 | Review: the gallery before and after, the checks, the browser build, and the user's trial | none | last |
+### Rules for a change to the screen
 
-Rules for an agent on a package:
+- Build from the `ui/` components. A size, color or spacing that the
+  theme lacks is added to the theme, not written in a panel.
+- One scroll area per panel or window. Nothing inside it scrolls again.
+- Keep every control's accessible name.
+- New strings follow the wording rules.
+- Look at the result: the gallery at 1024 x 700, 1280 x 800 and
+  1600 x 1000, and the part's own picture test.
 
-- Read `crates/photogen-app/src/ui/mod.rs` and `tests/kit.rs` first: they
-  list the components and show each in use.
-- Work in a worktree branched from the foundation's commit, and edit only
-  the files the package owns. A change needed elsewhere (a new component,
-  a theme value) is asked of whoever holds stage 0, not made in place.
-- Build from the `ui/` components. No sizes, colors or spacing written in
-  a panel.
-- Keep every control's accessible name. Keep what the screen plans and
-  exports: the app's tests pass unchanged except where they name a
-  layout.
-- State remembered between runs keeps loading from an older version.
-- Show the result: gallery screenshots before and after in
-  `out/ui/<package>/`, and `just check`.
-- Tick the package's own tasks in this file. Leave `ui.md`, `TODO.md` and
-  `findings.md` to whoever merges, so that parallel branches do not
-  collide.
+## Results
 
-## Dependencies
+From [findings](../findings.md), 2026-12-23 ("the screen's design pass,
+stages 1 and 2"):
 
-- egui 0.38 and `egui_kittest`, as now. `egui_extras` (MIT or
-  Apache-2.0) if its table is used.
-- The screenshot harness (`crates/photogen-app/tests/screenshots.rs`),
-  which gains the gallery.
-- No change to the core, the planners or the file formats.
+- On the frog with a depth map, a subject mask and one level at
+  1600 x 1000, the old screen showed one row of the filament list, none
+  of the levels and 11 rows of settings. The new one shows the four
+  chosen filaments and five more, the whole Levels panel, and the Print,
+  Layers and Color sections.
+- The parts hold no hand-built grid (there were 14), radio button (17),
+  small button (26), colored label (29) or slider. The eight floating
+  windows all use the shared frame. 107 things the screen says are
+  notices.
+- Hover texts went from 218 to 175, and about 380 strings were reworded
+  in the last pass alone.
+- 171 unit tests in the app and 7 of the components on a page of their
+  own. Five picture tests beside the gallery's 36 pictures.
 
 ## Known limits
 
-- egui draws text and lays out in one pass. Right-aligned and
-  equal-width controls need fixed sizes from the theme, which is why the
-  theme comes first.
-- The same code runs in the browser; each package is built for it but
-  the browser is tried by hand only in stage 3.
-- The app's tests drive the screen by events and state, and the
-  screenshot harness finds controls by label in four places, so
-  rewording is cheap to make but is not caught by tests. The user's read
-  of the wording pilot is the check.
+- Nothing has been tried by hand or in a browser. Tooltips, dragging with
+  a real mouse and the menus were exercised only through simulated
+  events, and hover texts were not looked at in pictures.
+- At 1024 x 700 with the dock open, the two views share about 280 points
+  and fall back to a drop-down each. Closing the dock gives the room
+  back.
+- Some helpers are copied between parts where a part could not reach
+  another's private function while both were being written: the strip of
+  the middle views (`views.rs`, `picking.rs`), the "measured" dot
+  (`filaments.rs`, `wizard.rs`, `statistics.rs`), a swatch with a rim, a
+  wrapper round a window's foot, and where a window opens. They draw the
+  same; they should live once in `ui/`.
+- A few sizes are still written in the parts (short fields over a view,
+  the gap between the views, column gaps in tables).
+- The two views' buttons have the same names for a screen reader
+  ("Source" twice), and the printer's nozzle buttons are named by their
+  number alone.
+- Paths show as file names with the whole path on hover, except where a
+  folder is named in a sentence (where HueForge keeps its library) and in
+  messages written when a library is saved.
+- Sentences that come from the core (the layer and width warnings, the
+  fed-nozzle note) are shared with the command line and were not
+  reworded.
+- States not drawn in any picture: a meter that is plugged in, an export
+  with a sheet of filament changes, a library that is only read,
+  suggestions for a level.
+- `cargo about` is not installed on the machine this was built on, so the
+  notices were not regenerated to see Inter's paragraph in them.
 
 ## Tasks
 
 Foundation
 
 - [x] A theme sets the sizes, spacing, colors and text styles, with Inter for the text
-- [ ] No panel sets a size, color or spacing of its own
 - [x] A panel's header stays in place while its body scrolls, shown by a test
 - [x] Sections fold, and remember whether they are open
 - [x] Property rows share one label column, shown by a test on the components' page
-- [ ] Every row of the left column is a property row
+- [x] Every row of the left column is a property row or a file row
 - [x] A number field does the work of a slider and a number box, with an "auto" variant
+- [x] A number field leaves a value outside its range alone until it is moved
 - [x] A segmented choice does the work of a row of radio buttons
 - [x] A file row shows a name shortened in the middle, the full path on hover and its actions
-- [x] One notice style for notes, next steps, warnings and errors
-- [ ] Every note, warning and error on the screen is a notice
+- [x] One notice style for notes, next steps, warnings and errors, used for every one on the screen
 - [x] A divider between two panes can be dragged, and double-clicked back to automatic
-- [x] A table whose headings stay put (`egui_extras`), drawn on the components' page
-- [x] One frame for floating windows is written (`ui/window.rs`); no window uses it yet
-- [x] `app.rs` is split into one file per panel, with the tests passing unchanged
+- [x] A table whose headings stay put (`egui_extras`)
+- [x] `app.rs` is split into one file per panel
 - [x] The gallery saves every surface at 1024 x 700, 1280 x 800 and 1600 x 1000
+- [ ] No part sets a size, color or spacing of its own
+- [ ] Helpers copied between parts live once in `ui/`
 
 Panels
 
 - [x] The Image panel is the photo and its maps, four rows
-- [x] The cutout's controls are a section of Settings
-- [x] Settings is grouped into folding sections
+- [x] Settings is grouped into folding sections, the cutout's controls among them
 - [x] No row is built by hand: every setting is a property row
 - [x] The Filaments panel lists the chosen filaments first, in tool order
-- [ ] With a mask and a level at 1600 x 1000, the chosen filaments and the first Settings section are all in view
+- [x] With a mask and a level at 1600 x 1000, the chosen filaments and the first Settings section are all in view
 
 Levels
 
@@ -306,48 +317,45 @@ Levels
 
 Views
 
-- [x] Each pane has a header with buttons for the common pictures, 3D among them
-- [x] A pane's own controls (layer, 3D, Fit) are in its header and do not move the other pane
+- [x] Each view has a header with buttons for the common pictures, 3D among them
+- [x] A view's own controls do not move the other view: Fit in its header, the layer and 3D controls over its own picture
 - [x] The split is automatic until dragged, is remembered, and goes back to automatic on a double-click
-- [x] A pane can be maximized and restored
+- [x] A view can be maximized and restored
+- [ ] The two views' buttons are told apart by a screen reader
 
 Toolbar, status and messages
 
 - [x] The toolbar holds commands only; Export's options are in its menu
 - [x] The status bar has fixed places for plan state, headline and the latest message
-- [x] What to do next is said in one place
+- [x] What to do next is said in one style: in the status bar, and as a notice where the step is taken
 
 Windows and statistics
 
-- [ ] Every floating window uses the shared frame, with its buttons at the foot
-- [ ] Lists in windows keep their column headings while they scroll
-- [ ] Paths show as file names, with the full path on hover
+- [x] Every floating window uses the shared frame, with its buttons at the foot
+- [x] Lists in windows keep their column headings while they scroll
+- [x] Paths show as file names, with the full path on hover
 - [x] Statistics is grouped values under headings, not sentences
+- [x] The picking, crop and hole-placing views have one strip in the look of the views' headers
 
 Wording
 
-- [ ] A glossary, and a before-and-after sheet for Settings read by the user
-- [ ] Every tooltip, label, note and message follows the wording rules
-- [ ] Labels use one form (no colons, sentence case) everywhere
+- [x] A glossary of one word per thing
+- [x] Every tooltip, label, note and message in the app follows the wording rules
+- [ ] The wording read by the user, from the review sheet
+- [ ] Sentences shared with the command line and the core reworded with it
 
 Review
 
-- [ ] The gallery compared before and after at three sizes
+- [x] The gallery compared before and after at three sizes
 - [ ] The new screen tried by the user on the desktop
 - [ ] The new screen tried in a browser
+- [ ] Whether the right dock suits Levels, judged in use
+- [ ] The views given more room at 1024 x 700 with the dock open
 
 ## Open questions
 
-The user chose on 2026-12-23: stacked panels, with extra care for how
-they look and other toolkits kept in mind; Levels in the right dock, as a
-trial; the chosen filaments first, in tool order; Inter, if its licence
-allows (it does, see above); the wording rules as the start, with a
-review pass on the labels later.
-
-- Whether the right dock suits Levels is to be judged once it is used.
-- At 1280 x 800 with the dock open, the two views have 340 points
-  between a 450-point left column and the dock. The column can narrow
-  once its rows are number fields; whether that is enough is to be seen.
+- Whether the right dock suits Levels is the user's to judge once used;
+  they chose it as a trial.
 - Two sentences of the user's review were cut short: the comparison with
   Blender ("exposes similar functionality without…") and Levels ("might
   deserve a panel of its own, and we should…").

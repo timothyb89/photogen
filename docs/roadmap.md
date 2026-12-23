@@ -262,10 +262,13 @@ Made by the user:
 
 Open, waiting on the user:
 
-- The interface design, as it is built: whether the dock at the right
-  suits Levels, and a read of the reworded labels and tooltips. Two
-  sentences of the review were cut short (on Blender and on Levels)
-  and may hold more.
+- The interface design, now built: a trial by hand, whether the dock at
+  the right suits Levels, and a read of the wording
+  (`out/ui/wording/review.md`), where the last pass made choices that
+  are the user's to keep or change: "photo" for what is opened and
+  "picture" for what a view shows; a level's filaments as "Shared" or
+  "Separate"; "pick" only for clicking an object. Two sentences of the
+  review were cut short (on Blender and on Levels) and may hold more.
 - Prints that keep their projects: the agent's choices in building
   them, to keep or change. What "the pictures" are: the photo, the depth
   map and the shading map; the subject mask and the levels' masks stay

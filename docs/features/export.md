@@ -53,7 +53,7 @@ and `printers`.
   they are still the old nozzle's own (`Settings::set_printer`), and
   "Defaults" gives the chosen printer's. A first layer or layer height
   over about 0.8 of the nozzle is warned of (`job::layer_warning`), in
-  `simulate` and under the screen's sliders.
+  `simulate` and in the screen's Layers section.
 - **Frame.** `--frame` surrounds the print with a 2 mm dark outline, a 2 mm
   light band and, below the image, a strip showing each tool's number and an
   8 mm swatch of its filament. The surround stands five layers high however
@@ -83,7 +83,7 @@ and `printers`.
   the same print still gives the same file.
   - **Without its pictures.** An export can leave out the photo, the
     depth map and the shading map (`Project::add_to` with no pictures;
-    "Photo in the file" unticked in the screen, `simulate --export
+    "Keep the photo in the file" unticked in the screen, `simulate --export
     --without-pictures`), for a file to give to someone else. The
     settings, the filaments, the subject mask and the levels always stay:
     the masks are small, may exist in no other file, and show nothing the
@@ -130,7 +130,7 @@ and `printers`.
   changed in at a pause ([manual swaps](manual-swaps.md)). The kind changes nothing in the plan or the file: a fed nozzle
   makes the same 3MF. It changes what is said: where the plan's changes of
   filament are reported (the CLI after "Total:", the screen's statistics
-  and the status line's hover) a fed nozzle adds one sentence, that each
+  and the status bar's hover) a fed nozzle adds one sentence, that each
   change there also purges filament and takes time, more than a
   toolchanger's, and that nothing has been printed on such a printer yet.
   No time or amount is given: none has been measured.
@@ -141,7 +141,7 @@ and `printers`.
   remembered state from before it has none, which means the U1, as every
   print until then was planned for it. The screen's "Defaults" leaves the
   printer alone, as it leaves the filaments chosen; loading a settings file
-  takes the file's printer and says so in the status line when it differs.
+  takes the file's printer and says so in the status bar when it differs.
   The screen also remembers the last printer the user described that is
   none of the templates, to go back to after trying one.
 - **Templates** (`printer::TEMPLATES`), each as its maker publishes it,

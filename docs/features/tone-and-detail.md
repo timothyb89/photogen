@@ -13,7 +13,7 @@ planning screen; nothing planned that way is printed.
 **Code:** `color.rs` (`as_viewed`), `recipe.rs` (`StackModel`), `plan.rs`
 (`fit_lightness`), smoothing options in `plan.rs` and `relief.rs`,
 `shade.rs` (`reduce`), `simulate --shading`, `tools/shading_map.py`, the
-"Shading map" rows of the planning screen ([UI](ui.md)).
+"Shading map" row and Shading section of the planning screen ([UI](ui.md)).
 
 ## How it works
 
@@ -156,7 +156,7 @@ From [findings](../findings.md), on the frog with measured filaments:
 - [x] Try a shadow-removal network against it (2026-12-17: ShadowRefiner recolors more than it removes shadows; dropped)
 - [ ] Print a photo planned with reduced shading beside the same photo planned as it is
 - [x] A helper that makes a photo's shading map with a model on this machine (`tools/shading_map.py`, Marigold, fetched by the user)
-- [x] Shadow reduction in the planning screen: open a shading map, a slider for the share kept, a box that keeps it to the subject
+- [x] Shadow reduction in the planning screen: open a shading map, "Shading kept" for the share, "Subject only" to keep it to the subject
 - [ ] Have the user judge 40% as the share kept unless told, on photos of their own
 - [ ] A shadow lift with no model, for where there is no shading map
 - [ ] Simplify the background from the subject mask (muted, flattened or replaced), to spend fewer colors on it

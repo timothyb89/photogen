@@ -23,7 +23,7 @@ that too and found it much improved: clicks on and off the object work
 as expected, and the dimming, the outline and the brush are right
 ([findings](../findings.md), 2026-12-23). A print exported here keeps
 its photo, maps, levels, filaments and settings in its 3MF and opens
-again from it as it was; "Photo in the file" unticked leaves the photo
+again from it as it was; "Keep the photo in the file" unticked leaves the photo
 and its maps out of an export, which then comes back when its photo is
 beside it or opened after it (both seen in tests and the screenshot
 harness).
@@ -32,7 +32,7 @@ objects on levels of their own, each made by clicking objects, named and
 given a height in a list that says what the heights cost in tool
 changes, tinted over the picture and planned, shown and exported as the
 command line plans them from the same masks. A level, the subject among
-them at one click, can have filaments of its own beyond what the
+them at one click, can have separate filaments beyond what the
 printer holds: the list offers the height at which it stands clear, the
 statistics say each pause, and the export shows the sheet of filament
 changes (seen only in tests and the screenshot harness, untried with a
@@ -46,9 +46,10 @@ makes depth maps and picks the subject by clicking in a second worker, on thread
 loaded only when first asked for, with the desktop's maps and plans (in
 headless Chrome; untried by hand), but cannot run the subject model.
 The printer is chosen from five templates or described, in a window the
-toolbar opens and as the set-up guide's first step, and Image, Filaments
-and Settings are three resizable panels (both seen only through the
-screenshot harness).
+toolbar opens and as the set-up guide's first step (seen only through the
+screenshot harness). The screen was then redesigned on components shared
+by every panel ([interface design](ui-design.md)): the new layout is seen
+only in tests and the screenshot harness, and is untried by hand.
 **Code:** the `photogen-app` crate (egui): `native.rs` answers the screen
 on the desktop and `web.rs` in a browser, with `web/planning.rs` handing
 work to the worker; `crossing.rs` (what crosses to the worker and back,
@@ -61,14 +62,14 @@ for files, read from paths or from bytes; `photogen-models` for the maps;
 `pick.rs` (one picking's state: clicks and brush strokes, undo, the
 model's answers in turn and the guess in use, and what is kept of it
 beside the mask) and `app/picking.rs` (its view) for picking by clicking;
-`app/levels.rs` for objects on levels and their own filaments;
+`app/levels.rs` for objects on levels and their separate filaments;
 `app/project.rs` for what an export keeps and the opening of it again
 (`photogen_io::project` holds the file's layout); `report.rs`
 for what the statistics say, pauses included. The screen's panels each
 have a file of their own beside `app.rs` (which holds the state and the
 planning) and `app/shell.rs` (the frame they stand in), and are built
 from the shared components and theme of `ui/`
-([interface design](ui-design.md)): `app/chrome.rs` (toolbar, status line, Export
+([interface design](ui-design.md)): `app/chrome.rs` (toolbar, status bar, Export
 window), `app/image.rs`, `app/filaments.rs`, `app/settings.rs`,
 `app/statistics.rs` and `app/views.rs` (the middle of the screen).
 
@@ -148,7 +149,7 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
   second program, `photogen-worker` (0.8 MB). The page hands it the image
   once, its pixels as a transferred buffer, and the maps once, serialized
   (postcard), each under a number; a plan then sends only its filaments
-  and settings. Stages come back as messages and the status line names
+  and settings. Stages come back as messages and the status bar names
   them, as on the desktop. The result comes back as plain data, the
   `Summary` the desktop also shows from: the report's lines, the pictures
   as pixel buffers, the 3D solid's faces and the printed layers' cells.
@@ -161,7 +162,7 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
   starts a fresh one and hands it the image again, and a ranking or export
   it had in hand is asked of the fresh one. Where no worker can be
   started, or its program cannot be loaded, the work is done on the
-  page's thread as before, and the status line says so. Times go to the
+  page's thread as before, and the status bar says so. Times go to the
   browser's console, with the statistics and, for an export, the 3MF's
   length and FNV-1a fingerprint.
 - **The image models** run in a second worker of their own
@@ -225,52 +226,54 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
   it needs https. `navigator.serial` is reached by name, so no unstable
   web-sys bindings are needed.
 
-- **A toolbar along the top.** Open an image, export a 3MF (with the
-  frame option, disabled with its reason for a cutout), draw the crop,
-  and on the right "Printer: <name>", which opens the printer's window,
-  and the statistics' switch.
-- **Inputs, on the left: three panels.** Image (the image and its maps,
-  with the cutout's controls under the mask), Filaments (the library,
-  the calibration and the filaments to print with) and Settings, stacked
-  in a column, each with its heading, each scrolling within itself, the
-  edges between them dragged to resize them. The Image panel is as tall
-  as what it holds: with nothing remembered it starts that way, and when
-  what it holds changes height (a mask brings the cutout's controls, a
-  level is added or removed) it takes the new height, up to 45% of the
-  column, past which it scrolls, and the Filaments panel gives or takes
-  the difference, down to 22% of the column. Between such changes the
-  edges stay where the user dragged them. Filaments starts at 43% of the
-  column's height less what the Image panel took over its first 17%, and
-  Settings has the rest; none goes below 90 points. The
-  column's width and the two heights are remembered, and heights
-  remembered from an earlier run are kept as they were left; a remembered state
-  from before the panels keeps its width and starts the heights afresh.
-  They are stacked rather than side by side because three columns left
-  the two pictures under 500 points wide at 1280 (a browser tab's usual
-  width), while stacked the pictures keep the rest of the window. An image, opened or dropped on the
-  window, an optional depth map, an optional shading map and an optional
-  subject mask. A shading map (a picture of the scene's light, which
-  `tools/shading_map.py` makes outside the screen; nothing here makes
-  one) brings lifted shadows with it, at the share of the shading the core
-  starts from, with a slider for that share and, with a subject mask open,
-  a box that keeps the change to the subject, ticked unless unticked
+- **A toolbar along the top.** "Open…", "Export…" with an options menu
+  beside it ("Frame for photographing", disabled with its reason for a
+  cutout and for a rear-lit print; "Keep the photo in the file"; "Show
+  the last export…"), "Crop", "Printer: <name>", which opens the
+  printer's window, and the buttons "Levels" and "Statistics", which open
+  the right dock on those tabs.
+- **Inputs, on the left: three panels.** Image (the photo and its three
+  maps), Filaments (the library, the calibration and the filaments to
+  print with) and Settings, stacked in a column. Each has a heading that
+  stays in place, folds the panel and holds the panel's own buttons; only
+  the body under a heading scrolls. Image is as tall as its four rows.
+  The edge between Filaments and Settings is dragged, and a folded panel
+  gives its room to the next. The column's width, the Filaments panel's
+  height and which panels are folded are remembered. They are stacked
+  rather than side by side because three columns left the two pictures
+  under 500 points wide at 1280 (a browser tab's usual width), while
+  stacked the pictures keep the rest of the window.
+- **What the Image panel and Settings take in.** A photo, opened or
+  dropped on the window, and an optional depth map, an optional shading
+  map and an optional subject mask. A shading map (a picture of the
+  scene's light, which `tools/shading_map.py` makes outside the screen;
+  nothing here makes one) brings lifted shadows with it, at the share of
+  the shading the core starts from. Its Shading section of Settings has
+  "Shading kept" for that share and, with a subject mask open, "Subject
+  only", which keeps the change to the subject, ticked unless unticked
   ([tone and detail](tone-and-detail.md)); it is kept at no more than 768
   pixels on its longer side, and "Source" shows the picture so lit. The
   desktop's command line takes `--shading` and the page's address
-  `shading=`. A depth map brings
-  texture with it, at the height the core starts from, with controls for
-  its height (to 8 mm), smoothing, terrace steps and what its steep parts
-  become ([depth and texture](depth-and-texture.md)); a mask turns the
-  cutout on, with controls for sizing the print by the subject, smoothing its
-  printed outline, its
-  narrowest part, border and border filament, the border's height and
-  rise, and what the piece hangs by: nothing, a hole, a loop or a tab, with the
-  hole's diameter, the loop's ring width, the tab's width and fillet radius, the tab's height ("at least" ticked with a height, or "as the border", the default) and the place (all disabled with
-  no cutout, and the sizes and place with nothing to hang by). A width the nozzle cannot print, or prints as one fragile line, gets a few words in the warning colour on a row under its control, the reason on hovering (`job::width_warnings`, as `simulate` words it); a tab the last plan made thinner than holds a key ring gets the same under "Tab height" (`Planned::tab_warning`), and the report's warning line. The library (the user's own, or HueForge's if they have not made
-  one, unless another is opened) and a calibration file (`calibration.json` in the working folder
-  if there is one). The owned filaments with swatch, TD and a mark for
-  measured ones: up to one per tool is chosen, one of them as the base,
-  and in flat mode any of them as never on top.
+  `shading=`. A depth map brings texture with it, at the height the core
+  starts from, in a Texture section with "Height" (to 8 mm),
+  "Smoothing", "Steps" and "Steep parts"
+  ([depth and texture](depth-and-texture.md)). A mask switches the
+  Cutout section on, in its heading, with "Size by subject", "Smooth
+  outline", "Narrowest part", "Border", "Border filament", "Border
+  height", "Border rise" and what the piece "Hang by": None, a hole, a
+  loop or a tab, with the hole's diameter ("Hole"), the loop's ring width
+  ("Loop ring"), the tab's width and fillet radius ("Tab width", "Tab
+  fillet"), the tab's height ("At least", with a "Least height", or "As
+  border", the default) and the "Place". The rows that depend on a
+  choice show only under it. A width the nozzle cannot print, or prints as one fragile line, gets a few words in the warning colour on a row under its control, the reason on hovering (`job::width_warnings`, as `simulate` words it); a tab the last plan made thinner than holds a key ring gets the same under "Tab height" (`Planned::tab_warning`), and the report's warning line.
+- **The Filaments panel** has the library (the user's own, or HueForge's
+  if they have not made one, unless another is opened) and a calibration
+  file (`calibration.json` in the working folder if there is one) as file
+  rows, then the filaments as one table: the chosen filaments first, in
+  tool order, then the other owned ones, each with swatch, TD and a mark
+  for measured ones. Up to one per tool is chosen, one of them as the
+  base, and in flat mode any of them as "Never on top". "Suggest…" and
+  "Manage…" are in the panel's heading.
 - **Maps made here.** "Make" on the depth map row runs Depth Anything V2
   Small on the whole image; "Find" on the subject mask row runs BiRefNet
   lite within the crop in force, and the mask it returns is placed back in
@@ -286,17 +289,17 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
   where to put the file by hand. A made map is used at once as an opened
   file would be (a depth map brings texture, a mask turns the cutout on),
   rounded as its PNG would store it, so the plan is the one its saved file
-  gives. The row says "made here", with "Save…" to write a PNG. When the
+  gives. The row says "made here", and "Save…" in its "…" menu writes a PNG. When the
   crop changes after the subject was found, the row says the mask was
-  found within a different crop and offers "Find again"; it does not run
+  found within another crop and offers "Find again"; it does not run
   on its own. The subject model stays loaded after its first run, so a
   second mask is quicker. "Make" and "Find" wait while picking.
 - **Picking the subject by clicking it.** "Pick…" beside "Find" opens a
   picking view in the middle, in place of the pictures (the crop tool and
   the hole's placing give it up, and take it back): the photo within the
   crop in force, as "Find" looks within it. A click says "this is it"; a
-  right-click or a Shift-click says "not this"; the view says so above the
-  photo. Clicks are marked, green with a plus and red with a minus. Undo
+  right-click or a Shift-click says "not this"; a caption over the
+  photo says so. Clicks are marked, green with a plus and red with a minus. Undo
   (or Ctrl+Z) takes back the last click or stroke, or the clearing of
   them; Clear takes them all away. What the mask would keep shows as soon
   as the model answers: the rest of the photo is dimmed, and a white line
@@ -316,8 +319,8 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
   subject mask: it is brought to the photo's size and placed back in the
   whole image off the screen's thread, rounded as its PNG would store it,
   and then is exactly a mask from "Find": the cutout comes on, the row says
-  "picked here", "Save…" writes it, and a later crop marks it "Picked
-  within a different crop" with "Pick again". "Cancel" leaves the masks as
+  "picked here", "Save…" in its menu writes it, and a later crop marks it "Picked
+  within another crop" with "Pick again…". "Cancel" leaves the masks as
   they were.
   - **In turn.** The model is asked about one click more each time, with
     the mask in use of its answer to the clicks before to start from
@@ -329,7 +332,7 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
     the answer shown before without asking, and clicks whose answers are
     gone are asked about again in turn from the first.
   - **The brush.** "Brush" beside "Click" turns the pointer into a round
-    brush, shown as a ring, its radius set by a slider (0.3% to 15% of the
+    brush, shown as a ring, its radius set by a number field (0.3% to 15% of the
     longer side of what is shown, 2% to begin with). A drag paints the
     photo under it into the mask; a right-drag or Shift-drag paints it
     out. Strokes lie over whatever the model answers, in the order made,
@@ -378,40 +381,46 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
     the subject mask touched up, or
     a level (`ForLevel`: a new one, one picked again, or one touched
     up, the level known by an id that stays with it as it moves). The
-    view says which above its buttons, and its words ("click the object",
+    view's title says which, and its words ("click the object",
     what "Use" and "Cancel" do) follow.
-- **Objects on levels** (`app/levels.rs`), a "Levels:" row under the
-  maps, then one entry per level, bottom first (laid down first; a later
-  one lies over an earlier one where they overlap).
+- **Objects on levels** (`app/levels.rs`), in the Levels tab of the right
+  dock: buttons for the list, one row for each level (color, name,
+  height, layers), bottom first (laid down first; a later one lies over
+  an earlier one where they overlap), and under the list the selected
+  level's details and actions. Making, opening or receiving a level opens
+  the dock on this tab.
   - **Made by clicking.** "Pick a level…" opens the picking view; while
     picking for a level, the levels already made are tinted over the
     photo in their colors (each mask shrunk to 512 px on its longest side
     once, when first drawn), all but the one being picked again or
     touched up, which shows as what the mask would keep. "Use"
     makes the guess a level of its own, named "Level N" and a millimetre
-    above the highest so far; the row then says "Picked a new level…".
+    above the highest so far; the dock then says "Picked a new level, 1
+    mm up. Name it and set its height below."
     The mask is brought to the photo's size and rounded as its PNG
     stores it, as a picked subject is.
-  - **Each level** has a swatch of its color, its name (a text box), its
-    height in mm (0 to 10, dragged or typed) with the whole layers it
-    rounds to and "Remove"; under them "Earlier" and "Later" (its place
-    in the order), "Pick again…" (a new mask in place of its own, the
-    view opening with what it was picked with while its mask is that
-    pick), "Touch up…" (its mask kept, with another pick laid over it, the
-    more covered of the two at each pixel, or mended with the brush) and
-    "Save…" (its mask as a PNG, the form `simulate
-    --level` reads). One picked within a crop other than the one now set
-    says so.
-  - **The cost** in a sentence under the list, from the heights and the
+  - **Each level** is a row of the list, dragged to reorder it. The
+    selected level's section under the list has "Name" (a text box),
+    "Height" (a number field, 0 to 10 mm, with the whole layers it rounds
+    to), "Order" (its place in the order, with buttons that move it
+    earlier or later), "Mask" (the file name, or "made here", with
+    "Save…" for its mask as a PNG, the form `simulate --level` reads),
+    "Pick again…" (a new mask in place of its own, the view opening with
+    what it was picked with while its mask is that pick), "Touch up…"
+    (its mask kept, with another pick laid over it, the more covered of
+    the two at each pixel, or mended with the brush) and "Remove". One
+    picked within a crop other than the one now set says so.
+  - **The cost** in a notice under the list, from the heights and the
     stack in force: "Colors lie in 15 printed layers instead of 5, so
-    expect about 3.0 times the tool changes of this print without levels;
-    levels within 5 layers (0.40 mm) of each other share printed layers",
-    in the warning color from twice; with every level on the ground it
-    says they add none; with texture it adds that texture spreads them
-    further. The hover explains why.
-  - **Kept.** "Save…" on the "Levels:" row writes every level, names,
-    heights and masks, as one levels file (`PHOTO-levels.json`, a download
-    in a browser), and "Open…" reads one back in place of the levels on
+    expect about 3.0 times the tool changes. Levels within 0.40 mm of
+    each other share layers.", in the warning color from twice; with every
+    level on the ground it says that the levels add no tool changes; with
+    texture it adds that texture spreads the colors over more layers. The
+    hover explains why.
+  - **Kept.** "Save the levels…" in the dock's "…" menu writes every level,
+    names, heights, masks and filaments, as one levels file
+    (`PHOTO-levels.json`, a download in a browser), and "Open levels or a
+    mask…" in the same menu reads one back in place of the levels on
     screen, or adds a single mask picture as one more level, 1 mm up
     ([depth and texture](depth-and-texture.md)). Settings never carry the
     levels: they are put into the plan's settings when it is asked for,
@@ -419,33 +428,33 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
     names some has them dropped, with a note saying so.
   - **Planned** as `simulate --level` plans: the plan's settings take the
     levels, names and heights, and its maps the masks, in order; in
-    relief they are left out (the row says why) and the relief plans. A
+    relief they are left out (the dock says why) and the relief plans. A
     change of name or height plans again as any setting does; a change of
     mask, order or count as a new map does. Once the first plan with
-    levels arrives, the left picture shows "Levels": the image as
-    planned, each level tinted in its color over it (55%), the ground
-    as it is. The statistics carry the lines `simulate` prints, naming
-    each level and the mean color error over each, and the texture line
-    becomes "Levels and texture". The 3D view, the predicted print and
-    the export show the levels as any plan's.
-  - **The subject as a level.** "Subject as a level" on the "Levels:" row
+    levels arrives, the "Levels" picture, in a view's "More" menu, shows
+    the image as planned, each level tinted in its color over it (55%),
+    the ground as it is. The Statistics tab has a Levels section naming
+    each level with its share, height, layers and the mean color error
+    over it, as `simulate` prints, and its Texture section becomes
+    "Levels and texture". The 3D view, the predicted print and the export
+    show the levels as any plan's.
+  - **The subject as a level.** "Subject as a level" in the Levels tab
     adds the subject mask, whichever of "Find", "Pick…" or "Open…" gave
     it, as one more level called "Subject", a step above the highest,
     whether or not the print is cut out to it; so the subject that
-    BiRefNet found can stand on a level with filaments of its own. A mask
-    found within a crop carries the "picked within a different crop" mark
-    as a picked level does.
-  - **Filaments of its own** (`Row::own`, a `Choice` as the print's
-    filaments are). Each level has a line "Filaments:", saying "the
-    print's" or showing its own with their swatches, the base marked, and
-    a button, "Its own…" or "Change…", that opens a window, "Filaments
-    of <name>", with the same list as the Filaments panel (owned
-    filaments, swatch, TD, base, never on top; `choose_filaments`, shared
-    with the panel), up to as many as the printer holds, numbered by no
-    tool since the tools they go in are worked out by the plan. Nothing
-    chosen plans the level with the print's; "Use the print's filaments"
-    clears them. Changes are planned as any setting's are. The list of
-    levels wraps within the part of the panel in view. They go to the plan as `simulate --levels`
+    BiRefNet found can stand on a level with separate filaments. A mask
+    found within a crop carries the "Picked within another crop" mark as
+    a picked level does.
+  - **Separate filaments** (`Row::own`, a `Choice` as the print's
+    filaments are). The selected level's Filaments section has "Print
+    with": "Shared" plans the level with the print's filaments, and
+    "Separate" shows a table of owned filaments like the Filaments
+    panel's (swatch, TD, base, never on top; `choose_filaments`, shared
+    with the panel), to choose up to as many as the printer holds,
+    numbered by no tool since the tools they go in are worked out by the
+    plan. Nothing chosen plans the level with the shared filaments;
+    choosing "Shared" clears the separate ones. Changes are planned as any
+    setting's are. They go to the plan as `simulate --levels`
     gives them: `photogen_io::levels::with_filaments` finds them in the
     library by label and appends those the print lacks after the print's
     own, and `Settings::print_set` says how many are the print's; with
@@ -455,33 +464,34 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
     from a file written by hand, with parts of labels as the command line
     takes them, is matched to whole labels when read. A settings file
     never brings `print_set`, as it never brings levels.
-  - **Height help.** Where any level has filaments of its own, each level
+  - **Height help.** Where any level has separate filaments, each level
     standing lower than `Settings::least_level_mm` (the least height at
     which the printer holds what every layer needs, its colors clear of
     those below it that use other filaments), counted in whole layers,
-    gets a line in the warning colour, "Too low: it stands clear of the
-    colors below it from <height> mm", and "Raise to <height> mm", which sets it;
-    the window says the same. The planner's refusal is shown under the
-    list in full, wrapped, as well as on the status line.
-  - **Smooth edges.** With any level in the list, "Smooth the levels'
-    edges" (on to begin with) prints the cliff round each level as a
-    curve rather than a wall stepped at every pixel. It is the same
-    setting as the cutout's "Smooth the printed outline", shown in both
-    places, since a print can have levels with no subject mask. The 3D
-    picture shows the curve; the flat pictures stay pixel by pixel.
-  - **Suggestions for a level.** "Suggest…" in the level's window opens
-    the suggestions for that level: the window is titled for it, the
-    ranking judges the level's part of the picture as a cutout's subject
-    is judged (`SuggestOptions::keep`), "In every set" offers the level's
-    own filaments, and "Use" makes the set the level's own, leaving the
+    is marked too low in the list, and its section says "Too low for
+    separate filaments." with "Raise to <height> mm", which sets it. The
+    planner's refusal is shown under the list in full, wrapped, as well as
+    in the status bar.
+  - **Smooth edges.** With any level in the list, "Smooth edges" (on to
+    begin with) prints the cliff round each level as a curve rather than
+    a wall stepped at every pixel. It is the same setting as the cutout's
+    "Smooth outline", shown in both places, since a print can have levels
+    with no subject mask. The 3D picture shows the curve; the flat
+    pictures stay pixel by pixel.
+  - **Suggestions for a level.** "Suggest…" in the selected level's
+    Filaments section, once "Separate" is chosen, opens the suggestions
+    for that level: the window is titled for it, the ranking judges the
+    level's part of the picture as a cutout's subject is judged
+    (`SuggestOptions::keep`), "In every set" offers the level's separate
+    filaments, and "Use" makes the set the level's own, leaving the
     print's alone. "Suggest…" in the Filaments panel goes back to the
     print's. Each ranking judges what its set would print
-    (`levels::printed_by`): a level's own, the level where no later level
-    lies over it; the print's, the ground and the levels without
-    filaments of their own; both within the subject when the print is
-    cut out. The window says so ("…the whole image, leaving out Subject,
-    which has filaments of its own"), and a ranking is made again when a
-    level is given or loses its own filaments, moves in the list or
+    (`levels::printed_by`): a level's separate set, the level where no
+    later level lies over it; the print's, the ground and the levels
+    without separate filaments; both within the subject when the print is
+    cut out. The window says so ("…the whole photo, leaving out Subject,
+    which has separate filaments"), and a ranking is made again when a
+    level is given or loses its separate filaments, moves in the list or
     changes its mask. A rear-lit print has no levels, so its filaments
     are judged by all of it.
   - **In a browser** the same: picking runs in the model worker, the masks
@@ -504,17 +514,17 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
   sentence the statistics carry about its changes. A change plans again.
   The printer is part of the settings ([export](export.md) says why), so
   it is remembered with them, kept by "Defaults", and taken from a loaded
-  settings file with a note in the status line when that changes it. A
+  settings file with a note in the status bar when that changes it. A
   printer that is no template is also kept as the user's own, to go back
-  to. What follows the printer: the printed width's slider runs to the
-  bed's width, the pixel size's "auto" is the nozzle, the thin-width
+  to. What follows the printer: the Printed width field runs to the
+  bed's width, the Pixel size's Auto is the nozzle, the thin-width
   warnings measure against the nozzle, the filament list lets up to as
-  many be chosen as the printer holds and numbers them "tool 1" on a
-  toolchanger and "slot 1" on a fed nozzle, with an orange line when more
+  many be chosen as the printer holds and numbers them by tool on a
+  toolchanger and by slot on a fed nozzle, with an orange line when more
   are chosen than it holds (from a printer changed under them; they are
   kept), and "Suggest…" ranks sets of as many as it holds, following a
   change. A fed nozzle's plan has the changes sentence under "Total:" in
-  the statistics and on the status line's headline's hover.
+  the statistics and on the status bar's headline's hover.
 - **What could I buy?** A box beside "Owned only" in the suggestions.
   Ticked, the ranking also says what one more filament would bring (see
   [filament library](filament-library.md)), listed above the sets of the
@@ -524,7 +534,7 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
   library. With the best gain under 0.5 it says that no one filament
   would visibly improve on the best set. It crosses to the browser's
   worker with the rest of the ranking.
-- **Suggested filaments** ("Suggest…" in the Filaments panel) rank sets
+- **Suggested filaments** ("Suggest…" in the Filaments panel's heading) rank sets
   through the core's own ranking, as `photogen suggest` does: the image,
   the crop in force and, for a cutout, its subject, judged as a flat print
   of the settings' layers. Options: owned only (on), filaments per set (one
@@ -538,13 +548,14 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
   the image, crop, subject, library or options last changed, one at a
   time; a ranking whose inputs changed, or that ends after the window is
   closed, is let go.
-- **The filament library** ("Manage…" beside the library, in the Filaments panel) lists every
+- **The filament library** ("Manage…" in the Filaments panel's heading) lists every
   filament with swatch, brand, name, material, TD, an owned tick and the
   measured mark, with a filter. Filaments are added and changed in a form
   (color by picker or `#rrggbb`, TD, material, brand, name, owned) and
   removed after a confirmation; owned is ticked in the list. "Import…"
   brings in a library file, HueForge's or photogen's, and "Import
-  HueForge's own" its personal library, all of it or the owned only, and
+  HueForge's library" in the "…" menu beside it its personal library, all
+  of it or with "Owned only" the owned filaments, and
   says how many came in and how many were there already. Changes are
   written with `photogen-io`'s `save_library`, which refuses a file that
   is not photogen's own; a refusal is shown in the window. When the screen
@@ -620,21 +631,21 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
   it is reopened on purpose with "Set-up guide…" in the library window or
   "Choose your filaments…" in the empty Filaments panel, at its second
   step, with the first a click back.
-  0. *Which printer do you print on?* Opened by itself, the guide starts
-     here, with the U1 chosen: the printer's controls as its window has
-     them (above), and "Next: your filaments". The next step says "Printing
-     on the <name>." with "Change the printer…" to come back.
-  1. *Where do your filaments come from?* From HueForge: on the desktop,
-     "Use HueForge's filament library" when it is found (only read), and
-     "Another library file…"; in a browser, a file to upload. Or "Choose
-     from Polymaker's 193 filaments", with a line saying the figures are
-     Polymaker's own (its sheet and the date converted), that a maker's
-     figures are a weaker guide than a measurement (15.4 against 2.3 on a
-     printed sheet), and that the 8 marked measured plan with this
-     project's measurements. Or "Add my filaments by hand instead", which
+  1. *Your printer.* Opened by itself, the guide starts here, with the U1
+     chosen: the printer's controls as its window has them (above), and
+     "Next". The next step shows "Printer, <name>", with "Back" to come
+     back.
+  2. *Where your filaments come from.* From HueForge: on the desktop,
+     "Use" for HueForge's filament library when it is found (only read),
+     and "Other file…"; in a browser, "Choose a file…" to upload one. Or
+     "Choose from 193 filaments" of Polymaker's, with a line saying the
+     figures are Polymaker's own (its sheet and the date converted), that
+     a maker's figures are a weaker guide than a measurement (15.4
+     against 2.3 on a printed sheet), and that the 8 marked measured plan
+     with this project's measurements. Or "Add them by hand", which
      closes the guide and opens the add form; the empty Filaments panel
      then says what it said before, with the guide among its ways in.
-  2. *Which of these do you have?* The filaments offered, with a filter
+  3. *The filaments you have.* The filaments offered, with a filter
      (name, product line, brand, and older line names such as PolyTerra),
      a product line (Polymaker's) or brand (a file's) to show, "Ticked
      only", and "Untick those shown". Polymaker's come with none ticked; a
@@ -644,9 +655,10 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
      filament offered in, the ticked marked as theirs, or "Add N to my
      library" adds those not there to the user's own, leaving every
      filament already there as it was.
-  3. *Your library is made*: how many filaments, how many marked as
-     theirs, where it is kept, and the next step ("No image yet…", with
-     "Open an image…"). The library is written as the first-library rules
+  4. *Your library is ready*: how many filaments, how many marked as
+     theirs, where it is kept, and the next step ("Open a photo to plan a
+     print of it, or drop one on the window.", with "Open a photo…"). The
+     library is written as the first-library rules
      say ([filament library](filament-library.md)): never over one that is
      there, with the project's measurements beside it unless a calibration
      is there, which the screen then uses unless one was chosen.
@@ -654,52 +666,63 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
   "maker's", with the same words on hover, and above the filament list a
   line says how many of the owned carry Polymaker's figures.
 - **The next step, where the user looks.** Until a plan is on screen the
-  picture panes say what is missing, with a button that does it: "No
-  image yet…" with "Open an image…" in the source pane; in the other,
-  "No filaments yet…" with "Choose your filaments…", "Open an image to plan a
-  print of it", "Choose the filaments to print with…" with "Suggest
-  filaments…", the core's refusal, or "Planning…". Above the filament
-  list an orange line says the same for the list: open an image first,
-  tick up to four or press Suggest…, how many tools are used of four, or
-  that no filament is marked as owned. Once planned, the prediction's
-  caption says "Next: Export 3MF… (top left) makes the file for the
-  slicer" until something is exported. The add-a-filament form says what
+  views say what is missing, with a button that does it: "Open a photo to
+  plan a print of it, or drop one on the window." with "Open a photo…"
+  in the Source view; in the other, "No filaments yet…" with "Choose your
+  filaments…", "Open a photo to plan a print of it.", "Tick up to {n}
+  filaments to print with on the left, or let Suggest… rank sets of them
+  for this photo." with "Suggest filaments…", the core's refusal ("Cannot
+  plan this print: …"), or "Planning…". Above the filament table a notice
+  says the same for the list: open a photo first, tick up to as many as
+  the printer holds or press Suggest…, how many tools are used, or that
+  no filament is marked as owned. The status bar says the step at its
+  left too ("Next: open a photo with Open…, or drop one on the window.",
+  "Next: choose your filaments…", "Next: tick up to {n} filaments on the
+  left."), and once planned, "Next: Export…" until something is exported.
+  The add-a-filament form says what
   color and TD are and where they come from, and the first one opened in
   a run says once how far typed-in values can be trusted (15.4 against
   2.3 on a printed sheet) and what measures a filament today.
 - **Settings.** One control for each field of the core's `Settings`,
-  starting from `Settings::default()`. Layers, smoothness, smallest region
-  and pixel size have an "auto" box that leaves the choice to the core and
-  shows the value in force. Controls that do not apply in the current mode
-  are hidden. Settings can be saved, loaded and reset; "Defaults" leaves
-  the filament choice alone.
+  starting from `Settings::default()`, in folding sections: Print,
+  Layers, Color, and Texture, Shading and Cutout when the photo has the
+  map for them. Layers, smoothness, smallest region and pixel size have
+  an "Auto" button on the field that leaves the choice to the core and
+  shows the value in force. Controls that do not apply in the current
+  mode are hidden. The heading's "Save…", "Load…" and "Defaults" save,
+  load and reset settings; "Defaults" leaves the filament choice alone.
 - **The crop.** Its four numbers stay as a fine adjustment, and "Crop" in
-  the toolbar (or "Draw…" beside the numbers) shows the whole image with
+  the toolbar (or "Draw" beside the numbers) shows the whole image with
   the crop as a rectangle to drag by its edges, corners or middle, what is
   left out dimmed. It can keep its shape while dragged; double-click or
-  "Whole image" takes it off. Nothing is planned until the drag ends. When
+  "Whole photo" takes it off. Nothing is planned until the drag ends. When
   a cutout is sized by its subject the crop is the area the subject is
   looked for in, and is labelled so.
 - **Placing a hole, loop or tab.** "On the picture" beside the cutout's
   "Place" shows the whole image, the crop dimmed round it, and a click
   puts the hole, loop or tab on the outline nearest the point clicked
-  (`Settings::hang_at`); a ring marks the point. "Above the centre" there,
-  or "Centre" beside "Place", goes back to straight above the subject's
+  (`Settings::hang_at`); a ring marks the point. "Above the center" there,
+  or "Center" beside "Place", goes back to straight above the subject's
   centre of area; "Done" returns to the pictures. Each click is planned.
   Placing and cropping take the middle in turn.
 - **Planning.** A change is planned 0.4 s after the last one, off the
   screen's thread, one plan at a time. A change made while a plan runs
   stops that plan at its next stage and is planned instead. The status
-  line names the stage a plan has reached, with a Stop button, then how
+  bar names the stage a plan has reached, with a Stop button, then how
   long it took, or what the core refused and why. A plan stopped with the
   button is not planned again until a setting or input changes, and the
-  status line says so.
-- **Pictures, in the middle.** Two panes, each showing any of: source,
-  predicted print, shaded surface, color error, as measured, height, ramps,
-  the cutout, the levels, the printed layers one at a time, and 3D. They zoom and pan together, and
-  magnified pixels are drawn as blocks, one per nozzle width. Where
-  nothing is printed (what a cutout cuts away, a layer's empty cells) a
-  gray checkerboard shows through, its squares a fixed size on screen.
+  status bar says so.
+- **Pictures, in the middle.** Two views, each with a header of buttons
+  for Source, Print, 3D, Layers and Error and a "More" menu for the
+  others (shaded surface, as measured, light off, height, ramps, the
+  cutout and the levels), then "Fit" and a button that maximizes the view.
+  A narrow header falls back to a drop-down. The views zoom and pan
+  together, and magnified pixels are drawn as blocks, one per nozzle
+  width. The layer's and the 3D view's own controls sit over their own
+  view. The divider between the views is dragged, and double-clicked back
+  to automatic. Where nothing is printed (what a cutout cuts away, a
+  layer's empty cells) a gray checkerboard shows through, its squares a
+  fixed size on screen.
 - **3D** (`solid.rs`) draws the print as a solid, as a slicer's preview
   would: every column at its height from the print volume, its top in the
   predicted color of its pixel, its exposed sides in the filament printed
@@ -709,8 +732,8 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
   and sides turned from the light are darker. Drag turns it, a drag with
   the right or middle button moves it, scroll zooms about the pointer and
   a double-click or "Front view" goes back to the first view, from in front
-  and a little to the left. A slider stretches heights from true scale up
-  to 10 times, and the caption says which. The view fits what is printed,
+  and a little to the left. A "Height" field over the view stretches heights from true scale up
+  to 10 times. The view fits what is printed,
   not the rectangle it was cut from.
   The solid is built once per plan, on the planning thread: level runs of
   each row become one top whose colors come from a picture of the
@@ -740,21 +763,26 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
     `multisampling`, which its wgpu renderer honours). In a browser eframe
     asks for a WebGL context with the browser's defaults, which include
     antialiasing; nothing is set for it there.
-- **Statistics, on the right.** What `simulate` prints, in its words, in a
-  panel that starts closed. The status line always carries the headline:
+- **Statistics, in the right dock.** What `simulate` prints, as labelled
+  values in folding sections (Print, Color error, Tool changes,
+  Filaments, and Levels, Cutout, Texture, Relief, Light and Layers where
+  they apply), in the dock's Statistics tab, which the toolbar's
+  "Statistics" button opens. The status bar always carries the headline:
   the print's size, its color error and its tool changes. For a print
-  with levels of their own filaments the statistics add, as `simulate`
-  does, a line for each such level's set (`Planned::sets_lines`), the mean
-  color error by level (`Planned::level_errors`), and after the total a
-  line for each pause: its height and, by the slicer's filament numbers, what comes out and
-  what goes in, from the same `Sheet` the export gives. The headline then
-  ends "pauses once to change filaments" (or "N times"), and its hover
-  lists the pauses. Where some layer needs more filaments at once than
-  the printer holds (`Planned::schedule` is none) the headline says so in
-  the warning colour, and the statistics say that no loading prints it:
-  choose no more for the print than the printer holds, and give a level
-  filaments of its own. The Filaments panel, with more chosen than the
-  printer holds, says to untick some, a level being able to have its own.
+  with levels with separate filaments the statistics add, as `simulate`
+  does, a section "Filaments of <level>" for each such level's set
+  (`Planned::sets_lines`), the mean color error by level in the Levels
+  section (`Planned::level_errors`), and, under Tool changes, a "Pause n
+  of m" for each pause: its height and, by the slicer's filament numbers,
+  what comes out and what goes in, from the same `Sheet` the export
+  gives. The headline then ends "pauses once to change filaments" (or "N
+  times"), and its hover lists the pauses. Where some layer needs more
+  filaments at once than the printer holds (`Planned::schedule` is none)
+  the headline says so in the warning colour, and the statistics say that
+  no loading prints it: choose no more for the print than the printer
+  holds, and give a level separate filaments. The Filaments panel, with
+  more chosen than the printer holds, says to untick some, a level being
+  able to have separate filaments.
 - **Export.** A 3MF, framed for photographing or not, written with its
   description and preview by the same code as the CLI's. A window then
   gives the slicing instructions. A cutout cannot be framed, and the
@@ -775,15 +803,15 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
   filaments as planned with and the settings the job was given
   (`App::project`, taken only from a plan made from the inputs as they
   are). The export's window says the file holds them, and that whoever
-  is given the file is given the photo. "Open…" and "Open image…" take
-  such a 3MF as they take a photo, as does a file dropped on the window
+  is given the file is given the photo. "Open…" takes
+  such a 3MF as it takes a photo, as does a file dropped on the window
   and the command line: the host tells a 3MF from a picture by its first
   bytes (`host::opened`) and the screen puts the project in place of
   what is there (`App::open_project`): photo, maps (their rows name the
   3MF), levels with their own filaments, the print's filaments by label
   with the base and the never-on-top marks, every setting, the printer
-  (said in the status line when it changes) and the frame box. The
-  status line says "Opened NAME.3mf as it was exported".
+  (said in the status bar when it changes) and the "Frame for photographing" option. The
+  status bar says "Opened NAME.3mf as it was exported".
   - **The same plan.** What is opened is planned as it was exported: the
     job's settings, filaments, picture and maps are equal, value for
     value. A shading map is kept at the size and in the 16-bit values a
@@ -794,15 +822,15 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
     kept in the file, a note names each filament and what changed: its
     TD, its color, its measured optics, or that it is no longer there
     (`project::changed_since`).
-  - A 3MF with no project is refused in the status line with why.
-  - **Without the photo.** "Photo in the file" in the toolbar, ticked
+  - A 3MF with no project is refused in the status bar with why.
+  - **Without the photo.** "Keep the photo in the file" in Export's options menu, ticked
     unless the user unticks it and remembered between runs, says whether
     an export keeps the photo, the depth map and the shading map or only
     names them ([export](export.md)); the export's window then lists what
     the file names and says to keep those files. Opening such a file, the
     desktop looks in its folder for each named picture and takes those
     that are the very ones. If the photo is still missing the print
-    waits, the screen as it was, and the status line asks for the photo
+    waits, the screen as it was, and the status bar asks for the photo
     by name and size; the next photo opened brings the print back if it
     is that photo, whatever it is now called, and is otherwise opened by
     itself with a note saying it is not the one
@@ -812,9 +840,10 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
     to be, or not to be, the map the print was planned with
     (`App::say_if_expected_depth`), until the very one has been.
 - **Between runs** it remembers the library, calibration, filaments,
-  settings with the printer among them, the user's own printer, whether
-  the statistics are open, the left column's width and the heights of
-  its Image and Filaments panels.
+  settings with the printer among them, the user's own printer, which
+  tab the right dock is open on (or that it is closed), the left
+  column's width, the Filaments panel's height, which panels are folded
+  and the split between the views.
 - **Room for what comes next.** Corrections to a map (touching up the
   subject) belong on its row; choosing among several objects is the
   picking view asked for another target.
@@ -859,8 +888,8 @@ list, the tints while picking, the levels picture and the 3D view
 file again to check it plans the same; with the depth map and a mask it
 does the same textured and cut out. `own_filaments` needs the photo, its
 subject mask and HueForge's library: it makes the subject a level with
-filaments of its own, first too low and then raised to the height
-offered, and writes the list with its window and the statistics, and the
+separate filaments, first too low and then raised to the height
+offered, and writes the list with its filaments and the statistics, and the
 export's sheet (`own-*.png`), with the report, levels file, 3MF and
 sheet in `out/app/own/` for `simulate --levels` to be compared with.
 `solid_view` needs the photo, its
@@ -1117,7 +1146,7 @@ choice to the agent (2026-12-09).
 
 - The tool is used at a desk, beside a slicer and a printer, with local
   files. Desktop is where it has to be good.
-- It is a tool of sliders, lists and image panes, with some drawing over an
+- It is a tool of number fields, lists and image panes, with some drawing over an
   image (corners, object choice). That is what an immediate-mode toolkit is
   good at, and the screens call the core directly with nothing in between.
 - One language, one build tool and one set of checks.
@@ -1269,8 +1298,8 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
   is during a file drag is not reliably known on Windows and could not be
   checked without a person at the window, so it was left.
 - The crop is the only setting with a tool of its own; the others are
-  sliders and numbers.
-- The status line names a plan's stage and shows no progress within it.
+  number fields.
+- The status bar names a plan's stage and shows no progress within it.
 - The statistics' wording and the error, height, ramps and layer pictures
   are written twice, in the CLI and in the app, and have begun to differ:
   the app shows unprinted cells over a checkerboard where the CLI's
@@ -1313,9 +1342,7 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
   0.15 s more for the decoder to be prepared. Seeing the photo cannot be
   stopped while tract prepares the encoder for its shape (about 0.13 s).
   The click model and the last photo seen stay held (about 160 MB) until
-  the app closes. With a mask
-  made here the subject row holds five buttons, and at the column's
-  usual width its "picked here" is cut short to "pick…".
+  the app closes.
 - The app's program grew from 18.7 MB to 46.5 MB with the models'
   runtime.
 - **Objects on levels** have been made only through the screen's own
@@ -1330,8 +1357,7 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
   kept across another image being opened, as the other maps are, though
   their masks are of the old photo; the core refuses masks of another
   shape. Levels are not remembered between runs: they are kept only in a
-  levels file. The list sits under the maps, so with a subject mask open
-  it is below the cutout's controls and is scrolled to.
+  levels file.
 - **The 3D view** is a parallel projection, not a perspective one. Sides
   show each filament's library color, not the light that a translucent
   layer lets through. A smoothed cutout's outline follows the export's
@@ -1362,19 +1388,19 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
   of that list only; HueForge's filaments are brought in afterwards with
   Import.
 - **The printer's window, the guide's printer step and the three panels**
-  were seen only in the screenshot harness (`panels_and_printer` and
-  `first_run`; `panels*.png`, `printer-*.png` and `first-run-0-*.png` in
-  `out/app/`), at 1600 x 1000, 1280 x 800 and 1024 x 700 points, and not
-  in a browser. At 1024 x 700 the Filaments panel shows the library rows
-  and about four filaments before it scrolls. Dragging the panels' edges
-  was not tried; their heights are kept as drawn.
+  were seen only in the screenshot harness (the `gallery`'s pictures in
+  `out/ui/gallery/` and `tests/setup.rs`'s in `out/ui/setup/`), at
+  1600 x 1000, 1280 x 800 and 1024 x 700 points, and not in a browser.
+  At 1024 x 700 the Filaments panel shows the library and calibration
+  rows and the four chosen filaments before it scrolls. Dragging the
+  edge between Filaments and Settings was not tried by hand.
 - **A printer changed under a chosen set is not trimmed to it**: the
   filaments chosen stay and the list says that more are chosen than the
-  printer holds, and to untick some. A level's own filaments are not
+  printer holds, and to untick some. A level's separate filaments are not
   trimmed either; the planner refuses a set larger than the printer holds.
-- **Levels with filaments of their own** were made only through the
+- **Levels with separate filaments** were made only through the
   screen's own calls, in the stand-in tests and the screenshot harness:
-  no one has opened the window, ticked filaments, pressed "Raise to…",
+  no one has chosen "Separate", ticked filaments, pressed "Raise to…",
   "Subject as a level" or the level's "Suggest…" with a mouse, and none
   of it has run in a browser beyond the worker's side, tested on the
   desktop (the sheet's second download is untried; a browser may ask
@@ -1382,10 +1408,10 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
   sheet with "Copy" either way). The height offered is the least at which
   the level stands clear with the others where they are: raising it
   further can bring its colors among a higher level's, which the planner
-  then refuses with a height of its own. The window's list is the
+  then refuses with a height of its own. The level's list is the
   library's owned filaments, as the panel's is; an unowned filament named
-  in a levels file shows there once chosen. Nothing says which tool an
-  own filament goes in until the export's sheet does. A level's own set
+  in a levels file shows there once chosen. Nothing says which tool a
+  separate filament goes in until the export's sheet does. A level's separate set
   is not remembered between runs, any more than the level is.
 
 ## Tasks
@@ -1411,13 +1437,13 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - [x] A tab's least height chosen beside its other controls, "as the border" unless ticked, with a note under it when the planned tab is thin
 - [x] Unprinted pixels shown over a checkerboard of fixed on-screen size
 - [x] The split between filaments and settings, and the left column's width, dragged and remembered
-- [x] Export in a toolbar, statistics in a right-hand panel that starts closed, their headline in the status line
+- [x] Export in a toolbar, statistics in a right-hand dock opened from the toolbar, their headline in the status bar
 - [x] A 3D view of the planned print that can be turned and zoomed
 - [x] The 3D view draws a smoothed cutout's outline, hole and tab where the export puts them, at no cost to prints without one
 - [x] The 3D view's edges smoothed by multisampling on the desktop
 - [x] The 3D view's smoothed edges seen in a live window and in a real browser
 - [ ] A depth map or subject mask dropped on its own row of the window
-- [ ] Dedicated controls for settings that want more than a slider
+- [ ] Dedicated controls for settings that want more than a number field
 - [x] Library management in the app, with a HueForge library as one thing to import
 - [x] A TD1S row in the library window: the meter found and listened for, readings kept with the chosen filament and used with one click
 - [x] The TD1S row shows how many readings agree, marks the odd ones, and uses only a settled value
@@ -1426,7 +1452,7 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - [ ] The TD1S read over Web Serial with the meter, by hand in a real browser
 - [x] Depth maps made in the app
 - [x] Subject masks made in the app
-- [x] Hard shadows lifted from a shading map opened in the screen, with a slider for the share of shading kept and a box that keeps it to the subject
+- [x] Hard shadows lifted from a shading map opened in the screen, with "Shading kept" for the share kept and "Subject only" to keep it to the subject
 - [ ] The shading map's rows tried by hand, on the desktop and in a browser
 - [x] A print to be lit from behind planned, shown (lit, light off, heights, layers, 3D) and exported from the screen, as the mode "Rear-lit", on the desktop and through the browser's worker
 - [ ] The rear-lit mode tried by hand, on the desktop and in a browser
@@ -1439,22 +1465,22 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - [x] The reworked picking (many clicks, the dimmed picture and its outline, the brush) tried by hand on the desktop (2026-12-23: "much improved")
 - [ ] The reworked picking tried in a browser
 - [x] An exported print opened again from its 3MF as it was exported: photo, maps, levels, filaments and settings, with a note of filament values that have changed since
-- [x] "Photo in the file" in the toolbar, remembered, and a print exported without its photo brought back by the photo beside it or opened after it, with each map opened said to be the print's or not
+- [x] "Keep the photo in the file" in Export's options menu, remembered, and a print exported without its photo brought back by the photo beside it or opened after it, with each map opened said to be the print's or not
 - [ ] Opening an exported print, with and without its pictures, tried by hand, on the desktop and in a browser
 - [ ] A larger view while picking and painting (zoom), for small objects
 - [x] Objects on levels made in the screen by clicking them: a list with names, heights, order, colors and their cost in tool changes, tinted over the picture, planned and exported as `simulate --level` plans them, saved and opened as one levels file
 - [ ] Objects on levels made by hand with a mouse, on the desktop and in a real browser (the levels file downloaded and uploaded there)
-- [x] A level given filaments of its own in the screen, chosen from the library as the print's are, kept by label in the levels file and planned as `simulate --levels` plans that file
+- [x] A level given separate filaments in the screen, chosen from the library as the print's are, kept by label in the levels file and planned as `simulate --levels` plans that file
 - [x] The least height at which a level stands clear said beside it, with a button that sets it, and the planner's refusal shown in full under the levels
 - [x] The subject mask made a level with one click, whether or not the print is cut out
 - [x] Suggestions for a level's own filaments, judged on its part of the picture
-- [x] Suggestions for the print's filaments leave out levels with filaments of their own, and a level's leave out what a later level covers
-- [x] Each level's set, the color error by level and each pause in the statistics and the status line, and no loading said where none prints the plan
+- [x] Suggestions for the print's filaments leave out levels with separate filaments, and a level's leave out what a later level covers
+- [x] Each level's set, the color error by level and each pause in the statistics and the status bar, and no loading said where none prints the plan
 - [x] A switch for smoothing the levels' edges, beside the levels, sharing the cutout's setting
 - [x] A TD1S reading taken as a filament's TD alone or with its color, by two buttons in the meter's row and in a filament's form
 - [x] The library's filaments brought up to the maker's published values, or a meter's TD, from a window that lists each change with a tick
 - [x] The sheet of filament changes shown after an export that pauses, written beside the 3MF on the desktop and downloaded with it in a browser
-- [ ] Levels with filaments of their own made, raised and exported by hand with a mouse, on the desktop and in a real browser
+- [ ] Levels with separate filaments made, raised and exported by hand with a mouse, on the desktop and in a real browser
 - [ ] Fast preview while a control moves, with reuse of palette, ramps and pieces between runs
 - [x] The planning screen running in a browser from static files, planning on the page's thread, with the desktop's numbers and 3MF
 - [x] Planning in a web worker, so the page stays live and shows stages while it plans
@@ -1478,7 +1504,7 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - [x] Filament screen: library and calibration loading, measured marks, and suggestions for the image, crop and subject on screen
 - [ ] Suggestions in the filament screen that give their reasons
 - [x] "What could I buy?" in the suggestions: one filament of Polymaker's list, or a kind from any maker, with its gain
-- [x] The first layer and base follow the printer's nozzle, with a warning under the sliders for layers too tall for it
+- [x] The first layer and base follow the printer's nozzle, with a warning under the layer fields for layers too tall for it
 - [ ] Object and depth views with correction, subject choice and front-to-back order
 - [ ] Calibration and validation workflow with corner placement
 - [x] Desktop packaging: an installable build for Windows (`just package`; how it is made and what is untried is in [infrastructure](infrastructure.md))
