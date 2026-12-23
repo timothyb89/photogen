@@ -282,10 +282,10 @@ impl Host for Web {
     fn load_image(&mut self, path: PathBuf) {
         self.load(path, |path, bytes| {
             let started = now_s();
-            let event = crate::host::opened(path.clone(), bytes)?;
+            let event = crate::host::opened(path.clone(), bytes, None)?;
             let image = match &event {
                 Event::Image { image, .. } => Some(image),
-                Event::Project { opened, .. } => Some(&opened.image),
+                Event::Project { opened, .. } => opened.photo.as_ref().map(|(image, _)| image),
                 _ => None,
             };
             if let Some(image) = image {

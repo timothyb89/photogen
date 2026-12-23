@@ -289,7 +289,9 @@ impl Host for Native {
         self.spawn(move || {
             use anyhow::Context;
             let bytes = std::fs::read(&path).with_context(|| format!("reading {}", path.display()));
-            bytes.and_then(|bytes| crate::host::opened(path, bytes)).unwrap_or_else(failed)
+            // A print exported without its pictures finds them beside it.
+            let beside = path.parent().map(std::path::Path::to_path_buf);
+            bytes.and_then(|bytes| crate::host::opened(path, bytes, beside.as_deref())).unwrap_or_else(failed)
         });
     }
 
@@ -735,7 +737,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         // Asked for with a frame for photographing, it still has only its own.
         let request =
-            ExportRequest { ticket: 1, planned: Some(Printed::RearLit(print.clone())), set: set.clone(), title: "lit".into(), framed: true, project: None };
+            ExportRequest { ticket: 1, planned: Some(Printed::RearLit(print.clone())), set: set.clone(), title: "lit".into(), framed: true, project: None, pictures: true };
         let report = export(&request, dir.join("lit.3mf")).unwrap();
         assert_eq!(report.size_mm, [24.0, 16.0, print.volume().thickness_mm()]);
         assert_eq!((report.preview.clone(), report.description.clone(), report.sheet.clone()), (Some(dir.join("lit.preview.png")), None, None));
@@ -760,6 +762,7 @@ mod tests {
             title: "own".into(),
             framed: false,
             project: None,
+            pictures: true,
         };
         let report = export(&request(&planned, &set), dir.join("own.3mf")).unwrap();
         let (text, path) = report.sheet.expect("a sheet for a print that pauses");

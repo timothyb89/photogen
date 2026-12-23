@@ -64,8 +64,9 @@ fn simulate_stands_each_object_on_its_own_level() {
     // and beside them what was planned.
     let exported = std::fs::read(dir.join("levels.3mf")).unwrap();
     let project = photogen_io::project::Project::from_3mf(&exported).unwrap();
-    assert_eq!((project.title.as_str(), project.photo.name.as_str()), ("image", "image.png"));
-    assert_eq!(*project.photo.bytes, std::fs::read(dir.join("image.png")).unwrap());
+    let photo = project.photo.here().unwrap();
+    assert_eq!((project.title.as_str(), photo.name.as_str()), ("image", "image.png"));
+    assert_eq!(*photo.bytes, std::fs::read(dir.join("image.png")).unwrap());
     assert_eq!(project.filaments.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["Black", "White", "Cyan", "Yellow"]);
     assert_eq!((project.settings.width_mm, project.settings.levels.len(), project.levels[1].name.as_str()), (48.0, 2, "blue"));
     assert_eq!(project.levels[0].mask, photogen_io::load_mask(&dir.join("green.png")).unwrap());
@@ -103,6 +104,36 @@ fn simulate_stands_each_object_on_its_own_level() {
     std::fs::write(dir.join("plain.3mf"), plain).unwrap();
     let refused = photogen(&["project", "plain.3mf"], &dir);
     assert!(!refused.status.success() && String::from_utf8_lossy(&refused.stderr).contains("holds no photogen project"));
+
+    // Exported without its pictures, the file names the photo and keeps
+    // the rest; the photo is taken from a folder that holds it, and only
+    // if it is the very photo.
+    let lean = [&common[..], &["--level", "green.png:0.4", "--level", "blue.png:0.8", "--export", "lean/levels.3mf", "--without-pictures"]].concat();
+    assert!(photogen(&lean, &dir).status.success());
+    let (whole, without) = (exported.len(), std::fs::read(dir.join("lean/levels.3mf")).unwrap());
+    assert!(without.len() < whole);
+    let named = photogen_io::project::Project::from_3mf(&without).unwrap();
+    assert!(named.photo.here().is_none());
+    assert_eq!((&named.settings, &named.levels, &named.filaments), (&project.settings, &project.levels, &project.filaments));
+    assert_eq!(photogen_io::project::description_from_3mf(&without).unwrap(), Some(print.clone()));
+    let said = |args: &[&str]| {
+        let output = photogen(args, &dir);
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    let alone = said(&["project", "lean/levels.3mf", "--out", "lean/unpacked"]);
+    assert!(alone.contains("Photo: image.png (120 x 80 px), ") && alone.contains(", not in the file (SHA-256 "), "{alone}");
+    assert!(alone.contains("The file names without holding the photo image.png (120 x 80 px): give --pictures DIR"), "{alone}");
+    assert!(alone.contains("Wrote levels.json, settings.json, filaments.json to lean/unpacked"), "{alone}");
+    let found = said(&["project", "lean/levels.3mf", "--pictures", ".", "--out", "lean/found"]);
+    assert!(found.contains("Photo: image.png (120 x 80 px, ") && found.contains("not in the file; found in ."), "{found}");
+    assert!(!found.contains("names without holding"), "{found}");
+    assert_eq!(std::fs::read(dir.join("lean/found/photo.png")).unwrap(), std::fs::read(dir.join("image.png")).unwrap());
+    // Another picture under the photo's name is not taken for it.
+    std::fs::create_dir_all(dir.join("other")).unwrap();
+    std::fs::copy(dir.join("green.png"), dir.join("other/image.png")).unwrap();
+    let other = said(&["project", "lean/levels.3mf", "--pictures", "other"]);
+    assert!(other.contains("not in the file (SHA-256 ") && other.contains("names without holding the photo"), "{other}");
 
     // The same levels from a levels file, as the app saves them, plan the
     // same print, named as the file names them; a mask alone is one level.

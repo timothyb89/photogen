@@ -59,6 +59,12 @@ const SHADING_SIDE: usize = 768;
 /// What the buttons that open a photo say they open.
 const OPEN_HELP: &str = "Open a photo, or a print exported from here (its .3mf) to carry on with it as it was; or drop either on the window";
 
+/// What the box that keeps the photo in an exported file says it does.
+const PICTURES_HELP: &str = "Keep the photo, the depth map and the shading map in the exported 3MF, so that it can be opened here again \
+                             by itself. Unticked, for a file to give to someone else, the file names them and holds only the settings, \
+                             the filaments, the masks and the levels: it is smaller, and opens here again when the photo is beside it \
+                             or is opened after it";
+
 /// What an export's report says of the project its file keeps.
 const KEPT_HELP: &str = "The 3MF keeps the photo, its maps, the levels, the filaments with their values as they are now and every \
                          setting: open it here again, as a photo is opened, to carry on with this print or to see what it was made \
@@ -123,6 +129,8 @@ pub struct Remembered {
     /// The printer the user last described, when it is none of the
     /// templates, to go back to after trying one.
     pub own_printer: Option<Printer>,
+    /// Whether an export leaves the photo and its maps out of the file.
+    pub leave_out_pictures: bool,
 }
 
 /// The left column's width, in points, until the user drags it.
@@ -184,6 +192,8 @@ struct Slicing {
     first_layer_mm: f64,
     /// The filament for each tool, first tool first.
     labels: Vec<String>,
+    /// The pictures the file names and was asked not to hold, in words.
+    left_out: Vec<String>,
 }
 
 /// An export, as the command line reports it.
@@ -206,6 +216,15 @@ pub struct App {
     /// The filaments a print just opened was planned with, until the
     /// library is there to compare their values with.
     opened_with: Option<Vec<photogen_core::filament::Filament>>,
+    /// Whether an export leaves the photo, the depth map and the shading
+    /// map out of its file, which then only names them.
+    leave_out_pictures: bool,
+    /// A print opened from a file that names its photo and does not hold
+    /// it, until that photo is opened.
+    waiting: Option<(PathBuf, Box<crate::host::Project>)>,
+    /// The maps a print just opened was planned with and its file only
+    /// named, to know them by when they are opened.
+    expected: project::Expected,
     image_preview: Option<TextureHandle>,
     depth: Option<(MapSource, DepthMap)>,
     mask: Option<(MapSource, SubjectMask)>,
@@ -382,6 +401,9 @@ impl App {
             image: None,
             image_source: None,
             opened_with: None,
+            leave_out_pictures: remembered.leave_out_pictures,
+            waiting: None,
+            expected: project::Expected::default(),
             image_preview: None,
             depth: None,
             mask: None,
@@ -466,6 +488,7 @@ impl App {
             image_height: self.image_height,
             filaments_panel_height: self.filaments_height,
             own_printer: self.own_printer.clone(),
+            leave_out_pictures: self.leave_out_pictures,
         }
     }
 
@@ -603,13 +626,10 @@ impl App {
             },
             event @ (Event::Levels { .. } | Event::LevelsSaved(_)) => self.handle_levels(event),
             Event::Project { path, opened } => self.open_project(ctx, path, *opened),
-            Event::Image { path, image, preview, source } => {
-                self.image_preview = Some(ctx.load_texture("image", preview, texture_options()));
-                self.image = Some((path, image));
-                self.image_source = source;
-                self.loads[0] += 1;
-                self.view = View::FIT;
+            Event::Image { path, image, preview, source } if self.waiting.is_some() => {
+                self.photo_while_waiting(ctx, path, image, preview, source);
             }
+            Event::Image { path, image, preview, source } => self.take_image(ctx, path, image, preview, source),
             Event::Depth { path, depth } => {
                 self.map_said.remove(&MapKind::Depth);
                 self.set_depth(Some((MapSource::File(path), depth)));
@@ -703,6 +723,7 @@ impl App {
             self.settings.texture_mm = TEXTURE_WITH_DEPTH_MM;
         }
         self.depth = depth;
+        self.say_if_expected_depth();
         self.rebuild_maps();
     }
 
@@ -734,6 +755,7 @@ impl App {
             // its export is planned with the very map it was planned with.
             (path, photogen_io::picture_as_saved(&small))
         });
+        self.say_if_expected_shading();
         self.rebuild_maps();
     }
 
@@ -1309,18 +1331,25 @@ impl App {
             return;
         };
         let summary = &shown.outcome.summary;
+        let title = self.image.as_ref().map(|(p, _)| file_stem(p)).unwrap_or_default();
+        let framed = self.framed && !summary.cutout && !summary.rear_lit;
+        let project = self.project(&title, framed);
+        let pictures = !self.leave_out_pictures;
         self.exporting = Some(Slicing {
             layer_height_mm: summary.layer_height_mm,
             first_layer_mm: summary.first_layer_mm,
             labels: shown.outcome.set.iter().map(|f| f.label()).collect(),
+            left_out: match &project {
+                Some(project) if !pictures => project::pictures_of(project),
+                _ => Vec::new(),
+            },
         });
-        let title = self.image.as_ref().map(|(p, _)| file_stem(p)).unwrap_or_default();
-        let framed = self.framed && !summary.cutout && !summary.rear_lit;
         let request = ExportRequest {
             ticket: shown.ticket,
             planned: shown.outcome.printed(),
             set: shown.outcome.set.clone(),
-            project: self.project(&title, framed).map(Arc::new),
+            project: project.map(Arc::new),
+            pictures,
             title,
             framed,
         };
@@ -1398,6 +1427,9 @@ impl App {
             if !cutout && !rear_lit {
                 self.framed = framed;
             }
+            let mut pictures = !self.leave_out_pictures;
+            ui.checkbox(&mut pictures, "Photo in the file").on_hover_text(PICTURES_HELP);
+            self.leave_out_pictures = !pictures;
             if rear_lit {
                 ui.weak("(it has its own frame)").on_hover_text(OWN_FRAME_WHEN_REAR_LIT);
             } else if cutout {
@@ -1487,8 +1519,18 @@ impl App {
                     (Some(preview), None) => ui.label(format!("Wrote {} (how the print should look)", preview.display())),
                     _ => ui.weak("Only the 3MF is written here. It holds what was planned, which a photo of the print is compared with"),
                 };
-                if e.report.project {
+                if e.report.project && e.slicing.left_out.is_empty() {
                     ui.add(egui::Label::new(KEPT_HELP).wrap());
+                } else if e.report.project {
+                    ui.add(
+                        egui::Label::new(format!(
+                            "The 3MF keeps every setting, the filaments with their values as they are now, the masks and the levels, \
+                             and names without holding {}. Opened here again it takes them from beside it or asks for the photo, \
+                             so keep those files to carry on with this print",
+                            e.slicing.left_out.join(", ")
+                        ))
+                        .wrap(),
+                    );
                 }
             }
             Some(Err(e)) => {
@@ -2400,8 +2442,10 @@ mod tests {
         exports: Vec<bool>,
         /// Each export's plan ticket, and whether the plan itself came with it.
         export_plans: Vec<(u64, bool)>,
-        /// The project each export was to keep in its file.
+        /// The project each export was to keep in its file, and whether
+        /// with its pictures.
         pub(super) export_projects: Vec<Option<Arc<crate::host::Project>>>,
+        pub(super) export_pictures: Vec<bool>,
         picks: Vec<FileKind>,
         /// Libraries written, and where.
         saved: Vec<(Library, PathBuf)>,
@@ -2548,6 +2592,7 @@ mod tests {
             calls.exports.push(request.framed);
             calls.export_plans.push((request.ticket, request.planned.is_some()));
             calls.export_projects.push(request.project.clone());
+            calls.export_pictures.push(request.pictures);
         }
         fn can_read_meter(&self) -> bool {
             !self.0.borrow().no_models

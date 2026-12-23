@@ -6,11 +6,50 @@
 //! The filaments come back by label and are planned with the library's
 //! values as they are now; where those are not the values the print was
 //! planned with, the screen says which have changed and how.
+//!
+//! A file exported without its pictures names its photo, depth map and
+//! shading map and holds the rest. Opened, it waits for its photo: the
+//! next photo opened, if it is the very one, brings the print back; and a
+//! depth map or shading map opened after that is said to be, or not to be,
+//! the one the print was planned with.
 
 use photogen_core::filament::Filament;
 
 use super::*;
-use crate::host::{Opened, Photo, Project};
+use crate::host::{Kept, Opened, Photo, Project, Reference};
+
+/// The maps a print opened from a file without its pictures was planned
+/// with, as that file names them, until each is opened.
+#[derive(Default)]
+pub(super) struct Expected {
+    /// The file the print was opened from.
+    from: String,
+    depth: Option<Reference>,
+    shading: Option<Reference>,
+}
+
+/// The pictures of `project` that an export without them names and does
+/// not hold, in words for its report.
+pub(super) fn pictures_of(project: &Project) -> Vec<String> {
+    let named = |what: &str, name: Option<&String>| match name {
+        Some(name) => format!("{what} ({name})"),
+        None => what.to_string(),
+    };
+    let mut pictures = vec![named("the photo", project.photo.here().map(|photo| &photo.name))];
+    if project.depth.is_some() {
+        pictures.push(named("the depth map", project.depth_name.as_ref()));
+    }
+    if project.shading.is_some() {
+        pictures.push(named("the shading map", project.shading_name.as_ref()));
+    }
+    pictures
+}
+
+/// The name of the file a map was opened from or saved to.
+fn map_name(path: &Path) -> String {
+    // A browser's download is known by its name and a word saying so.
+    file_name(path).trim_end_matches(" (downloaded)").to_string()
+}
 
 impl App {
     /// What the plan on screen was made from, to keep in its exported file
@@ -27,12 +66,18 @@ impl App {
             Some(bytes) => Photo { name, bytes: bytes.clone() },
             None => Photo::of_image(name, image),
         };
+        let depth_name = match self.depth.as_ref().map(|(source, _)| source) {
+            Some(MapSource::File(path)) | Some(MapSource::Made { saved: Some(path), .. }) => Some(map_name(path)),
+            _ => None,
+        };
         Some(Project {
             title: title.to_string(),
-            photo,
-            depth: self.depth.as_ref().map(|(_, depth)| depth.clone()),
+            photo: Kept::Here(photo),
+            depth: self.depth.as_ref().map(|(_, depth)| Kept::Here(depth.clone())),
+            depth_name,
             mask: self.mask.as_ref().map(|(_, mask)| mask.clone()),
-            shading: self.shading.as_ref().map(|(_, light)| light.clone()),
+            shading: self.shading.as_ref().map(|(_, light)| Kept::Here(light.clone())),
+            shading_name: self.shading.as_ref().map(|(path, _)| map_name(path)),
             levels: self.levels_on_screen(),
             filaments: shown.outcome.set.clone(),
             settings: inputs.settings.clone(),
@@ -40,22 +85,104 @@ impl App {
         })
     }
 
-    /// Puts the project of an exported print, read from the 3MF at `path`,
-    /// on screen in place of what is there: its photo, maps, levels,
-    /// filaments and settings.
-    pub(super) fn open_project(&mut self, ctx: &egui::Context, path: PathBuf, opened: Opened) {
-        let Opened { project, image, preview } = opened;
-        let Project { photo, depth, mask, shading, levels, filaments, settings, framed, .. } = project;
+    /// Whether exports leave the photo, the depth map and the shading map
+    /// out of their files, which then only name them.
+    pub fn set_leave_out_pictures(&mut self, leave_out: bool) {
+        self.leave_out_pictures = leave_out;
+    }
+
+    /// Takes a photo opened by itself, in place of the one on screen.
+    pub(super) fn take_image(
+        &mut self,
+        ctx: &egui::Context,
+        path: PathBuf,
+        image: Arc<LinearImage>,
+        preview: egui::ColorImage,
+        source: Option<Arc<Vec<u8>>>,
+    ) {
         self.image_preview = Some(ctx.load_texture("image", preview, texture_options()));
-        self.image = Some((PathBuf::from(&photo.name), image));
-        self.image_source = Some(photo.bytes);
+        self.image = Some((path, image));
+        self.image_source = source;
         self.loads[0] += 1;
         self.view = View::FIT;
+    }
+
+    /// Takes a photo opened while a print waits for its own: the very
+    /// photo brings the print back, and any other is opened by itself,
+    /// with the reason said.
+    pub(super) fn photo_while_waiting(
+        &mut self,
+        ctx: &egui::Context,
+        path: PathBuf,
+        image: Arc<LinearImage>,
+        preview: egui::ColorImage,
+        source: Option<Arc<Vec<u8>>>,
+    ) {
+        let Some((from, mut project)) = self.waiting.take() else {
+            return self.take_image(ctx, path, image, preview, source);
+        };
+        if source.as_ref().is_some_and(|bytes| project.take_photo(bytes)) {
+            return self.open_project(ctx, from, Opened { project: *project, photo: Some((image, preview)) });
+        }
+        let wanted = project.photo.named().map(Reference::words).unwrap_or_default();
+        self.note(
+            true,
+            format!(
+                "{} is not the photo {} was planned from, which is {wanted}: it is opened by itself. Open the 3MF again to give it its photo",
+                file_name(&path),
+                file_name(&from)
+            ),
+        );
+        self.take_image(ctx, path, image, preview, source);
+    }
+
+    /// Puts the project of an exported print, read from the 3MF at `path`,
+    /// on screen in place of what is there: its photo, maps, levels,
+    /// filaments and settings. A print whose file names its photo and does
+    /// not hold it waits for that photo to be opened, the screen as it was.
+    pub(super) fn open_project(&mut self, ctx: &egui::Context, path: PathBuf, opened: Opened) {
+        let Opened { project, photo } = opened;
+        let (Some((image, preview)), Kept::Here(_)) = (photo, &project.photo) else {
+            let wanted = project.photo.named().map(Reference::words).unwrap_or_default();
+            self.note(false, format!("{} was exported without its photo: open {wanted} to carry on with this print", file_name(&path)));
+            self.waiting = Some((path, Box::new(project)));
+            return;
+        };
+        let Project { photo, depth, depth_name, mask, shading, shading_name, levels, filaments, settings, framed, .. } = project;
+        let Kept::Here(photo) = photo else { return };
+        self.waiting = None;
+        self.expected = Expected::default();
+        self.take_image(ctx, PathBuf::from(&photo.name), image, preview, Some(photo.bytes));
         self.map_said.remove(&MapKind::Depth);
         self.map_said.remove(&MapKind::Subject);
-        self.set_depth(depth.map(|depth| (MapSource::File(path.clone()), depth)));
+        // Each map under the name of the file it came from, where it had
+        // one; a map the file only names is waited for.
+        let mut expected = Expected { from: file_name(&path), ..Expected::default() };
+        let depth = match depth {
+            Some(Kept::Here(depth)) => {
+                let source = match depth_name {
+                    Some(name) => MapSource::File(name.into()),
+                    None => MapSource::Made { crop: None, saved: None, picked: false },
+                };
+                Some((source, depth))
+            }
+            Some(Kept::Named(reference)) => {
+                expected.depth = Some(reference);
+                None
+            }
+            None => None,
+        };
+        self.set_depth(depth);
         self.set_mask(mask.map(|mask| (MapSource::File(path.clone()), mask)));
-        self.set_shading(shading.map(|light| (path.clone(), light)));
+        let shading = match shading {
+            Some(Kept::Here(light)) => Some((shading_name.map_or_else(|| path.clone(), PathBuf::from), light)),
+            Some(Kept::Named(reference)) => {
+                expected.shading = Some(reference);
+                None
+            }
+            None => None,
+        };
+        self.set_shading(shading);
         self.take_levels(levels, &path, true);
 
         // The print's own filaments, by label; those only a level uses
@@ -73,7 +200,61 @@ impl App {
         self.framed = framed;
         self.opened_with = Some(filaments);
         self.rebuild_maps();
-        self.note(false, format!("Opened {} as it was exported", file_name(&path)));
+        let maps: Vec<String> = [("depth map", &expected.depth), ("shading map", &expected.shading)]
+            .iter()
+            .filter_map(|(what, reference)| Some(format!("the {what} {}", reference.as_ref()?.words())))
+            .collect();
+        self.expected = expected;
+        match maps.is_empty() {
+            true => self.note(false, format!("Opened {} as it was exported", file_name(&path))),
+            false => self.note(
+                false,
+                format!(
+                    "Opened {}, which names without holding {}: open {} to plan this print as it was exported",
+                    file_name(&path),
+                    maps.join(" and "),
+                    if maps.len() == 1 { "it" } else { "them" }
+                ),
+            ),
+        }
+    }
+
+    /// Says whether a depth map just taken is the one a print opened
+    /// without it was planned with.
+    pub(super) fn say_if_expected_depth(&mut self) {
+        let (Some(reference), Some((_, depth))) = (&self.expected.depth, &self.depth) else {
+            return;
+        };
+        let same = (reference.width, reference.height) == (depth.width, depth.height)
+            && photogen_io::project::depth_digest(depth) == reference.sha256;
+        let said = self.say_expected("depth map", same, reference.words());
+        if same {
+            self.expected.depth = None;
+        }
+        self.note(!same, said);
+    }
+
+    /// Says whether a shading map just taken is the one a print opened
+    /// without it was planned with.
+    pub(super) fn say_if_expected_shading(&mut self) {
+        let (Some(reference), Some((_, light))) = (&self.expected.shading, &self.shading) else {
+            return;
+        };
+        let same = (reference.width, reference.height) == (light.width, light.height)
+            && photogen_io::project::picture_digest(light) == reference.sha256;
+        let said = self.say_expected("shading map", same, reference.words());
+        if same {
+            self.expected.shading = None;
+        }
+        self.note(!same, said);
+    }
+
+    fn say_expected(&self, what: &str, same: bool, wanted: String) -> String {
+        let from = &self.expected.from;
+        match same {
+            true => format!("This is the {what} {from} was planned with"),
+            false => format!("This is not the {what} {from} was planned with, which is {wanted}: the plan will not be the one exported"),
+        }
     }
 
     /// Once the library is read, says which filaments of a print just
@@ -155,7 +336,7 @@ mod tests {
         let six = crate::report::tests::six();
         answer(&calls, own_library(six.clone()));
         let file = photogen_io::picture_png(&crate::pictures::tests::image(60, 45));
-        answer(&calls, crate::host::opened("frog.png".into(), file.clone()).unwrap());
+        answer(&calls, crate::host::opened("frog.png".into(), file.clone(), None).unwrap());
         let nearness = (0..108).map(|i| (i * 601) as f32 / 65535.0).collect();
         answer(&calls, Event::Depth { path: "depth.png".into(), depth: DepthMap::new(12, 9, nearness).unwrap() });
         answer(&calls, Event::Shading { path: "light.png".into(), shading: crate::pictures::tests::image(1024, 768) });
@@ -178,10 +359,14 @@ mod tests {
         assert!(app.planned_and_current(), "{:?}, {} jobs", app.plan_error(), calls.borrow().jobs.len());
         app.export(Some("frog.3mf".into()));
         let project = calls.borrow().export_projects.last().cloned().flatten().expect("the export keeps its project");
-        assert_eq!((project.title.as_str(), project.photo.name.as_str(), project.framed), ("frog", "frog.png", true));
-        assert_eq!(*project.photo.bytes, file);
+        let photo = project.photo.here().unwrap();
+        assert_eq!((project.title.as_str(), photo.name.as_str(), project.framed), ("frog", "frog.png", true));
+        assert_eq!(*photo.bytes, file);
         assert_eq!((&project.settings, &project.filaments), (&job.settings, &job.set));
-        assert_eq!((&project.depth, &project.shading), (&job.maps.depth, &job.maps.shading));
+        let held = |depth: &Option<Kept<DepthMap>>| depth.as_ref().and_then(Kept::here).cloned();
+        assert_eq!((held(&project.depth), project.shading.as_ref().and_then(Kept::here)), (job.maps.depth.clone(), job.maps.shading.as_ref()));
+        assert_eq!((project.depth_name.as_deref(), project.shading_name.as_deref()), (Some("depth.png"), Some("light.png")));
+        assert_eq!(calls.borrow().export_pictures, [true]);
         assert_eq!(project.levels.iter().map(|l| l.mask.clone()).collect::<Vec<_>>(), job.maps.objects);
 
         // The file, as the host writes it: the print, what was planned and
@@ -195,6 +380,7 @@ mod tests {
             title: "frog".into(),
             framed: false,
             project: Some(project.clone()),
+            pictures: true,
         };
         let written = request.with_project(exported.threemf.clone()).unwrap();
         assert_eq!(photogen_io::project::description_from_3mf(&written).unwrap(), Some(exported.description));
@@ -206,7 +392,7 @@ mod tests {
         answer(&calls, own_library(six.clone()));
         frame(&ctx, &mut app, 0.05);
         app.settings_mut().texture_mm = 1.5;
-        answer(&calls, crate::host::opened("prints/frog.3mf".into(), written.clone()).unwrap());
+        answer(&calls, crate::host::opened("prints/frog.3mf".into(), written.clone(), None).unwrap());
         let again = job_after(&ctx, &mut app, &calls, 1.0);
         assert_eq!((&again.settings, &again.set), (&job.settings, &job.set));
         assert_eq!((&*again.image, &*again.maps), (&*job.image, &*job.maps));
@@ -229,7 +415,7 @@ mod tests {
         cyan.td_mm = was + 1.0;
         answer(&calls, own_library(now));
         frame(&ctx, &mut app, 0.0);
-        answer(&calls, crate::host::opened("frog.3mf".into(), written).unwrap());
+        answer(&calls, crate::host::opened("frog.3mf".into(), written, None).unwrap());
         frame(&ctx, &mut app, 0.05);
         let said = &app.messages.last().unwrap().1;
         assert!(said.contains(&format!("Test Cyan (TD {was} then, {} now)", was + 1.0)), "{said}");
@@ -237,7 +423,101 @@ mod tests {
         assert!(!said.contains("Test Black"), "{said}");
 
         // A 3MF that holds no project is refused, and says why.
-        let plain = crate::host::opened("plain.3mf".into(), exported.threemf).err().map(|e| format!("{e:#}")).unwrap();
+        let plain = crate::host::opened("plain.3mf".into(), exported.threemf, None).err().map(|e| format!("{e:#}")).unwrap();
         assert!(plain.contains("opening plain.3mf") && plain.contains("holds no photogen project"), "{plain}");
+    }
+
+    #[test]
+    fn a_print_exported_without_its_pictures_comes_back_when_its_own_photo_and_maps_are_opened() {
+        let (ctx, mut app, calls) = started();
+        frame(&ctx, &mut app, 0.0);
+        let file = photogen_io::picture_png(&crate::pictures::tests::image(60, 45));
+        answer(&calls, crate::host::opened("frog.png".into(), file.clone(), None).unwrap());
+        let depth = DepthMap::new(12, 9, (0..108).map(|i| (i * 601) as f32 / 65535.0).collect()).unwrap();
+        answer(&calls, Event::Depth { path: "depth.png".into(), depth: depth.clone() });
+        let light = crate::pictures::tests::image(1024, 768);
+        answer(&calls, Event::Shading { path: "light.png".into(), shading: light.clone() });
+        frame(&ctx, &mut app, 0.05);
+        app.settings_mut().dither = 0.4;
+        let job = job_after(&ctx, &mut app, &calls, 1.0);
+        let result = planned(&job);
+        answer(&calls, result);
+        frame(&ctx, &mut app, 1.6);
+
+        // Asked to leave the pictures out, which is remembered.
+        app.set_leave_out_pictures(true);
+        assert!(app.remembered().leave_out_pictures);
+        app.export(Some("lean.3mf".into()));
+        assert_eq!(calls.borrow().export_pictures, [false]);
+        let project = calls.borrow().export_projects.last().cloned().flatten().unwrap();
+        let outcome = app.outcome().unwrap();
+        let exported = outcome.planned.as_ref().unwrap().export(&outcome.set, "frog", false).unwrap();
+        let request = |pictures: bool| ExportRequest {
+            ticket: 0,
+            planned: None,
+            set: outcome.set.clone(),
+            title: "frog".into(),
+            framed: false,
+            project: Some(project.clone()),
+            pictures,
+        };
+        let lean = request(false).with_project(exported.threemf.clone()).unwrap();
+        assert!(lean.len() < request(true).with_project(exported.threemf.clone()).unwrap().len());
+        assert_eq!(
+            pictures_of(&project),
+            ["the photo (frog.png)", "the depth map (depth.png)", "the shading map (light.png)"]
+        );
+
+        // Opened on another screen, it waits for its photo, the screen as
+        // it was; another photo is opened by itself and ends the wait.
+        let (ctx, mut app, calls) = started();
+        frame(&ctx, &mut app, 0.0);
+        let said = |app: &App| app.messages.last().unwrap().1.clone();
+        answer(&calls, crate::host::opened("lean.3mf".into(), lean.clone(), None).unwrap());
+        frame(&ctx, &mut app, 0.05);
+        assert_eq!(said(&app), "lean.3mf was exported without its photo: open frog.png (60 x 45 px) to carry on with this print");
+        assert_eq!(app.image.as_ref().unwrap().0, PathBuf::from("frog.jpg"));
+        let other = photogen_io::picture_png(&crate::pictures::tests::image(64, 48));
+        answer(&calls, crate::host::opened("other.png".into(), other, None).unwrap());
+        frame(&ctx, &mut app, 0.1);
+        assert!(said(&app).starts_with("other.png is not the photo lean.3mf was planned from, which is frog.png (60 x 45 px)"), "{}", said(&app));
+        assert!(app.waiting.is_none() && app.image.as_ref().unwrap().0 == Path::new("other.png"));
+        assert_eq!(app.settings.dither, Settings::default().dither);
+
+        // Opened again and given its photo, under whatever name: the print
+        // is back, but for the maps the file only names.
+        answer(&calls, crate::host::opened("lean.3mf".into(), lean, None).unwrap());
+        answer(&calls, crate::host::opened("elsewhere/renamed.png".into(), file, None).unwrap());
+        frame(&ctx, &mut app, 0.2);
+        assert_eq!(
+            said(&app),
+            "Opened lean.3mf, which names without holding the depth map depth.png (12 x 9 px) and the shading map light.png (768 x 576 px): \
+             open them to plan this print as it was exported"
+        );
+        assert_eq!(app.image.as_ref().unwrap().0, PathBuf::from("frog.png"));
+        let partial = job_after(&ctx, &mut app, &calls, 1.0);
+        assert_eq!((partial.settings.dither, partial.maps.depth.is_some(), partial.maps.shading.is_some()), (0.4, false, false));
+        assert_eq!((*partial.image == *job.image, &partial.set), (true, &job.set));
+        let result = planned(&partial);
+        answer(&calls, result);
+
+        // Another depth map is said not to be the one; the very maps are
+        // known, and the print is then planned as it was exported.
+        answer(&calls, Event::Depth { path: "wrong.png".into(), depth: DepthMap::new(12, 9, vec![0.5; 108]).unwrap() });
+        frame(&ctx, &mut app, 2.0);
+        assert!(said(&app).starts_with("This is not the depth map lean.3mf was planned with, which is depth.png (12 x 9 px)"), "{}", said(&app));
+        answer(&calls, Event::Depth { path: "depth.png".into(), depth });
+        frame(&ctx, &mut app, 2.1);
+        assert_eq!(said(&app), "This is the depth map lean.3mf was planned with");
+        answer(&calls, Event::Shading { path: "light.png".into(), shading: light });
+        frame(&ctx, &mut app, 2.2);
+        assert_eq!(said(&app), "This is the shading map lean.3mf was planned with");
+        let again = job_after(&ctx, &mut app, &calls, 3.0);
+        assert_eq!((&again.settings, &again.set), (&job.settings, &job.set));
+        assert!(*again.image == *job.image && *again.maps == *job.maps);
+        // A map opened after that is no longer measured against the print.
+        answer(&calls, Event::Depth { path: "wrong.png".into(), depth: DepthMap::new(12, 9, vec![0.5; 108]).unwrap() });
+        frame(&ctx, &mut app, 4.0);
+        assert_eq!(said(&app), "This is the shading map lean.3mf was planned with");
     }
 }

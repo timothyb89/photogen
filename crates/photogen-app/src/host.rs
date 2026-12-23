@@ -18,7 +18,7 @@ use photogen_core::raster::LinearImage;
 use photogen_core::texture::DepthMap;
 use photogen_core::watch::{Stage, Watch};
 pub use photogen_io::levels::SavedLevel;
-pub use photogen_io::project::{Photo, Project};
+pub use photogen_io::project::{Kept, Photo, Project, Reference};
 
 pub use crate::library::LibraryFile;
 use crate::maps::{Made, MapJob, MapKind, ModelState, ModelUse};
@@ -191,23 +191,33 @@ pub fn ended(ticket: u64, result: Result<Outcome, Error>) -> Event {
     }
 }
 
-/// A project read from an exported print, with its photo decoded and a
-/// picture of it small enough to show.
+/// A project read from an exported print, with its photo, where the file
+/// holds it or it was found beside the file, decoded, and a picture of it
+/// small enough to show.
 pub struct Opened {
     pub project: Project,
-    pub image: Arc<LinearImage>,
-    pub preview: ColorImage,
+    pub photo: Option<(Arc<LinearImage>, ColorImage)>,
 }
 
 /// What a file handed over as a photo holds: the photo, or, for a 3MF
 /// exported from here, the project of the print in it. Any other 3MF is
-/// refused with why.
-pub fn opened(path: PathBuf, bytes: Vec<u8>) -> anyhow::Result<Event> {
+/// refused with why. Pictures a project names and does not hold are looked
+/// for in the folder `beside` it, where the host can look there.
+pub fn opened(path: PathBuf, bytes: Vec<u8>, beside: Option<&std::path::Path>) -> anyhow::Result<Event> {
     use anyhow::Context;
     if photogen_io::project::is_3mf(&bytes) {
-        let project = Project::from_3mf(&bytes).with_context(|| format!("opening {}", path.display()))?;
-        let image = project.photo.image().with_context(|| format!("reading the photo in {}", path.display()))?;
-        let opened = Opened { preview: crate::pictures::preview(&image), image: Arc::new(image), project };
+        let mut project = Project::from_3mf(&bytes).with_context(|| format!("opening {}", path.display()))?;
+        if let Some(folder) = beside {
+            project.find_in(folder);
+        }
+        let photo = match project.photo.here() {
+            Some(photo) => {
+                let image = photo.image().with_context(|| format!("reading the photo of {}", path.display()))?;
+                Some((crate::pictures::preview(&image), image))
+            }
+            None => None,
+        };
+        let opened = Opened { photo: photo.map(|(preview, image)| (Arc::new(image), preview)), project };
         return Ok(Event::Project { path, opened: Box::new(opened) });
     }
     let image = photogen_io::image_from_bytes(&bytes).with_context(|| format!("reading image {}", path.display()))?;
@@ -229,6 +239,9 @@ pub struct ExportRequest {
     pub framed: bool,
     /// What the plan was made from, to keep in the file with the model.
     pub project: Option<Arc<Project>>,
+    /// Whether the file keeps the project's pictures (the photo, the depth
+    /// map and the shading map) or only names them.
+    pub pictures: bool,
 }
 
 impl ExportRequest {
@@ -236,7 +249,7 @@ impl ExportRequest {
     /// one.
     pub fn with_project(&self, threemf: Vec<u8>) -> Result<Vec<u8>, String> {
         match &self.project {
-            Some(project) => project.add_to(&threemf).map_err(|e| format!("{e:#}")),
+            Some(project) => project.add_to(&threemf, self.pictures).map_err(|e| format!("{e:#}")),
             None => Ok(threemf),
         }
     }

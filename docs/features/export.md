@@ -9,7 +9,9 @@ in the CLI, the screen and the set-up guide; nothing has been printed on
 another printer yet. An exported 3MF holds what was planned and what it
 was planned from (the photo, its maps, the levels, the filaments and the
 settings), and the app opens it again as that project; three slicers
-read the file as before. Slicer settings in the file are planned.
+read the file as before. An export can leave the photo and its maps out:
+the file then names them, keeps the rest, and comes back as the project
+when those pictures are at hand. Slicer settings in the file are planned.
 **Code:** `export.rs` (`write_3mf`, `write_3mf_parts`, `DESCRIPTION_PATH`), `swaps.rs`, `frame.rs`, `printer.rs` (`Printer`, `Kind`,
 `TEMPLATES`), the printer in `job::Settings`; `photogen_io::project`
 (`Project`, `description_from_3mf`); CLI `--export`, `--frame`,
@@ -79,6 +81,20 @@ and `printers`.
   it to the file the core wrote (`Project::add_to`): the desktop app, the
   browser page and `simulate --export` all do. Nothing in it is dated, so
   the same print still gives the same file.
+  - **Without its pictures.** An export can leave out the photo, the
+    depth map and the shading map (`Project::add_to` with no pictures;
+    "Photo in the file" unticked in the screen, `simulate --export
+    --without-pictures`), for a file to give to someone else. The
+    settings, the filaments, the subject mask and the levels always stay:
+    the masks are small, may exist in no other file, and show nothing the
+    model does not. `project.json` says of every picture, left out or
+    not, what its file was called, its size in pixels and a SHA-256: of
+    the photo's file, and of a map's values as a file of it holds them,
+    whatever kind of file that is. No folder a file lay in is recorded.
+    A project read from such a file takes a picture back only if it is
+    the very one (`take_photo`, `take_depth`, `take_shading`, and
+    `find_in` for a folder holding them under their names); a shading
+    map is also known from the larger picture the screen shrank it from.
   - **Opened again.** The app opens such a 3MF wherever it opens a photo
     ("Open…", a file dropped on the window, the command line): the photo,
     maps, levels, filaments and settings come back as they were
@@ -89,7 +105,9 @@ and `printers`.
     print was planned from (photo, maps, size, each filament with the
     values it then had, levels) and `--out DIR` unpacks it: the photo,
     the maps, `levels.json`, `settings.json` (a settings file) and
-    `filaments.json`.
+    `filaments.json`. Of a file without its pictures it says which it
+    names, with their digests, and `--pictures DIR` takes them from a
+    folder that holds them.
 - **Sheets.** `photogen sheet A.print.json B.print.json ...` lays several
   exported prints out in rows (`--columns`, default 2) as one framed print
   on one base, separated by 2 mm gutters built like the frame's band. The
@@ -179,15 +197,23 @@ and `printers`.
   With a depth map and the subject on a level, at 100 mm, it is 27.4 MB
   (the photo 11.6 MB, the depth map 13.6 MB, the model 1.8 MB); the app
   given that file alone plans it again in 1.9 s and exports the same
-  file, byte for byte.
+  file, byte for byte. Exported without its pictures the same print is
+  2.1 MB; opened from a folder that also holds the photo and the depth
+  map, it exports the first file again, byte for byte.
 
 ## Known limits
 
-- **A print's file holds the photo.** Whoever is given an exported 3MF is
-  given the photo it was planned from, the maps and the filaments'
-  records with it, and the file is larger by them: a large photo or a
-  depth map at the photo's size can be several times the model. No export
-  leaves the project out yet.
+- **A print's file holds the photo unless asked not to.** Whoever is
+  given an exported 3MF is given the photo it was planned from, the maps
+  and the filaments' records with it, and the file is larger by them: a
+  large photo or a depth map at the photo's size can be several times the
+  model. Without its pictures a file still holds the filaments' records,
+  the photo's name, the subject mask and the levels' masks.
+- **A print without its pictures comes back only from the very files.**
+  A photo saved again, or a depth map made again, is another picture
+  unless it comes out value for value the same; whether the depth model
+  gives the same map twice was not tried. A map made here and never
+  saved to a file has no name to be found by.
 - **A print opened again is planned with the library as it is now**, not
   with the filament values kept in the file; the screen says which values
   have changed. The kept values are read by `photogen project` only.
@@ -260,7 +286,10 @@ and `printers`.
 - [x] An exported 3MF keeps the photo, maps, levels, filaments and settings it was planned from, from the app, the browser page and `simulate --export`
 - [x] The app opens an exported 3MF again as the project it holds, and exports the same file from it
 - [x] `photogen project` says what an exported print was planned from and unpacks it
+- [x] An export that leaves the photo, the depth map and the shading map out when asked, keeping the settings, filaments, masks and levels, from the app, the browser page and `simulate --export --without-pictures`
+- [x] A print exported without its pictures put together again from them: found beside its 3MF on the desktop, or the photo opened after it, each taken only if it is the very picture
 - [ ] A print opened again planned, when asked, with the filament values it was exported with in place of the library's
+- [ ] A depth map made again by the model known as the one a print without its pictures was planned with, checked by a run
 - [ ] `simulate` plans an exported print again from its 3MF, and says where the plan differs from the one kept in the file
 - [ ] A project kept before there is a plan to export
 - [ ] The clicks and strokes a mask was picked with kept in a print's project
@@ -280,9 +309,6 @@ and `printers`.
 
 ## Open questions
 
-- Should an export be able to leave the project out, for a file that is
-  to be given to someone else or published? It holds the photo. The
-  user's to say.
 - Which further templates are wanted. Left out for now: the Bambu Lab H2D
   (two nozzles and an AMS, a kind of its own), the A1 mini and the
   Prusa XL with two toolheads.

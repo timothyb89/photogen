@@ -5502,3 +5502,56 @@ since the project began.
 Outputs: `out/project/` (the 180 mm file, unpacked) and
 `out/app/project/` (the two exports and the picture of the second
 screen).
+
+## 2026-12-23: an export that leaves its pictures out, and comes back from them
+
+**The user's decision**, on the entry above: an export may leave out what
+it keeps of the print's making, but keeps it unless asked; the settings
+should always be in the file, for looking into a print later, and ideally
+enough to put the project together again if the original files are at
+hand separately.
+
+**What is built.** "Photo in the file" in the screen's toolbar (ticked
+unless unticked, and remembered) and `simulate --export
+--without-pictures` leave the photo, the depth map and the shading map
+out of the 3MF. The file still holds what was planned, every setting,
+each filament's values, the subject mask and the levels with their
+masks, and names each picture left out by its file's name, its size in
+pixels and a SHA-256 (of the photo's file; of a map's values). A picture
+is taken back only if it is the very one: the desktop looks for each
+beside the 3MF, the screen otherwise waits for the photo to be opened and
+says of each map opened afterwards whether it is the print's, and
+`photogen project --pictures DIR` does the same from the command line.
+
+**Measured** (the print of the entry above: the frog at 100 mm, cropped,
+with its depth map and the subject on a level; the screenshot harness
+with the desktop's own host):
+
+| Export | 3MF |
+|---|---|
+| With its pictures | 27.4 MB |
+| Without them | 2.1 MB: the model 1.8 MB, the level's mask in its levels file 0.08 MB, the subject mask 0.17 MB, the description 0.02 MB, `project.json` under 0.01 MB |
+
+- The file without pictures names the photo (5221 x 3480 px) and the
+  depth map `frog-depth.png` (5221 x 3480 px).
+- A screen started with that file alone, in a folder that also held the
+  photo and the depth map under their names, planned the print and
+  exported the first file, the one with its pictures, byte for byte.
+- In the stand-in test, with nothing beside the file: the screen waits
+  and asks for the photo by name; another photo is opened by itself with
+  a note; the very photo, under another name, brings the print back
+  without its maps; another depth map is said not to be the print's; the
+  very depth map and shading map (the latter from its larger original)
+  are known, and the job then planned equals the job exported.
+- A project written an hour earlier, before pictures could be left out
+  (its layout's first version), still opens: a test reads one.
+
+**Not checked.** Nothing by hand or in a browser, where nothing can be
+looked for beside the file. Whether a depth map made again by the model
+comes out value for value as the one a print was planned with, and so is
+known as it, was not tried. Of the slicers only Snapmaker Orca was asked
+to read the two files of the table (headless, `--info`): each is the
+same manifold solid of 100 x 74.8 x 3.24 mm in 20,738 parts.
+
+Outputs: `out/app/project/` (the exports, `beside/lean.3mf` among them,
+and the picture of the export's window).

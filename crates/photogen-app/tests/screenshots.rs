@@ -1011,8 +1011,41 @@ fn project() {
     let second = export(&mut harness, "second.3mf");
     assert!(second == first, "the print opened again exports as another file ({} and {} bytes)", first.len(), second.len());
     let project = photogen_io::project::Project::from_3mf(&second).unwrap();
-    assert!(*project.photo.bytes == photo, "the photo kept is not the photo's own file");
+    assert!(*project.photo.here().unwrap().bytes == photo, "the photo kept is not the photo's own file");
     println!("the print opened from its 3MF exports the same file, byte for byte; it keeps the photo's own file");
+
+    // Exported without its pictures, into a folder that holds the photo
+    // and the depth map under the names their files had: a third screen
+    // given only that 3MF finds them there, and exports the first file.
+    let beside = dir.join("beside");
+    std::fs::create_dir_all(&beside).unwrap();
+    harness.state_mut().set_leave_out_pictures(true);
+    let lean_path = beside.join("lean.3mf");
+    harness.state_mut().export(Some(lean_path.clone()));
+    // The screen still holds the report of the export before this one.
+    let written = Instant::now();
+    while !lean_path.exists() {
+        assert!(written.elapsed() < Duration::from_secs(120), "the export without pictures was not written");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    harness.run_steps(5);
+    harness.state().export_result().unwrap().expect("exported");
+    let lean = std::fs::read(&lean_path).unwrap();
+    let named = photogen_io::project::Project::from_3mf(&lean).unwrap();
+    let words: Vec<String> = named.left_out().iter().map(|(what, reference)| format!("{what} {}", reference.words())).collect();
+    println!("without its pictures {:.1} MB; it names {}", lean.len() as f64 / 1e6, words.join(", "));
+    save(&mut harness, "project-export-without-pictures");
+    drop(harness);
+    for path in std::iter::once(image.clone()).chain(std::env::var("PHOTOGEN_APP_DEPTH").ok()) {
+        let path = PathBuf::from(path);
+        std::fs::copy(&path, beside.join(path.file_name().unwrap())).unwrap();
+    }
+    let startup = Startup { image: Some(lean_path), calibration: Some(repository().join("calibration.json")), ..Startup::default() };
+    let Screen { mut harness, .. } = screen(startup);
+    wait_for_plan(&mut harness);
+    let third = export(&mut harness, "third.3mf");
+    assert!(third == first, "the print put together from its pictures exports as another file ({} and {} bytes)", first.len(), third.len());
+    println!("opened without its pictures beside the photo and the depth map, it exports the first file, byte for byte");
 }
 
 /// The subject on a level of its own with filaments of its own: the subject

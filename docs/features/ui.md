@@ -23,7 +23,10 @@ that too and found it much improved: clicks on and off the object work
 as expected, and the dimming, the outline and the brush are right
 ([findings](../findings.md), 2026-12-23). A print exported here keeps
 its photo, maps, levels, filaments and settings in its 3MF and opens
-again from it as it was (seen in tests and the screenshot harness).
+again from it as it was; "Photo in the file" unticked leaves the photo
+and its maps out of an export, which then comes back when its photo is
+beside it or opened after it (both seen in tests and the screenshot
+harness).
 It stands
 objects on levels of their own, each made by clicking objects, named and
 given a height in a list that says what the heights cost in tool
@@ -786,6 +789,22 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
     TD, its color, its measured optics, or that it is no longer there
     (`project::changed_since`).
   - A 3MF with no project is refused in the status line with why.
+  - **Without the photo.** "Photo in the file" in the toolbar, ticked
+    unless the user unticks it and remembered between runs, says whether
+    an export keeps the photo, the depth map and the shading map or only
+    names them ([export](export.md)); the export's window then lists what
+    the file names and says to keep those files. Opening such a file, the
+    desktop looks in its folder for each named picture and takes those
+    that are the very ones. If the photo is still missing the print
+    waits, the screen as it was, and the status line asks for the photo
+    by name and size; the next photo opened brings the print back if it
+    is that photo, whatever it is now called, and is otherwise opened by
+    itself with a note saying it is not the one
+    (`App::photo_while_waiting`). A depth map or shading map the file
+    only names is asked for the same way once the print is open, the
+    settings that need it kept meanwhile; each one opened or made is said
+    to be, or not to be, the map the print was planned with
+    (`App::say_if_expected_depth`), until the very one has been.
 - **Between runs** it remembers the library, calibration, filaments,
   settings with the printer among them, the user's own printer, whether
   the statistics are open, the left column's width and the heights of
@@ -822,7 +841,10 @@ again and touches it up (`mend-*.png`). `project` needs a photo, and
 takes its depth map and subject mask if given: it crops, changes
 settings, puts the subject on a level, exports, opens a second screen
 given only that 3MF, exports again and requires the two files to be the
-same, byte for byte (`out/app/project/`). `levels` needs the same as
+same, byte for byte; then exports without the pictures into a folder
+holding the photo and the depth map, opens a third screen on that file
+and requires its export to be the first file again (`out/app/project/`).
+`levels` needs the same as
 `picking`: it makes
 a "leaf" level from two picks and a "frog" level over it, writes the
 list, the tints while picking, the levels picture and the 3D view
@@ -893,7 +915,9 @@ From [findings](../findings.md), 2026-12-09:
   frog with its depth map, its subject on a level, a crop and changed
   settings, exported at 100 mm (27.4 MB); a second screen given only
   that 3MF planned it again in 1.9 s and exported the same file, byte
-  for byte.
+  for byte. Exported without its pictures it is 2.1 MB; a third screen
+  given that file, in a folder holding the photo and the depth map,
+  exported the first file again, byte for byte.
 - Picking the frog's subject by clicking it (2026-12-10, measured with
   other work running on this desktop): the photo is seen 1.0 s after the
   view opens, the model read first; the first click's tint follows 0.16 to
@@ -1241,7 +1265,10 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
   with the library's values as they are now; the values kept in the file
   are only compared with them. Nothing is kept of work that has not been
   exported, and a mask opened this way is a mask alone, without the
-  clicks and strokes it was picked with.
+  clicks and strokes it was picked with. A print exported without its
+  pictures waits for one photo only: another photo ends the wait, and
+  the 3MF must be opened again. In a browser nothing is looked for
+  beside the file, so the photo and maps are always opened by hand.
 - **Picking by clicking.** The user has picked with a mouse, reported
   what was then changed, and tried the changes: answering in turn, the
   picture of what is kept and the brush work as wanted on the desktop
@@ -1388,7 +1415,8 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - [x] The reworked picking (many clicks, the dimmed picture and its outline, the brush) tried by hand on the desktop (2026-12-23: "much improved")
 - [ ] The reworked picking tried in a browser
 - [x] An exported print opened again from its 3MF as it was exported: photo, maps, levels, filaments and settings, with a note of filament values that have changed since
-- [ ] Opening an exported print tried by hand, on the desktop and in a browser
+- [x] "Photo in the file" in the toolbar, remembered, and a print exported without its photo brought back by the photo beside it or opened after it, with each map opened said to be the print's or not
+- [ ] Opening an exported print, with and without its pictures, tried by hand, on the desktop and in a browser
 - [ ] A larger view while picking and painting (zoom), for small objects
 - [x] Objects on levels made in the screen by clicking them: a list with names, heights, order, colors and their cost in tool changes, tinted over the picture, planned and exported as `simulate --level` plans them, saved and opened as one levels file
 - [ ] Objects on levels made by hand with a mouse, on the desktop and in a real browser (the levels file downloaded and uploaded there)

@@ -255,19 +255,23 @@ Made by the user:
 | 2026-12-20 | photogen is licensed MIT OR Apache-2.0, copyright Tim Buckley. The desktop packages' identifier is `industries.cursed.photogen`. |
 | 2026-12-22 | Filament sets printed together are each planned against their own black, so that the ground does not change with a level's filaments; one shared black is kept for the picture of the whole print ("agreed, I think"). |
 | 2026-12-23 | A print is to be traceable to what it was planned from without recalling it: the exported 3MF keeps a snapshot (the photo, maps and settings), and may serve as the project's own file, opened here again, any 3MF not exported here being refused (the user's request and suggestion). |
+| 2026-12-23 | An export may leave its pictures out, but keeps them unless asked; the settings always stay in the file, for looking into a print later, with enough to put the project together again when the original files are at hand. |
 
 Open, waiting on the user:
 
-- Whether an export should be able to leave the project out, for a file
-  given to someone else or published: it holds the photo, the maps and
-  the filaments' records, and is larger by them. The agent's choices in
-  building it, to keep or change: every export keeps its project, with
-  no switch; the photo is kept as its own file, and a depth map at the
-  size it was opened at; the project is opened with the same buttons as
-  a photo; a print opened again is planned with the library's values as
-  they are now, the screen saying which have changed since; nothing is
-  dated, so the same print gives the same file; the clicks and strokes
-  of a picked mask are not kept.
+- Prints that keep their projects: the agent's choices in building
+  them, to keep or change. What "the pictures" are: the photo, the depth
+  map and the shading map; the subject mask and the levels' masks stay
+  in the file either way, being small, sometimes in no other file, and
+  no more than the model shows. A picture left out is known again by a
+  SHA-256 (of the photo's file; of a map's values), with its file's name
+  and size in pixels, and no folder it lay in. The photo is kept as its
+  own file, and a depth map at the size it was opened at. A project is
+  opened with the same buttons as a photo; one without its photo waits
+  for the next photo opened. A print opened again is planned with the
+  library's values as they are now, the screen saying which have changed
+  since. Nothing is dated, so the same print gives the same file. The
+  clicks and strokes of a picked mask are not kept.
 
 - Whether the splits fitted to the thick chart
   (`out/backlit/read/split.json`, 2026-12-20) should go into

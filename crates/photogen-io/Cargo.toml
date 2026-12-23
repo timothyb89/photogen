@@ -17,3 +17,5 @@ serde_json = "1"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 # A print's project, kept in the 3MF beside the model.
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
+# Knowing again a picture that a print's project names and does not hold.
+sha2 = "0.11"

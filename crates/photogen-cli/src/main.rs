@@ -27,7 +27,7 @@ use photogen_core::suggest::{Advice, IMAGINED, PURCHASE_SEEDS, SuggestOptions, W
 use photogen_core::texture;
 use photogen_core::cutout::{BorderHeight, Hang, Part, SubjectMask};
 use photogen_io::levels::{SavedLevel, SavedSet};
-use photogen_io::project::{Photo, Project};
+use photogen_io::project::{Kept, Photo, Project};
 use photogen_io::{load_depth, load_image, load_mask, load_shading, save_depth, save_mask, to_rgb_image, write_3mf_file};
 use photogen_models::{ModelFile, Step};
 use std::sync::Mutex;
@@ -401,6 +401,13 @@ struct SimulateArgs {
     /// beside it for comparing a photo of the print with the plan later
     #[arg(long, value_name = "FILE")]
     export: Option<PathBuf>,
+    /// Leave the photo, the depth map and the shading map out of the
+    /// exported 3MF, for a file to give to someone else: it then names
+    /// them, and keeps the settings, the filaments, the masks and the
+    /// levels. Without this the file keeps them all, and the app opens it
+    /// again by itself
+    #[arg(long, requires = "export")]
+    without_pictures: bool,
     /// Surround the exported print with a dark outline, a light band and a
     /// strip of tool swatches, so that a photo of it can be found, evenly
     /// lit and checked against the preview
@@ -674,6 +681,12 @@ struct ProjectArgs {
     /// its maps, the levels, the settings and the filaments as they were
     #[arg(long, value_name = "DIR")]
     out: Option<PathBuf>,
+    /// A folder to look in for the pictures of a print exported without
+    /// them (`--without-pictures`, or the app's "Photo in the file"
+    /// unticked), by the names their files had; only the very pictures the
+    /// print was planned from are taken
+    #[arg(long, value_name = "DIR")]
+    pictures: Option<PathBuf>,
 }
 
 #[derive(Args)]
@@ -1459,18 +1472,21 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
         // or unpacked by `photogen project`.
         let name = args.image.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let bytes = std::fs::read(&args.image).with_context(|| format!("reading image {}", args.image.display()))?;
+        let file_name = |path: &PathBuf| path.file_name().map(|n| n.to_string_lossy().into_owned());
         let project = Project {
             title: title.clone(),
-            photo: Photo { name, bytes: std::sync::Arc::new(bytes) },
-            depth: maps.depth.clone(),
+            photo: Kept::Here(Photo { name, bytes: std::sync::Arc::new(bytes) }),
+            depth: maps.depth.clone().map(Kept::Here),
+            depth_name: args.depth.as_ref().and_then(file_name),
             mask: maps.keep.clone(),
-            shading: maps.shading.clone(),
+            shading: maps.shading.clone().map(Kept::Here),
+            shading_name: args.shading.as_ref().and_then(file_name),
             levels: kept_levels,
             filaments: set.clone(),
             settings: settings.clone(),
             framed: args.frame,
         };
-        exported.threemf = project.add_to(&exported.threemf)?;
+        exported.threemf = project.add_to(&exported.threemf, !args.without_pictures)?;
         match &exported.sheet {
             // A print that pauses, or uses a level's own filaments, is
             // loaded as its sheet says, not in the order they were given.
@@ -1541,22 +1557,49 @@ fn read_print(path: &Path) -> Result<PrintFile> {
 
 fn project(args: &ProjectArgs) -> Result<()> {
     let bytes = std::fs::read(&args.file).with_context(|| format!("reading {}", args.file.display()))?;
-    let project = Project::from_3mf(&bytes).with_context(|| format!("opening {}", args.file.display()))?;
-    let photo = project.photo.image()?;
+    let mut project = Project::from_3mf(&bytes).with_context(|| format!("opening {}", args.file.display()))?;
+    // Pictures the file names and does not hold, taken from a folder where
+    // they are the very ones.
+    let named: Vec<&str> = project.left_out().into_iter().map(|(what, _)| what).collect();
+    if let Some(folder) = &args.pictures {
+        project.find_in(folder);
+    }
     let settings = &project.settings;
     println!("{}: the print {:?}, exported for the {}", args.file.display(), project.title, settings.printer.name);
-    println!("Photo: {} ({} x {} px, {:.1} MB)", project.photo.name, photo.width, photo.height, project.photo.bytes.len() as f64 / 1e6);
+    let found = |what: &str| if named.contains(&what) { format!(", not in the file; found in {}", args.pictures.as_ref().map_or_else(String::new, |f| f.display().to_string())) } else { String::new() };
+    let megabytes = |bytes: u64| format!("{:.1} MB", bytes as f64 / 1e6);
+    match &project.photo {
+        Kept::Here(photo) => {
+            let (width, height) = photo.size()?;
+            println!("Photo: {} ({width} x {height} px, {}){}", photo.name, megabytes(photo.bytes.len() as u64), found("the photo"));
+        }
+        Kept::Named(r) => println!(
+            "Photo: {}{}, not in the file (SHA-256 {})",
+            r.words(),
+            r.bytes.map(|bytes| format!(", {}", megabytes(bytes))).unwrap_or_default(),
+            r.sha256
+        ),
+    }
     if let Some([left, top, right, bottom]) = settings.crop {
         println!("Crop: {left:.3},{top:.3},{right:.3},{bottom:.3} of the photo");
     }
     let size = |width: usize, height: usize| format!("{width} x {height} px");
-    let maps = [
-        ("a depth map", project.depth.as_ref().map(|d| size(d.width, d.height))),
-        ("a subject mask", project.mask.as_ref().map(|m| size(m.width, m.height))),
-        ("a shading map", project.shading.as_ref().map(|s| size(s.width, s.height))),
-    ];
-    let held: Vec<String> = maps.iter().filter_map(|(what, size)| size.as_ref().map(|size| format!("{what} ({size})"))).collect();
-    println!("Maps: {}", if held.is_empty() { "none".to_string() } else { held.join(", ") });
+    let named_or = |name: &Option<String>| name.as_ref().map(|name| format!("{name}, ")).unwrap_or_default();
+    let mut maps = Vec::new();
+    match &project.depth {
+        Some(Kept::Here(d)) => maps.push(format!("a depth map ({}{}{})", named_or(&project.depth_name), size(d.width, d.height), found("the depth map"))),
+        Some(Kept::Named(r)) => maps.push(format!("a depth map ({}, not in the file, SHA-256 of its values {})", r.words(), r.sha256)),
+        None => {}
+    }
+    if let Some(mask) = &project.mask {
+        maps.push(format!("a subject mask ({})", size(mask.width, mask.height)));
+    }
+    match &project.shading {
+        Some(Kept::Here(s)) => maps.push(format!("a shading map ({}{}{})", named_or(&project.shading_name), size(s.width, s.height), found("the shading map"))),
+        Some(Kept::Named(r)) => maps.push(format!("a shading map ({}, not in the file, SHA-256 of its values {})", r.words(), r.sha256)),
+        None => {}
+    }
+    println!("Maps: {}", if maps.is_empty() { "none".to_string() } else { maps.join(", ") });
     println!(
         "Planned {:?}, {} mm wide, {} mm layers on a {} mm base, pixels of {} mm{}",
         settings.mode,
@@ -1595,6 +1638,15 @@ fn project(args: &ProjectArgs) -> Result<()> {
         None => println!("The file holds no description of what was planned (a print lit from behind has none)"),
     }
 
+    let still: Vec<String> = project.left_out().into_iter().map(|(what, r)| format!("{what} {}", r.words())).collect();
+    if !still.is_empty() {
+        println!(
+            "The file names without holding {}: give --pictures DIR, a folder that holds {}, to take {} from there",
+            still.join(", "),
+            if still.len() == 1 { "it under that name" } else { "them under those names" },
+            if still.len() == 1 { "it" } else { "them" }
+        );
+    }
     let Some(out) = &args.out else {
         println!("Give --out DIR to unpack the photo, the maps, the levels, the settings and the filaments there");
         return Ok(());

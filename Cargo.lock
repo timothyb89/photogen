@@ -3031,6 +3031,7 @@ dependencies = [
  "photogen-core",
  "serde",
  "serde_json",
+ "sha2",
  "zip",
 ]
 
