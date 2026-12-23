@@ -3,6 +3,13 @@
 
 use super::*;
 
+/// What the Image and Settings panels keeps of its own: how the user has arranged it. It is
+/// remembered between runs; a field that should not be is marked
+/// `#[serde(skip)]`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct State {}
+
 impl App {
     /// The buttons in the Settings panel's heading, from the right.
     pub(super) fn settings_actions(&mut self, ui: &mut Ui) {

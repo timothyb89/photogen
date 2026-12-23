@@ -127,6 +127,8 @@ pub struct Remembered {
     pub own_printer: Option<Printer>,
     /// Whether an export leaves the photo and its maps out of the file.
     pub leave_out_pictures: bool,
+    /// How each part of the screen is arranged.
+    pub panels: shell::Panels,
 }
 
 /// The left column's width, in points, until the user drags it.
@@ -327,6 +329,8 @@ pub struct App {
     /// The height of the Filaments panel; until the user drags its edge,
     /// a share of the column.
     filaments_height: Option<f32>,
+    /// What each part of the screen keeps of how it is arranged.
+    panels: shell::Panels,
     /// Whether the middle shows the whole image for choosing the crop.
     cropping: bool,
     crop_drag: Option<CropDrag>,
@@ -461,6 +465,7 @@ impl App {
             filaments_open: !remembered.filaments_folded,
             settings_open: !remembered.settings_folded,
             filaments_height: remembered.filaments_panel_height,
+            panels: remembered.panels.clone(),
             cropping: false,
             crop_drag: None,
             crop_shape: false,
@@ -479,6 +484,7 @@ impl App {
             levels_open: self.dock == Some(Dock::Levels),
             left_width: Some(self.left_width),
             filaments_panel_height: self.filaments_height,
+            panels: self.panels.clone(),
             image_folded: !self.image_open,
             filaments_folded: !self.filaments_open,
             settings_folded: !self.settings_open,

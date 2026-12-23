@@ -18,6 +18,13 @@ const KEPT_HELP: &str = "The 3MF keeps the photo, its maps, the levels, the fila
 const OWN_FRAME_WHEN_REAR_LIT: &str = "A print lit from behind has a dark frame of its own, for its holder's slots to cover";
 const NO_FRAME_FOR_CUTOUT: &str = "A cutout cannot be framed: the frame would be a loose ring around a loose piece";
 
+/// What the toolbar and the status bar keeps of its own: how the user has arranged it. It is
+/// remembered between runs; a field that should not be is marked
+/// `#[serde(skip)]`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct State {}
+
 impl App {
     pub(super) fn status(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {

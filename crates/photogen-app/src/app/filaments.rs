@@ -286,7 +286,17 @@ fn bought_rows(ui: &mut Ui, list: &[Suggested], best: Option<f32>, for_level: bo
     used
 }
 
+/// What the Filaments panel keeps of its own: how the user has arranged it. It is
+/// remembered between runs; a field that should not be is marked
+/// `#[serde(skip)]`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PanelState {}
+
 impl App {
+    /// The buttons in the Filaments panel's heading, from the right.
+    pub(super) fn filaments_actions(&mut self, _ui: &mut Ui) {}
+
     /// The Filaments panel: the library, the calibration and the filaments
     /// to print with.
     pub(super) fn filaments_panel(&mut self, ui: &mut Ui) {

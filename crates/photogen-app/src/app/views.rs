@@ -4,6 +4,13 @@
 use super::*;
 use super::filaments::NextStep;
 
+/// What the middle of the screen keeps of its own: how the user has arranged it. It is
+/// remembered between runs; a field that should not be is marked
+/// `#[serde(skip)]`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct State {}
+
 impl App {
     pub(super) fn pictures_panel(&mut self, ui: &mut Ui) {
         let available: Vec<Picture> = match &self.shown {

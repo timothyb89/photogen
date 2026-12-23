@@ -14,6 +14,21 @@ pub enum Dock {
     Statistics,
 }
 
+/// What each part of the screen keeps of how the user has arranged it,
+/// remembered between runs. Each part's is defined in its own file.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Panels {
+    /// The Image and Settings panels.
+    pub inputs: super::settings::State,
+    /// The Filaments panel.
+    pub filaments: super::filaments::PanelState,
+    /// The two views in the middle.
+    pub views: super::views::State,
+    /// The toolbar and the status bar.
+    pub chrome: super::chrome::State,
+}
+
 /// The least height of the Filaments and Settings panels, in points.
 pub(super) const LEAST_PANEL: f32 = 90.0;
 
@@ -32,7 +47,9 @@ impl App {
             let column = ui.available_height();
             // A few rows, all of them always in view.
             egui::Panel::top("image").frame(frame).resizable(false).show(ui, |ui| {
-                ui::panel::header(ui, "Image", Some(&mut self.image_open), |_| {});
+                let mut open = self.image_open;
+                ui::panel::header(ui, "Image", Some(&mut open), |ui| self.image_actions(ui));
+                self.image_open = open;
                 if self.image_open {
                     ui::panel::fixed(ui, |ui| self.image_panel(ui));
                 }
@@ -47,14 +64,12 @@ impl App {
                         .default_size(height)
                         .size_range(LEAST_PANEL..=most)
                         .show(ui, |ui| {
-                            ui::panel::header(ui, "Filaments", Some(&mut self.filaments_open), |_| {});
+                            self.filaments_header(ui);
                             ui::panel::body(ui, "filaments", |ui| self.filaments_panel(ui));
                         });
                     self.filaments_height = Some(panel.response.rect.height());
                 } else {
-                    egui::Panel::top("filaments folded").frame(frame).resizable(false).show(ui, |ui| {
-                        ui::panel::header(ui, "Filaments", Some(&mut self.filaments_open), |_| {});
-                    });
+                    egui::Panel::top("filaments folded").frame(frame).resizable(false).show(ui, |ui| self.filaments_header(ui));
                 }
                 egui::CentralPanel::no_frame().frame(frame).show(ui, |ui| {
                     self.settings_header(ui);
@@ -63,7 +78,7 @@ impl App {
             } else {
                 egui::Panel::bottom("settings folded").frame(frame).resizable(false).show(ui, |ui| self.settings_header(ui));
                 egui::CentralPanel::no_frame().frame(frame).show(ui, |ui| {
-                    ui::panel::header(ui, "Filaments", Some(&mut self.filaments_open), |_| {});
+                    self.filaments_header(ui);
                     if self.filaments_open {
                         ui::panel::body(ui, "filaments", |ui| self.filaments_panel(ui));
                     }
@@ -71,6 +86,13 @@ impl App {
             }
         });
         self.left_width = left.response.rect.width();
+    }
+
+    /// The Filaments panel's heading, with the panel's own buttons.
+    fn filaments_header(&mut self, ui: &mut Ui) {
+        let mut open = self.filaments_open;
+        ui::panel::header(ui, "Filaments", Some(&mut open), |ui| self.filaments_actions(ui));
+        self.filaments_open = open;
     }
 
     /// The Settings panel's heading, with the buttons that load, save and

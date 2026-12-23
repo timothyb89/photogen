@@ -4,6 +4,9 @@
 use super::*;
 
 impl App {
+    /// The buttons in the Image panel's heading, from the right.
+    pub(super) fn image_actions(&mut self, _ui: &mut Ui) {}
+
     /// The Image panel: the image and its maps.
     pub(super) fn image_panel(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
