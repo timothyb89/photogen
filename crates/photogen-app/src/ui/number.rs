@@ -20,6 +20,7 @@ pub struct NumberField<'a> {
     range: RangeInclusive<f64>,
     suffix: &'a str,
     decimals: usize,
+    fixed: bool,
     step: Option<f64>,
     logarithmic: Option<f64>,
     width: Option<f32>,
@@ -38,6 +39,7 @@ impl<'a> NumberField<'a> {
             range: range.start().to_f64()..=range.end().to_f64(),
             suffix: "",
             decimals: if whole { 0 } else { 2 },
+            fixed: false,
             step: whole.then_some(1.0),
             logarithmic: None,
             width: None,
@@ -53,6 +55,14 @@ impl<'a> NumberField<'a> {
     /// The most decimals shown.
     pub fn decimals(mut self, decimals: usize) -> Self {
         self.decimals = decimals;
+        self
+    }
+
+    /// Always this many decimals, so that a column of values lines up
+    /// ("1.00 mm" and not "1 mm").
+    pub fn fixed_decimals(mut self, decimals: usize) -> Self {
+        self.decimals = decimals;
+        self.fixed = true;
         self
     }
 
@@ -134,6 +144,7 @@ impl Widget for NumberField<'_> {
             .range(low..=high)
             .speed(speed)
             .max_decimals(self.decimals)
+            .min_decimals(if self.fixed { self.decimals } else { 0 })
             .suffix(self.suffix)
             .update_while_editing(false);
         ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
