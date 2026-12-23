@@ -313,9 +313,9 @@ Views
 
 Toolbar, status and messages
 
-- [ ] The toolbar holds commands only; Export's options are in its menu
-- [ ] The status bar has fixed places for plan state, headline and the latest message
-- [ ] What to do next is said in one place
+- [x] The toolbar holds commands only; Export's options are in its menu
+- [x] The status bar has fixed places for plan state, headline and the latest message
+- [x] What to do next is said in one place
 
 Windows and statistics
 

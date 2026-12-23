@@ -143,8 +143,8 @@ impl App {
     /// of what it shows, and close it again.
     pub(super) fn dock_buttons(&mut self, ui: &mut Ui) {
         let buttons = [
-            (Dock::Statistics, "Statistics", "Show the print's size, color error and tool changes"),
-            (Dock::Levels, "Levels", "Show the objects raised to heights of their own"),
+            (Dock::Statistics, "Statistics", "Show the print's size, color error and tool changes."),
+            (Dock::Levels, "Levels", "Show the levels: parts of the picture raised to heights of their own."),
         ];
         for (dock, name, help) in buttons {
             let on = self.dock == Some(dock);

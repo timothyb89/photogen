@@ -44,7 +44,7 @@ impl App {
         let printer = &self.settings.printer;
         let words = format!("Printer: {}", printer.name);
         ui.toggle_value(&mut self.printer_window, words)
-            .on_hover_text(format!("{}. Choose another printer or describe yours", summary(printer)));
+            .on_hover_text(format!("Plan for the {}. Click to choose another printer or describe yours.", summary(printer)));
     }
 
     /// The printer's window.
