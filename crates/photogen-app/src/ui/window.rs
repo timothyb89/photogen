@@ -33,7 +33,10 @@ pub fn footer(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     let rect = ui.available_rect_before_wrap();
     ui.painter().hline(rect.x_range(), rect.top(), Stroke::new(1.0, color::RULE));
     ui.add_space(8.0);
-    ui.with_layout(Layout::right_to_left(Align::Center), add);
+    // One row and no more: a window that is as tall as what it holds must
+    // not have its foot take the height left.
+    let row = egui::vec2(ui.available_width(), super::theme::ROW);
+    ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), add);
 }
 
 /// A few words at the head of a window saying what it is for, in the

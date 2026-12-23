@@ -41,7 +41,8 @@ pub fn icon(ui: &mut Ui, sign: Icon, name: &str) -> Response {
     response.on_hover_text(name)
 }
 
-/// A tool that is taken up and put down: drawn pressed while `on`.
+/// A tool that is taken up and put down, or a view that is shown and
+/// hidden: a button with a face like any other, filled while `on`.
 pub fn tool(ui: &mut Ui, on: bool, text: &str) -> Response {
-    ui.add(Button::selectable(on, text))
+    ui.add(Button::new(text).selected(on))
 }
