@@ -322,7 +322,7 @@ Windows and statistics
 - [ ] Every floating window uses the shared frame, with its buttons at the foot
 - [ ] Lists in windows keep their column headings while they scroll
 - [ ] Paths show as file names, with the full path on hover
-- [ ] Statistics is grouped values under headings, not sentences
+- [x] Statistics is grouped values under headings, not sentences
 
 Wording
 
