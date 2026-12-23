@@ -189,7 +189,7 @@ pub(super) fn note(shared: &Rc<RefCell<Shared>>) -> String {
         None => (threads_wanted(), None),
     };
     match (threads, why) {
-        (1, Some(why)) => format!("In this browser the models run on one thread, three to five times as slowly as on threads: {why}"),
+        (1, Some(why)) => format!("In this browser the models run on one thread, three to five times slower than on several: {why}"),
         (1, None) => "In this browser the models run on one thread".into(),
         (n, _) => format!("In this browser the models run on {n} threads"),
     }
@@ -325,7 +325,7 @@ pub(super) fn see(shared: &Rc<RefCell<Shared>>, ctx: &egui::Context, job: PickJo
 /// the mask `before` if there is one.
 pub(super) fn answer_clicks(shared: &Rc<RefCell<Shared>>, ctx: &egui::Context, ticket: u64, request: u64, clicks: Vec<Click>, before: Option<Vec<f32>>) {
     let sent = (|| {
-        let worker = shared.borrow().models.running.as_ref().map(|r| r.worker.clone()).ok_or("the photo is no longer seen; pick again")?;
+        let worker = shared.borrow().models.running.as_ref().map(|r| r.worker.clone()).ok_or("The model no longer has the photo. Pick again.")?;
         let message = run_message("answer", ticket, None)?;
         set(&message, "request", &(request as f64).into())?;
         let values: Vec<f32> = clicks.iter().flat_map(|c| [c.x, c.y, if c.object { 1.0 } else { 0.0 }]).collect();
@@ -404,7 +404,7 @@ pub(super) fn take_file(shared: &Rc<RefCell<Shared>>, ctx: &egui::Context, model
             };
             match sent.await {
                 Ok(()) => shared.borrow_mut().models.taking.push(model.file_name),
-                Err(e) => deliver(&shared, &ctx, Event::Failed(format!("taking {}: {e}", file.name()))),
+                Err(e) => deliver(&shared, &ctx, Event::Failed(format!("Could not use {}: {e}", file.name()))),
             }
         });
     });
@@ -490,10 +490,10 @@ fn heard(shared: &Rc<RefCell<Shared>>, ctx: &egui::Context, data: JsValue) {
         };
         shared.borrow_mut().models.taking.retain(|&t| t != file.file_name);
         let event = match text(&data, "error") {
-            Some(e) => Event::Failed(format!("{} was not taken: {e}", file.name)),
+            Some(e) => Event::Failed(format!("Could not use {}: {e}", file.name)),
             None => {
                 shared.borrow_mut().models.kept.insert(file.file_name);
-                Event::Note(format!("Checked {} and kept it in this browser", file.name))
+                Event::Note(format!("Checked {} and kept it in this browser.", file.name))
             }
         };
         return deliver(shared, ctx, event);

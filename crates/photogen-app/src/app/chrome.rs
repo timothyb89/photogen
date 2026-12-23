@@ -7,28 +7,28 @@ use crate::library::Target as LibraryTarget;
 use crate::ui::{self, Kind, Section, theme};
 
 /// What the Open button does.
-const OPEN_HELP: &str = "Open a photo to plan a print of it, or a 3MF exported from here to carry on with it. \
+const OPEN_HELP: &str = "Open a photo to plan a print of it, or a 3MF exported from here to continue working on it. \
                          You can also drop either on the window.";
 
 /// What the Export button does.
 const EXPORT_HELP: &str = "Write the 3MF for the slicer, with a preview and a description beside it. \
-                           The 3MF opens here again to carry on with the print.";
+                           The 3MF opens here again to continue working on the print.";
 
 /// Why Export cannot be pressed yet.
-const EXPORT_WAITS: &str = "Wait for the plan of the current settings, then export it.";
+const EXPORT_WAITS: &str = "Wait until the current settings are planned.";
 
 /// What the box that frames an exported print does.
 const FRAME_HELP: &str = "Surround the print with a dark outline, a light band and a swatch of each tool. \
-                          A photo of the print can then be found, checked for even light and compared with the preview.";
+                          photogen can then find a photo of the print, check its lighting and compare it with the preview.";
 
 /// What the box that keeps the photo in an exported file does.
 const PICTURES_HELP: &str = "Keep the photo, its depth map and its shading map in the 3MF, so that it opens here again by itself. \
-                             Untick for a smaller file to share, which names them and opens once the photo is beside it.";
+                             Untick for a smaller file to share. It names them instead, and opens once the photo is beside it.";
 
 /// Why a print lit from behind has no frame, for the disabled frame box.
-const OWN_FRAME_WHEN_REAR_LIT: &str = "Off for a rear-lit print: it has a dark frame of its own, for its holder's slots to cover.";
+const OWN_FRAME_WHEN_REAR_LIT: &str = "Off for a rear-lit print, which has its own dark frame for the holder's slots to cover.";
 /// Why a cutout has no frame, for the disabled frame box.
-const NO_FRAME_FOR_CUTOUT: &str = "Off for a cutout: the frame would be a loose ring around a loose piece.";
+const NO_FRAME_FOR_CUTOUT: &str = "Off for a cutout, where the frame would be a loose ring around a loose piece.";
 
 /// The next step once a plan of the current settings is shown.
 const EXPORT_NEXT: &str = "Next: Export…";
@@ -101,7 +101,7 @@ impl App {
     /// step where the user has one to take, otherwise the reason itself.
     fn cannot_plan(&self, reason: String) -> PlanState {
         if self.image.is_none() {
-            return PlanState::Next("Next: open an image with Open…, or drop one on the window".into(), None);
+            return PlanState::Next("Next: open a photo with Open…, or drop one on the window.".into(), None);
         }
         if self.library.is_none() {
             if self.library_error.is_some() {
@@ -109,12 +109,12 @@ impl App {
             }
             if self.no_library {
                 let guide = matches!(self.library_target(), LibraryTarget::Start { .. });
-                return PlanState::Next("Next: choose your filaments, or add your own on the left".into(), guide.then_some(NextStep::SetUp));
+                return PlanState::Next("Next: choose your filaments, or add your own on the left.".into(), guide.then_some(NextStep::SetUp));
             }
             return PlanState::Cannot(Kind::Note, reason);
         }
         if self.choice.chosen.is_empty() {
-            let words = format!("Next: choose up to {} filaments on the left", self.settings.printer.filaments);
+            let words = format!("Next: tick up to {} filaments on the left.", self.settings.printer.filaments);
             return PlanState::Next(words, Some(NextStep::Suggest));
         }
         PlanState::Cannot(Kind::Error, reason)
@@ -211,7 +211,7 @@ impl App {
                 if let Some(step) = step {
                     let (name, help) = match step {
                         NextStep::SetUp => ("Choose filaments…", "Make your library from HueForge's or Polymaker's list of filaments."),
-                        NextStep::Suggest => ("Suggest…", "Rank sets of your filaments by how closely they print this image."),
+                        NextStep::Suggest => ("Suggest…", "Rank sets of your filaments by how closely they print this photo."),
                         NextStep::OpenImage => ("Open…", OPEN_HELP),
                     };
                     let take = ui.add_enabled(self.saving.is_none(), egui::Button::new(name)).on_hover_text(help);
@@ -229,13 +229,13 @@ impl App {
                 notice_line(ui, *kind, reason);
             }
             PlanState::Failed(error) => {
-                notice_line(ui, Kind::Error, &format!("Cannot plan this: {error}"));
+                notice_line(ui, Kind::Error, &format!("Cannot plan this print: {error}"));
             }
             PlanState::Held => {
                 ui.add(egui::Label::new("Stopped. Change any setting to plan again.").truncate());
             }
             PlanState::Settling => {
-                ui.add(egui::Label::new("Waiting for the controls to settle…").truncate());
+                ui.add(egui::Label::new("Waiting for the settings to settle…").truncate());
             }
             PlanState::Planned { seconds, .. } => {
                 ui.label(format!("Planned in {seconds:.1} s"));
@@ -268,7 +268,7 @@ impl App {
             let crop = ui
                 .add_enabled_ui(self.image.is_some(), |ui| ui::button::tool(ui, self.cropping, "Crop"))
                 .inner
-                .on_hover_text("Drag a rectangle over the image to choose the part to print.");
+                .on_hover_text("Drag a rectangle over the photo to choose the part to print.");
             if crop.clicked() {
                 self.set_cropping(!self.cropping);
             }
@@ -426,12 +426,12 @@ fn exported_report(ui: &mut Ui, e: &Exported, holder: &str) {
         Section::new("export kept", "The 3MF keeps").show(ui, |ui| {
             if e.slicing.left_out.is_empty() {
                 ui::notice(ui, Kind::Note, "The photo, its maps, the levels, the filaments with their values as they are now and every setting.");
-                ui::notice(ui, Kind::Note, "Open it here again to carry on with this print or to see what it was made from.");
+                ui::notice(ui, Kind::Note, "Open it here again to continue this print or to see what it was made from.");
                 ui::notice(ui, Kind::Note, "Anyone given the file is given the photo with it.");
             } else {
                 ui::notice(ui, Kind::Note, "Every setting, the filaments with their values as they are now, the masks and the levels.");
                 let named = format!(
-                    "It names {} without holding them. Keep those files to carry on: opened here again, it takes them from beside it or asks for the photo.",
+                    "It names {} but does not hold them. Keep those files to continue the print. Opened here again, the 3MF finds them beside it or asks for the photo.",
                     e.slicing.left_out.join(", ")
                 );
                 ui::notice(ui, Kind::Note, &named);
@@ -515,14 +515,14 @@ mod tests {
         // No image: open one.
         let image = app.image.take();
         let state = app.plan_state();
-        assert_eq!(state.next(), Some("Next: open an image with Open…, or drop one on the window"));
+        assert_eq!(state.next(), Some("Next: open a photo with Open…, or drop one on the window."));
         assert!(matches!(state, PlanState::Next(_, None)), "the toolbar's Open… takes this step");
         app.image = image;
 
         // No filaments chosen: choose them, or let Suggest… do it.
         let choice = std::mem::take(&mut app.choice);
         let state = app.plan_state();
-        let words = format!("Next: choose up to {} filaments on the left", app.settings.printer.filaments);
+        let words = format!("Next: tick up to {} filaments on the left.", app.settings.printer.filaments);
         assert_eq!(state.next(), Some(words.as_str()));
         assert!(matches!(state, PlanState::Next(_, Some(NextStep::Suggest))));
         app.choice = choice;

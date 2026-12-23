@@ -271,10 +271,10 @@ impl Worker {
                     (true, _) => Ok(()),
                     // Planning is repeatable: the same request makes the same plan.
                     (false, Some(again)) => self.plan(ticket, again.image, again.maps, again.plan, &mut |_| {}).map(|_| ()),
-                    (false, None) => Err("this plan is no longer kept for exporting; change a setting to plan it again".into()),
+                    (false, None) => Err("The plan is no longer available. Change a setting to plan it again.".into()),
                 };
                 let result = ready.and_then(|()| {
-                    let (_, planned, set) = self.kept.as_ref().ok_or("nothing is planned to export")?;
+                    let (_, planned, set) = self.kept.as_ref().ok_or("Nothing is planned to export.")?;
                     planned.export_file(set, &title, framed).map_err(|e| e.to_string())
                 });
                 reply(Reply::Exported { ticket, result });

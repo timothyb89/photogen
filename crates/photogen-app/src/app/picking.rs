@@ -85,8 +85,8 @@ impl PickWords {
 }
 
 /// What the tools say when hovered.
-const CLICK_HELP: &str = "Click to tell the model what the object is, and what it is not. It answers each click with the whole mask.";
-const BRUSH_HELP: &str = "Paint parts of the photo into the mask or out of it by hand, over the model's answer. Use it where clicks do not get there.";
+const CLICK_HELP: &str = "Click to show the model what the object is and what it is not. It answers each click with the whole mask.";
+const BRUSH_HELP: &str = "Paint parts of the photo into or out of the mask by hand, over the model's answer. Use it where clicks cannot reach.";
 
 /// The width of the brush's size in the view's strip.
 const BRUSH_FIELD: f32 = 76.0;
@@ -336,7 +336,7 @@ impl App {
         };
         if picking.image() != self.loads[0] {
             self.cancel_picking();
-            self.map_said.insert(MapKind::Subject, (false, "Another image was opened, so picking was ended".into()));
+            self.map_said.insert(MapKind::Subject, (false, "Picking ended because another photo was opened.".into()));
             return;
         }
         // A crop changed underneath, but not one still being dragged: the
@@ -406,39 +406,39 @@ impl App {
     /// What the picking view says for `target`.
     fn pick_words(&self, target: Target) -> PickWords {
         let named = |id: u64| self.level_name(id).map(str::to_string);
-        let kept = |whose: &str| format!("What {whose} has is kept. What you pick or paint is added to it, or painted out of it.");
+        let kept = |whose: &str| format!("Everything already in {whose} is kept. What you pick or paint is added to it or removed from it.");
         match target {
             Target::Subject => PickWords {
                 title: "Pick the subject".into(),
                 note: None,
                 what: "the subject",
                 used: "Make this the subject mask, and the print a cutout of it.".into(),
-                cancelled: "Close, leaving the subject mask as it was.",
+                cancelled: "Close without changing the subject mask.",
             },
             Target::Mend => PickWords {
                 title: "Touch up the subject".into(),
                 note: Some(kept("the subject mask")),
                 what: "what to add",
                 used: "Make this the subject mask.".into(),
-                cancelled: "Close, leaving the subject mask as it was.",
+                cancelled: "Close without changing the subject mask.",
             },
             Target::Level(for_level) => {
                 let (title, note, what, used) = match (for_level, named_of(for_level).and_then(named)) {
                     (ForLevel::Replace(_), Some(name)) => (
                         format!("Pick {name} again"),
-                        format!("What you pick takes the place of {name}'s mask."),
+                        format!("What you pick replaces {name}'s mask."),
                         "the object",
-                        format!("Make this {name}'s mask, in place of the one it had."),
+                        format!("Replace {name}'s mask with this one."),
                     ),
                     (ForLevel::Add(_), Some(name)) => (format!("Touch up {name}"), kept(&name), "what to add", format!("Make this {name}'s mask.")),
                     _ => (
                         "Pick a new level".to_string(),
                         "The levels already made are tinted in their colors.".to_string(),
                         "the object",
-                        "Stand this on a level of its own, over the levels already made.".to_string(),
+                        "Make this a new level, over the levels already made.".to_string(),
                     ),
                 };
-                PickWords { title, note: Some(note), what, used, cancelled: "Close, leaving the levels as they were." }
+                PickWords { title, note: Some(note), what, used, cancelled: "Close without changing the levels." }
             }
         }
     }
@@ -458,7 +458,7 @@ impl App {
         let [left, right] = strip(ui, &words.title);
         let ending = in_rect(ui, right, Layout::right_to_left(Align::Center), |ui| {
             let use_why = match picking.using() {
-                true => "Bringing it to the photo's size…".to_string(),
+                true => "Scaling it to the photo's size…".to_string(),
                 false => format!("Click {} and wait for the model's answer, or paint with the brush.", words.what),
             };
             let used = ui.add_enabled(picking.usable(), ui::button::primary("Use")).on_hover_text(&words.used).on_disabled_hover_text(use_why);
@@ -491,7 +491,7 @@ impl App {
             }
             let any = !picking.marks().is_empty() && !picking.using();
             let clear = ui.add_enabled(any, egui::Button::new("Clear"));
-            if clear.on_hover_text("Take away every click and stroke. Undo brings them back.").clicked() {
+            if clear.on_hover_text("Remove every click and stroke. Undo brings them back.").clicked() {
                 asked = Some(Asked::Clear);
             }
         });
@@ -512,7 +512,7 @@ impl App {
                             Some(step) => step_words("MobileSAM", *step),
                             None => ("Starting…".to_string(), None),
                         };
-                        ui.label("Seeing the photo");
+                        ui.label("Preparing the photo");
                         match share {
                             Some(share) => {
                                 let text = format!("{words}, {:.0}%", share * 100.0);
@@ -530,7 +530,7 @@ impl App {
                         }
                         match &picking.sight {
                             Sight::Failed(e) => ui::notice::line(ui, ui::Kind::Error, e),
-                            _ => ui::notice::line(ui, ui::Kind::Note, "Stopped before the photo was seen."),
+                            _ => ui::notice::line(ui, ui::Kind::Note, "Stopped before the photo was ready."),
                         };
                     }
                     Sight::Ready(_) => {
@@ -560,7 +560,7 @@ impl App {
                         ui::notice(ui, ui::Kind::Error, e);
                     }
                     None if tool == PickTool::Click && !picking.clicks().is_empty() && !picking.has_object_click() => {
-                        let words = format!("Click on {} itself too. Points marked \"not\" only say what to leave out.", words.what);
+                        let words = format!("Click on {} itself too. Right-clicks and Shift-clicks only say what to leave out.", words.what);
                         ui::notice(ui, ui::Kind::Next, &words);
                     }
                     None => {}

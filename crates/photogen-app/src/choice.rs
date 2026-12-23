@@ -48,7 +48,7 @@ impl Choice {
             chosen.push(label);
         }
         if chosen.len() > tools {
-            return Err(format!("{} filaments but the printer has {tools} tools", chosen.len()));
+            return Err(format!("{} filaments, but the printer holds {tools}", chosen.len()));
         }
         Ok(Self { chosen, ..Self::default() })
     }

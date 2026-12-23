@@ -143,9 +143,9 @@ fn stored(key: &str) -> Option<String> {
 }
 
 fn store(key: &str, value: &str) -> Result<(), String> {
-    let storage = storage().ok_or("this browser keeps nothing for the page")?;
+    let storage = storage().ok_or("This browser does not let the page keep anything.")?;
     storage.set_item(key, value).map_err(|_| {
-        format!("this browser would not keep {} KB more for the page; its storage may be full", value.len() / 1024)
+        format!("This browser would not keep {} KB more for the page. Its storage may be full.", value.len() / 1024)
     })
 }
 
@@ -175,7 +175,7 @@ fn js_error(value: JsValue) -> String {
 async fn fetch(path: &Path) -> Result<Vec<u8>, String> {
     let url = path.to_string_lossy().replace('\\', "/");
     if url.contains(':') || url.starts_with("//") {
-        return Err(format!("{url} is not a file beside the page, so it is not fetched"));
+        return Err(format!("{url} is not a file beside the page, so it was not fetched."));
     }
     let response = JsFuture::from(window().fetch_with_str(&url)).await.map_err(js_error)?;
     let response: web_sys::Response = response.dyn_into().map_err(js_error)?;
@@ -190,13 +190,13 @@ async fn fetch(path: &Path) -> Result<Vec<u8>, String> {
 /// opened in the page, or else on the page's server.
 async fn read(shared: &Rc<RefCell<Shared>>, path: &Path) -> Result<Vec<u8>, String> {
     if let Some(key) = kept_key(path) {
-        return stored(key).map(String::into_bytes).ok_or_else(|| format!("nothing is kept as {} yet", path.display()));
+        return stored(key).map(String::into_bytes).ok_or_else(|| format!("Nothing is kept as {} yet.", path.display()));
     }
     let opened = shared.borrow().files.get(path).cloned();
     match opened {
         Some(bytes) => Ok(bytes.to_vec()),
         None if path.starts_with(OPENED) => {
-            Err(format!("{} was opened in an earlier visit; open it again", path.display()))
+            Err(format!("{} was opened in an earlier visit. Open it again.", path.display()))
         }
         None => fetch(path).await,
     }
@@ -256,7 +256,7 @@ impl Host for Web {
                         let bytes = js_sys::Uint8Array::new(&buffer).to_vec();
                         opened(&shared, kind, &file.name(), bytes)
                     }
-                    Err(e) => Event::Failed(format!("reading {}: {}", file.name(), js_error(e))),
+                    Err(e) => Event::Failed(format!("Could not read {}: {}", file.name(), js_error(e))),
                 };
                 shared.borrow_mut().events.push(event);
                 ctx.request_repaint();
@@ -272,7 +272,7 @@ impl Host for Web {
             let name = file.path().to_string_lossy().into_owned();
             let event = match file.bytes_async().await {
                 Ok(bytes) => opened(&shared, FileKind::Image, &name, bytes),
-                Err(e) => Event::Failed(format!("reading {name}: {e}")),
+                Err(e) => Event::Failed(format!("Could not read {name}: {e}")),
             };
             shared.borrow_mut().events.push(event);
             ctx.request_repaint();
@@ -327,7 +327,7 @@ impl Host for Web {
             let calibration = match calibration {
                 Some(c) => match read(&shared, &c).await {
                     Ok(bytes) => Some(text(bytes)),
-                    Err(e) => return Some(Event::LibraryFailed(format!("reading calibration: {e}"))),
+                    Err(e) => return Some(Event::LibraryFailed(format!("Could not read the calibration: {e}"))),
                 },
                 None => None,
             };
@@ -352,8 +352,8 @@ impl Host for Web {
     fn save_settings(&mut self, settings: &Settings) {
         let json = serde_json::to_string_pretty(settings).expect("settings are plain data");
         let event = match download("settings.json", json.as_bytes(), "application/json") {
-            Ok(()) => Event::Note("Settings downloaded as settings.json".into()),
-            Err(e) => Event::Failed(format!("downloading settings: {e}")),
+            Ok(()) => Event::Note("Downloaded the settings as settings.json.".into()),
+            Err(e) => Event::Failed(format!("Could not download the settings: {e}")),
         };
         self.shared.borrow_mut().events.push(event);
     }
@@ -380,7 +380,7 @@ impl Host for Web {
 
     fn planning_note(&self) -> Option<String> {
         match &self.shared.borrow().helper.state {
-            State::Unavailable(why) => Some(format!("Planning on the page itself, which holds it while it plans: {why}")),
+            State::Unavailable(why) => Some(format!("Planning runs on the page itself, which freezes while it plans: {why}")),
             _ => None,
         }
     }
@@ -436,7 +436,7 @@ impl Host for Web {
         let shared = self.shared.clone();
         self.spawn(async move {
             let result = match read(&shared, &path).await {
-                Ok(bytes) => Library::read(&text(bytes)).map_err(|e| format!("reading {}: {e}", path.display())),
+                Ok(bytes) => Library::read(&text(bytes)).map_err(|e| format!("Could not read {}: {e}", path.display())),
                 Err(e) => Err(e),
             };
             Some(Event::LibraryRead { path, result })
@@ -468,8 +468,8 @@ impl Host for Web {
 
     fn export_library(&mut self, library: Library) {
         let event = match download("photogen-library.json", library.to_json().as_bytes(), "application/json") {
-            Ok(()) => Event::Note("The library was downloaded as photogen-library.json".into()),
-            Err(e) => Event::Failed(format!("downloading the library: {e}")),
+            Ok(()) => Event::Note("Downloaded the library as photogen-library.json.".into()),
+            Err(e) => Event::Failed(format!("Could not download the library: {e}")),
         };
         self.shared.borrow_mut().events.push(event);
     }
@@ -591,7 +591,7 @@ fn opened(shared: &Rc<RefCell<Shared>>, kind: FileKind, name: &str, bytes: Vec<u
     if kind == FileKind::Calibration {
         return match store(CALIBRATION_KEY, &text(bytes)) {
             Ok(()) => Event::Picked(kind, CALIBRATION.into()),
-            Err(e) => Event::Failed(format!("keeping the calibration: {e}")),
+            Err(e) => Event::Failed(format!("Could not keep the calibration: {e}")),
         };
     }
     let path = Path::new(OPENED).join(name);
@@ -680,7 +680,7 @@ pub fn start() {
         if let Some(loading) = document.get_element_by_id("loading") {
             match started {
                 Ok(()) => loading.remove(),
-                Err(e) => loading.set_text_content(Some(&format!("The screen could not start: {}", js_error(e)))),
+                Err(e) => loading.set_text_content(Some(&format!("photogen could not start: {}", js_error(e)))),
             }
         }
     });

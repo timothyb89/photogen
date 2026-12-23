@@ -133,7 +133,7 @@ impl SuggestJob {
             .filter(|&i| !ask.owned_only || library.filaments[i].owned || required.contains(&i))
             .collect();
         if candidates.is_empty() {
-            return Err("the library has no owned filaments; untick \"Owned only\" to consider all of it".into());
+            return Err("No filament in the library is marked as yours. Untick Owned only to rank all of them.".into());
         }
         let options = SuggestOptions {
             set_size: ask.set_size,

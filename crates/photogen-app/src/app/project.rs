@@ -128,7 +128,7 @@ impl App {
         self.note(
             true,
             format!(
-                "{} is not the photo {} was planned from, which is {wanted}: it is opened by itself. Open the 3MF again to give it its photo",
+                "{} is not {wanted}, the photo {} was planned from, so it was opened on its own. To continue the print, open the 3MF again and then its photo.",
                 file_name(&path),
                 file_name(&from)
             ),
@@ -144,7 +144,7 @@ impl App {
         let Opened { project, photo } = opened;
         let (Some((image, preview)), Kept::Here(_)) = (photo, &project.photo) else {
             let wanted = project.photo.named().map(Reference::words).unwrap_or_default();
-            self.note(false, format!("{} was exported without its photo: open {wanted} to carry on with this print", file_name(&path)));
+            self.note(false, format!("{} was exported without its photo. Open {wanted} to continue this print.", file_name(&path)));
             self.waiting = Some((path, Box::new(project)));
             return;
         };
@@ -192,7 +192,7 @@ impl App {
         self.choice.take_positions(&settings);
         self.positions = None;
         if settings.printer != self.settings.printer {
-            self.note(false, format!("This print was exported for the {}, which is now the printer", settings.printer.name));
+            self.note(false, format!("Switched the printer to the {}, which this print was exported for.", settings.printer.name));
         }
         // The levels are on screen with their masks, which is where the
         // job takes them from.
@@ -206,14 +206,14 @@ impl App {
             .collect();
         self.expected = expected;
         match maps.is_empty() {
-            true => self.note(false, format!("Opened {} as it was exported", file_name(&path))),
+            true => self.note(false, format!("Opened {} as it was exported.", file_name(&path))),
             false => self.note(
                 false,
                 format!(
-                    "Opened {}, which names without holding {}: open {} to plan this print as it was exported",
+                    "Opened {}, which names {} but does not hold {them}. Open {them} to plan this print as it was exported.",
                     file_name(&path),
                     maps.join(" and "),
-                    if maps.len() == 1 { "it" } else { "them" }
+                    them = if maps.len() == 1 { "it" } else { "them" }
                 ),
             ),
         }
@@ -252,8 +252,8 @@ impl App {
     fn say_expected(&self, what: &str, same: bool, wanted: String) -> String {
         let from = &self.expected.from;
         match same {
-            true => format!("This is the {what} {from} was planned with"),
-            false => format!("This is not the {what} {from} was planned with, which is {wanted}: the plan will not be the one exported"),
+            true => format!("This is the {what} {from} was planned with."),
+            false => format!("This is not {wanted}, the {what} {from} was planned with, so the plan will differ from the exported one."),
         }
     }
 
@@ -271,7 +271,7 @@ impl App {
             self.note(
                 false,
                 format!(
-                    "The library's values are not those this print was planned with, and it is planned here with the library's: {}",
+                    "Some filaments in the library have changed since this print was planned, and it is now planned with the library's values: {}.",
                     changed.join("; ")
                 ),
             );
@@ -397,7 +397,7 @@ mod tests {
         assert_eq!((&again.settings, &again.set), (&job.settings, &job.set));
         assert_eq!((&*again.image, &*again.maps), (&*job.image, &*job.maps));
         assert!(app.framed);
-        assert_eq!(app.messages.last().unwrap().1, "Opened frog.3mf as it was exported");
+        assert_eq!(app.messages.last().unwrap().1, "Opened frog.3mf as it was exported.");
         // Exported again, it keeps the photo's own file under its own name.
         let result = planned(&again);
         answer(&calls, result);
@@ -424,7 +424,7 @@ mod tests {
 
         // A 3MF that holds no project is refused, and says why.
         let plain = crate::host::opened("plain.3mf".into(), exported.threemf, None).err().map(|e| format!("{e:#}")).unwrap();
-        assert!(plain.contains("opening plain.3mf") && plain.contains("holds no photogen project"), "{plain}");
+        assert!(plain.contains("Could not open plain.3mf") && plain.contains("holds no photogen project"), "{plain}");
     }
 
     #[test]
@@ -475,12 +475,12 @@ mod tests {
         let said = |app: &App| app.messages.last().unwrap().1.clone();
         answer(&calls, crate::host::opened("lean.3mf".into(), lean.clone(), None).unwrap());
         frame(&ctx, &mut app, 0.05);
-        assert_eq!(said(&app), "lean.3mf was exported without its photo: open frog.png (60 x 45 px) to carry on with this print");
+        assert_eq!(said(&app), "lean.3mf was exported without its photo. Open frog.png (60 x 45 px) to continue this print.");
         assert_eq!(app.image.as_ref().unwrap().0, PathBuf::from("frog.jpg"));
         let other = photogen_io::picture_png(&crate::pictures::tests::image(64, 48));
         answer(&calls, crate::host::opened("other.png".into(), other, None).unwrap());
         frame(&ctx, &mut app, 0.1);
-        assert!(said(&app).starts_with("other.png is not the photo lean.3mf was planned from, which is frog.png (60 x 45 px)"), "{}", said(&app));
+        assert!(said(&app).starts_with("other.png is not frog.png (60 x 45 px), the photo lean.3mf was planned from"), "{}", said(&app));
         assert!(app.waiting.is_none() && app.image.as_ref().unwrap().0 == Path::new("other.png"));
         assert_eq!(app.settings.dither, Settings::default().dither);
 
@@ -491,8 +491,8 @@ mod tests {
         frame(&ctx, &mut app, 0.2);
         assert_eq!(
             said(&app),
-            "Opened lean.3mf, which names without holding the depth map depth.png (12 x 9 px) and the shading map light.png (768 x 576 px): \
-             open them to plan this print as it was exported"
+            "Opened lean.3mf, which names the depth map depth.png (12 x 9 px) and the shading map light.png (768 x 576 px) \
+             but does not hold them. Open them to plan this print as it was exported."
         );
         assert_eq!(app.image.as_ref().unwrap().0, PathBuf::from("frog.png"));
         let partial = job_after(&ctx, &mut app, &calls, 1.0);
@@ -505,19 +505,19 @@ mod tests {
         // known, and the print is then planned as it was exported.
         answer(&calls, Event::Depth { path: "wrong.png".into(), depth: DepthMap::new(12, 9, vec![0.5; 108]).unwrap() });
         frame(&ctx, &mut app, 2.0);
-        assert!(said(&app).starts_with("This is not the depth map lean.3mf was planned with, which is depth.png (12 x 9 px)"), "{}", said(&app));
+        assert!(said(&app).starts_with("This is not depth.png (12 x 9 px), the depth map lean.3mf was planned with"), "{}", said(&app));
         answer(&calls, Event::Depth { path: "depth.png".into(), depth });
         frame(&ctx, &mut app, 2.1);
-        assert_eq!(said(&app), "This is the depth map lean.3mf was planned with");
+        assert_eq!(said(&app), "This is the depth map lean.3mf was planned with.");
         answer(&calls, Event::Shading { path: "light.png".into(), shading: light });
         frame(&ctx, &mut app, 2.2);
-        assert_eq!(said(&app), "This is the shading map lean.3mf was planned with");
+        assert_eq!(said(&app), "This is the shading map lean.3mf was planned with.");
         let again = job_after(&ctx, &mut app, &calls, 3.0);
         assert_eq!((&again.settings, &again.set), (&job.settings, &job.set));
         assert!(*again.image == *job.image && *again.maps == *job.maps);
         // A map opened after that is no longer measured against the print.
         answer(&calls, Event::Depth { path: "wrong.png".into(), depth: DepthMap::new(12, 9, vec![0.5; 108]).unwrap() });
         frame(&ctx, &mut app, 4.0);
-        assert_eq!(said(&app), "This is the shading map lean.3mf was planned with");
+        assert_eq!(said(&app), "This is the shading map lean.3mf was planned with.");
     }
 }

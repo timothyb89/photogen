@@ -103,25 +103,25 @@ impl Picture {
 
     pub fn help(self) -> String {
         match self {
-            Self::Source => "The image as planned: cropped and at the print's resolution".into(),
-            Self::Predicted => "The print as it should look".into(),
-            Self::Shaded => "The print as it should look with its surface lit from the upper left".into(),
-            Self::Errors => format!("Color error against the source: black is none, white is {ERROR_FULL_SCALE} or more"),
-            Self::Measured => "What a calibrated photo of the print should show, for setting beside one".into(),
-            Self::Unlit => "A print made to be lit from behind as it should look with its light off".into(),
-            Self::Height => "How high each pixel stands above the base: white is the tallest".into(),
-            Self::Ramps => "Which filament ramp each pixel of the relief uses".into(),
+            Self::Source => "Show the photo as it is planned, cropped and at the print's resolution.".into(),
+            Self::Predicted => "Show how the finished print should look.".into(),
+            Self::Shaded => "Show how the print should look with its surface lit from the upper left.".into(),
+            Self::Errors => format!("Show how far the print's color is from the photo. Black is a match, white is {ERROR_FULL_SCALE} or more off."),
+            Self::Measured => "Show what a calibrated photo of the print should look like, to compare with one.".into(),
+            Self::Unlit => "Show how the rear-lit print should look with its light off.".into(),
+            Self::Height => "Show how high each pixel stands above the base. White is the tallest.".into(),
+            Self::Ramps => "Show which filament ramp each pixel of the relief uses.".into(),
             Self::Cutout => {
-                "What is printed: the subject as in the image, its border and any loop in their filament; the checkerboard is cut away"
+                "Show what is printed, with the subject's border and any loop in their filament. The checkerboard is cut away."
                     .into()
             }
             Self::Levels => {
-                "Which level each part of the picture stands on, each tinted in its color in the Levels list; the ground is untinted"
+                "Show which level each part of the picture stands on, tinted in its color from the Levels list. The ground is untinted."
                     .into()
             }
-            Self::Layer => "The filament in each cell of one printed layer; the checkerboard is empty".into(),
+            Self::Layer => "Show the filament in each cell of one printed layer. The checkerboard is empty.".into(),
             Self::Solid => {
-                "The print as a solid, tops in their predicted colors and sides in their filaments: drag to turn".into()
+                "Show the print as a solid, with tops in their predicted colors and sides in their filaments. Drag to turn it.".into()
             }
         }
     }

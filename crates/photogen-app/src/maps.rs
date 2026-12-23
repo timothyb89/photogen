@@ -110,7 +110,7 @@ pub fn step_words(name: &str, step: Step) -> (String, Option<f32>) {
         ),
         Step::Loading => (format!("Loading {name}…"), None),
         Step::Running { done, total } => (format!("Running {name}"), Some(done as f32 / total.max(1) as f32)),
-        Step::Finishing => ("Bringing it to the photo's size…".into(), None),
+        Step::Finishing => ("Scaling it to the photo's size…".into(), None),
     }
 }
 

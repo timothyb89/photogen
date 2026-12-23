@@ -62,10 +62,10 @@ pub(super) fn short_name(picture: Picture) -> &'static str {
 /// what it shows.
 fn button_help(picture: Picture) -> String {
     let what = match picture {
-        Picture::Source => "Show the photo as it is planned: cropped, and at the print's resolution.",
+        Picture::Source => "Show the photo as it is planned, cropped and at the print's resolution.",
         Picture::Predicted => "Show how the finished print should look.",
         Picture::Solid => "Show the print as a solid. Drag to turn it and see its heights from any side.",
-        Picture::Layer => "Show the filament printed in each cell of one layer, from the base up.",
+        Picture::Layer => "Show the filament in each cell of one printed layer, from the base up.",
         Picture::Errors => {
             return format!(
                 "{}. Show how far the print's color is from the photo. Black is a match, white is {} or more off.",
@@ -304,8 +304,8 @@ impl App {
             None if self.shown.is_none() => self.next_step_pane(ui, pane, picture == Picture::Source),
             None => {
                 let text = match picture {
-                    Picture::Source => "No image".to_string(),
-                    other => format!("This print has no {} picture", other.name().to_lowercase()),
+                    Picture::Source => "No photo".to_string(),
+                    other => format!("This print has no {} picture.", other.name().to_lowercase()),
                 };
                 painter.text(pane.center(), egui::Align2::CENTER_CENTER, text, FontId::proportional(theme::TEXT), color::WEAK);
             }
@@ -336,12 +336,12 @@ impl App {
     pub(super) fn crop_panel(&mut self, ui: &mut Ui) {
         let [left, right] = strip(ui, "Crop");
         in_rect(ui, left, Layout::left_to_right(Align::Center), |ui| {
-            if ui.button("Whole image").on_hover_text("Print the whole image. Double-clicking the image does the same.").clicked() {
+            if ui.button("Whole photo").on_hover_text("Print the whole photo. Double-clicking the photo does the same.").clicked() {
                 self.crop_drag = None;
                 self.settings.crop = None;
             }
             ui.checkbox(&mut self.crop_shape, "Keep its shape")
-                .on_hover_text("Keep the crop's width to height, and so the print's, while dragging an edge or corner.");
+                .on_hover_text("Keep the proportions of the crop, and so of the print, while you drag an edge or corner.");
         });
         in_rect(ui, right, Layout::right_to_left(Align::Center), |ui| {
             if ui.add(ui::button::primary("Done")).on_hover_text("Go back to the pictures of the plan.").clicked() {
@@ -355,7 +355,7 @@ impl App {
         }
         let area = ui.available_rect_before_wrap();
         let Some(texture) = self.image_preview.clone() else {
-            empty_well(ui, area, "Open an image to crop it.");
+            empty_well(ui, area, "Open a photo to crop it.");
             return;
         };
         let response = ui
@@ -417,7 +417,7 @@ impl App {
     pub(super) fn place_panel(&mut self, ui: &mut Ui) {
         let [left, right] = strip(ui, "Hole or loop");
         in_rect(ui, left, Layout::left_to_right(Align::Center), |ui| {
-            if ui.button("Above the centre").on_hover_text("Put it straight above the subject's centre, so that the piece hangs level.").clicked() {
+            if ui.button("Above the center").on_hover_text("Put it straight above the subject's center, so that the piece hangs level.").clicked() {
                 self.settings.hang_at = None;
             }
         });
@@ -428,7 +428,7 @@ impl App {
         });
         let area = ui.available_rect_before_wrap();
         let Some(texture) = self.image_preview.clone() else {
-            empty_well(ui, area, "Open an image to place a hole or loop on it.");
+            empty_well(ui, area, "Open a photo to place a hole or loop on it.");
             return;
         };
         let response = ui.allocate_rect(area, Sense::click()).accessible_name("Place the hole or loop: click near the outline");
@@ -499,7 +499,7 @@ impl App {
             ui.add(egui::Label::new(RichText::new(text).color(color::WEAK)).wrap());
             ui.add_space(theme::PAD);
             let words = match step {
-                Some(NextStep::OpenImage) => "Open an image…",
+                Some(NextStep::OpenImage) => "Open a photo…",
                 Some(NextStep::SetUp) => "Choose your filaments…",
                 Some(NextStep::Suggest) => "Suggest filaments…",
                 None => return,

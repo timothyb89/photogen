@@ -84,7 +84,7 @@ fn failed(error: anyhow::Error) -> Event {
 /// it, and for a print that pauses, the sheet of its filament changes, as
 /// `photogen simulate --export` does.
 pub fn export(request: &ExportRequest, path: PathBuf) -> anyhow::Result<ExportReport> {
-    let planned = request.planned.as_ref().ok_or_else(|| anyhow::anyhow!("the plan is no longer at hand; plan again"))?;
+    let planned = request.planned.as_ref().ok_or_else(|| anyhow::anyhow!("The plan is no longer available. Change a setting to plan it again."))?;
     let planned = match planned {
         Printed::Usual(planned) => planned,
         // A print lit from behind: its file, and beside it the picture of
@@ -95,7 +95,7 @@ pub fn export(request: &ExportRequest, path: PathBuf) -> anyhow::Result<ExportRe
             let threemf = request.with_project(threemf).map_err(anyhow::Error::msg)?;
             photogen_io::write_3mf_file(&threemf, &path)?;
             let preview = path.with_extension("preview.png");
-            photogen_io::to_rgb_image(&print.lit()).save(&preview).with_context(|| format!("writing {}", preview.display()))?;
+            photogen_io::to_rgb_image(&print.lit()).save(&preview).with_context(|| format!("Could not write {}", preview.display()))?;
             return Ok(ExportReport {
                 size_mm: [volume.width as f64 * volume.pixel_mm, volume.height as f64 * volume.pixel_mm, volume.thickness_mm()],
                 megabytes: threemf.len() as f64 / 1e6,
@@ -232,7 +232,7 @@ pub fn answer(ticket: u64, clicks: &[Click], before: Option<&[f32]>, kept: &Kept
         let kept = kept.lock().expect("a run panicked");
         match (&kept.model, &kept.seen) {
             (Some(model), Some(part)) if part.ticket == ticket => (model.clone(), part.seen.clone()),
-            _ => return Err(photogen_models::Error::Model("the photo is no longer seen; pick again".into())),
+            _ => return Err(photogen_models::Error::Model("The model no longer has the photo. Pick again.".into())),
         }
     };
     model.answer_after(&seen, clicks, before, &photogen_models::unwatched)
@@ -260,24 +260,24 @@ impl Host for Native {
         let dialog = rfd::FileDialog::new();
         let dialog = match kind {
             FileKind::Image => dialog
-                .set_title("Open a photo, or a print exported from here")
-                .add_filter("Photos and exported prints", &["jpg", "jpeg", "png", "webp", "3mf"])
+                .set_title("Open a photo or an exported 3MF")
+                .add_filter("Photos and 3MF files", &["jpg", "jpeg", "png", "webp", "3mf"])
                 .add_filter("Pictures", PICTURES)
-                .add_filter("Exported prints", &["3mf"]),
+                .add_filter("3MF files", &["3mf"]),
             FileKind::Depth => dialog.set_title("Open a depth map").add_filter("Pictures", PICTURES),
             FileKind::Mask => dialog.set_title("Open a subject mask").add_filter("Pictures", PICTURES),
             FileKind::Shading => dialog.set_title("Open a shading map").add_filter("Pictures", PICTURES),
             FileKind::Library => dialog.set_title("Open a filament library").add_filter("JSON", &["json"]),
             FileKind::ImportLibrary => {
-                dialog.set_title("Bring filaments in from a library: HueForge's or photogen's").add_filter("JSON", &["json"])
+                dialog.set_title("Import filaments from a HueForge or photogen library").add_filter("JSON", &["json"])
             }
             FileKind::ChooseFrom => {
-                dialog.set_title("Choose filaments from a library: HueForge's or photogen's").add_filter("JSON", &["json"])
+                dialog.set_title("Choose filaments from a HueForge or photogen library").add_filter("JSON", &["json"])
             }
             FileKind::Calibration => dialog.set_title("Open a calibration").add_filter("JSON", &["json"]),
             FileKind::Settings => dialog.set_title("Load settings").add_filter("JSON", &["json"]),
             FileKind::Levels => dialog
-                .set_title("Open levels, or one object's mask as a level")
+                .set_title("Open levels, or a mask to add as a level")
                 .add_filter("Levels or a mask", &["json", "jpg", "jpeg", "png", "webp"]),
         };
         if let Some(path) = dialog.pick_file() {
@@ -288,7 +288,7 @@ impl Host for Native {
     fn load_image(&mut self, path: PathBuf) {
         self.spawn(move || {
             use anyhow::Context;
-            let bytes = std::fs::read(&path).with_context(|| format!("reading {}", path.display()));
+            let bytes = std::fs::read(&path).with_context(|| format!("Could not read {}", path.display()));
             // A print exported without its pictures finds them beside it.
             let beside = path.parent().map(std::path::Path::to_path_buf);
             bytes.and_then(|bytes| crate::host::opened(path, bytes, beside.as_deref())).unwrap_or_else(failed)
@@ -367,7 +367,7 @@ impl Host for Native {
 
     fn export_library(&mut self, library: Library) {
         let Some(path) = rfd::FileDialog::new()
-            .set_title("Write a copy of the filament library")
+            .set_title("Export a copy of the filament library")
             .add_filter("JSON", &["json"])
             .set_file_name("photogen-library.json")
             .save_file()
@@ -375,7 +375,7 @@ impl Host for Native {
             return;
         };
         self.spawn(move || match photogen_io::save_library(&library, &path) {
-            Ok(()) => Event::Note(format!("Wrote the library to {}", path.display())),
+            Ok(()) => Event::Note(format!("Exported the library to {}.", path.display())),
             Err(e) => failed(e),
         });
     }
@@ -537,8 +537,8 @@ impl Host for Native {
         };
         let json = serde_json::to_string_pretty(settings).expect("settings are plain data");
         let event = match std::fs::write(&path, json) {
-            Ok(()) => Event::Note(format!("Saved settings to {}", path.display())),
-            Err(e) => Event::Failed(format!("writing {}: {e}", path.display())),
+            Ok(()) => Event::Note(format!("Saved the settings to {}.", path.display())),
+            Err(e) => Event::Failed(format!("Could not write {}: {e}", path.display())),
         };
         let _ = self.send.send(event);
     }
@@ -702,7 +702,7 @@ pub fn hear<R: std::io::Read>(meter: &mut Meter<R>, stopped: &dyn Fn() -> bool, 
     while !stopped() {
         let received = match meter.receive() {
             Ok(Some(received)) => received,
-            Ok(None) => return Some("the port closed; was the meter unplugged?".into()),
+            Ok(None) => return Some("the port closed (was the meter unplugged?)".into()),
             Err(e) => return Some(e.to_string()),
         };
         for heard in received.heard {
@@ -784,7 +784,7 @@ mod tests {
         let mut meter = Meter::new(Chunks(chunks.iter().map(|c| c.as_bytes().to_vec()).collect()));
         let told = RefCell::new(Vec::new());
         let why = hear(&mut meter, &|| false, &|news| told.borrow_mut().push(news));
-        assert_eq!(why.as_deref(), Some("the port closed; was the meter unplugged?"));
+        assert_eq!(why.as_deref(), Some("the port closed (was the meter unplugged?)"));
         let told = told.into_inner();
         assert_eq!(told.len(), 2, "{told:?}");
         let MeterNews::Reading(reading) = &told[0] else { panic!("{told:?}") };

@@ -170,9 +170,9 @@ const LEAD: &str = "Plans use as many filaments as the printer holds without a m
 
 const START_HELP: &str = "Fill in a printer as its maker specifies it, or the one you described before.";
 const KIND_HELP: &str = "Choose how the printer goes from one filament to the next. It decides what each change costs.";
-const TOOLCHANGER_HELP: &str = "Each filament has a toolhead of its own, as on the Snapmaker U1 or the Prusa XL.";
+const TOOLCHANGER_HELP: &str = "Each filament has its own toolhead, as on the Snapmaker U1 or the Prusa XL.";
 const FED_HELP: &str = "One nozzle is fed by a filament changer, such as an AMS. Each change pulls one filament back and purges the nozzle with the next.";
-const HELD_HELP: &str = "Set how many filaments the printer holds without a manual swap: one a toolhead, or the slots of its filament changers.";
+const HELD_HELP: &str = "Set how many filaments the printer holds without a manual swap. That is one per toolhead, or the slots of its filament changers.";
 const BED_HELP: &str = "Set the printable area, width by depth. A print larger than this is not planned.";
 const NOZZLE_HELP: &str = "Set the nozzle's diameter. It is the narrowest line printed, and a printed pixel's size unless Pixel size is set.";
 

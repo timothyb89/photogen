@@ -34,31 +34,31 @@ pub(super) struct Making {
 }
 
 /// What finding the subject does, for its button.
-const FIND_HELP: &str = "Find the subject with a model run on this machine, in about half a minute. \
-    It looks within the crop, so crop close to the subject for a cleaner mask";
+const FIND_HELP: &str = "Find the subject with a model that runs on this machine, in about half a minute. \
+    It looks only within the crop, so crop close to the subject for a cleaner mask.";
 
-const PICK_HELP: &str = "Pick the subject by clicking it: click to take a part in, right-click or Shift-click to leave one out, \
-    and paint by hand with the brush. It looks within the crop if one is set, and is slower in a browser";
+const PICK_HELP: &str = "Pick the subject by clicking it. Click to add a part, right-click or Shift-click to leave one out, \
+    or paint with the brush. It works within the crop if one is set, and runs slower in a browser.";
 
-const PICK_KEPT_HELP: &str = "Go on from the clicks and strokes this mask was picked with. ";
+const PICK_KEPT_HELP: &str = "Continue from the clicks and strokes this mask was picked with. ";
 
-const MEND_HELP: &str = "Add to the mask by picking another part, or paint parts in or out with the brush";
+const MEND_HELP: &str = "Add to the mask by picking another part, or paint parts in or out with the brush.";
 
 /// What a shading map is for and where one comes from, for its row.
-const SHADING_HELP: &str = "Lift hard shadows, given a picture of the light on the scene, white where fully lit. \
-     Make one with `uv run tools/shading_map.py PHOTO OUT.png`";
+const SHADING_HELP: &str = "Lift hard shadows using a picture of the light on the scene, white where fully lit. \
+     Make one with `uv run tools/shading_map.py PHOTO OUT.png`.";
 
-const MAKE_HELP: &str = "Make a depth map with a model run on this machine, in a few seconds, longer in a browser. \
-    It uses the whole photo, whatever the crop";
+const MAKE_HELP: &str = "Make a depth map with a model that runs on this machine, in a few seconds (longer in a browser). \
+    It uses the whole photo, whatever the crop.";
 
 /// What the depth map's and the subject mask's rows are for.
-const DEPTH_HELP: &str = "Let a flat print's surface rise and fall with the scene. Lighter is nearer";
-const MASK_HELP: &str = "Cut the print to the subject's outline. White is the subject, black the rest";
+const DEPTH_HELP: &str = "Let a flat print's surface rise and fall with the scene. Lighter is nearer.";
+const MASK_HELP: &str = "Cut the print to the subject's outline. White is the subject, black the rest.";
 
 /// A button's help, with the host's remark on how the models run there.
 fn with_note(help: &str, note: &Option<String>) -> String {
     match note {
-        Some(note) => format!("{help}.\n\n{note}."),
+        Some(note) => format!("{help}\n\n{note}."),
         None => help.to_string(),
     }
 }
@@ -223,7 +223,7 @@ impl App {
                 match result {
                     // Made of an image no longer on screen: of no use.
                     Ok(_) if making.image != self.loads[0] => {
-                        self.map_said.insert(kind, (false, format!("The {} was made of another image, so was let go", kind.noun())));
+                        self.map_said.insert(kind, (false, format!("Dropped the {}, which was made from another photo.", kind.noun())));
                     }
                     Ok((made, seconds)) => {
                         self.map_said.insert(kind, (false, format!("Made in {seconds:.0} s")));
@@ -250,7 +250,7 @@ impl App {
                     if let Some(MapSource::Made { saved, .. }) = source {
                         *saved = Some(path.clone());
                     }
-                    self.note(false, format!("Saved the {} to {}", kind.noun(), path.display()));
+                    self.note(false, format!("Saved the {} as {}.", kind.noun(), file_name(&path)));
                 }
                 Err(e) => {
                     self.map_said.insert(kind, (true, capitalize(&e)));
@@ -282,7 +282,7 @@ impl App {
             if name.is_some() {
                 more_menu(ui, "More for the shading map", |ui| {
                     open |= open_button(ui, "Open another…");
-                    clear |= ui.button("Clear").on_hover_text("Plan without the shading map").accessible_name("Clear the shading map").clicked();
+                    clear |= ui.button("Clear").on_hover_text("Plan without the shading map.").accessible_name("Clear the shading map").clicked();
                 });
             } else {
                 open = open_button(ui, "Open…");
@@ -311,9 +311,9 @@ impl App {
         // Why a model cannot be run now, said on hovering over its button.
         let busy = |unavailable: &Option<String>| match (&self.making, &self.image) {
             _ if unavailable.is_some() => capitalize(unavailable.as_deref().unwrap_or_default()),
-            (_, None) => "Open an image first".to_string(),
-            (Some(m), _) => format!("Wait for the {} to be made, or stop it. One model runs at a time", m.kind.noun()),
-            _ if self.picking.is_some() => "Finish picking first. One model runs at a time".to_string(),
+            (_, None) => "Open a photo first.".to_string(),
+            (Some(m), _) => format!("Wait for the {} to be made, or stop it. Only one model runs at a time.", m.kind.noun()),
+            _ if self.picking.is_some() => "Finish picking first. Only one model runs at a time.".to_string(),
             _ => String::new(),
         };
         let unavailable = self.host.why_no_model(ModelUse::Map(kind));
@@ -341,7 +341,7 @@ impl App {
                 let within = if crop.is_some() { ", within the crop" } else { "" };
                 match saved {
                     Some(path) => (Some(file_name(path)), Some(format!("{}{within}, saved to {}", capitalize(made), path.display()))),
-                    None => (Some(made.to_string()), Some(format!("{}{within}. Save it from the row's menu to keep it as a PNG", capitalize(made)))),
+                    None => (Some(made.to_string()), Some(format!("{}{within}. Save it from the row's menu to keep it as a PNG.", capitalize(made)))),
                 }
             }
         };
@@ -404,13 +404,13 @@ impl App {
                         if made
                             && ui
                                 .button("Save…")
-                                .on_hover_text(format!("Save the {noun} as a PNG, to use again or touch up in another program"))
+                                .on_hover_text(format!("Save the {noun} as a PNG to use again or edit in another program."))
                                 .accessible_name(format!("Save the {noun}"))
                                 .clicked()
                         {
                             asked = Some(Asked::Save);
                         }
-                        if ui.button("Clear").on_hover_text(format!("Plan without the {noun}")).accessible_name(format!("Clear the {noun}")).clicked() {
+                        if ui.button("Clear").on_hover_text(format!("Plan without the {noun}.")).accessible_name(format!("Clear the {noun}")).clicked() {
                             asked = Some(Asked::Clear);
                         }
                     });
@@ -526,7 +526,7 @@ impl App {
             for state in &missing {
                 let model = state.model;
                 Section::new(model.file_name, model.name).show(ui, |ui| {
-                    let size = format!("{:.0} MB, under the {} licence", model.size as f64 / 1e6, model.licence);
+                    let size = format!("{:.0} MB, under the {} license", model.size as f64 / 1e6, model.licence);
                     ui::prop::row(ui, "File", "", |ui| ui.add(egui::Label::new(size).truncate()));
                     let url = model.url();
                     ui::file::row(ui, "From", "The address it is fetched from.", Some(&url), Some(&url), "", |ui| {
@@ -541,13 +541,13 @@ impl App {
                             ui::file::row(ui, "Kept at", "Where it is kept for next time.", Some(&file_name(path)), Some(&whole), "", |_| {});
                         }
                         None => {
-                            ui::prop::row(ui, "Kept at", "", |ui| ui::notice::line(ui, Kind::Error, "No folder can be found to keep it in. Set PHOTOGEN_MODELS to one."));
+                            ui::prop::row(ui, "Kept at", "", |ui| ui::notice::line(ui, Kind::Error, "No folder was found to keep it in. Set PHOTOGEN_MODELS to a folder."));
                         }
                     }
                     if takes_files {
                         let help = "Use a copy downloaded from the address above. It is checked before it is kept.";
                         ui::prop::row(ui, "Or", help, |ui| {
-                            let pick = ui.button("Pick the file…").accessible_name(format!("Pick a downloaded copy of {}", model.name));
+                            let pick = ui.button("Choose the file…").accessible_name(format!("Pick a downloaded copy of {}", model.name));
                             if pick.clicked() {
                                 take = Some(model);
                             }
@@ -559,7 +559,7 @@ impl App {
                 if ui.add(ui::button::primary(&format!("Fetch {megabytes:.0} MB and run"))).clicked() {
                     answer = Some(true);
                 }
-                if ui.button("Not now").on_hover_text("Close, and fetch nothing.").clicked() {
+                if ui.button("Not now").on_hover_text("Close without fetching anything.").clicked() {
                     answer = Some(false);
                 }
             });

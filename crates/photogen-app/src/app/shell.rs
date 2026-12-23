@@ -122,8 +122,8 @@ impl App {
             .size_range(300.0..=700.0)
             .show_collapsible(ui, &mut open, |ui| {
                 let tabs = [
-                    (Dock::Levels, "Levels", "Objects raised to heights of their own"),
-                    (Dock::Statistics, "Statistics", "The print's size, color error and tool changes"),
+                    (Dock::Levels, "Levels", "The parts of the picture raised above the rest."),
+                    (Dock::Statistics, "Statistics", "The print's size, color error and tool changes."),
                 ];
                 ui::segmented::tabs(ui, &mut shown, &tabs);
                 match shown {
@@ -144,7 +144,7 @@ impl App {
     pub(super) fn dock_buttons(&mut self, ui: &mut Ui) {
         let buttons = [
             (Dock::Statistics, "Statistics", "Show the print's size, color error and tool changes."),
-            (Dock::Levels, "Levels", "Show the levels: parts of the picture raised to heights of their own."),
+            (Dock::Levels, "Levels", "Show the levels, the parts of the picture raised above the rest."),
         ];
         for (dock, name, help) in buttons {
             let on = self.dock == Some(dock);

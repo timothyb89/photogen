@@ -70,7 +70,7 @@ fn print_section(ui: &mut Ui, f: &Facts) {
             None => value(ui, "Base", "", &format!("{} mm", p.base_mm)),
         }
         if let Some(frame) = p.frame_mm {
-            value(ui, "Frame", "The frame round the picture, for the holder's slots.", &format!("{frame} mm"));
+            value(ui, "Frame", "The frame around the picture, for the holder's slots.", &format!("{frame} mm"));
         }
     });
 }
@@ -90,7 +90,7 @@ fn size_words(f: &Facts) -> String {
 /// can print.
 fn color_section(ui: &mut Ui, r: &Report) {
     let c = &r.facts.color;
-    let help = "How far the print's predicted colors are from the picture's, pixel by pixel. About 2 is just noticeable.";
+    let help = "How far the print's predicted colors are from the photo's, pixel by pixel. About 2 is just noticeable.";
     Section::new("stats color", "Color error").help(help).show(ui, |ui| {
         let figure = |v: f32| format!("{v:.1}");
         let widths: Vec<f32> = [("Mean", 0), ("Median", 1), ("95%", 2), ("Worst", 3)]
@@ -371,7 +371,7 @@ fn levels_section(ui: &mut Ui, f: &Facts) {
                 value(ui, "Lightness", "The darkest and lightest of them, as seen, out of 100.", &format!("{dark:.0} to {light:.0}"));
                 match &set.slab {
                     Some(slab) => {
-                        value(ui, "Slab", "Its own base, under its colors.", &format!("{:.2} mm of {}", slab.mm, set.base));
+                        value(ui, "Slab", "The level's base, under its colors.", &format!("{:.2} mm of {}", slab.mm, set.base));
                         value(ui, "Slab lies on", "What shows through a slab too thin to hide it.", &slab.over);
                         let help = "How light the bare slab looks, as seen, out of 100.";
                         value(ui, "Slab lightness", help, &format!("{:.0}", slab.lightness));
@@ -381,7 +381,7 @@ fn levels_section(ui: &mut Ui, f: &Facts) {
                         );
                         value(ui, "Whole base", &help, &format!("{:.0}", slab.whole));
                     }
-                    None => value(ui, "Base", "It stands on the print's own base.", &set.base),
+                    None => value(ui, "Base", "It stands on the print's base.", &set.base),
                 }
                 if let Some(order) = &set.slab_order {
                     words(ui, "Slab order", "Its filaments in slabs, bottom to top.", &order.join(", "));
@@ -414,7 +414,7 @@ fn level_title(i: usize, name: &str) -> String {
 fn cutout_section(ui: &mut Ui, r: &Report) {
     let Some(c) = &r.facts.cutout else { return };
     Section::new("stats cutout", "Cutout").show(ui, |ui| {
-        value(ui, "Subject", "The subject's share of the image.", &format!("{:.1}%", 100.0 * c.share));
+        value(ui, "Subject", "The subject's share of the photo.", &format!("{:.1}%", 100.0 * c.share));
         value(ui, "Pieces", "The separate pieces it prints as, border included.", &c.pieces.to_string());
         let border = match &c.border_of {
             Some(of) => format!("{} mm of {of}", c.border_mm),
@@ -443,11 +443,11 @@ fn hang_rows(ui: &mut Ui, h: &HangFacts) {
     let opening = if h.kind == Hang::Loop { "Opening" } else { "Hole" };
     value(ui, opening, "Its diameter.", &format!("{:.1} mm", h.hole_mm));
     let at = format!("{:.1}, {:.1} mm", h.at_mm[0], h.at_mm[1]);
-    value(ui, "Centre", "From the piece's left and its top.", &at);
+    value(ui, "Center", "From the piece's left and its top.", &at);
     match h.kind {
         Hang::Hole => value(ui, "Wall", "The narrowest wall between the hole and the outline.", &format!("{:.1} mm", h.wall_mm)),
-        Hang::Loop => value(ui, "Ring", "The width of the ring round the opening.", &format!("{:.1} mm", h.wall_mm)),
-        _ => value(ui, "Tab", "The width of the tab round the hole.", &format!("{:.1} mm", h.wall_mm)),
+        Hang::Loop => value(ui, "Ring", "The width of the ring around the opening.", &format!("{:.1} mm", h.wall_mm)),
+        _ => value(ui, "Tab", "The width of the tab around the hole.", &format!("{:.1} mm", h.wall_mm)),
     }
     if h.kind != Hang::Hole {
         let help = if h.kind == Hang::Loop {
@@ -458,7 +458,7 @@ fn hang_rows(ui: &mut Ui, h: &HangFacts) {
         value(ui, "Stands", &help, &format!("{:.2} mm", h.stands_mm));
     }
     if h.moved {
-        ui::notice(ui, Kind::Note, "There was no room on the line toward the subject's centre, so the hole is at the nearest place with room.");
+        ui::notice(ui, Kind::Note, "There was no room on the line toward the subject's center, so the hole is at the nearest place with room.");
     }
 }
 
@@ -492,7 +492,7 @@ fn relief_section(ui: &mut Ui, f: &Facts) {
             .column(Column::remainder())
             .header(table::HEADING, |mut row| {
                 row.col(|ui| heading_right(ui, "Ramp", "Counted from the bottom."));
-                row.col(|ui| heading_right(ui, "Share", "Its share of the image."));
+                row.col(|ui| heading_right(ui, "Share", "Its share of the photo."));
                 row.col(|ui| heading_right(ui, "Layers", "Its layers up to the tallest column that uses it."));
                 row.col(|ui| heading_apart(ui, "Filaments", "Its filaments bottom to top, in their colors. Hover for the numbers."));
             })

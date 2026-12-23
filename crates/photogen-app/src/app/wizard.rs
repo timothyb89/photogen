@@ -232,7 +232,7 @@ impl App {
             }
             Target::ReadOnly { .. } | Target::Nowhere => {
                 self.wizard.error = Some(
-                    "The library on screen is not one that can be changed here; open your own, or none, to use the guide"
+                    "The guide cannot add to the library on screen. Go back to your library, then open the guide."
                         .into(),
                 );
                 return;
@@ -357,7 +357,7 @@ impl App {
                     );
                 }
             }
-            row_note(ui, Kind::Note, "It is only read. The filaments marked owned in it come ticked.");
+            row_note(ui, Kind::Note, "photogen only reads it. The filaments marked owned in it come ticked.");
             if let Some(path) = chose {
                 self.wizard_choose_file(path);
             }
@@ -493,11 +493,11 @@ impl App {
         }
         let ticked = if untick_shown { self.wizard.entries.iter().filter(|e| e.owned && !e.already).count() } else { ticked };
         ui.add_space(2.0);
-        ui.label(RichText::new(format!("{} shown of {total}, {ticked} ticked", shown.len())).font(theme::small_font()).color(theme::color::WEAK));
+        ui.label(RichText::new(format!("{} of {total} shown, {ticked} ticked", shown.len())).font(theme::small_font()).color(theme::color::WEAK));
 
         let adding = self.wizard.entries.iter().filter(|e| !e.already).count();
         if ticked == 0 && adding > 0 {
-            ui::notice(ui, Kind::Warning, "None is ticked, so nothing is offered for printing until you tick the ones you have, here or later under Manage….");
+            ui::notice(ui, Kind::Warning, "Nothing is ticked. Until you tick the ones you have, here or later under Manage…, no filament is offered for printing.");
         }
         if let Some(e) = &self.wizard.error {
             ui::notice(ui, Kind::Error, e);
@@ -510,7 +510,7 @@ impl App {
             };
             let finish = ui
                 .add_enabled(!busy && adding > 0, ui::button::primary(&words))
-                .on_hover_text("Put every filament offered in the library, the ticked ones marked as yours. Change the ticks later under Manage….");
+                .on_hover_text("Add every filament offered to the library, with the ticked ones marked as yours. You can change the ticks later under Manage… in the Filaments panel.");
             if finish.clicked() {
                 self.wizard_finish();
             }
@@ -538,14 +538,14 @@ impl App {
             "Change which you have, add more, or read them with a TD1S under Manage… in the Filaments panel. The guide is there too.",
         );
         let next = match self.image {
-            None => "Open an image to plan a print of it, or drop one on the window.",
+            None => "Open a photo to plan a print of it, or drop one on the window.",
             Some(_) => "Tick the filaments to print with on the left, or let Suggest… pick them.",
         };
         ui.add_space(theme::PAD / 2.0);
         ui::notice(ui, Kind::Next, next);
         foot(ui, |ui| {
             if self.image.is_none() {
-                if ui.add(ui::button::primary("Open an image…")).clicked() {
+                if ui.add(ui::button::primary("Open a photo…")).clicked() {
                     self.close_wizard();
                     self.host.pick(FileKind::Image);
                 }
@@ -563,7 +563,7 @@ impl App {
 const WIDTH: f32 = 720.0;
 
 /// What a measured filament's mark says when hovered.
-const MEASURED_HELP: &str = "Measured from a printed chart by this project. It plans with those measurements.";
+const MEASURED_HELP: &str = "Measured from a printed chart by this project. Plans use those measurements.";
 
 impl Step {
     /// Where the step stands in the guide, counted from one, and of how many.
@@ -580,10 +580,10 @@ impl Step {
     /// The step's heading.
     fn title(self) -> &'static str {
         match self {
-            Self::Printer => "Which printer you print on",
+            Self::Printer => "Your printer",
             Self::Source => "Where your filaments come from",
-            Self::Owned => "Which of them you have",
-            Self::Done => "Your library is made",
+            Self::Owned => "The filaments you have",
+            Self::Done => "Your library is ready",
         }
     }
 }
@@ -675,7 +675,7 @@ fn guide_table(ui: &mut Ui, entries: &[Entry], shown: &[usize], group_word: &str
                     let response = ui
                         .add_enabled(!e.already, egui::Checkbox::without_text(&mut owned))
                         .on_hover_text("Tick it if you have this filament.")
-                        .on_disabled_hover_text("In your library already, which stays as it is.")
+                        .on_disabled_hover_text("Already in your library. It stays as it is.")
                         .accessible_name(format!("I have {label}"));
                     if response.changed() {
                         ticks.push((label.clone(), owned));

@@ -14,15 +14,15 @@ pub const DEBOUNCE_S: f64 = 0.4;
 /// added to the core does not build here until it is given words.
 pub fn stage_words(stage: Stage) -> &'static str {
     match stage {
-        Stage::Sizing => "bringing the image to the print's size",
+        Stage::Sizing => "scaling the photo to the print's size",
         Stage::Colors => "working out the colors the filaments can print",
-        Stage::Regions => "dividing the image between the ramps",
+        Stage::Regions => "dividing the photo among the ramps",
         Stage::Stacks => "choosing a stack of filaments for every pixel",
         Stage::Heights => "choosing every pixel's height",
-        Stage::Tidying => "tidying away regions too small to print well",
+        Stage::Tidying => "removing regions too small to print well",
         Stage::Texture => "raising the base to follow the depth map",
         Stage::Cutting => "cutting the print to the subject's outline",
-        Stage::Measuring => "predicting the colors and counting the cost",
+        Stage::Measuring => "predicting the colors and counting tool changes",
     }
 }
 

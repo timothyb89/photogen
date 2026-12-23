@@ -26,7 +26,7 @@ struct Present {
 impl App {
     /// The buttons in the Settings panel's heading, from the right.
     pub(super) fn settings_actions(&mut self, ui: &mut Ui) {
-        let defaults = "Reset every setting, as opening the maps would leave it. The filaments chosen, their base and their never-on-top marks stay";
+        let defaults = "Reset every setting to its default for the maps that are open. The chosen filaments, the base and Never on top are kept.";
         if ui::button::quiet(ui, "Defaults").on_hover_text(defaults).clicked() {
             self.settings = Settings::for_printer(self.settings.printer.clone());
             if self.depth.is_some() {
@@ -37,11 +37,11 @@ impl App {
                 self.settings.shading_kept = SHADING_KEPT_WITH_MAP;
             }
         }
-        if ui::button::quiet(ui, "Save…").on_hover_text("Save these settings to a JSON file").clicked() {
+        if ui::button::quiet(ui, "Save…").on_hover_text("Save these settings to a JSON file.").clicked() {
             let settings = self.job_settings();
             self.host.save_settings(&settings);
         }
-        if ui::button::quiet(ui, "Load…").on_hover_text("Load settings from a JSON file").clicked() {
+        if ui::button::quiet(ui, "Load…").on_hover_text("Load settings from a JSON file.").clicked() {
             self.host.pick(FileKind::Settings);
         }
     }
@@ -62,10 +62,10 @@ impl App {
 }
 
 /// What the cutout's switch does, said on its section's heading.
-const CUTOUT_HELP: &str = "Print only the subject, cut to its outline. Nothing else is printed, not even the base";
+const CUTOUT_HELP: &str = "Print only the subject, cut to its outline. Nothing else is printed, not even the base.";
 
 /// What a print lit from behind leaves out, said under its mode.
-const REAR_LIT_NOTE: &str = "Leaves out the depth map, the cutout and levels, and uses the subject mask only to keep lifted shade to the subject. Suggest still ranks filaments as if lit from the front.";
+const REAR_LIT_NOTE: &str = "A rear-lit print ignores the depth map, the cutout and levels, and uses the subject mask only to keep lifted shade on the subject. Suggest… still ranks filaments as lit from the front.";
 
 /// The rows of the Print, Layers and Color sections, and of Texture and
 /// Shading when their maps are open. Rows that do not apply to the mode
@@ -79,64 +79,64 @@ fn settings_controls(ui: &mut Ui, s: &mut Settings, present: Present, cropping: 
 
     Section::new("print", "Print").show(ui, |ui| {
         let modes = [
-            (Mode::Flat, "Flat", "Mix color through a few thin layers on a level top"),
-            (Mode::Relief, "Relief", "Raise each part by its tone, with a ramp of filaments for each region"),
-            (Mode::RearLit, "Rear-lit", "Print for a light panel, judged by the light it lets through. Make the base filament a white"),
+            (Mode::Flat, "Flat", "Mix colors in a few thin layers, with a level top."),
+            (Mode::Relief, "Relief", "Raise each part by its tone, with a ramp of filaments for each region."),
+            (Mode::RearLit, "Rear-lit", "Print for a light panel, judged by the light that comes through it. Use a white base filament."),
         ];
-        prop::choice(ui, "Mode", "Choose how the print carries the picture", &mut s.mode, &modes);
+        prop::choice(ui, "Mode", "Choose how the print shows the picture.", &mut s.mode, &modes);
         if rear {
             prop::note(ui, Kind::Note, REAR_LIT_NOTE);
-            let help = "Fit the print to the width and height of the holder's opening. The picture is trimmed about its middle to that shape";
+            let help = "Fit the print to the width and height of the holder's opening. The picture is trimmed around its center to that shape.";
             prop::row(ui, "Holder opening", help, |ui| {
                 let each = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
                 for (side, name) in s.rear_lit.opening_mm.iter_mut().zip(["width", "height"]) {
                     let mut shown = *side;
                     ui.add(NumberField::new(&mut shown, 10.0..=400.0).suffix(" mm").decimals(1).width(each))
-                        .on_hover_text(format!("The opening's {name}"))
+                        .on_hover_text(format!("The opening's {name}."))
                         .accessible_name(format!("Holder opening {name} in mm"));
                     take(side, shown, &(10.0..=400.0));
                 }
             });
-            let help = "Keep the print within the holder's slot. Its tallest columns and its frame are the whole layers that fit";
+            let help = "Keep the print thin enough for the holder's slot. Its tallest columns and its frame use as many whole layers as fit.";
             number(ui, "Slot thickness", help, &mut s.rear_lit.thickness_mm, 0.6..=5.0, |f| f.suffix(" mm").step(0.02))
                 .accessible_name("Slot thickness in mm");
-            let help = "Put a dark frame round the picture, for the holder's slots to cover";
+            let help = "Add a dark frame around the picture for the holder's slots to cover.";
             number(ui, "Frame", help, &mut s.rear_lit.frame_mm, 0.0..=15.0, |f| f.suffix(" mm").step(0.5).decimals(1))
                 .accessible_name("Frame width in mm");
         } else {
             let bed = s.printer.bed_mm[0];
-            number(ui, "Printed width", "Set the finished print's width", &mut s.width_mm, 10.0..=bed, |f| f.suffix(" mm").decimals(1))
+            number(ui, "Printed width", "Set the width of the finished print. Its height follows the shape of the photo or crop.", &mut s.width_mm, 10.0..=bed, |f| f.suffix(" mm").decimals(1))
                 .accessible_name("Printed width in mm");
         }
         draw_crop = crop_rows(ui, s, cropping);
         let in_force = s.pixel_in_force();
-        let help = "Set the size of one printed pixel. Auto makes it the nozzle's width";
+        let help = "Set the size of one printed pixel. Auto uses the nozzle's diameter.";
         number_auto(ui, "Pixel size", help, &mut s.pixel_mm, in_force, 0.2..=1.2, |f| f.suffix(" mm"));
     });
 
     Section::new("layers", "Layers").show(ui, |ui| {
         if !rear {
             let (name, help) = match flat {
-                true => ("Color layers", "Mix color through this many thin layers above the base"),
-                false => ("Relief layers", "Let the tallest column of the relief be this many layers"),
+                true => ("Color layers", "Mix colors in this many thin layers above the base."),
+                false => ("Relief layers", "Limit the tallest column of the relief to this many layers."),
             };
             let in_force = s.stack_config().color_layers;
             let most = if flat { 12 } else { 60 };
             number_auto(ui, name, help, &mut s.layers, in_force, 1..=most, |f| f);
         }
-        number(ui, "Layer height", "Print each color layer this tall", &mut s.layer_height_mm, 0.04..=0.32, |f| f.suffix(" mm").step(0.01))
+        number(ui, "Layer height", "Print each color layer this tall.", &mut s.layer_height_mm, 0.04..=0.32, |f| f.suffix(" mm").step(0.01))
             .accessible_name("Layer height in mm");
         if rear {
-            let help = "Lay the base filament this thick under every pixel, to hide the lamps and be the picture's white. It is the first layer plus whole layers";
+            let help = "Print this much base filament under every pixel, to hide the lamps and make the picture's white. Set it to the first layer plus whole layers.";
             number(ui, "Base", help, &mut s.rear_lit.base_mm, 0.2..=1.5, |f| f.suffix(" mm").step(0.02))
                 .accessible_name("Base under the picture in mm");
         } else {
-            number(ui, "Base thickness", "Print the base slab under the colors this thick", &mut s.base_thickness_mm, 0.0..=3.0, |f| {
+            number(ui, "Base thickness", "Print the base slab under the colors this thick.", &mut s.base_thickness_mm, 0.0..=3.0, |f| {
                 f.suffix(" mm").step(0.02)
             })
             .accessible_name("Base thickness in mm");
         }
-        let help = "Match the first layer height the slicer will use";
+        let help = "Set this to the first layer height the slicer uses.";
         number(ui, "First layer", help, &mut s.first_layer_mm, 0.08..=0.4, |f| f.suffix(" mm").step(0.01))
             .accessible_name("First layer height in mm");
         if let Some(warning) = photogen_core::job::layer_warning(s) {
@@ -153,57 +153,57 @@ fn settings_controls(ui: &mut Ui, s: &mut Settings, present: Present, cropping: 
 
     Section::new("color", "Color").show(ui, |ui| {
         if !rear {
-            let help = "Squeeze the photo's tones into the range the filaments print, instead of clipping them";
+            let help = "Squeeze the photo's tones into the range the filaments can print, instead of clipping them.";
             prop::toggle(ui, "Fit lightness", help, &mut s.fit_lightness);
         }
         if flat {
-            let help = "Mix neighbouring pixels' colors to suggest tones in between. Higher looks smoother from afar and grainier up close. 0 turns it off";
+            let help = "Mix neighboring pixels' colors to suggest tones in between. Higher looks smoother from a distance and grainier up close. 0 turns it off.";
             number(ui, "Dither", help, &mut s.dither, 0.0..=1.0, |f| f).accessible_name("Dither strength, 0 to 1");
             let orders = [
-                (Order::Free, "Free", "Let any filament go in any layer: the most colors, and the most broken-up layers"),
-                (Order::Slabs, "Slabs", "Give each filament one slab in every pixel, in the one order best for the image"),
+                (Order::Free, "Free", "Let any filament go in any layer. This gives the most colors and the most broken-up layers."),
+                (Order::Slabs, "Slabs", "Give each filament one slab in every pixel, in the single order that suits the photo best."),
             ];
-            prop::choice(ui, "Order", "Choose how filaments may stack within a pixel", &mut s.order, &orders);
+            prop::choice(ui, "Order", "Choose how filaments may stack within a pixel.", &mut s.order, &orders);
         }
         let in_force = s.smoothness_in_force();
         let help = match relief {
-            true => "Accept some color error for fewer, cleaner borders between ramps. 0 turns it off",
-            false => "Accept some color error for cleaner layers, a pixel matching its neighbours. 0 turns it off",
+            true => "Accept some color error for fewer, cleaner borders between ramps. 0 turns it off.",
+            false => "Accept some color error so that neighboring pixels share stacks, for cleaner layers. 0 turns it off.",
         };
         number_auto(ui, "Smoothness", help, &mut s.smoothness, in_force, 0.0..=20.0, |f| f.logarithmic(0.05));
         let in_force = s.min_region_in_force();
-        let help = "Merge specks smaller than this into their surroundings. Higher prints cleaner and loses fine detail. 0 turns it off";
+        let help = "Merge specks smaller than this into their surroundings. Higher prints cleaner and loses fine detail. 0 turns it off.";
         number_auto(ui, "Smallest region", help, &mut s.min_region_mm2, in_force, 0.0..=50.0, |f| f.logarithmic(0.1).suffix(" mm²"));
         if relief {
-            let help = "Divide the image between at most this many filament ramps";
+            let help = "Divide the photo among at most this many filament ramps.";
             number(ui, "Ramps", help, &mut s.ramps, 1..=pictures::RAMP_COLORS.len(), |f| f).accessible_name("Ramps");
-            let help = "Accept some color error to keep a column's height near its neighbours'. 0 turns it off";
+            let help = "Accept some color error to keep each column's height close to its neighbors'. 0 turns it off.";
             number(ui, "Height smoothness", help, &mut s.height_smoothness, 0.0..=5.0, |f| f).accessible_name("Height smoothness");
         }
         if rear {
-            let help = "Charge each layer of height in color error. Higher makes tones from thin color, lower from thick white";
+            let help = "Weigh each extra layer of height against color error. Higher makes tones from thin color, lower from thick white.";
             number(ui, "Height cost", help, &mut s.rear_lit.height_cost, 0.0..=1.0, |f| f).accessible_name("Height cost");
-            let help = "Keep the white under neighbouring pixels even, which stops dark specks. 0 lets every pixel choose alone";
+            let help = "Keep the white under neighboring pixels even, which prevents dark specks. 0 lets each pixel choose alone.";
             number(ui, "Even white", help, &mut s.rear_lit.even_carrier, 0.0..=3.0, |f| f.decimals(1)).accessible_name("Even white");
         }
     });
 
     if flat && present.depth {
         Section::new("texture", "Texture").show(ui, |ui| {
-            let help = "Raise the base under the colors to follow the depth map, the nearest point this far above the farthest. 0 leaves the print level";
+            let help = "Raise the base under the colors to follow the depth map, with the nearest point this far above the farthest. 0 keeps the print level.";
             number(ui, "Height", help, &mut s.texture_mm, 0.0..=8.0, |f| f.suffix(" mm").step(0.02)).accessible_name("Texture height in mm");
             let in_force = s.texture_smoothing_in_force(s.pixel_in_force());
-            let help = "Ease the surface between heights over this width. Auto is one pixel. 0 turns it off";
+            let help = "Smooth the surface between heights over this width. Auto is one pixel. 0 turns it off.";
             number_auto(ui, "Smoothing", help, &mut s.texture_smoothing_mm, in_force, 0.0..=5.0, |f| f.suffix(" mm").step(0.1).decimals(1));
             let unit = if s.texture_step_layers == 1 { " layer" } else { " layers" };
-            let help = "Rise in terraces of this many layers, like stacked paper. 1 follows every layer";
+            let help = "Rise in terraces of this many layers, like stacked paper. 1 follows every layer.";
             number(ui, "Steps", help, &mut s.texture_step_layers, 1..=10, |f| f.suffix(unit)).accessible_name("Texture steps in layers");
             let steep = [
-                (Steep::Slope, "Slope", "Climb a layer at a time, as the depth map gives it. Tall slopes cut the layers into slivers"),
-                (Steep::Cliff, "Cliff", "Make one cliff half way across each steep part, level on either side of it"),
-                (Steep::Edge, "Edge", "Put the cliff along the strongest edge in the picture within each steep part"),
+                (Steep::Slope, "Slope", "Climb one layer at a time, following the depth map. Tall slopes cut the layers into slivers."),
+                (Steep::Cliff, "Cliff", "Make one cliff halfway across each steep part, with level ground on either side."),
+                (Steep::Edge, "Edge", "Put the cliff along the strongest edge of the photo within each steep part."),
             ];
-            let help = "Choose what the surface does where it rises steeply, as between near and far things";
+            let help = "Choose what the surface does where it rises steeply, as between near and far things.";
             prop::choice(ui, "Steep parts", help, &mut s.texture_steep, &steep);
         });
     }
@@ -212,14 +212,14 @@ fn settings_controls(ui: &mut Ui, s: &mut Settings, present: Present, cropping: 
         Section::new("shading", "Shading").show(ui, |ui| {
             let mut percent = (s.shading_kept * 100.0).round();
             let before = percent;
-            let help = "Keep this much of the scene's shading. Less lifts hard shadows that print as dark patches. Near 0% faces turn pale and lose their form";
+            let help = "Keep this much of the scene's shading. Less lifts hard shadows that would print as dark patches. Near 0%, faces turn pale and flat.";
             number(ui, "Shading kept", help, &mut percent, 0.0..=100.0, |f| f.suffix("%").step(5.0).decimals(0));
             if percent != before {
                 s.shading_kept = percent / 100.0;
             }
             if present.mask {
                 let mut subject_only = !s.shade_everywhere;
-                let help = "Lift shade on the subject only, leaving the sky as it is. A shading map calls the sky dark, and lifting it bleaches it";
+                let help = "Lift shade on the subject only. A shading map counts the sky as dark, and lifting shade there bleaches the sky.";
                 if prop::toggle(ui, "Subject only", help, &mut subject_only).changed() {
                     s.shade_everywhere = !subject_only;
                 }
@@ -236,8 +236,8 @@ fn settings_controls(ui: &mut Ui, s: &mut Settings, present: Present, cropping: 
 fn crop_rows(ui: &mut Ui, s: &mut Settings, cropping: bool) -> Option<bool> {
     let search = s.cutout && s.fit_to_subject;
     let (label, help) = match search {
-        true => ("Search area", "Look for the subject only within this part of the image. The print is then cut to the subject found"),
-        false => ("Crop", "Print only part of the image. Draw it on the image, or set its edges as shares of the image's width and height"),
+        true => ("Search area", "Look for the subject only within this part of the photo. The print is then cut to the subject found."),
+        false => ("Crop", "Print only part of the photo. Draw the crop on the photo, or set its edges as fractions of the photo's width and height."),
     };
     let mut draw = None;
     prop::row(ui, label, help, |ui| {
@@ -248,7 +248,7 @@ fn crop_rows(ui: &mut Ui, s: &mut Settings, cropping: bool) -> Option<bool> {
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let button = ui.add(egui::Button::new("Draw").selected(cropping))
-                .on_hover_text("Drag a rectangle over the whole image to set the crop")
+                .on_hover_text("Drag a rectangle over the whole photo to set the crop.")
                 .accessible_name("Draw the crop on the image");
             if button.clicked() {
                 draw = Some(!cropping);
@@ -257,7 +257,7 @@ fn crop_rows(ui: &mut Ui, s: &mut Settings, cropping: bool) -> Option<bool> {
     });
     if let Some(edges) = &mut s.crop {
         for (label, sides) in [("Left, right", [(0, "left"), (2, "right")]), ("Top, bottom", [(1, "top"), (3, "bottom")])] {
-            let help = "Set the crop's edges as shares of the image, from 0 at its left or top to 1 at its right or bottom";
+            let help = "Set the crop's edges as fractions of the photo, from 0 at the left or top to 1 at the right or bottom.";
             prop::row(ui, label, help, |ui| {
                 let each = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
                 for (at, name) in sides {

@@ -6,7 +6,7 @@ use super::*;
 use crate::ui::{self, Kind, prop};
 
 /// What the photo's row is for.
-const PHOTO_HELP: &str = "The photo the print is made from";
+const PHOTO_HELP: &str = "The photo the print is planned from.";
 
 impl App {
     /// The buttons in the Image panel's heading, from the right. Every
@@ -17,7 +17,7 @@ impl App {
     /// subject mask.
     pub(super) fn image_panel(&mut self, ui: &mut Ui) {
         let name = self.image.as_ref().map(|(path, image)| {
-            (file_name(path), format!("{}\n{} × {} px", path.display(), image.width, image.height))
+            (file_name(path), format!("{}\n{} x {} px", path.display(), image.width, image.height))
         });
         let mut open = false;
         ui::file::row(ui, "Photo", PHOTO_HELP, name.as_ref().map(|n| n.0.as_str()), name.as_ref().map(|n| n.1.as_str()), "none", |ui| {
@@ -44,14 +44,14 @@ impl App {
             }
         };
         let s = &mut self.settings;
-        let help = "Crop the print to the subject and its border, so that the printed width is the piece's own";
+        let help = "Crop the print to the subject and its border, so that Printed width sets the width of the piece.";
         prop::toggle(ui, "Size by subject", help, &mut s.fit_to_subject);
-        let help = "Print the outline, and the edges of levels, as curves instead of pixel steps. The pictures here still show the steps";
+        let help = "Print the outline and the edges of levels as smooth curves instead of pixel steps. The pictures here still show the steps.";
         prop::toggle(ui, "Smooth outline", help, &mut s.smooth_outline);
-        let help = "Drop parts of the outline narrower than this, which would not print or would snap off";
+        let help = "Drop parts of the subject narrower than this, since they would not print or would snap off.";
         number(ui, "Narrowest part", help, &mut s.cutout_min_width_mm, 0.0..=5.0, |f| f.suffix(" mm").step(0.1))
             .accessible_name("Narrowest part of the outline kept, in mm");
-        let help = "Put a border of one filament round the subject, as on a sticker. 0 turns it off";
+        let help = "Add a border of one filament around the subject, like a sticker's. 0 turns it off.";
         number(ui, "Border", help, &mut s.border_mm, 0.0..=5.0, |f| f.suffix(" mm").step(0.1)).accessible_name("Border width in mm");
         notes(ui, &[Width::Border]);
 
@@ -60,8 +60,8 @@ impl App {
         // to 0 and back.
         let mut picked = None;
         ui.add_enabled_ui(s.border_mm > 0.0, |ui| {
-            let help = "Choose which of the chosen filaments prints the border. Auto takes the lightest neutral one";
-            let lightest = "Auto: the lightest";
+            let help = "Choose the filament that prints the border. Auto uses the lightest neutral one.";
+            let lightest = "Auto (lightest)";
             let current = self.choice.border().map(str::to_string);
             prop::row(ui, "Border filament", help, |ui| {
                 egui::ComboBox::from_id_salt("border filament")
@@ -81,12 +81,12 @@ impl App {
                     .accessible_name("Border filament");
             });
             let heights = [
-                (BorderHeight::Follow, "Follow", "Rise and fall with the subject beside it, ramping gently where the subject steps"),
-                (BorderHeight::Level, "Level", "Stand at one height all the way round"),
+                (BorderHeight::Follow, "Follow", "Rise and fall with the subject beside it, sloping gently where the subject steps."),
+                (BorderHeight::Level, "Level", "Keep one height all the way around."),
             ];
-            let help = "Choose whether the border of a textured or relief cutout follows the subject's height or stands level";
+            let help = "Choose whether the border of a textured or relief cutout follows the subject's height or stays level.";
             prop::choice(ui, "Border height", help, &mut s.border_height, &heights);
-            let help = "Raise the border by this share of the subject's rise. 1 matches the subject, above 1 stands proud as a lip, 0 as on a level print";
+            let help = "Raise the border by this share of the subject's rise. 1 matches the subject, above 1 makes a lip, and 0 keeps it as on a level print.";
             number(ui, "Border rise", help, &mut s.border_rise, 0.0..=1.5, |f| f.suffix(" ×").step(0.05))
                 .accessible_name("Border rise, as a share of the subject's");
         });
@@ -97,40 +97,40 @@ impl App {
 
         let hangs = [
             (Hang::None, "None", ""),
-            (Hang::Hole, "Hole", "Make a round hole through the piece, base and all, with at least 1.2 mm of the piece round it"),
-            (Hang::Loop, "Loop", "Join a ring of the border's filament to the outline, at least 1.6 mm tall, climbing gently from the piece"),
-            (Hang::Tab, "Tab", "Swell the outline into a rounded tab round a hole, with no neck and no corner"),
+            (Hang::Hole, "Hole", "Make a round hole through the whole piece, with at least 1.2 mm of the piece around it."),
+            (Hang::Loop, "Loop", "Attach a ring of the border's filament to the outline, at least 1.6 mm tall and sloping up gently from the piece."),
+            (Hang::Tab, "Tab", "Extend the outline into a rounded tab around a hole, with no neck or sharp corner."),
         ];
-        prop::choice(ui, "Hang by", "Add something to hang the piece by, as a keychain or an ornament", &mut s.hang, &hangs);
+        prop::choice(ui, "Hang by", "Add a way to hang the piece, as a keychain or an ornament.", &mut s.hang, &hangs);
         if s.hang == Hang::None {
             return;
         }
-        let help = "Set the diameter of the hole, or of the loop's opening";
+        let help = "Set the diameter of the hole, or of the loop's opening.";
         number(ui, "Hole", help, &mut s.hole_mm, 0.4..=8.0, |f| f.suffix(" mm").step(0.1)).accessible_name("Hole diameter in mm");
         notes(ui, &[Width::Hole, Width::HoleWall]);
         match s.hang {
             Hang::Loop => {
-                number(ui, "Loop ring", "Set the width of the loop's ring", &mut s.loop_width_mm, 0.4..=4.0, |f| f.suffix(" mm").step(0.1))
+                number(ui, "Loop ring", "Set the width of the loop's ring.", &mut s.loop_width_mm, 0.4..=4.0, |f| f.suffix(" mm").step(0.1))
                     .accessible_name("Loop ring width in mm");
                 notes(ui, &[Width::LoopRing]);
             }
             Hang::Tab => {
-                number(ui, "Tab width", "Set the tab's width round its hole", &mut s.tab_wall_mm, 0.4..=5.0, |f| f.suffix(" mm").step(0.1))
+                number(ui, "Tab width", "Set the width of the tab around its hole.", &mut s.tab_wall_mm, 0.4..=5.0, |f| f.suffix(" mm").step(0.1))
                     .accessible_name("Tab width round its hole in mm");
                 notes(ui, &[Width::TabWall]);
-                let help = "Round the corners where the tab meets the outline to this radius";
+                let help = "Round the corners where the tab meets the outline to this radius.";
                 number(ui, "Tab fillet", help, &mut s.tab_blend_mm, 0.4..=6.0, |f| f.suffix(" mm").step(0.1))
                     .accessible_name("Tab fillet radius in mm");
                 let mut raised = s.tab_least_mm.is_some();
                 let heights = [
-                    (false, "As border", "Stand as tall as the border beside it"),
-                    (true, "At least", "Stand at least as tall as set here, base included, the border climbing to it gently"),
+                    (false, "As border", "Make the tab as tall as the border beside it."),
+                    (true, "At least", "Make the tab at least as tall as Least height. The border slopes up to it gently."),
                 ];
-                if prop::choice(ui, "Tab height", "Choose how tall the tab stands", &mut raised, &heights) {
+                if prop::choice(ui, "Tab height", "Choose how tall the tab is.", &mut raised, &heights) {
                     s.tab_least_mm = raised.then_some(photogen_core::cutout::LOOP_MIN_HEIGHT_MM);
                 }
                 if let Some(mm) = &mut s.tab_least_mm {
-                    let help = "Raise the tab to at least this height, base included";
+                    let help = "Make the tab at least this tall, base included.";
                     number(ui, "Least height", help, mm, 0.4..=5.0, |f| f.suffix(" mm").step(0.04))
                         .accessible_name("Least tab height, base included, in mm");
                 }
@@ -141,18 +141,18 @@ impl App {
             }
             Hang::Hole | Hang::None => {}
         }
-        prop::row(ui, "Place", "Choose where on the outline the hole, loop or tab goes", |ui| {
+        prop::row(ui, "Place", "Choose where on the outline the hole, loop or tab goes.", |ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if s.hang_at.is_some() && ui.button("Centre").on_hover_text("Hang it straight above the subject's centre").clicked() {
+                if s.hang_at.is_some() && ui.button("Center").on_hover_text("Put it straight above the subject's center.").clicked() {
                     s.hang_at = None;
                 }
                 let on = ui.add(egui::Button::new("On the picture").selected(self.placing))
-                    .on_hover_text("Show the whole image, and click where the piece should hang from");
+                    .on_hover_text("Show the whole photo and click where the piece should hang from.");
                 if on.clicked() {
                     place = Some(!self.placing);
                 }
                 let words = match s.hang_at {
-                    None => "above centre".to_string(),
+                    None => "above center".to_string(),
                     Some([x, y]) => format!("near {:.0}%, {:.0}%", 100.0 * x, 100.0 * y),
                 };
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {

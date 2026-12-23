@@ -197,7 +197,7 @@ fn post_work(helper: &mut Helper, work: &Work) -> Result<(), String> {
                 true => None,
                 false => {
                     let job = helper.recent.iter().find(|j| j.ticket == request.ticket).cloned();
-                    let job = job.ok_or("this plan is no longer at hand; change a setting to plan it again")?;
+                    let job = job.ok_or("The plan is no longer available. Change a setting to plan it again.")?;
                     let (image, maps) = (hold_image(helper, &job.image)?, hold_maps(helper, &job.maps)?);
                     let plan = PlanRequest { set: job.set, settings: job.settings };
                     Some(crossing::encode(&Again { image, maps, plan }))
@@ -500,7 +500,7 @@ fn here(shared: &Rc<RefCell<Shared>>, ctx: &egui::Context, work: Work) {
                     None => {
                         let recent = task_shared.borrow().helper.recent.iter().find(|j| j.ticket == request.ticket).cloned();
                         let Some(job) = recent else {
-                            return Some(Event::Exported(Err("this plan is no longer at hand; plan it again".into())));
+                            return Some(Event::Exported(Err("The plan is no longer available. Change a setting to plan it again.".into())));
                         };
                         match Printed::plan(&job, &photogen_core::watch::unwatched) {
                             Ok(planned) => planned,

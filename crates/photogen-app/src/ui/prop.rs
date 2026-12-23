@@ -79,7 +79,7 @@ pub fn number_auto<N: Numeric>(
         let mut auto = value.is_none();
         let button = ui
             .add_sized([auto_width, theme::ROW], egui::Button::selectable(auto, "Auto"))
-            .on_hover_text("Let the planner choose this value")
+            .on_hover_text("Let the planner choose this value.")
             .accessible_name(format!("{label}: let the planner choose"));
         if button.clicked() {
             auto = !auto;

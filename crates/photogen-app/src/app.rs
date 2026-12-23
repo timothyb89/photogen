@@ -64,7 +64,7 @@ use crate::view::{self, View};
 const SHADING_SIDE: usize = 768;
 
 /// What the buttons that open a photo say they open.
-const OPEN_HELP: &str = "Open a photo, or a print exported from here (its .3mf) to carry on with it as it was; or drop either on the window";
+const OPEN_HELP: &str = "Open a photo to plan a print of it, or a 3MF exported from here to continue working on it. You can also drop either on the window.";
 
 /// What the screen is started with, from the command line.
 #[derive(Clone, Debug, Default)]
@@ -681,7 +681,7 @@ impl App {
                 // A settings file plans the print it was saved with, on its
                 // own printer; the user is told when that changes theirs.
                 if settings.printer != self.settings.printer {
-                    self.note(false, format!("These settings were saved for the {}, which is now the printer", settings.printer.name));
+                    self.note(false, format!("Switched the printer to the {}, which these settings were saved for.", settings.printer.name));
                 }
                 self.settings = *settings;
                 self.drop_levels_from_settings();
@@ -805,12 +805,12 @@ impl App {
     /// What would be planned now, or why nothing can be.
     fn job_inputs(&mut self) -> Result<(Inputs, Job), String> {
         let Some((_, image)) = &self.image else {
-            return Err("Open an image, or drop one on the window, to plan a print".into());
+            return Err("Open a photo, or drop one on the window, to plan a print.".into());
         };
         let Some(library) = &self.library else {
             return Err(match &self.library_error {
                 Some(e) => e.clone(),
-                None if self.no_library => "There are no filaments yet: add some, or import a library".into(),
+                None if self.no_library => "There are no filaments yet. Add some, or import a library.".into(),
                 None => "Reading the filament library…".into(),
             });
         };
@@ -1022,7 +1022,7 @@ impl App {
             let screen = ctx.content_rect();
             let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("drop")));
             painter.rect_filled(screen, 0.0, Color32::from_black_alpha(160));
-            painter.text(screen.center(), egui::Align2::CENTER_CENTER, "Drop an image to plan it", egui::FontId::proportional(24.0), Color32::WHITE);
+            painter.text(screen.center(), egui::Align2::CENTER_CENTER, "Drop a photo or a 3MF to open it", egui::FontId::proportional(24.0), Color32::WHITE);
         }
     }
 }
@@ -1657,7 +1657,7 @@ mod tests {
         answer(&calls, Event::Settings(Box::new(Settings { printer: xl.clone(), ..Settings::default() })));
         frame(&ctx, &mut app, 0.1);
         assert_eq!(*app.printer(), xl);
-        assert!(app.messages.last().unwrap().1.contains("saved for the Prusa XL with five toolheads"));
+        assert!(app.messages.last().unwrap().1.contains("Switched the printer to the Prusa XL with five toolheads"));
         // A file from before printers could be chosen was planned on the U1.
         let old: Settings = serde_json::from_str(r#"{"width_mm": 120.0}"#).unwrap();
         answer(&calls, Event::Settings(Box::new(old)));
@@ -1836,7 +1836,7 @@ mod tests {
         answer(&calls, Event::LibraryImported(Ok((Imported { added: 3, already_there: 2 }, MINE.into()))));
         frame(&ctx, &mut app, 0.5);
         let said = &app.manage.said.as_ref().unwrap().1;
-        assert!(said.starts_with("Brought in 3 filaments from vendor.json; 2 were already there"), "{said}");
+        assert!(said.starts_with("Brought in 3 filaments from vendor.json. 2 were already there"), "{said}");
     }
 
     #[test]
@@ -1889,7 +1889,7 @@ mod tests {
         answer(&calls, Event::Image { path: "frog.jpg".into(), preview: pictures::color_image(&image), image: Arc::new(image), source: None });
         answer(&calls, Event::NoLibrary);
         frame(&ctx, &mut app, 0.0);
-        assert_eq!(app.job_inputs().err().as_deref(), Some("There are no filaments yet: add some, or import a library"));
+        assert_eq!(app.job_inputs().err().as_deref(), Some("There are no filaments yet. Add some, or import a library."));
         assert_eq!(app.library_target(), Target::Start { into: MINE.into() });
         // The first filament makes the library.
         app.open_library_window(true);
@@ -2155,7 +2155,7 @@ mod tests {
             (
                 false,
                 "Updated 3 filaments: 2 to Polymaker's published values and 1 to the settled TD of its TD1S readings \
-                 (the one measured from a chart plans as before); saved to settings/library.json"
+                 (the one measured from a chart plans as before). Saved to settings/library.json."
                     .to_string()
             )
         );
@@ -2196,7 +2196,7 @@ mod tests {
         app.take_updates();
         assert_eq!(calls.borrow().saved.len(), 1);
         let refused = app.manage.updating.as_ref().and_then(|u| u.error.clone()).unwrap_or_default();
-        assert!(refused.contains("only read here"), "{refused}");
+        assert!(refused.contains("read-only here"), "{refused}");
     }
 
     #[test]
@@ -2349,7 +2349,7 @@ mod tests {
         let (words, step) = app.next_step(false).unwrap();
         assert!(words.starts_with("No filaments yet") && step == Some(filaments::NextStep::SetUp), "{words}");
         let (words, step) = app.next_step(true).unwrap();
-        assert!(words.starts_with("No image yet") && step == Some(filaments::NextStep::OpenImage), "{words}");
+        assert!(words.starts_with("Open a photo") && step == Some(filaments::NextStep::OpenImage), "{words}");
 
         // Polymaker's list, none of it ticked; the ten measured marked so.
         assert!(app.wizard_open());
@@ -2397,7 +2397,7 @@ mod tests {
         let back = read_back(&made);
         answer(&calls, own_library(back.filaments.clone()));
         frame(&ctx, &mut app, 0.4);
-        assert!(app.next_step(false).unwrap().0.starts_with("Open an image"));
+        assert!(app.next_step(false).unwrap().0.starts_with("Open a photo"));
         app.close_wizard();
 
         // An image: choose filaments, or let Suggest… do it.
@@ -2406,7 +2406,7 @@ mod tests {
         frame(&ctx, &mut app, 0.5);
         assert_eq!(app.next_step(true), None);
         let (words, step) = app.next_step(false).unwrap();
-        assert!(words.starts_with("Choose the filaments") && step == Some(filaments::NextStep::Suggest), "{words}");
+        assert!(words.starts_with("Tick up to") && step == Some(filaments::NextStep::Suggest), "{words}");
 
         // Chosen: planned, with the measured optics, from the maker's values.
         app.choice = Choice::of_set(four.map(String::from).to_vec(), four[1].into());
@@ -2907,7 +2907,7 @@ mod tests {
         answer(&calls, Event::Image { path: "other.jpg".into(), preview: pictures::color_image(&other), image: Arc::new(other), source: None });
         frame(&ctx, &mut app, 0.9);
         assert!(app.picking().is_none());
-        assert!(app.map_said(MapKind::Subject).is_some_and(|(error, said)| !error && said.contains("Another image")));
+        assert!(app.map_said(MapKind::Subject).is_some_and(|(error, said)| !error && said.contains("another photo")));
     }
 
     #[test]

@@ -56,7 +56,7 @@ impl Split {
         };
         let response = ui
             .interact(divider.expand(2.0), ui.scope_id().with("split divider"), Sense::click_and_drag())
-            .on_hover_text("Drag to resize the two views; double-click to arrange them automatically")
+            .on_hover_text("Drag to resize the two views. Double-click to arrange them automatically.")
             .accessible_name("Divider between the two views");
         if response.hovered() || response.dragged() {
             ui.ctx().set_cursor_icon(if now_stacked { CursorIcon::ResizeVertical } else { CursorIcon::ResizeHorizontal });

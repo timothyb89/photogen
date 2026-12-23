@@ -110,7 +110,7 @@ impl WebMeter {
             match granted.iter().find(is_meter) {
                 Some(port) => this.read(port, session, &shared, &ctx).await,
                 None => {
-                    let note = "choose it once with \u{201c}Choose the meter\u{2026}\u{201d}; the browser lists the ports it may open";
+                    let note = "click Choose the meter\u{2026} and choose it from the ports the browser lists";
                     tell(&shared, &ctx, MeterNews::Looked(Found { port: None, ports: Vec::new(), note: Some(note.into()) }));
                 }
             }
@@ -200,7 +200,7 @@ impl WebMeter {
                 Err(e) => break Some(words(e)),
             };
             if get(&chunk, "done").as_bool() == Some(true) {
-                break (self.session.get() == session).then(|| "the port closed; was the meter unplugged?".to_string());
+                break (self.session.get() == session).then(|| "the port closed (was the meter unplugged?)".to_string());
             }
             let bytes = Uint8Array::new(&get(&chunk, "value")).to_vec();
             for line in lines.push(&bytes) {

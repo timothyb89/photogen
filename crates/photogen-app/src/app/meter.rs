@@ -176,9 +176,9 @@ impl App {
                 } else {
                     egui::ComboBox::from_id_salt("meter port")
                         .width(theme::LABEL)
-                        .selected_text(chosen.clone().unwrap_or_else(|| "found by USB ids".into()))
+                        .selected_text(chosen.clone().unwrap_or_else(|| "found by USB ID".into()))
                         .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut chosen, None, "Found by USB ids");
+                            ui.selectable_value(&mut chosen, None, "Found by USB ID");
                             for port in ports {
                                 ui.selectable_value(&mut chosen, Some(port.clone()), port);
                             }
@@ -201,11 +201,11 @@ impl App {
             (Some(form), _) if form.editing.is_none() => (Kind::Note, "Readings fill the new filament's form.".to_string()),
             (Some(form), _) => (Kind::Note, format!("Readings go to {}, whose form is open.", form.title_label())),
             (None, Some((brand, name))) => (Kind::Note, format!("Readings go to {}.", format!("{brand} {name}").trim())),
-            (None, None) => (Kind::Next, "Choose a filament with the circle in its TD1S column to keep its readings with it.".into()),
+            (None, None) => (Kind::Next, "Click the circle in a filament's TD1S column to send the readings to it.".into()),
         };
         ui::prop::note(ui, kind, &into);
         if let Some((line, why)) = &self.meter.unreadable {
-            ui::prop::note(ui, Kind::Warning, &format!("A line from the meter did not read, as {why}: {line:?}"));
+            ui::prop::note(ui, Kind::Warning, &format!("Could not read a line from the meter ({why}): {line:?}"));
         }
         let Some((reading, goes_to)) = self.meter.last.clone() else {
             return;
@@ -230,7 +230,7 @@ impl App {
                 }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     filaments::swatch(ui, reading.color);
-                    ui.label(reading_words(&reading)).on_hover_text(format!("Taken {}; the meter sent {:?}", reading.taken, reading.line));
+                    ui.label(reading_words(&reading)).on_hover_text(format!("Taken {}. The meter sent {:?}.", reading.taken, reading.line));
                     let weak = |text: &str| RichText::new(text).color(theme::color::WEAK);
                     let whose = match (&goes_to, &now) {
                         (Some(_), Some(f)) => RichText::new(format!("for {}", f.label())),
@@ -248,12 +248,12 @@ impl App {
             self.manage.form = Some(form);
         }
         if reading.at_ceiling() {
-            ui::prop::note(ui, Kind::Warning, "At the meter's ceiling, so suspect: it gives no TD above this, and one reading of a TD 5.3 filament gave it.");
+            ui::prop::note(ui, Kind::Warning, "This is the highest TD the meter gives, so the true TD may be higher. One reading of a TD 5.3 filament gave it.");
         }
         if let Some((agreed, Some(at))) = &agreed
             && agreed.set_aside.contains(at)
         {
-            ui::prop::note(ui, Kind::Warning, "Set aside: it disagrees with the others.");
+            ui::prop::note(ui, Kind::Warning, "Set aside, since it disagrees with the others.");
         }
         let (Some(f), Some((agreed, _))) = (&now, &agreed) else {
             return;
@@ -281,15 +281,15 @@ impl App {
                     .add_enabled(free && !has_both, egui::Button::new(if has_both { "Color and TD in use" } else { "Use its color and TD" }))
                     .on_disabled_hover_text(why_not(has_both, "color and TD are"))
                     .on_hover_text(format!(
-                        "Take the meter's color as well as its TD. Its color is of light through the strand, paler or bluer than \
-                         the printed filament: take it only where there is no published color.{charted}"
+                        "Use the meter's color as well as its TD. The meter's color is of light through the strand, paler or bluer than \
+                         the printed filament, so use it only when there is no published color.{charted}"
                     ))
                     .accessible_name(format!("Use the settled TD1S value as {}'s color and TD", f.label()));
                 let td = ui
                     .add_enabled(free && !has_td, egui::Button::new(if has_td { "TD in use" } else { "Use its TD" }))
                     .on_disabled_hover_text(why_not(has_td, "TD is"))
                     .on_hover_text(format!(
-                        "Take the median TD of the readings that agree as the filament's TD, its color as it is. The meter's TD \
+                        "Use the median TD of the readings that agree as the filament's TD, and keep its color. The meter's TD \
                          agrees with filaments measured from charts.{charted}"
                     ))
                     .accessible_name(format!("Use the settled TD1S value as {}'s TD", f.label()));
@@ -312,7 +312,7 @@ impl App {
                 ui.add(egui::Label::new(format!("TD {} mm, {}", f.td_mm, to_hex(f.color))).truncate());
             });
         } else {
-            ui::prop::note(ui, Kind::Next, "Push it through again.");
+            ui::prop::note(ui, Kind::Next, "Push the strand through again.");
         }
         if let Some(taken) = used {
             self.use_settled(taken);

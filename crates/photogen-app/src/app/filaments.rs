@@ -44,7 +44,7 @@ pub(super) enum Told {
 
 /// What the add form says once, the first time a filament is added by
 /// hand, and at more length on hovering it.
-const VALUES_ARE_A_GUIDE: &str = "Values from a maker's page or HueForge's lists are a rough guide: on one printed sheet, \
+const VALUES_ARE_A_GUIDE: &str = "Values from a maker's page or HueForge's lists are a rough guide. On one printed sheet, \
     colors planned from them missed by 15.4 on average, against 2.3 for filaments measured from a printed chart.";
 const VALUES_ARE_A_GUIDE_MORE: &str = "A color error of about 2 is just noticeable. To measure a filament, print a chart \
     (`photogen calibration`) and read its photo (`photogen calibrate`), from the command line for now.";
@@ -163,8 +163,8 @@ impl Saving {
 pub(super) fn makers_figures_short() -> String {
     let list = photogen_io::start::polymaker();
     format!(
-        "The colors and TDs are {}'s own published figures, a weaker guide than a measurement; the {} marked measured \
-         were measured by this project and plan with those measurements.",
+        "The colors and TDs are {}'s published figures, a rougher guide than a measurement. The {} marked measured \
+         were measured by this project, and plans use those measurements.",
         list.owner,
         list.filaments.iter().filter(|f| f.filament.measured.is_some()).count()
     )
@@ -176,10 +176,10 @@ pub(super) fn makers_figures_short() -> String {
 pub(super) fn makers_figures_words() -> String {
     let list = photogen_io::start::polymaker();
     format!(
-        "The colors and TDs are {}'s own published figures (its sheet {}, converted {}). A maker's figures are a \
-         weaker guide than a measurement: on one printed sheet, colors planned from such values missed by 15.4 on \
-         average, against 2.3 for filaments measured from a printed chart (about 2 is just noticeable). The {} marked \
-         measured were measured by this project and plan with those measurements.",
+        "The colors and TDs are {}'s published figures (from its sheet {}, converted {}). A maker's figures are a \
+         rougher guide than a measurement. On one printed sheet, colors planned from them missed by 15.4 on \
+         average, against 2.3 for filaments measured from a printed chart. About 2 is just noticeable. The {} marked \
+         measured were measured by this project, and plans use those measurements.",
         list.owner,
         list.source,
         list.converted,
@@ -189,18 +189,18 @@ pub(super) fn makers_figures_words() -> String {
 
 /// What the score of a ranking is, said on hovering the ranking's notice
 /// and the score's heading.
-const SCORE_CAVEAT: &str = "The mean color error over a thousand pixels picked evenly from the image at about a print's \
-    detail (256 pixels on its long side), printed flat with no lightness fitting or smoothing. It runs lower than the \
-    plan's color error for the same set, so compare sets by it rather than reading it as the print's.";
+const SCORE_CAVEAT: &str = "The mean color error over a thousand pixels spread evenly over the photo at about a print's \
+    detail (256 pixels on the long side), printed flat with no lightness fitting or smoothing. It runs lower than the \
+    plan's color error for the same set, so use it to compare sets, not as the print's error.";
 
 /// Said under a ranking that holds a set with unmeasured filaments.
-const UNMEASURED: &str = "Sets with unmeasured filaments are less certain: their colors are estimated from color and TD.";
+const UNMEASURED: &str = "Scores of sets with unmeasured filaments are less certain, since those filaments are estimated from their color and TD.";
 
-const BUY_HELP: &str = "Also try a filament you do not have in your best sets: each plain color of Polymaker's \
-    published list, and colors and TDs no list holds. Shows which one would improve the print most.";
+const BUY_HELP: &str = "Also try filaments you do not have in your best sets: each plain color in Polymaker's \
+    published list, and colors and TDs no list holds. Shows the one that would improve the print most.";
 
 /// What the advice on buying is worth, in a line, and at length on hovering.
-const BUY_CAVEAT: &str = "A loose guide: each is predicted from a published or imagined color and TD, not measured.";
+const BUY_CAVEAT: &str = "A rough guide. Each is predicted from a published or imagined color and TD, not measured.";
 const BUY_CAVEAT_MORE: &str = "Each is tried only in your best sets, in place of one of their filaments. Silk, sparkle, \
     marble, glow and fluorescent filaments are left out, as are kinds of filament you already have.";
 
@@ -405,8 +405,8 @@ fn sets_table(ui: &mut Ui, list: &[Suggested], target: &Choice, for_level: bool,
                             let button = ui
                                 .add_enabled(can_use, egui::Button::new("Use"))
                                 .on_hover_text(match for_level {
-                                    true => "Give the level these filaments of its own, and this base, to see the print predicted with them.",
-                                    false => "Plan with these filaments and this base, to see the print predicted with them.",
+                                    true => "Print the level with these filaments and this base, to see the predicted print.",
+                                    false => "Plan with these filaments and this base, to see the predicted print.",
                                 })
                                 .on_disabled_hover_text(match imagined {
                                     true => "Not a filament but a color and TD to look for. Add one you find to your library to plan with it.",
@@ -449,7 +449,7 @@ fn sets_table(ui: &mut Ui, list: &[Suggested], target: &Choice, for_level: bool,
                 }
             }
             if buying {
-                group_row(&mut body, columns, "Sets of your own filaments", "Sets of the filaments you have, best first.");
+                group_row(&mut body, columns, "Sets of your filaments", "Sets of the filaments you have, best first.");
             }
             for (at, s) in list.iter().enumerate().filter(|(_, s)| s.buy.is_none()) {
                 body.row(ui::table::ROW, |mut row| {
@@ -460,7 +460,7 @@ fn sets_table(ui: &mut Ui, list: &[Suggested], target: &Choice, for_level: bool,
                         let button = ui
                             .add_enabled(!in_use, egui::Button::new(if in_use { "In use" } else { "Use" }))
                             .on_hover_text(match for_level {
-                                true => "Give the level these filaments of its own, and this base.",
+                                true => "Print the level with these filaments and this base.",
                                 false => "Print with these filaments and this base.",
                             })
                             .accessible_name(format!("Use set {}", at + 1));
@@ -529,7 +529,7 @@ fn update_table(ui: &mut Ui, library: &Library, rows: &[(Better, bool)], ticks: 
             })
             .1
             .on_hover_text(
-                "Where the new values come from. A TD1S's color is never taken: it is the color of light through the strand.",
+                "Where the new values come from. A TD1S's color is never used, since it is the color of light through the strand.",
             );
             row.col(|_| {});
         })
@@ -542,7 +542,7 @@ fn update_table(ui: &mut Ui, library: &Library, rows: &[(Better, bool)], ticks: 
                     row.col(|ui| {
                         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
                         let mut on = *ticked;
-                        let tick = ui.checkbox(&mut on, f.label()).on_hover_text("Untick to leave its color and TD as they are.");
+                        let tick = ui.checkbox(&mut on, f.label()).on_hover_text("Untick to keep its color and TD.");
                         if tick.changed() {
                             ticks.push((b.brand.clone(), b.name.clone(), on));
                         }
@@ -559,7 +559,7 @@ fn update_table(ui: &mut Ui, library: &Library, rows: &[(Better, bool)], ticks: 
                             }
                             None => {
                                 swatch(ui, f.color);
-                                ("as it is".to_string(), format!("{}, as it is", to_hex(f.color)))
+                                ("unchanged".to_string(), format!("{}, unchanged", to_hex(f.color)))
                             }
                         };
                         ui.label(RichText::new(said).color(color::WEAK));
@@ -568,7 +568,7 @@ fn update_table(ui: &mut Ui, library: &Library, rows: &[(Better, bool)], ticks: 
                     row.col(|ui| {
                         match b.td {
                             Some((td_mm, _)) => right(ui, format!("{} → {td_mm}", f.td_mm)),
-                            None => right(ui, RichText::new(format!("{}, as it is", f.td_mm)).color(color::WEAK)),
+                            None => right(ui, RichText::new(format!("{}, unchanged", f.td_mm)).color(color::WEAK)),
                         };
                     });
                     row.col(|ui| {
@@ -578,7 +578,7 @@ fn update_table(ui: &mut Ui, library: &Library, rows: &[(Better, bool)], ticks: 
                         match &b.published_as {
                             Some(_) => from.on_hover_text(format!("{source}.\n\n{}", makers_figures_words())),
                             None => from.on_hover_text(format!(
-                                "{source}: the median TD of the readings kept with it that agree. Their color is not taken: it is \
+                                "{source}: the median TD of its readings that agree. Their color is not used, since it is \
                                  the color of light through the strand."
                             )),
                         };
@@ -599,7 +599,7 @@ fn update_table(ui: &mut Ui, library: &Library, rows: &[(Better, bool)], ticks: 
 fn form_reading(ui: &mut Ui, form: &mut Form, reading: &Reading, agreed: Option<Agreement>) {
     ui::prop::row(ui, "TD1S", "The last reading from the TD1S meter.", |ui| {
         swatch(ui, reading.color);
-        ui.label(meter::reading_words(reading)).on_hover_text(format!("Taken {}; the meter sent {:?}", reading.taken, reading.line));
+        ui.label(meter::reading_words(reading)).on_hover_text(format!("Taken {}. The meter sent {:?}.", reading.taken, reading.line));
         let kept = match form.editing {
             None => "kept when saved",
             Some(_) => "kept with it",
@@ -607,7 +607,7 @@ fn form_reading(ui: &mut Ui, form: &mut Form, reading: &Reading, agreed: Option<
         ui.add(egui::Label::new(RichText::new(kept).color(color::WEAK)).truncate());
     });
     if reading.at_ceiling() {
-        ui::prop::note(ui, Kind::Warning, "At the meter's ceiling, so suspect: it gives no TD above this.");
+        ui::prop::note(ui, Kind::Warning, "This is the highest TD the meter gives, so the true TD may be higher.");
     }
     let Some(agreed) = agreed else {
         return;
@@ -617,8 +617,8 @@ fn form_reading(ui: &mut Ui, form: &mut Form, reading: &Reading, agreed: Option<
     });
     if !agreed.settled() {
         ui::prop::note(ui, Kind::Next, match form.editing {
-            None => "Push it through again. The form is filled once they agree.",
-            Some(_) => "Push it through again.",
+            None => "Push the strand through again. The form fills in once the readings agree.",
+            Some(_) => "Push the strand through again.",
         });
         return;
     }
@@ -627,7 +627,7 @@ fn form_reading(ui: &mut Ui, form: &mut Form, reading: &Reading, agreed: Option<
         ui.label(format!("TD {} mm, {}", agreed.td_mm, to_hex(agreed.color)));
     });
     if form.editing.is_none() {
-        ui::prop::note(ui, Kind::Note, "Filled in above. The color is of light through the strand: type its published color if it has one.");
+        ui::prop::note(ui, Kind::Note, "Filled in above. The meter's color is of light through the strand, so type the published color if there is one.");
         return;
     }
     let td_in_form = form.td_mm == agreed.td_mm;
@@ -635,7 +635,7 @@ fn form_reading(ui: &mut Ui, form: &mut Form, reading: &Reading, agreed: Option<
     ui::prop::row(ui, "", "", |ui| {
         let td = ui
             .add_enabled(!td_in_form, egui::Button::new("Use its TD"))
-            .on_hover_text("Put the settled TD in the form, the color as it is. Save keeps it.")
+            .on_hover_text("Put the settled TD in the form and leave the color. Save keeps it.")
             .accessible_name("Use the settled TD1S value's TD in the form");
         if td.clicked() {
             form.fill_from(&agreed, Taken::Td);
@@ -644,7 +644,7 @@ fn form_reading(ui: &mut Ui, form: &mut Form, reading: &Reading, agreed: Option<
             .add_enabled(!both_in_form, egui::Button::new("Use its color and TD"))
             .on_hover_text(
                 "Put the settled color and TD in the form. Save keeps them. The meter's color is of light through the strand, \
-                 paler or bluer than the printed filament: take it only where there is no published color.",
+                 paler or bluer than the printed filament, so use it only when there is no published color.",
             )
             .accessible_name("Use the settled TD1S value's color and TD in the form");
         if both.clicked() {
@@ -664,13 +664,13 @@ pub struct PanelState {}
 const MANAGE_HELP: &str = "Add, change and remove filaments, or bring them in from another library.";
 
 /// What the calibration row is for.
-const CALIBRATION_HELP: &str = "Plan with filaments measured from a printed chart in place of estimates from their color and TD.";
+const CALIBRATION_HELP: &str = "Plan with filament values measured from a printed chart instead of estimates from color and TD.";
 
 /// What the columns of a list of filaments mean, said on hovering them.
 const TD_HELP: &str = "How far light gets through the filament (its transmission distance), in mm.";
 const BASE_HELP: &str = "Print the base slab in this filament.";
-const COVER_HELP: &str = "Keep this filament out of the top layer. An opaque filament on top shows only its own matte \
-    surface, and under a translucent layer it keeps the print's depth.";
+const COVER_HELP: &str = "Keep this filament out of the top layer. An opaque filament on top shows only its matte \
+    surface. Under a translucent layer, it keeps the print's depth.";
 const MEASURED_HELP: &str = "Planned from measurements of a printed chart, not estimated from color and TD.";
 
 /// The filaments a list offers, as places in `library`: those chosen
@@ -862,8 +862,8 @@ impl App {
             let suggest = ui
                 .add_enabled_ui(self.image.is_some(), |ui| ui::button::quiet(ui, "Suggest…"))
                 .inner
-                .on_hover_text("Rank sets of your filaments by how closely they print this image.")
-                .on_disabled_hover_text("Open an image to have filaments suggested for it.");
+                .on_hover_text("Rank sets of your filaments by how closely they print this photo.")
+                .on_disabled_hover_text("Open a photo first.");
             if suggest.clicked() {
                 self.open_suggestions();
             }
@@ -888,13 +888,13 @@ impl App {
         ui::file::row(ui, "Library", "", Some(&name), Some(&whole), "", |ui| {
             open = ui
                 .button("Open…")
-                .on_hover_text("Plan from another library file, photogen's own or HueForge's.")
+                .on_hover_text("Plan from another library file, photogen's or HueForge's.")
                 .accessible_name("Open a filament library")
                 .clicked();
             if elsewhere {
                 yours = ui
                     .button("Yours")
-                    .on_hover_text("Go back to your own library.")
+                    .on_hover_text("Go back to your library.")
                     .accessible_name("Go back to your own library")
                     .clicked();
             }
@@ -929,7 +929,7 @@ impl App {
             self.reload_library();
         }
         for label in &self.unmatched {
-            ui::prop::note(ui, Kind::Warning, &format!("The calibration's {label} matches no filament in the library, so it is not used."));
+            ui::prop::note(ui, Kind::Warning, &format!("{label} in the calibration matches no filament in the library, so it is not used."));
         }
     }
 
@@ -951,8 +951,8 @@ impl App {
         let tools = printer.filaments;
         if self.choice.chosen.len() > tools {
             let words = format!(
-                "{} filaments are chosen but the {} holds {tools}. Untick some, or give a level filaments of its own, \
-                 put in at a pause in the print.",
+                "{} filaments are chosen, but the {} holds {tools}. Untick some, or give a level separate filaments, \
+                 loaded at a pause in the print.",
                 self.choice.chosen.len(),
                 printer.name
             );
@@ -995,7 +995,7 @@ impl App {
             Target::MakeOwn { .. } => library::made_own(self.library.as_ref().unwrap_or(&Library::default()), false),
             Target::Start { .. } => Library::default(),
             Target::ReadOnly { .. } => {
-                return Err("This library is only read here: bring its filaments into your own library to change them".into());
+                return Err("This library is read-only here. Bring its filaments into your library to change them.".into());
             }
             Target::Nowhere => return Err(self.nowhere()),
         };
@@ -1019,12 +1019,12 @@ impl App {
             Change::UseSettled { brand, name, taken } => {
                 let settled = changed.filaments.iter().find(|f| f.brand == *brand && f.name == *name);
                 let said = match (taken, settled) {
-                    (Taken::Td, Some(f)) => format!("TD (TD {} mm), its color as it was", f.td_mm),
-                    (Taken::ColorAndTd, Some(f)) => format!("color and TD (TD {} mm, {})", f.td_mm, to_hex(f.color)),
-                    (Taken::Td, None) => "TD".to_string(),
-                    (Taken::ColorAndTd, None) => "color and TD".to_string(),
+                    (Taken::Td, Some(f)) => format!("the settled TD of its TD1S readings, {} mm, and kept its color", f.td_mm),
+                    (Taken::ColorAndTd, Some(f)) => format!("the settled color and TD of its TD1S readings, {} and {} mm", to_hex(f.color), f.td_mm),
+                    (Taken::Td, None) => "the settled TD of its TD1S readings".to_string(),
+                    (Taken::ColorAndTd, None) => "the settled color and TD of its TD1S readings".to_string(),
                 };
-                (format!("{} now has the settled TD1S {said}", named(brand, name)), None)
+                (format!("Gave {} {said}", named(brand, name)), None)
             }
         };
         let from_form = self.manage.form.is_some() && matches!(change, Change::Add(_) | Change::Replace { .. });
@@ -1064,9 +1064,9 @@ impl App {
     /// Why the library cannot be changed now.
     fn nowhere(&self) -> String {
         match (&self.library_error, self.library.is_some() || self.no_library) {
-            (Some(e), _) => format!("The library could not be read, so it cannot be changed: {e}"),
-            (None, false) => "The library is still being read".into(),
-            (None, true) => "Your settings folder cannot be found, so there is nowhere to keep a library".into(),
+            (Some(e), _) => format!("The library could not be read, so it cannot be changed: {e}."),
+            (None, false) => "The library is still being read.".into(),
+            (None, true) => "Your settings folder cannot be found, so there is nowhere to keep a library.".into(),
         }
     }
 
@@ -1192,7 +1192,7 @@ impl App {
                             if from_form {
                                 self.manage.form = None;
                             }
-                            self.manage.said = Some((false, format!("{what}; saved to {}", path.display())));
+                            self.manage.said = Some((false, format!("{what}. Saved to {}.", path.display())));
                         }
                         self.manage.removing = None;
                         self.library_path = reading(path);
@@ -1206,12 +1206,12 @@ impl App {
                 let from = self.saving.take().map(|s| s.what).unwrap_or_default();
                 match result {
                     Ok((done, into)) => {
-                        let mut said = format!("Brought in {} filaments from {from}", done.added);
+                        let mut said = format!("Brought in {} filaments from {from}.", done.added);
                         if done.already_there > 0 {
-                            said += &format!("; {} were already there and kept their values", done.already_there);
+                            said += &format!(" {} were already there and kept their values.", done.already_there);
                         }
                         self.note(false, said.clone());
-                        self.manage.said = Some((false, format!("{said}. Saved to {}", into.display())));
+                        self.manage.said = Some((false, format!("{said} Saved to {}.", into.display())));
                         self.library_path = reading(into);
                         self.forget_missing = true;
                         self.reload_library();
@@ -1230,10 +1230,10 @@ impl App {
                             self.calibration_path = Some(started.calibration.clone());
                         }
                         let kept = match started.calibration_written {
-                            true => format!("its measurements in {}", started.calibration.display()),
-                            false => format!("the calibration already at {} left as it was", started.calibration.display()),
+                            true => format!(", with its measurements in {}.", started.calibration.display()),
+                            false => format!(". The calibration already at {} is unchanged.", started.calibration.display()),
                         };
-                        let said = format!("Made your library at {}, with {kept}", started.library.display());
+                        let said = format!("Made your library at {}{kept}", started.library.display());
                         self.note(false, said.clone());
                         self.manage.said = Some((false, said));
                         self.library_path = reading(started.library);
@@ -1301,13 +1301,13 @@ impl App {
                     (true, true) => "the subject within the crop",
                     (true, false) => "the subject, as the cutout prints it",
                     (false, true) => "the crop",
-                    (false, false) => "the whole image",
+                    (false, false) => "the whole photo",
                 };
                 let own: Vec<&str> = levels.iter().filter(|&&(_, own)| own).filter_map(|&(id, _)| self.level_parts(id)).map(|(name, ..)| name).collect();
                 match own.len() {
                     0 => all.into(),
-                    1 => format!("{all}, leaving out {}, which has filaments of its own", own[0]),
-                    _ => format!("{all}, leaving out {}, which have filaments of their own", own.join(" and ")),
+                    1 => format!("{all}, leaving out {}, which has separate filaments", own[0]),
+                    _ => format!("{all}, leaving out {}, which have separate filaments", own.join(" and ")),
                 }
             }
         }
@@ -1437,7 +1437,7 @@ impl App {
             self.suggesting.ask.set_size
         );
         if for_level {
-            lead += " Use gives the level these filaments of its own.";
+            lead += " Use gives the level these filaments.";
         }
         ui::window::lead(ui, &lead);
 
@@ -1447,13 +1447,13 @@ impl App {
         ui::prop::row(ui, "What could I buy?", "", |ui| {
             ui.add_enabled(owned_only, egui::Checkbox::without_text(&mut ask.buy))
                 .on_hover_text(BUY_HELP)
-                .on_disabled_hover_text("Tick Owned only first: this asks what to add to the filaments you have.")
+                .on_disabled_hover_text("Tick Owned only first. This asks what to add to the filaments you have.")
                 .accessible_name("What could I buy?");
         });
         let help = format!("Rank sets of this many filaments. The {printer} holds {tools}.");
         ui::prop::number(ui, "Filaments per set", &help, &mut ask.set_size, 1..=tools, |f| f);
         if !target.chosen.is_empty() {
-            ui::prop::row(ui, "In every set", "Make every set hold these, from the filaments chosen now.", |ui| {
+            ui::prop::row(ui, "In every set", "Include these chosen filaments in every set.", |ui| {
                 let required: Vec<&String> = target.chosen.iter().filter(|label| ask.required.contains(label)).collect();
                 let all = required.iter().map(|l| l.as_str()).collect::<Vec<_>>().join(", ");
                 let summary = match required.len() {
@@ -1461,7 +1461,7 @@ impl App {
                     n if text_width(ui, &all) + theme::ROW * 2.0 > ui.available_width() => format!("{n} of the {} chosen", target.chosen.len()),
                     _ => all,
                 };
-                let button = ui.button(summary).on_hover_text("Choose which of the filaments chosen now every set must hold.");
+                let button = ui.button(summary).on_hover_text("Choose which chosen filaments every set must include.");
                 let button = button.accessible_name("Filaments in every set");
                 egui::Popup::menu(&button).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
                     for label in target.chosen.clone() {
@@ -1479,7 +1479,7 @@ impl App {
         ui.add_space(theme::PAD / 2.0);
 
         if self.image.is_none() {
-            ui::notice(ui, Kind::Next, "Open an image to have filaments suggested for it.");
+            ui::notice(ui, Kind::Next, "Open a photo to have filaments suggested for it.");
             return None;
         }
         if self.library.is_none() {
@@ -1487,7 +1487,7 @@ impl App {
             return None;
         }
         let working = match (self.suggesting.abandoned(), self.suggesting.running()) {
-            (true, _) => Some("Finishing a ranking of earlier inputs, then ranking these…"),
+            (true, _) => Some("Finishing the ranking for earlier settings, then ranking these…"),
             (false, true) => Some("Ranking every set…"),
             (false, false) => None,
         };
@@ -1511,7 +1511,7 @@ impl App {
             Ok(list) => list,
         };
         if !stale {
-            let words = format!("Ranked in {:.1} s. A lower score prints closer to the image.", ranked.seconds);
+            let words = format!("Ranked in {:.1} s. A lower score prints closer to the photo.", ranked.seconds);
             ui::notice(ui, Kind::Done, &words).on_hover_text(SCORE_CAVEAT);
         }
         if list.iter().any(|s| s.buy.is_none() && s.measured() < s.set.len()) {
@@ -1555,7 +1555,7 @@ impl App {
         if guide.clicked() {
             self.open_wizard();
         }
-        ui::notice(ui, Kind::Note, "Bring in HueForge's library or pick from Polymaker's published list, then tick the ones you have.");
+        ui::notice(ui, Kind::Note, "Bring in HueForge's library or choose from Polymaker's published list, then tick the ones you have.");
         ui.add_space(theme::PAD / 2.0);
         if ui
             .add_enabled(!busy, egui::Button::new("Import a library file…"))
@@ -1589,7 +1589,7 @@ impl App {
     pub(super) fn next_step(&self, source: bool) -> Option<(String, Option<NextStep>)> {
         if source {
             return self.image.is_none().then(|| {
-                ("No image yet. Open a photo to plan a print of it, or drop one on the window.".into(), Some(NextStep::OpenImage))
+                ("Open a photo to plan a print of it, or drop one on the window.".into(), Some(NextStep::OpenImage))
             });
         }
         if self.shown.is_some() {
@@ -1597,7 +1597,7 @@ impl App {
         }
         if self.no_library {
             let start = matches!(self.library_target(), Target::Start { .. });
-            let text = "No filaments yet. Choose your filaments: from HueForge's library or Polymaker's published list, \
+            let text = "No filaments yet. Choose them from HueForge's library or Polymaker's published list, \
                         or add your own on the left.";
             return Some((text.into(), start.then_some(NextStep::SetUp)));
         }
@@ -1608,18 +1608,18 @@ impl App {
             return Some(("Reading the filament library…".into(), None));
         }
         if self.image.is_none() {
-            return Some(("Open an image to plan a print of it.".into(), None));
+            return Some(("Open a photo to plan a print of it.".into(), None));
         }
         if self.choice.chosen.is_empty() {
             let text = format!(
-                "Choose the filaments to print with: tick up to {} on the left, or let Suggest… rank sets of them by how \
-                 closely they print this image.",
+                "Tick up to {} filaments to print with on the left, or let Suggest… rank sets of them \
+                 for this photo.",
                 self.settings.printer.filaments
             );
             return Some((text, Some(NextStep::Suggest)));
         }
         if let Some(e) = &self.plan_error {
-            return Some((format!("This print cannot be planned: {e}"), None));
+            return Some((format!("Cannot plan this print: {e}"), None));
         }
         Some(("Planning… The prediction appears here.".into(), None))
     }
@@ -1641,9 +1641,9 @@ impl App {
         } else if !self.choice.chosen.is_empty() {
             return;
         } else if self.image.is_none() {
-            "Open an image above, then tick the filaments to print with or let Suggest… pick them."
+            "Open a photo above, then tick the filaments to print with, or let Suggest… pick them."
         } else {
-            "Tick the filaments to print with, or let Suggest… rank sets of them for this image."
+            "Tick the filaments to print with, or let Suggest… rank sets of them for this photo."
         };
         ui::notice(ui, Kind::Next, text);
     }
@@ -1772,14 +1772,14 @@ impl App {
                 egui::Popup::menu(&more).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
                     if let Some(path) = &hueforge {
                         theirs = ui
-                            .button("Import HueForge's own")
+                            .button("Import HueForge's library")
                             .on_hover_text(format!("Bring in the filaments of HueForge's personal library, {}.", path.display()))
                             .clicked();
                     }
                     if has_library {
                         export = ui
                             .button("Export a copy…")
-                            .on_hover_text("Save this library as one of photogen's own files, to keep or take to another machine.")
+                            .on_hover_text("Save a copy of this library as a photogen file, to keep or take to another machine.")
                             .clicked();
                     }
                     ui.separator();
@@ -1807,13 +1807,13 @@ impl App {
             Target::Edit(_) => {}
             Target::MakeOwn { into, .. } => {
                 let (name, path) = kept(into);
-                let words = format!("photogen only reads HueForge's library. Your first change makes your own from all of it, in {name}.");
+                let words = format!("photogen only reads HueForge's library. Your first change copies all of it into your library, {name}.");
                 ui::notice(ui, Kind::Note, &words).on_hover_text(path);
             }
             Target::ReadOnly { from, into } => {
                 let (name, path) = kept(into);
                 let words = format!(
-                    "{} is not one of photogen's libraries, so it is only read. Bring its filaments into your own, {name}, to change them.",
+                    "{} is not a photogen library, so it is read-only. Bring its filaments into your library, {name}, to change them.",
                     file_name(from)
                 );
                 ui::notice(ui, Kind::Note, &words).on_hover_text(path);
@@ -1840,7 +1840,7 @@ impl App {
         let filter = &mut self.manage.filter;
         let shown = library.filaments.iter().filter(|f| library::matches(f, filter)).count();
         let owned = library.filaments.iter().filter(|f| f.owned).count();
-        ui::prop::row(ui, "Filter", "Show only the filaments whose brand, name or material holds these words.", |ui| {
+        ui::prop::row(ui, "Filter", "Show only filaments whose brand, name or material contains these words.", |ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(RichText::new(format!("{shown} of {} shown, {owned} owned", library.filaments.len())).color(color::WEAK));
                 ui.add(egui::TextEdit::singleline(filter).hint_text("brand, name or material").desired_width(ui.available_width()))
@@ -1901,8 +1901,8 @@ impl App {
                 })
                 .1
                 .on_hover_text(
-                    "Readings from a TD1S meter kept with each filament. Choose a filament with its circle to keep the meter's \
-                     readings with it.",
+                    "Readings from a TD1S meter, kept with each filament. Click a filament's circle to send the meter's \
+                     readings to it.",
                 );
                 row.col(|_| {});
                 row.col(|_| {});
@@ -1941,7 +1941,7 @@ impl App {
                             let mut owned = f.owned;
                             let tick = ui
                                 .add_enabled(editable, egui::Checkbox::without_text(&mut owned))
-                                .on_hover_text("Whether you have this filament. Only those you have are offered for printing.")
+                                .on_hover_text("Tick it if you have this filament. Only filaments you have are offered for printing.")
                                 .accessible_name(format!("{label} owned"));
                             if tick.changed() {
                                 change = Some(Change::SetOwned { brand: f.brand.clone(), name: f.name.clone(), owned });
@@ -1953,7 +1953,7 @@ impl App {
                                 let chosen = self.meter.target.as_ref().is_some_and(|(b, n)| *b == f.brand && *n == f.name);
                                 let radio = ui
                                     .add_enabled(target.editable(), egui::RadioButton::new(chosen, ""))
-                                    .on_hover_text("Keep the TD1S's readings with this filament.")
+                                    .on_hover_text("Send the TD1S's readings to this filament.")
                                     .accessible_name(format!("Read the TD1S into {label}"));
                                 if radio.clicked() {
                                     read_into = Some((f.brand.clone(), f.name.clone()));
@@ -2025,7 +2025,7 @@ impl App {
         let better = self.better_values().len();
         let maker = polymaker().owner.clone();
         let why_no_update = match target {
-            Target::ReadOnly { .. } => "This library is only read here. Bring its filaments into your own library to change them.".to_string(),
+            Target::ReadOnly { .. } => "This library is read-only here. Bring its filaments into your library to change them.".to_string(),
             Target::Nowhere => self.nowhere(),
             _ if better == 0 => format!(
                 "Nothing to update. Every filament {maker} lists already has its published color and TD, and no TD1S readings \
@@ -2052,7 +2052,7 @@ impl App {
                     Some(words) => {
                         own = ui
                             .add(ui::button::primary(words))
-                            .on_hover_text("Copy these filaments into your own library, which you can then change.")
+                            .on_hover_text("Copy these filaments into your library, where you can change them.")
                             .clicked();
                         add = add_button(ui, false);
                     }
@@ -2061,8 +2061,8 @@ impl App {
                 update = ui
                     .add_enabled(target.editable() && better > 0, egui::Button::new("Update values…"))
                     .on_hover_text(format!(
-                        "Bring colors and TDs up to {maker}'s published values, or to the TD a filament's TD1S readings settle \
-                         on where {maker} lists none. You choose which."
+                        "Update colors and TDs to {maker}'s published values, or to the settled TD of a filament's TD1S readings \
+                         where {maker} lists none. You choose which filaments."
                     ))
                     .on_disabled_hover_text(&why_no_update)
                     .clicked();
@@ -2070,7 +2070,7 @@ impl App {
                     .add_enabled(target.editable(), egui::Button::new("Set-up guide…"))
                     .on_hover_text(
                         "Choose filaments from HueForge's library or Polymaker's published list, and mark the ones you have. \
-                         Filaments already in your library are left as they are.",
+                         Filaments already in your library stay as they are.",
                     )
                     .clicked();
             });
@@ -2112,8 +2112,8 @@ impl App {
             ui::window::lead(
                 ui,
                 &format!(
-                    "Gives filaments {maker}'s published color and TD where {maker} lists them, or the TD their TD1S readings \
-                     settle on where it does not."
+                    "Gives filaments {maker}'s published color and TD where {maker} lists them, or the settled TD of their \
+                     TD1S readings where it does not."
                 ),
             );
             if rows.is_empty() {
@@ -2126,12 +2126,12 @@ impl App {
                     ),
                 );
             } else {
-                ui::notice(ui, Kind::Note, "Untick any value you typed in by hand and want to keep: it looks the same here as one from a library.");
+                ui::notice(ui, Kind::Note, "Untick any value you typed in by hand and want to keep. Here it looks the same as one from a library.");
                 if rows.iter().any(|(b, _)| b.measured) {
-                    ui::notice(ui, Kind::Note, "Filaments marked measured keep planning from their chart: only their swatch and listed TD change.");
+                    ui::notice(ui, Kind::Note, "Filaments marked measured still plan from their chart. Only their swatch and listed TD change.");
                 }
                 if make_own {
-                    ui::notice(ui, Kind::Note, "Updating makes your own library from HueForge's, which is left as it is.");
+                    ui::notice(ui, Kind::Note, "Updating copies HueForge's library into your library. HueForge's file is not changed.");
                 }
                 ui.add_space(theme::PAD / 2.0);
                 update_table(ui, &library, &rows, &mut ticks);
@@ -2155,7 +2155,7 @@ impl App {
                         })
                         .clicked();
                 }
-                cancel = ui.button("Cancel").on_hover_text("Close, changing nothing.").clicked();
+                cancel = ui.button("Cancel").on_hover_text("Close without changing anything.").clicked();
                 if busy {
                     ui.spinner();
                 }
@@ -2204,10 +2204,10 @@ impl App {
         };
         let mut notes = Vec::new();
         if measured {
-            notes.push((Kind::Warning, "Renaming it leaves its measured optics behind: the calibration file keeps them by brand and name.", ""));
+            notes.push((Kind::Warning, "Renaming it loses its measured optics, since the calibration file finds them by brand and name.", ""));
         }
         if matches!(self.library_target(), Target::MakeOwn { .. }) {
-            notes.push((Kind::Note, "Saving makes your own library from HueForge's, which is left as it is.", ""));
+            notes.push((Kind::Note, "Saving copies HueForge's library into your library. HueForge's file is not changed.", ""));
         }
         // Said once a run, in the first form that adds a filament by hand.
         if form.editing.is_none() && self.manage.values_told != Told::Done {
@@ -2230,7 +2230,7 @@ impl App {
             text(ui, &mut form.material, "Material", "PLA");
             ui::prop::row(ui, "Color", "The color of a thick, solid sample.", |ui| {
                 let picked = egui::color_picker::color_edit_button_srgb(ui, &mut form.color)
-                    .on_hover_text("Pick the color.")
+                    .on_hover_text("Choose the color.")
                     .accessible_name("Pick the color");
                 if picked.changed() {
                     form.hex = to_hex(form.color);
@@ -2271,7 +2271,7 @@ impl App {
             }
             footer(ui, |ui| {
                 save = ui.add_enabled(!busy, ui::button::primary("Save")).clicked();
-                cancel = ui.button("Cancel").on_hover_text("Close the form, changing nothing.").clicked();
+                cancel = ui.button("Cancel").on_hover_text("Close the form without saving.").clicked();
                 if busy {
                     ui.spinner();
                 }
@@ -2304,19 +2304,19 @@ pub(super) fn library_words(path: Option<&Path>, file: Option<&LibraryFile>, non
         (Some(path), _) => (file_name(path), path.display().to_string()),
         (None, _) if none => (
             "none yet".into(),
-            "There is no filament library yet: add filaments, or bring them in from a library file".into(),
+            "There is no filament library yet. Add filaments, or bring them in from a library file.".into(),
         ),
         (None, Some(LibraryFile::Other(path))) => (
             "HueForge's personal library".into(),
             format!(
-                "{}. You have no library of your own yet, so HueForge's is read; photogen never changes it. \
-                 Manage… makes your own from it",
+                "{}. You have no library yet, so photogen reads HueForge's and never changes it. \
+                 Manage… makes your library from it.",
                 path.display()
             ),
         ),
         (None, _) => (
             "your library".into(),
-            own.map_or("Your own filament library".into(), |p| format!("Your own filament library, {}", p.display())),
+            own.map_or("Your filament library.".into(), |p| format!("Your filament library, {}", p.display())),
         ),
     }
 }

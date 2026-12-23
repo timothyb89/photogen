@@ -206,13 +206,13 @@ pub struct Opened {
 pub fn opened(path: PathBuf, bytes: Vec<u8>, beside: Option<&std::path::Path>) -> anyhow::Result<Event> {
     use anyhow::Context;
     if photogen_io::project::is_3mf(&bytes) {
-        let mut project = Project::from_3mf(&bytes).with_context(|| format!("opening {}", path.display()))?;
+        let mut project = Project::from_3mf(&bytes).with_context(|| format!("Could not open {}", path.display()))?;
         if let Some(folder) = beside {
             project.find_in(folder);
         }
         let photo = match project.photo.here() {
             Some(photo) => {
-                let image = photo.image().with_context(|| format!("reading the photo of {}", path.display()))?;
+                let image = photo.image().with_context(|| format!("Could not read the photo in {}", path.display()))?;
                 Some((crate::pictures::preview(&image), image))
             }
             None => None,
@@ -220,7 +220,7 @@ pub fn opened(path: PathBuf, bytes: Vec<u8>, beside: Option<&std::path::Path>) -
         let opened = Opened { photo: photo.map(|(preview, image)| (Arc::new(image), preview)), project };
         return Ok(Event::Project { path, opened: Box::new(opened) });
     }
-    let image = photogen_io::image_from_bytes(&bytes).with_context(|| format!("reading image {}", path.display()))?;
+    let image = photogen_io::image_from_bytes(&bytes).with_context(|| format!("Could not read {}", path.display()))?;
     Ok(Event::Image { path, preview: crate::pictures::preview(&image), image: Arc::new(image), source: Some(Arc::new(bytes)) })
 }
 
@@ -528,7 +528,7 @@ pub trait Host {
     fn choose_meter(&mut self) {}
     /// Why the meter cannot be read here, where [`Host::can_read_meter`] is false.
     fn why_no_meter(&self) -> String {
-        "Reading the TD1S is not available here; the desktop app and `photogen library read` can read it.".into()
+        "The TD1S cannot be read here. Use the desktop app or `photogen library read`.".into()
     }
     /// Answers that have arrived since the last call.
     fn poll(&mut self) -> Vec<Event>;
