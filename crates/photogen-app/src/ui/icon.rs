@@ -19,6 +19,8 @@ pub enum Icon {
     Down,
     /// Fill the space with this pane, or give it back.
     Maximize,
+    /// Open the menu of the button beside this.
+    Menu,
 }
 
 /// The arrow at the head of something that folds: pointing right when shut
@@ -51,6 +53,10 @@ pub fn paint(painter: &Painter, icon: Icon, center: Pos2, color: Color32) {
         }
         Icon::Down => {
             painter.add(Shape::line([vec2(-4.0, -2.0), vec2(0.0, 2.5), vec2(4.0, -2.0)].map(|p| center + p).to_vec(), stroke));
+        }
+        Icon::Menu => {
+            let points = [vec2(-3.5, -1.5), vec2(3.5, -1.5), vec2(0.0, 2.5)].map(|p| center + p);
+            painter.add(Shape::convex_polygon(points.to_vec(), color, Stroke::NONE));
         }
         Icon::Maximize => {
             let rect = egui::Rect::from_center_size(center, vec2(9.0, 8.0));

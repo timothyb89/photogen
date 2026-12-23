@@ -284,7 +284,7 @@ impl App {
     /// report. An option that does not apply to this print is greyed, with
     /// the reason on hover.
     fn export_menu(&mut self, ui: &mut Ui) {
-        let button = ui::button::icon(ui, ui::icon::Icon::Down, "Export options");
+        let button = ui::button::icon(ui, ui::icon::Icon::Menu, "Export options");
         let menu = egui::Popup::menu(&button).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
         menu.show(|ui| {
             let rear_lit = self.settings.mode == Mode::RearLit;

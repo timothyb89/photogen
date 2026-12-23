@@ -33,7 +33,8 @@ impl Kind {
         }
     }
 
-    fn ink(self) -> egui::Color32 {
+    /// The color of its text.
+    pub fn ink(self) -> egui::Color32 {
         match self {
             Self::Note => color::WEAK,
             Self::Next | Self::Done => color::TEXT,
@@ -48,7 +49,28 @@ impl Kind {
 pub fn notice(ui: &mut Ui, kind: Kind, text: &str) -> Response {
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
-        let (mark, _) = ui.allocate_exact_size(vec2(8.0, theme::SMALL + 6.0), Sense::hover());
+        mark(ui, kind, theme::SMALL + 6.0);
+        ui.add(Label::new(RichText::new(text).font(theme::small_font()).color(kind.ink())).wrap())
+    })
+    .inner
+}
+
+/// A notice kept to one line of a bar: `text` in the size of the bar's
+/// other text, cut short where the room ends, the whole of it shown on
+/// hovering.
+pub fn line(ui: &mut Ui, kind: Kind, text: &str) -> Response {
+    ui.horizontal_centered(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        mark(ui, kind, theme::ROW);
+        ui.add(Label::new(RichText::new(text).color(kind.ink())).truncate().selectable(false)).on_hover_text(text)
+    })
+    .inner
+}
+
+/// The mark of a kind of notice, centred in a space `height` tall.
+fn mark(ui: &mut Ui, kind: Kind, height: f32) {
+    {
+        let (mark, _) = ui.allocate_exact_size(vec2(8.0, height), Sense::hover());
         if ui.is_rect_visible(mark) {
             let center = mark.center();
             match kind {
@@ -64,7 +86,5 @@ pub fn notice(ui: &mut Ui, kind: Kind, text: &str) -> Response {
                 }
             }
         }
-        ui.add(Label::new(RichText::new(text).font(theme::small_font()).color(kind.ink())).wrap())
-    })
-    .inner
+    }
 }
