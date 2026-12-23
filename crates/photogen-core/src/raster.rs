@@ -1,7 +1,7 @@
 //! A minimal linear-light image buffer. Decoding and encoding files is left
 //! to the caller so this crate stays free of I/O.
 
-use crate::color::{Rgb, linear_to_srgb8, srgb_to_linear, srgb8_to_linear};
+use crate::color::{Rgb, linear_to_srgb, linear_to_srgb8, srgb_to_linear, srgb8_to_linear};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct LinearImage {
@@ -29,6 +29,13 @@ impl LinearImage {
 
     pub fn to_srgb8(&self) -> Vec<u8> {
         self.pixels.iter().flat_map(|&p| linear_to_srgb8(p)).collect()
+    }
+
+    /// The image as tightly packed 16-bit sRGB triples: what
+    /// [`Self::from_srgb16`] reads back value for value, so a picture kept
+    /// this way is planned from as it was.
+    pub fn to_srgb16(&self) -> Vec<u16> {
+        self.pixels.iter().flat_map(|p| p.map(|v| (linear_to_srgb(v) * 65535.0).round() as u16)).collect()
     }
 
     /// The part of the image from `left`, `top` up to but not including
@@ -79,6 +86,18 @@ impl LinearImage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sixteen_bit_values_come_back_as_they_went_in() {
+        let every: Vec<u16> = (0..=u16::MAX).flat_map(|v| [v, v, v]).collect();
+        let image = LinearImage::from_srgb16(256, 256, &every);
+        assert!(image.to_srgb16() == every);
+        // A picture that was never one of 16-bit values becomes one that
+        // stays as it is from then on.
+        let soft = LinearImage { width: 2, height: 1, pixels: vec![[0.123_456_7, 0.000_012_3, 0.987_654_3], [0.5, 0.25, 1.0]] };
+        let kept = LinearImage::from_srgb16(2, 1, &soft.to_srgb16());
+        assert_eq!(LinearImage::from_srgb16(2, 1, &kept.to_srgb16()), kept);
+    }
 
     #[test]
     fn sixteen_bit_input_matches_eight_bit_and_resolves_finer_steps() {

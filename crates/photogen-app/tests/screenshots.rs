@@ -955,6 +955,66 @@ fn levels() {
     }
 }
 
+/// A print exported, opened again from its 3MF alone and exported again:
+/// the photo (PHOTOGEN_APP_IMAGE) with its depth map and its subject as a
+/// level where PHOTOGEN_APP_DEPTH and PHOTOGEN_APP_MASK give them, cropped
+/// and with settings that are not the defaults. The second screen is given
+/// nothing but the first one's file, and the file it exports must be the
+/// first one byte for byte. Written to `out/app/project/`.
+#[test]
+#[ignore = "needs a photo and HueForge's library; see the module's comment"]
+fn project() {
+    let Ok(image) = std::env::var("PHOTOGEN_APP_IMAGE") else {
+        panic!("set PHOTOGEN_APP_IMAGE to a photo");
+    };
+    let dir = repository().join("out/app/project");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let export = |harness: &mut Harness<'_, App>, name: &str| {
+        let path = dir.join(name);
+        harness.state_mut().export(Some(path.clone()));
+        step_until(harness, Duration::from_secs(120), |app| app.export_result().is_some());
+        harness.state().export_result().unwrap().expect("exported");
+        std::fs::read(path).unwrap()
+    };
+
+    let startup = Startup {
+        image: Some(image.clone().into()),
+        depth: std::env::var("PHOTOGEN_APP_DEPTH").ok().map(PathBuf::from),
+        mask: std::env::var("PHOTOGEN_APP_MASK").ok().map(PathBuf::from),
+        calibration: Some(repository().join("calibration.json")),
+        filaments: FILAMENTS.split(',').map(String::from).collect(),
+        ..Startup::default()
+    };
+    let with_mask = startup.mask.is_some();
+    let Screen { mut harness, .. } = screen(startup);
+    wait_for_plan(&mut harness);
+    if with_mask {
+        harness.state_mut().subject_as_level();
+        harness.state_mut().settings_mut().cutout = false;
+    }
+    let settings = harness.state_mut().settings_mut();
+    (settings.width_mm, settings.crop, settings.dither) = (100.0, Some([0.1, 0.05, 0.9, 0.95]), 0.3);
+    wait_for_plan(&mut harness);
+    let first = export(&mut harness, "first.3mf");
+    let photo = std::fs::read(&image).unwrap();
+    println!("exported {:.1} MB, of which the photo's own file is {:.1} MB", first.len() as f64 / 1e6, photo.len() as f64 / 1e6);
+    drop(harness);
+
+    // A screen given the file and nothing else.
+    let opened = Instant::now();
+    let startup = Startup { image: Some(dir.join("first.3mf")), calibration: Some(repository().join("calibration.json")), ..Startup::default() };
+    let Screen { mut harness, .. } = screen(startup);
+    wait_for_plan(&mut harness);
+    println!("opened and planned again in {:.1} s", opened.elapsed().as_secs_f64());
+    save(&mut harness, "project-opened");
+    let second = export(&mut harness, "second.3mf");
+    assert!(second == first, "the print opened again exports as another file ({} and {} bytes)", first.len(), second.len());
+    let project = photogen_io::project::Project::from_3mf(&second).unwrap();
+    assert!(*project.photo.bytes == photo, "the photo kept is not the photo's own file");
+    println!("the print opened from its 3MF exports the same file, byte for byte; it keeps the photo's own file");
+}
+
 /// The subject on a level of its own with filaments of its own: the subject
 /// mask (PHOTOGEN_APP_MASK) made a level with "Subject as a level", the print
 /// not cut out, given cotton white, translucent yellow and army dark green

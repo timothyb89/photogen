@@ -5420,3 +5420,85 @@ but not run.
 
 Outputs: `out/pick-in-turn/` (the frog's masks and the trial's
 pictures); those of the user's photo are kept out of the repository.
+
+## 2026-12-23: the reworked picking tried by the user
+
+**The user's judgment**, after trying the picking of the entry above by
+hand on the desktop: "much improved". The model's uncertainty is gone, so
+clicks on the object and off it work as expected; the dimming is better;
+the white outline is unambiguous; and the brush works well for touch-ups.
+
+Not said, so not known: whether Shift-drag, taking a picked mask up again
+("Pick…") and "Touch up…" were tried. Nothing of it has been tried in a
+browser.
+
+## 2026-12-23: a print keeps what it was planned from in its 3MF, and opens again
+
+**The user's report:** after a print that deserves a closer look, the
+exact settings it was made with have to be recalled, which loses some of
+them. They asked whether projects could be saved and loaded, and whether
+the exported 3MF, being an archive, could hold a snapshot to point at;
+and suggested the 3MF could be the project's own file, with any 3MF not
+exported here refused.
+
+**What is built.** Every exported 3MF holds, in a `photogen/` folder
+beside the model: the description of what was planned (`print.json`, which
+was only written beside the file before, and not at all by the browser
+page), and the project: `project.json` (the settings as the plan was
+given them, each filament with the color, TD and measured optics it then
+had, the print's name and whether it was framed), the photo as the file
+it was opened from, the depth map, subject mask and shading map as PNGs,
+and the levels as a levels file. The app opens such a file wherever it
+opens a photo, `photogen compare` and `sheet` read the description from
+it, and `photogen project` says what it holds and unpacks it.
+
+**Measured** (the frog photo, 5221 x 3480 px, an 11.6 MB JPEG; Charcoal
+Black, Cotton White, Translucent Yellow, Translucent Cyan with
+`calibration.json`; this desktop):
+
+| Print | 3MF | Of which |
+|---|---|---|
+| `simulate`, 180 mm, the defaults, no maps | 15.1 MB | the photo 11.6 MB |
+| The app, 100 mm, cropped, with the depth map and the subject on a level | 27.4 MB | the photo 11.6 MB, the depth map 13.6 MB (16-bit, at the photo's size), the model 1.8 MB, the level's mask in its levels file 0.08 MB, the subject mask 0.17 MB, the description 0.02 MB |
+
+- **Slicers.** The 180 mm file, asked of each slicer headless with
+  `--info`: Snapmaker Orca, OrcaSlicer and Bambu Studio each read it as a
+  manifold solid of 180 x 120 x 1.4 mm in 38,859 parts, as before the
+  folder was added. (Snapmaker Orca and Bambu Studio print "Unable to
+  create exclude triangles"; they print it for a file exported before
+  this change too.) Not tried: opening it in a slicer's window, and
+  whether a project saved from the slicer keeps the folder.
+- **Opened again.** Through the screenshot harness with the desktop's
+  own host: the second print of the table exported, then a second screen
+  started with that 3MF and nothing else. It planned again 1.9 s after
+  starting, and exported the same file, byte for byte; the photo kept is
+  the photo's own file, byte for byte. In the stand-in test the job
+  planned after opening equals the job exported: settings, filaments,
+  picture and maps.
+- **From the command line.** `photogen project` on the 180 mm file names
+  the photo, the size, and the four filaments with their TDs and
+  "measured optics"; `--out` wrote `photo.jpg`, identical to the photo,
+  with `settings.json` and `filaments.json`. In the end-to-end tests
+  `compare --print NAME.3mf` gives the report `--print NAME.print.json`
+  gives, and a sheet laid out from two 3MFs has the description of the
+  sheet laid out from their `.print.json` files.
+
+**A change that goes with it.** The screen now keeps a shading map in the
+16-bit values a PNG of it holds, as it already kept depth maps and masks
+as their files would read: the map is shrunk to 768 pixels when opened,
+and without this the map kept in the file would differ from the map
+planned with in the last digits. No plan with a shading map was compared
+before and after.
+
+**Not done or not checked.** Nothing was tried by hand or in a browser
+(the page is built with it, not run). A print opened again is planned
+with the library's values as they are now; the kept values are compared
+and the differences said, not planned with. `simulate` cannot plan a
+3MF again. Nothing is kept of work that has no plan to export, nor of
+the clicks and strokes a mask was picked with. Which build planned a
+print is not recorded beyond the version number, which has not changed
+since the project began.
+
+Outputs: `out/project/` (the 180 mm file, unpacked) and
+`out/app/project/` (the two exports and the picture of the second
+screen).

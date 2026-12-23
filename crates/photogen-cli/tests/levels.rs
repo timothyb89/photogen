@@ -59,6 +59,51 @@ fn simulate_stands_each_object_on_its_own_level() {
     let height = |x: usize| print.column(x, print.height / 2).len();
     assert_eq!([height(1), height(12), height(40), height(60), height(100), height(118)], [5, 10, 10, 15, 15, 5]);
 
+    // The exported file keeps what it was planned from: the photo's own
+    // file, the levels with their masks, the filaments and the settings,
+    // and beside them what was planned.
+    let exported = std::fs::read(dir.join("levels.3mf")).unwrap();
+    let project = photogen_io::project::Project::from_3mf(&exported).unwrap();
+    assert_eq!((project.title.as_str(), project.photo.name.as_str()), ("image", "image.png"));
+    assert_eq!(*project.photo.bytes, std::fs::read(dir.join("image.png")).unwrap());
+    assert_eq!(project.filaments.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["Black", "White", "Cyan", "Yellow"]);
+    assert_eq!((project.settings.width_mm, project.settings.levels.len(), project.levels[1].name.as_str()), (48.0, 2, "blue"));
+    assert_eq!(project.levels[0].mask, photogen_io::load_mask(&dir.join("green.png")).unwrap());
+    assert_eq!(photogen_io::project::description_from_3mf(&exported).unwrap(), Some(print.clone()));
+    // `photogen project` says what it holds and unpacks it.
+    let output = photogen(&["project", "levels.3mf", "--out", "unpacked"], &dir);
+    let said = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{said}\n{}", String::from_utf8_lossy(&output.stderr));
+    for line in [
+        "levels.3mf: the print \"image\", exported for the Snapmaker U1",
+        "Photo: image.png (120 x 80 px",
+        "  3: Test Cyan  #08abfb  TD 5.3 mm, optics estimated from its color and TD",
+        "Level 2: \"blue\", 0.8 mm above the ground",
+        "What was planned is in the file too (120 x 80 pixels",
+        "Wrote photo.png, levels.json, settings.json, filaments.json to unpacked",
+    ] {
+        assert!(said.contains(line), "{line:?} not in:\n{said}");
+    }
+    assert_eq!(std::fs::read(dir.join("unpacked/photo.png")).unwrap(), std::fs::read(dir.join("image.png")).unwrap());
+    let unpacked = photogen_io::read_settings(&dir.join("unpacked/settings.json")).unwrap();
+    assert_eq!(unpacked, project.settings);
+    assert_eq!(photogen_io::levels::read_levels(&dir.join("unpacked/levels.json")).unwrap(), project.levels);
+    // A 3MF that is not one of photogen's has no project to show.
+    let plain = photogen_core::export::write_3mf(
+        &photogen_core::export::PrintVolume {
+            width: 1,
+            height: 1,
+            pixel_mm: 0.4,
+            layers: vec![photogen_core::export::VolumeLayer { thickness_mm: 0.2, cells: vec![0] }],
+        },
+        &["Test Black".to_string()],
+        "plain",
+    )
+    .unwrap();
+    std::fs::write(dir.join("plain.3mf"), plain).unwrap();
+    let refused = photogen(&["project", "plain.3mf"], &dir);
+    assert!(!refused.status.success() && String::from_utf8_lossy(&refused.stderr).contains("holds no photogen project"));
+
     // The same levels from a levels file, as the app saves them, plan the
     // same print, named as the file names them; a mask alone is one level.
     let saved = |name: &str, height_mm: f64| {

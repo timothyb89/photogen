@@ -101,13 +101,14 @@ fn compare_reads_a_photo_of_a_framed_print_against_its_plan() {
     assert_eq!((print.width, print.image_px, print.swatches_px.len()), (220, [10, 10, 210, 143], 4));
 
     let corners = corner_args();
-    let compare = |photo: &str| {
-        let mut args = vec!["compare", photo, "--print", "out/blocks.print.json"];
+    let compare_with = |photo: &str, print: &str| {
+        let mut args = vec!["compare", photo, "--print", print];
         args.extend(shared);
         args.push("--corners");
         args.extend(corners.iter().map(String::as_str));
         photogen(&args, &dir)
     };
+    let compare = |photo: &str| compare_with(photo, "out/blocks.print.json");
 
     // Printed as planned: every measured stack is as predicted, the whole
     // image agrees, and the uncalibrated estimates do far worse.
@@ -119,6 +120,9 @@ fn compare_reads_a_photo_of_a_framed_print_against_its_plan() {
     assert!(figure(&report, "from color and TD alone", 1) > 5.0 * figure(&report, "calibrated", 1), "{report}");
     assert!(figure(&report, "Whole image, both smoothed over 1 mm: mean", 0) < 1.5, "{report}");
     assert!(figure(&report, "Whole image, as it is seen, smoothed likewise: mean", 0) < 2.5, "{report}");
+    // The exported 3MF alone says what was planned: read in place of the
+    // description beside it, the photo is judged the same.
+    assert_eq!(compare_with("photo.png", "out/blocks.3mf"), report);
     for file in ["predicted-vs-printed.png", "as-viewed.png", "printed.png", "difference.png", "stacks.csv", "reading.json"] {
         assert!(dir.join("out/compare").join(file).exists(), "{file} missing");
     }
@@ -169,6 +173,10 @@ fn a_sheet_of_prints_is_compared_print_by_print() {
 
     let laid = photogen(&[&["sheet", "out/plain.print.json", "out/covered.print.json", "--out", "out/both.3mf"][..], &SHARED[..]].concat(), &dir);
     assert!(laid.contains("row 1: plain | covered"), "{laid}");
+    // Laid out from the prints' 3MFs, the sheet is the same.
+    let from_3mf = photogen(&[&["sheet", "out/plain.3mf", "out/covered.3mf", "--out", "out/again.3mf"][..], &SHARED[..]].concat(), &dir);
+    assert!(from_3mf.contains("row 1: plain | covered"), "{from_3mf}");
+    assert_eq!(std::fs::read(dir.join("out/again.print.json")).unwrap(), std::fs::read(dir.join("out/both.print.json")).unwrap());
     for file in ["out/both.3mf", "out/both.preview.png", "out/both.print.json"] {
         assert!(dir.join(file).exists(), "{file} missing");
     }

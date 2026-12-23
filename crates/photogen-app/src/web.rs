@@ -12,7 +12,6 @@ use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
 
 use eframe::egui;
 use photogen_core::filament::Library;
@@ -240,7 +239,9 @@ impl Host for Web {
         let input: web_sys::HtmlInputElement = input.unchecked_into();
         input.set_type("file");
         input.set_accept(match kind {
-            FileKind::Image | FileKind::Depth | FileKind::Mask | FileKind::Shading => "image/jpeg,image/png,image/webp",
+            // A photo, or a print exported from here to open again.
+            FileKind::Image => "image/jpeg,image/png,image/webp,.3mf,model/3mf",
+            FileKind::Depth | FileKind::Mask | FileKind::Shading => "image/jpeg,image/png,image/webp",
             FileKind::Levels => ".json,application/json,image/jpeg,image/png,image/webp",
             _ => ".json,application/json",
         });
@@ -281,15 +282,22 @@ impl Host for Web {
     fn load_image(&mut self, path: PathBuf) {
         self.load(path, |path, bytes| {
             let started = now_s();
-            let image = photogen_io::image_from_bytes(&bytes)?;
-            log(&format!(
-                "read {} ({} x {} px) in {:.1} s",
-                path.display(),
-                image.width,
-                image.height,
-                now_s() - started
-            ));
-            Ok(Event::Image { path, preview: crate::pictures::preview(&image), image: Arc::new(image) })
+            let event = crate::host::opened(path.clone(), bytes)?;
+            let image = match &event {
+                Event::Image { image, .. } => Some(image),
+                Event::Project { opened, .. } => Some(&opened.image),
+                _ => None,
+            };
+            if let Some(image) = image {
+                log(&format!(
+                    "read {} ({} x {} px) in {:.1} s",
+                    path.display(),
+                    image.width,
+                    image.height,
+                    now_s() - started
+                ));
+            }
+            Ok(event)
         });
     }
 

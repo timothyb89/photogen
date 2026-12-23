@@ -35,6 +35,7 @@ mod meter;
 mod models;
 mod picking;
 mod printer;
+mod project;
 mod wizard;
 
 use crate::maps::{MapKind, ModelUse};
@@ -54,6 +55,14 @@ use crate::view::{self, View};
 /// The longer side, in pixels, a shading map is kept at: more than a print
 /// of 270 mm has at a 0.4 mm nozzle.
 const SHADING_SIDE: usize = 768;
+
+/// What the buttons that open a photo say they open.
+const OPEN_HELP: &str = "Open a photo, or a print exported from here (its .3mf) to carry on with it as it was; or drop either on the window";
+
+/// What an export's report says of the project its file keeps.
+const KEPT_HELP: &str = "The 3MF keeps the photo, its maps, the levels, the filaments with their values as they are now and every \
+                         setting: open it here again, as a photo is opened, to carry on with this print or to see what it was made \
+                         from. Anyone given the file is given the photo with it";
 
 /// Why a cutout has no frame, for the disabled frame box.
 const OWN_FRAME_WHEN_REAR_LIT: &str = "A print lit from behind has a dark frame of its own, for its holder's slots to cover";
@@ -191,6 +200,12 @@ pub struct App {
     own_printer: Option<Printer>,
 
     image: Option<(PathBuf, Arc<LinearImage>)>,
+    /// The bytes of the file the image was read from, where the host had
+    /// them: an exported print keeps them as its photo.
+    image_source: Option<Arc<Vec<u8>>>,
+    /// The filaments a print just opened was planned with, until the
+    /// library is there to compare their values with.
+    opened_with: Option<Vec<photogen_core::filament::Filament>>,
     image_preview: Option<TextureHandle>,
     depth: Option<(MapSource, DepthMap)>,
     mask: Option<(MapSource, SubjectMask)>,
@@ -365,6 +380,8 @@ impl App {
             printer_window: false,
             own_printer: remembered.own_printer,
             image: None,
+            image_source: None,
+            opened_with: None,
             image_preview: None,
             depth: None,
             mask: None,
@@ -585,9 +602,11 @@ impl App {
                 FileKind::Levels => self.host.load_levels(path),
             },
             event @ (Event::Levels { .. } | Event::LevelsSaved(_)) => self.handle_levels(event),
-            Event::Image { path, image, preview } => {
+            Event::Project { path, opened } => self.open_project(ctx, path, *opened),
+            Event::Image { path, image, preview, source } => {
                 self.image_preview = Some(ctx.load_texture("image", preview, texture_options()));
                 self.image = Some((path, image));
+                self.image_source = source;
                 self.loads[0] += 1;
                 self.view = View::FIT;
             }
@@ -709,12 +728,11 @@ impl App {
         }
         self.shading = shading.map(|(path, light)| {
             let longer = light.width.max(light.height);
-            if longer <= SHADING_SIDE {
-                return (path, light);
-            }
             let side = |v: usize| (v * SHADING_SIDE / longer).max(1);
-            let small = light.resize(side(light.width), side(light.height));
-            (path, small)
+            let small = if longer <= SHADING_SIDE { light } else { light.resize(side(light.width), side(light.height)) };
+            // As a file kept of it reads, so that a print opened again from
+            // its export is planned with the very map it was planned with.
+            (path, photogen_io::picture_as_saved(&small))
         });
         self.rebuild_maps();
     }
@@ -828,6 +846,7 @@ impl App {
         self.step_meter();
         self.step_picking();
         self.step_asked_at_start();
+        self.step_opened();
         if self.planned_and_current()
             && let Some(path) = self.export_pending.take()
         {
@@ -923,7 +942,7 @@ impl App {
     fn image_panel(&mut self, ui: &mut Ui) {
         ui.heading("Image");
         ui.horizontal(|ui| {
-            if ui.button("Open…").on_hover_text("Open a photo; or drop one on the window").accessible_name("Open an image").clicked() {
+            if ui.button("Open…").on_hover_text(OPEN_HELP).accessible_name("Open an image").clicked() {
                 self.host.pick(FileKind::Image);
             }
             match &self.image {
@@ -1295,12 +1314,15 @@ impl App {
             first_layer_mm: summary.first_layer_mm,
             labels: shown.outcome.set.iter().map(|f| f.label()).collect(),
         });
+        let title = self.image.as_ref().map(|(p, _)| file_stem(p)).unwrap_or_default();
+        let framed = self.framed && !summary.cutout && !summary.rear_lit;
         let request = ExportRequest {
             ticket: shown.ticket,
             planned: shown.outcome.printed(),
             set: shown.outcome.set.clone(),
-            title: self.image.as_ref().map(|(p, _)| file_stem(p)).unwrap_or_default(),
-            framed: self.framed && !summary.cutout && !summary.rear_lit,
+            project: self.project(&title, framed).map(Arc::new),
+            title,
+            framed,
         };
         self.host.export(request, path);
     }
@@ -1350,14 +1372,17 @@ impl App {
     /// crop, and the statistics panel's switch.
     fn toolbar(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            if ui.button("Open image…").on_hover_text("Open a photo; or drop one on the window").clicked() {
+            if ui.button("Open image…").on_hover_text(OPEN_HELP).clicked() {
                 self.host.pick(FileKind::Image);
             }
             ui.separator();
             let ready = self.planned_and_current();
             let button = ui.add_enabled(ready, egui::Button::new("Export 3MF…"));
             let button = button
-                .on_hover_text("Write the print for the slicer, with its description and preview beside it")
+                .on_hover_text(
+                    "Write the print for the slicer, with its description and preview beside it. The file keeps the photo, \
+                     its maps, the filaments and every setting too, so that it can be opened here again",
+                )
                 .on_disabled_hover_text("Export once the plan is made from the current settings");
             if button.clicked() {
                 self.export(None);
@@ -1454,15 +1479,17 @@ impl App {
                 }
                 match (&e.report.preview, &e.report.description) {
                     (Some(preview), Some(description)) => ui.label(format!(
-                        "Wrote {} (how the print should look from above) and {} (keep it: a photo of the print is compared with it)",
+                        "Wrote {} (how the print should look from above) and {} (what was planned, which the 3MF holds too: \
+                         a photo of the print is compared with either)",
                         preview.display(),
                         description.display()
                     )),
-                    _ => ui.weak(
-                        "Only the 3MF is written here. The preview and the description that `photogen compare` reads \
-                         are written by the desktop app and by `photogen simulate --export`",
-                    ),
+                    (Some(preview), None) => ui.label(format!("Wrote {} (how the print should look)", preview.display())),
+                    _ => ui.weak("Only the 3MF is written here. It holds what was planned, which a photo of the print is compared with"),
                 };
+                if e.report.project {
+                    ui.add(egui::Label::new(KEPT_HELP).wrap());
+                }
             }
             Some(Err(e)) => {
                 ui.colored_label(ui.visuals().error_fg_color, format!("Export failed: {e}"));
@@ -2373,6 +2400,8 @@ mod tests {
         exports: Vec<bool>,
         /// Each export's plan ticket, and whether the plan itself came with it.
         export_plans: Vec<(u64, bool)>,
+        /// The project each export was to keep in its file.
+        pub(super) export_projects: Vec<Option<Arc<crate::host::Project>>>,
         picks: Vec<FileKind>,
         /// Libraries written, and where.
         saved: Vec<(Library, PathBuf)>,
@@ -2518,6 +2547,7 @@ mod tests {
             let mut calls = self.0.borrow_mut();
             calls.exports.push(request.framed);
             calls.export_plans.push((request.ticket, request.planned.is_some()));
+            calls.export_projects.push(request.project.clone());
         }
         fn can_read_meter(&self) -> bool {
             !self.0.borrow().no_models
@@ -2565,7 +2595,7 @@ mod tests {
         }
         let image = image(60, 45);
         answer(&calls, own_library(filaments()));
-        answer(&calls, Event::Image { path: "frog.jpg".into(), preview: pictures::color_image(&image), image: Arc::new(image) });
+        answer(&calls, Event::Image { path: "frog.jpg".into(), preview: pictures::color_image(&image), image: Arc::new(image), source: None });
         (egui::Context::default(), app, calls)
     }
 
@@ -3123,7 +3153,7 @@ mod tests {
         let mut app = App::new(Box::new(Fake(calls.clone())), None, Startup::default());
         let ctx = egui::Context::default();
         let image = image(60, 45);
-        answer(&calls, Event::Image { path: "frog.jpg".into(), preview: pictures::color_image(&image), image: Arc::new(image) });
+        answer(&calls, Event::Image { path: "frog.jpg".into(), preview: pictures::color_image(&image), image: Arc::new(image), source: None });
         answer(&calls, Event::NoLibrary);
         frame(&ctx, &mut app, 0.0);
         assert_eq!(app.job_inputs().err().as_deref(), Some("There are no filaments yet: add some, or import a library"));
@@ -3331,7 +3361,7 @@ mod tests {
         let library = library_to_update();
         answer(&calls, own_library(library.filaments.clone()));
         let image = image(60, 45);
-        answer(&calls, Event::Image { path: "frog.jpg".into(), preview: pictures::color_image(&image), image: Arc::new(image) });
+        answer(&calls, Event::Image { path: "frog.jpg".into(), preview: pictures::color_image(&image), image: Arc::new(image), source: None });
         frame(&ctx, &mut app, 0.0);
         frame(&ctx, &mut app, 0.5);
         let job = calls.borrow().jobs[0].clone();
@@ -3639,7 +3669,7 @@ mod tests {
 
         // An image: choose filaments, or let Suggest… do it.
         let image = image(60, 45);
-        answer(&calls, Event::Image { path: "frog.jpg".into(), preview: pictures::color_image(&image), image: Arc::new(image) });
+        answer(&calls, Event::Image { path: "frog.jpg".into(), preview: pictures::color_image(&image), image: Arc::new(image), source: None });
         frame(&ctx, &mut app, 0.5);
         assert_eq!(app.next_step(true), None);
         let (words, step) = app.next_step(false).unwrap();
@@ -3873,7 +3903,7 @@ mod tests {
         let ctx = egui::Context::default();
         let image = image(60, 45);
         answer(&calls, own_library(filaments()));
-        answer(&calls, Event::Image { path: "frog.jpg".into(), preview: pictures::color_image(&image), image: Arc::new(image) });
+        answer(&calls, Event::Image { path: "frog.jpg".into(), preview: pictures::color_image(&image), image: Arc::new(image), source: None });
         frame(&ctx, &mut app, 0.0);
         frame(&ctx, &mut app, 1.0);
         assert!(calls.borrow().exports.is_empty(), "not before the plan is made");
@@ -3931,7 +3961,7 @@ mod tests {
         app.make_map(MapKind::Depth);
         let third = calls.borrow().map_jobs[2].clone();
         let other = image(30, 20);
-        answer(&calls, Event::Image { path: "other.jpg".into(), preview: pictures::color_image(&other), image: Arc::new(other) });
+        answer(&calls, Event::Image { path: "other.jpg".into(), preview: pictures::color_image(&other), image: Arc::new(other), source: None });
         answer(&calls, Event::MapMade { ticket: third.ticket, result: Ok((Made::Depth(DepthMap::new(60, 45, vec![0.1; 2700]).unwrap()), 1.0)) });
         frame(&ctx, &mut app, 1.1);
         assert!(app.depth.is_none());
@@ -4141,7 +4171,7 @@ mod tests {
 
         // Another image opened: picking ends, and the row says why.
         let other = image(30, 20);
-        answer(&calls, Event::Image { path: "other.jpg".into(), preview: pictures::color_image(&other), image: Arc::new(other) });
+        answer(&calls, Event::Image { path: "other.jpg".into(), preview: pictures::color_image(&other), image: Arc::new(other), source: None });
         frame(&ctx, &mut app, 0.9);
         assert!(app.picking().is_none());
         assert!(app.map_said(MapKind::Subject).is_some_and(|(error, said)| !error && said.contains("Another image")));
@@ -4185,7 +4215,7 @@ mod tests {
         frame(&ctx, &mut app, 0.0);
         assert!(calls.borrow().map_jobs.is_empty(), "not before the image is in");
         let image = image(60, 45);
-        answer(&calls, Event::Image { path: "frog.jpg".into(), preview: pictures::color_image(&image), image: Arc::new(image) });
+        answer(&calls, Event::Image { path: "frog.jpg".into(), preview: pictures::color_image(&image), image: Arc::new(image), source: None });
         frame(&ctx, &mut app, 0.1);
         let job = calls.borrow().map_jobs[0].clone();
         assert_eq!(job.kind, MapKind::Depth);

@@ -18,6 +18,7 @@ use photogen_core::raster::LinearImage;
 use photogen_core::texture::DepthMap;
 use photogen_core::watch::{Stage, Watch};
 pub use photogen_io::levels::SavedLevel;
+pub use photogen_io::project::{Photo, Project};
 
 pub use crate::library::LibraryFile;
 use crate::maps::{Made, MapJob, MapKind, ModelState, ModelUse};
@@ -190,6 +191,29 @@ pub fn ended(ticket: u64, result: Result<Outcome, Error>) -> Event {
     }
 }
 
+/// A project read from an exported print, with its photo decoded and a
+/// picture of it small enough to show.
+pub struct Opened {
+    pub project: Project,
+    pub image: Arc<LinearImage>,
+    pub preview: ColorImage,
+}
+
+/// What a file handed over as a photo holds: the photo, or, for a 3MF
+/// exported from here, the project of the print in it. Any other 3MF is
+/// refused with why.
+pub fn opened(path: PathBuf, bytes: Vec<u8>) -> anyhow::Result<Event> {
+    use anyhow::Context;
+    if photogen_io::project::is_3mf(&bytes) {
+        let project = Project::from_3mf(&bytes).with_context(|| format!("opening {}", path.display()))?;
+        let image = project.photo.image().with_context(|| format!("reading the photo in {}", path.display()))?;
+        let opened = Opened { preview: crate::pictures::preview(&image), image: Arc::new(image), project };
+        return Ok(Event::Project { path, opened: Box::new(opened) });
+    }
+    let image = photogen_io::image_from_bytes(&bytes).with_context(|| format!("reading image {}", path.display()))?;
+    Ok(Event::Image { path, preview: crate::pictures::preview(&image), image: Arc::new(image), source: Some(Arc::new(bytes)) })
+}
+
 /// A plan to make ready for the slicer.
 pub struct ExportRequest {
     /// The ticket the plan was made with.
@@ -203,6 +227,19 @@ pub struct ExportRequest {
     pub title: String,
     /// With the frame that makes a photo of the print readable.
     pub framed: bool,
+    /// What the plan was made from, to keep in the file with the model.
+    pub project: Option<Arc<Project>>,
+}
+
+impl ExportRequest {
+    /// The exported 3MF with the request's project kept in it, if it has
+    /// one.
+    pub fn with_project(&self, threemf: Vec<u8>) -> Result<Vec<u8>, String> {
+        match &self.project {
+            Some(project) => project.add_to(&threemf).map_err(|e| format!("{e:#}")),
+            None => Ok(threemf),
+        }
+    }
 }
 
 /// What an export left behind, for telling the user how to slice it.
@@ -217,6 +254,9 @@ pub struct ExportReport {
     /// 3MF where there is somewhere to write them.
     pub preview: Option<PathBuf>,
     pub description: Option<PathBuf>,
+    /// Whether the 3MF holds the project it was planned from, to be opened
+    /// here again.
+    pub project: bool,
     /// For a print that pauses for filaments to be changed, the sheet the
     /// person printing it follows (`Sheet::text`), and where it was written.
     pub sheet: Option<(String, PathBuf)>,
@@ -253,8 +293,13 @@ pub enum LevelsOut {
 pub enum Event {
     /// The user picked a file of this kind.
     Picked(FileKind, PathBuf),
-    /// An image, with a picture of it small enough to show.
-    Image { path: PathBuf, image: Arc<LinearImage>, preview: ColorImage },
+    /// An image, with a picture of it small enough to show, and the bytes
+    /// of the file it was read from, where they are at hand: an exported
+    /// print keeps them as its photo.
+    Image { path: PathBuf, image: Arc<LinearImage>, preview: ColorImage, source: Option<Arc<Vec<u8>>> },
+    /// A print exported from here, opened again: the 3MF at `path` held
+    /// its project.
+    Project { path: PathBuf, opened: Box<Opened> },
     Depth { path: PathBuf, depth: DepthMap },
     Mask { path: PathBuf, mask: SubjectMask },
     /// A picture of the light on the scene, for lifting shadows.

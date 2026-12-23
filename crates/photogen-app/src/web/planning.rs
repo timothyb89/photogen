@@ -381,12 +381,12 @@ fn heard(shared: &Rc<RefCell<Shared>>, ctx: &egui::Context, data: JsValue) {
             log(&format!("ranked filament sets in {seconds:.2} s in the worker, {round_trip:.2} s from asking to answer"));
             Event::Suggested { ticket, result, seconds: round_trip }
         }
-        (Reply::Exported { result, .. }, Work::Export(_, name)) => {
+        (Reply::Exported { result, .. }, Work::Export(request, name)) => {
             // A plan made again for exporting is the one the worker keeps.
             if result.is_ok() {
                 helper.kept = Some(ticket);
             }
-            exported(&name, result)
+            exported(&name, &request, result)
         }
         _ => return,
     };
@@ -428,9 +428,14 @@ fn failure(work: &Work, error: String) -> Event {
     }
 }
 
-/// An exported file handed to the user as a download.
-fn exported(name: &str, result: Result<ExportedFile, String>) -> Event {
-    let file = match result {
+/// An exported file handed to the user as a download, with the project it
+/// was planned from kept in it.
+fn exported(name: &str, request: &ExportRequest, result: Result<ExportedFile, String>) -> Event {
+    let kept = result.and_then(|mut file| {
+        file.threemf = request.with_project(std::mem::take(&mut file.threemf))?;
+        Ok(file)
+    });
+    let file = match kept {
         Ok(file) => file,
         Err(e) => return Event::Exported(Err(e)),
     };
@@ -458,6 +463,7 @@ fn exported(name: &str, result: Result<ExportedFile, String>) -> Event {
         path: format!("{name} (downloaded)").into(),
         preview: None,
         description: None,
+        project: request.project.is_some(),
         sheet,
     }))
 }
@@ -503,7 +509,7 @@ fn here(shared: &Rc<RefCell<Shared>>, ctx: &egui::Context, work: Work) {
                     }
                 };
                 let result = planned.export_file(&request.set, &request.title, request.framed).map_err(|e| e.to_string());
-                exported(&name, result)
+                exported(&name, &request, result)
             }
         })
     });

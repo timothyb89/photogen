@@ -92,6 +92,7 @@ pub fn export(request: &ExportRequest, path: PathBuf) -> anyhow::Result<ExportRe
         Printed::RearLit(print) => {
             use anyhow::Context;
             let (volume, threemf) = print.export(&request.set, &request.title)?;
+            let threemf = request.with_project(threemf).map_err(anyhow::Error::msg)?;
             photogen_io::write_3mf_file(&threemf, &path)?;
             let preview = path.with_extension("preview.png");
             photogen_io::to_rgb_image(&print.lit()).save(&preview).with_context(|| format!("writing {}", preview.display()))?;
@@ -102,10 +103,12 @@ pub fn export(request: &ExportRequest, path: PathBuf) -> anyhow::Result<ExportRe
                 path,
                 preview: Some(preview),
                 description: None,
+                project: request.project.is_some(),
             });
         }
     };
-    let exported = planned.export(&request.set, &request.title, request.framed)?;
+    let mut exported = planned.export(&request.set, &request.title, request.framed)?;
+    exported.threemf = request.with_project(std::mem::take(&mut exported.threemf)).map_err(anyhow::Error::msg)?;
     let (preview, description) = photogen_io::write_export(&exported, &path)?;
     let volume = &exported.volume;
     let [width, depth] = printed_extent(volume);
@@ -116,6 +119,7 @@ pub fn export(request: &ExportRequest, path: PathBuf) -> anyhow::Result<ExportRe
         path,
         preview: Some(preview),
         description: Some(description),
+        project: request.project.is_some(),
     })
 }
 
@@ -255,7 +259,11 @@ impl Host for Native {
     fn pick(&mut self, kind: FileKind) {
         let dialog = rfd::FileDialog::new();
         let dialog = match kind {
-            FileKind::Image => dialog.set_title("Open an image").add_filter("Pictures", PICTURES),
+            FileKind::Image => dialog
+                .set_title("Open a photo, or a print exported from here")
+                .add_filter("Photos and exported prints", &["jpg", "jpeg", "png", "webp", "3mf"])
+                .add_filter("Pictures", PICTURES)
+                .add_filter("Exported prints", &["3mf"]),
             FileKind::Depth => dialog.set_title("Open a depth map").add_filter("Pictures", PICTURES),
             FileKind::Mask => dialog.set_title("Open a subject mask").add_filter("Pictures", PICTURES),
             FileKind::Shading => dialog.set_title("Open a shading map").add_filter("Pictures", PICTURES),
@@ -278,9 +286,10 @@ impl Host for Native {
     }
 
     fn load_image(&mut self, path: PathBuf) {
-        self.spawn(move || match photogen_io::load_image(&path) {
-            Ok(image) => Event::Image { path, preview: crate::pictures::preview(&image), image: Arc::new(image) },
-            Err(e) => failed(e),
+        self.spawn(move || {
+            use anyhow::Context;
+            let bytes = std::fs::read(&path).with_context(|| format!("reading {}", path.display()));
+            bytes.and_then(|bytes| crate::host::opened(path, bytes)).unwrap_or_else(failed)
         });
     }
 
@@ -726,7 +735,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         // Asked for with a frame for photographing, it still has only its own.
         let request =
-            ExportRequest { ticket: 1, planned: Some(Printed::RearLit(print.clone())), set: set.clone(), title: "lit".into(), framed: true };
+            ExportRequest { ticket: 1, planned: Some(Printed::RearLit(print.clone())), set: set.clone(), title: "lit".into(), framed: true, project: None };
         let report = export(&request, dir.join("lit.3mf")).unwrap();
         assert_eq!(report.size_mm, [24.0, 16.0, print.volume().thickness_mm()]);
         assert_eq!((report.preview.clone(), report.description.clone(), report.sheet.clone()), (Some(dir.join("lit.preview.png")), None, None));
@@ -750,6 +759,7 @@ mod tests {
             set: set.to_vec(),
             title: "own".into(),
             framed: false,
+            project: None,
         };
         let report = export(&request(&planned, &set), dir.join("own.3mf")).unwrap();
         let (text, path) = report.sheet.expect("a sheet for a print that pauses");

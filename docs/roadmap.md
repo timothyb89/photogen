@@ -254,8 +254,20 @@ Made by the user:
 | 2026-12-20 | The desktop app is to be published as files on GitHub releases, for Windows and Linux at a minimum; macOS can wait if it needs attestation or developer credentials. |
 | 2026-12-20 | photogen is licensed MIT OR Apache-2.0, copyright Tim Buckley. The desktop packages' identifier is `industries.cursed.photogen`. |
 | 2026-12-22 | Filament sets printed together are each planned against their own black, so that the ground does not change with a level's filaments; one shared black is kept for the picture of the whole print ("agreed, I think"). |
+| 2026-12-23 | A print is to be traceable to what it was planned from without recalling it: the exported 3MF keeps a snapshot (the photo, maps and settings), and may serve as the project's own file, opened here again, any 3MF not exported here being refused (the user's request and suggestion). |
 
 Open, waiting on the user:
+
+- Whether an export should be able to leave the project out, for a file
+  given to someone else or published: it holds the photo, the maps and
+  the filaments' records, and is larger by them. The agent's choices in
+  building it, to keep or change: every export keeps its project, with
+  no switch; the photo is kept as its own file, and a depth map at the
+  size it was opened at; the project is opened with the same buttons as
+  a photo; a print opened again is planned with the library's values as
+  they are now, the screen saying which have changed since; nothing is
+  dated, so the same print gives the same file; the clicks and strokes
+  of a picked mask are not kept.
 
 - Whether the splits fitted to the thick chart
   (`out/backlit/read/split.json`, 2026-12-20) should go into

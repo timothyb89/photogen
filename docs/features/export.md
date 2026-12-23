@@ -6,10 +6,14 @@ Turning a plan into a file the slicer can print, and describing the printer.
 prints printed from it, all on the Snapmaker U1. The printer is the
 user's to describe and keep, from five templates (the U1 the default),
 in the CLI, the screen and the set-up guide; nothing has been printed on
-another printer yet. Slicer settings in the file are planned.
-**Code:** `export.rs` (`write_3mf`, `write_3mf_parts`), `swaps.rs`, `frame.rs`, `printer.rs` (`Printer`, `Kind`,
-`TEMPLATES`), the printer in `job::Settings`; CLI `--export`, `--frame`,
-`--crop`, `sheet`, `--printer`, `--nozzle`, `--printer-filaments`, `--bed`
+another printer yet. An exported 3MF holds what was planned and what it
+was planned from (the photo, its maps, the levels, the filaments and the
+settings), and the app opens it again as that project; three slicers
+read the file as before. Slicer settings in the file are planned.
+**Code:** `export.rs` (`write_3mf`, `write_3mf_parts`, `DESCRIPTION_PATH`), `swaps.rs`, `frame.rs`, `printer.rs` (`Printer`, `Kind`,
+`TEMPLATES`), the printer in `job::Settings`; `photogen_io::project`
+(`Project`, `description_from_3mf`); CLI `--export`, `--frame`,
+`--crop`, `sheet`, `project`, `--printer`, `--nozzle`, `--printer-filaments`, `--bed`
 and `printers`.
 
 ## How it works
@@ -59,7 +63,33 @@ and `printers`.
   `<name>.print.json` (every pixel's column of layers, the filaments, and
   where the image and swatches are) and `<name>.preview.png` (the whole
   print as the model expects it from above). The description is what a
-  photo of the print will be compared with, so it must be kept.
+  photo of the print will be compared with. The 3MF holds it too, as
+  `photogen/print.json` beside the model (`Planned::export` puts it
+  there, so every front end's file has it, the browser's among them), and
+  `compare --print` and `sheet` take the 3MF in place of the file beside
+  it (`description_from_3mf`). A print lit from behind has no description.
+- **The project in the file.** An exported 3MF also keeps what the print
+  was planned from, in the same `photogen/` folder, which a slicer passes
+  by (`photogen_io::project`): `project.json` (the print's name, whether
+  it was framed, every setting as the plan was given it, and each
+  filament with its color, TD and measured optics as they then were),
+  the photo as the file it was opened from (not decoded and packed
+  again), the depth map, subject mask and shading map as the PNGs they
+  would be saved as, and the levels as a levels file. The front end adds
+  it to the file the core wrote (`Project::add_to`): the desktop app, the
+  browser page and `simulate --export` all do. Nothing in it is dated, so
+  the same print still gives the same file.
+  - **Opened again.** The app opens such a 3MF wherever it opens a photo
+    ("Open…", a file dropped on the window, the command line): the photo,
+    maps, levels, filaments and settings come back as they were
+    ([UI](ui.md)). A 3MF that holds no project, a slicer's or one
+    exported before this, is refused with words that say so, as is a
+    project of a later version.
+  - **From the command line.** `photogen project FILE.3mf` says what the
+    print was planned from (photo, maps, size, each filament with the
+    values it then had, levels) and `--out DIR` unpacks it: the photo,
+    the maps, `levels.json`, `settings.json` (a settings file) and
+    `filaments.json`.
 - **Sheets.** `photogen sheet A.print.json B.print.json ...` lays several
   exported prints out in rows (`--columns`, default 2) as one framed print
   on one base, separated by 2 mm gutters built like the frame's band. The
@@ -142,8 +172,37 @@ and `printers`.
   the same 3MF too, as the kind changes only what is said
   ([findings](../findings.md), 2026-12-11).
 
+- A print's project in its 3MF ([findings](../findings.md), 2026-12-23):
+  the frog at 180 mm exported with its project is read by Snapmaker Orca,
+  OrcaSlicer and Bambu Studio as the same manifold solid of 180 x 120 x
+  1.4 mm. The file is 15.1 MB, of which the photo's own file is 11.6 MB.
+  With a depth map and the subject on a level, at 100 mm, it is 27.4 MB
+  (the photo 11.6 MB, the depth map 13.6 MB, the model 1.8 MB); the app
+  given that file alone plans it again in 1.9 s and exports the same
+  file, byte for byte.
+
 ## Known limits
 
+- **A print's file holds the photo.** Whoever is given an exported 3MF is
+  given the photo it was planned from, the maps and the filaments'
+  records with it, and the file is larger by them: a large photo or a
+  depth map at the photo's size can be several times the model. No export
+  leaves the project out yet.
+- **A print opened again is planned with the library as it is now**, not
+  with the filament values kept in the file; the screen says which values
+  have changed. The kept values are read by `photogen project` only.
+- **What was planned is kept, not planned again from the command line.**
+  `simulate` cannot take a 3MF; `photogen project --out` unpacks the
+  photo, maps and levels for its options, and the settings as a file the
+  app loads.
+- **A project needs a plan.** It is written by an export, so work with
+  nothing to export yet cannot be kept this way. The clicks and strokes a
+  mask was picked with are not kept, only the mask. Which build of the
+  program planned a print is not recorded beyond its version number.
+- **Untried:** opening or exporting a project in a real browser (it is
+  built for one), by hand on the desktop (tests and the screenshot
+  harness drove it), and whether a slicer that saves its own project
+  from the file keeps the folder.
 - **Every measurement was made on the U1 at 0.4 mm and 0.08 mm layers.**
   A plan for another printer or nozzle is the model's prediction; the
   screen's printer window and `simulate` say so.
@@ -197,6 +256,16 @@ and `printers`.
 - [x] Print the first photo in flat (2026-12-08)
 - [x] Print part of an image (`--crop`) and lay several prints out as one framed sheet (`sheet`)
 - [x] Print the four-panel frog sheet and photograph it (2026-12-08), relief panel included
+- [x] An exported 3MF holds the description of what was planned, and `compare` and `sheet` read it from there
+- [x] An exported 3MF keeps the photo, maps, levels, filaments and settings it was planned from, from the app, the browser page and `simulate --export`
+- [x] The app opens an exported 3MF again as the project it holds, and exports the same file from it
+- [x] `photogen project` says what an exported print was planned from and unpacks it
+- [ ] A print opened again planned, when asked, with the filament values it was exported with in place of the library's
+- [ ] `simulate` plans an exported print again from its 3MF, and says where the plan differs from the one kept in the file
+- [ ] A project kept before there is a plan to export
+- [ ] The clicks and strokes a mask was picked with kept in a print's project
+- [ ] Which build of the program planned a print, kept with it
+- [ ] Opening and exporting a project tried in a browser
 - [ ] Embed filament count, colors and key print settings so the slicer opens ready to print
 - [x] A printer the user can describe and keep: number of filaments, bed size, nozzle size and whether it changes tools or feeds one nozzle
 - [x] Printer templates to choose from, the Snapmaker U1 among them
@@ -211,6 +280,9 @@ and `printers`.
 
 ## Open questions
 
+- Should an export be able to leave the project out, for a file that is
+  to be given to someone else or published? It holds the photo. The
+  user's to say.
 - Which further templates are wanted. Left out for now: the Bambu Lab H2D
   (two nozzles and an AMS, a kind of its own), the A1 mini and the
   Prusa XL with two toolheads.

@@ -27,6 +27,7 @@ use photogen_core::suggest::{Advice, IMAGINED, PURCHASE_SEEDS, SuggestOptions, W
 use photogen_core::texture;
 use photogen_core::cutout::{BorderHeight, Hang, Part, SubjectMask};
 use photogen_io::levels::{SavedLevel, SavedSet};
+use photogen_io::project::{Photo, Project};
 use photogen_io::{load_depth, load_image, load_mask, load_shading, save_depth, save_mask, to_rgb_image, write_3mf_file};
 use photogen_models::{ModelFile, Step};
 use std::sync::Mutex;
@@ -86,6 +87,10 @@ enum Command {
     Sheet(SheetArgs),
     /// Compare a photo of a framed print with what was planned
     Compare(CompareArgs),
+    /// Say what an exported print was planned from, which its 3MF keeps:
+    /// the photo, its maps, the filaments as they then were and every
+    /// setting; and unpack them to plan it again
+    Project(ProjectArgs),
     /// Estimate a photo's depth map with a model run on this machine, for
     /// `simulate --depth`
     Depth(ModelArgs),
@@ -662,10 +667,21 @@ struct ValidateArgs {
 }
 
 #[derive(Args)]
+struct ProjectArgs {
+    /// A print exported by photogen: its 3MF
+    file: PathBuf,
+    /// Unpack what the print was planned from into this folder: the photo,
+    /// its maps, the levels, the settings and the filaments as they were
+    #[arg(long, value_name = "DIR")]
+    out: Option<PathBuf>,
+}
+
+#[derive(Args)]
 struct SheetArgs {
-    /// The prints to lay out, left to right and top to bottom: the
-    /// .print.json that `simulate --export` writes beside each 3MF. Export
-    /// them without --frame; the sheet gets one frame around them all
+    /// The prints to lay out, left to right and top to bottom: each one's
+    /// exported 3MF, or the .print.json that `simulate --export` writes
+    /// beside it. Export them without --frame; the sheet gets one frame
+    /// around them all
     #[arg(required = true, num_args = 1.., value_name = "PRINT")]
     prints: Vec<PathBuf>,
     #[command(flatten)]
@@ -689,8 +705,8 @@ struct CompareArgs {
     photo: PathBuf,
     #[command(flatten)]
     library: LibraryArgs,
-    /// The print's description, written beside its 3MF by
-    /// `simulate --export --frame` or `sheet`
+    /// The print: its exported 3MF, or the description written beside it
+    /// (NAME.print.json) by `simulate --export --frame` or `sheet`
     #[arg(long, value_name = "FILE")]
     print: PathBuf,
     /// The print's four outer corners in the photo, in pixels, as
@@ -1037,6 +1053,8 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
     }
     // The print's own filaments first, then whatever the levels add.
     let levels = photogen_io::levels::with_filaments(&saved, &library, &mut set)?;
+    // An exported print keeps its levels with what else it was planned from.
+    let kept_levels = if args.export.is_some() { photogen_io::levels::with_labels(&saved, &levels, &set) } else { Vec::new() };
     let objects: Vec<SubjectMask> = saved.into_iter().map(|l| l.mask).collect();
     let print_set = (set.len() > own_count).then_some(own_count);
     let print = &set[..own_count];
@@ -1436,7 +1454,23 @@ fn simulate(args: &SimulateArgs) -> Result<()> {
     if let Some(path) = &args.export {
         let title = args.image.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         check_base(stack)?;
-        let exported = planned.export(&set, &title, args.frame)?;
+        let mut exported = planned.export(&set, &title, args.frame)?;
+        // The file keeps what it was planned from, to be opened in the app
+        // or unpacked by `photogen project`.
+        let name = args.image.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let bytes = std::fs::read(&args.image).with_context(|| format!("reading image {}", args.image.display()))?;
+        let project = Project {
+            title: title.clone(),
+            photo: Photo { name, bytes: std::sync::Arc::new(bytes) },
+            depth: maps.depth.clone(),
+            mask: maps.keep.clone(),
+            shading: maps.shading.clone(),
+            levels: kept_levels,
+            filaments: set.clone(),
+            settings: settings.clone(),
+            framed: args.frame,
+        };
+        exported.threemf = project.add_to(&exported.threemf)?;
         match &exported.sheet {
             // A print that pauses, or uses a level's own filaments, is
             // loaded as its sheet says, not in the order they were given.
@@ -1475,17 +1509,124 @@ fn report_description(file: &PrintFile, preview: &LinearImage, path: &Path) -> R
     Ok(())
 }
 
-/// A print's name, from the path of its description.
+/// A print's name, from the path of its description or of its 3MF.
 fn print_name(path: &Path) -> String {
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    name.strip_suffix(".print.json").or(name.strip_suffix(".json")).unwrap_or(&name).to_string()
+    name.strip_suffix(".print.json").or(name.strip_suffix(".json")).or(name.strip_suffix(".3mf")).unwrap_or(&name).to_string()
+}
+
+/// Whether a path names a 3MF.
+fn is_3mf(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("3mf"))
+}
+
+/// What was planned for a print: read from the description written beside
+/// its 3MF (`NAME.print.json`), or from the exported 3MF itself, which
+/// holds the same description.
+fn read_print(path: &Path) -> Result<PrintFile> {
+    let reading = || format!("reading print {}", path.display());
+    if is_3mf(path) {
+        let bytes = std::fs::read(path).with_context(reading)?;
+        return photogen_io::project::description_from_3mf(&bytes).with_context(reading)?.with_context(|| {
+            format!(
+                "{} holds no description of its print: it was exported before prints carried theirs, or not by photogen. \
+                 Give the .print.json written beside it",
+                path.display()
+            )
+        });
+    }
+    let json = std::fs::read_to_string(path).with_context(reading)?;
+    PrintFile::from_json(&json).with_context(reading)
+}
+
+fn project(args: &ProjectArgs) -> Result<()> {
+    let bytes = std::fs::read(&args.file).with_context(|| format!("reading {}", args.file.display()))?;
+    let project = Project::from_3mf(&bytes).with_context(|| format!("opening {}", args.file.display()))?;
+    let photo = project.photo.image()?;
+    let settings = &project.settings;
+    println!("{}: the print {:?}, exported for the {}", args.file.display(), project.title, settings.printer.name);
+    println!("Photo: {} ({} x {} px, {:.1} MB)", project.photo.name, photo.width, photo.height, project.photo.bytes.len() as f64 / 1e6);
+    if let Some([left, top, right, bottom]) = settings.crop {
+        println!("Crop: {left:.3},{top:.3},{right:.3},{bottom:.3} of the photo");
+    }
+    let size = |width: usize, height: usize| format!("{width} x {height} px");
+    let maps = [
+        ("a depth map", project.depth.as_ref().map(|d| size(d.width, d.height))),
+        ("a subject mask", project.mask.as_ref().map(|m| size(m.width, m.height))),
+        ("a shading map", project.shading.as_ref().map(|s| size(s.width, s.height))),
+    ];
+    let held: Vec<String> = maps.iter().filter_map(|(what, size)| size.as_ref().map(|size| format!("{what} ({size})"))).collect();
+    println!("Maps: {}", if held.is_empty() { "none".to_string() } else { held.join(", ") });
+    println!(
+        "Planned {:?}, {} mm wide, {} mm layers on a {} mm base, pixels of {} mm{}",
+        settings.mode,
+        settings.width_mm,
+        settings.layer_height_mm,
+        settings.base_thickness_mm,
+        settings.pixel_mm.unwrap_or(settings.printer.nozzle_mm),
+        if project.framed { ", exported in a frame" } else { "" }
+    );
+    let own = settings.print_set.unwrap_or(project.filaments.len()).min(project.filaments.len());
+    println!("Filaments, as they were when it was planned (the print's own first):");
+    for (i, f) in project.filaments.iter().enumerate() {
+        let role = match i {
+            i if i >= own => "  (a level's own)",
+            i if i == settings.base => "  (the base)",
+            _ => "",
+        };
+        let optics = if f.measured.is_some() { "measured optics" } else { "optics estimated from its color and TD" };
+        println!("  {}: {}  {}  TD {} mm, {optics}{role}", i + 1, f.label(), to_hex(f.color), f.td_mm);
+    }
+    for (i, (level, at)) in project.levels.iter().zip(&settings.levels).enumerate() {
+        let with = match &level.filaments {
+            Some(set) => format!(", with its own filaments: {}", set.filaments.join(", ")),
+            None => String::new(),
+        };
+        println!("Level {}: {:?}, {} mm above the ground{with}", i + 1, level.name, at.height_mm);
+    }
+    match photogen_io::project::description_from_3mf(&bytes)? {
+        Some(print) => println!(
+            "What was planned is in the file too ({} x {} pixels, {} distinct stacks): `photogen compare --print {}` reads it",
+            print.width,
+            print.height,
+            print.columns.len(),
+            args.file.display()
+        ),
+        None => println!("The file holds no description of what was planned (a print lit from behind has none)"),
+    }
+
+    let Some(out) = &args.out else {
+        println!("Give --out DIR to unpack the photo, the maps, the levels, the settings and the filaments there");
+        return Ok(());
+    };
+    std::fs::create_dir_all(out).with_context(|| format!("creating {}", out.display()))?;
+    let files = project.unpacked()?;
+    for (name, bytes) in &files {
+        let path = out.join(name);
+        std::fs::write(&path, bytes).with_context(|| format!("writing {}", path.display()))?;
+    }
+    let names: Vec<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
+    println!("Wrote {} to {}", names.join(", "), out.display());
+    // What `simulate` takes of them as they are; the settings are a
+    // settings file, which the app's Settings panel loads.
+    let given: Vec<String> = [("--depth", "depth.png"), ("--keep", "mask.png"), ("--shading", "shading.png"), ("--levels", "levels.json")]
+        .iter()
+        .filter(|(_, name)| names.contains(name))
+        .map(|(flag, name)| format!("{flag} {name}"))
+        .collect();
+    let labels: Vec<String> = project.filaments[..own].iter().map(Filament::label).collect();
+    println!(
+        "`photogen simulate` takes the photo{} and --filaments \"{}\"; settings.json holds every setting, as the app's Settings panel loads them",
+        given.iter().map(|g| format!(", {g}")).collect::<String>(),
+        labels.join(",")
+    );
+    Ok(())
 }
 
 fn sheet_prints(args: &SheetArgs) -> Result<()> {
     let mut prints = Vec::with_capacity(args.prints.len());
     for path in &args.prints {
-        let json = std::fs::read_to_string(path).with_context(|| format!("reading print {}", path.display()))?;
-        let print = PrintFile::from_json(&json).with_context(|| format!("reading print {}", path.display()))?;
+        let print = read_print(path)?;
         if print.has_absent() {
             bail!("{} is a cutout, which cannot go on a sheet: the sheet's base would fill in what was cut away", path.display());
         }
@@ -2519,8 +2660,7 @@ type Judged = ([f64; 3], [f64; 3], usize);
 
 fn compare(args: &CompareArgs) -> Result<()> {
     let library = load_library(&args.library)?;
-    let json = std::fs::read_to_string(&args.print).with_context(|| format!("reading print {}", args.print.display()))?;
-    let print = PrintFile::from_json(&json)?;
+    let print = read_print(&args.print)?;
     if print.has_absent() {
         bail!(
             "{} is a cutout: compare reads a photo by the frame around a rectangular print, and a cutout has none",
@@ -2891,6 +3031,7 @@ fn main() -> Result<()> {
         Command::Fit(args) => fit(args),
         Command::Sheet(args) => sheet_prints(args),
         Command::Compare(args) => compare(args),
+        Command::Project(args) => project(args),
         Command::Depth(args) => run_model(args, &photogen_models::DEPTH),
         Command::Mask(args) => run_model(args, &photogen_models::SUBJECT),
         Command::Object(args) => object(args),

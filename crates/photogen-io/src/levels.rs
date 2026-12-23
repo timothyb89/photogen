@@ -98,6 +98,26 @@ pub fn with_filaments(levels: &[SavedLevel], library: &Library, set: &mut Vec<Fi
         .collect()
 }
 
+/// `levels` with each one's own filaments named by their whole labels, as
+/// `planned`, what [`with_filaments`] made of them, found them in `set`:
+/// how a print keeps its levels, whatever part of a name each filament was
+/// asked for by.
+pub fn with_labels(levels: &[SavedLevel], planned: &[Level], set: &[Filament]) -> Vec<SavedLevel> {
+    let label = |&at: &usize| set[at].label();
+    levels
+        .iter()
+        .zip(planned)
+        .map(|(saved, level)| SavedLevel {
+            filaments: level.filaments.as_ref().map(|own| SavedSet {
+                filaments: own.filaments.iter().map(label).collect(),
+                base: Some(label(&own.base)),
+                cover: own.cover.iter().map(label).collect(),
+            }),
+            ..saved.clone()
+        })
+        .collect()
+}
+
 #[derive(Serialize, Deserialize)]
 struct File {
     format: String,
@@ -246,8 +266,15 @@ mod tests {
         assert_eq!(levels[1].filaments, Some(OwnSet { filaments: vec![3, 1, 4], base: 1, cover: vec![4] }));
         // Without a base named, the first is the base, as with the print's.
         let first = SavedLevel { filaments: Some(SavedSet { filaments: vec!["red".into(), "white".into()], ..SavedSet::default() }), ..leaf.clone() };
-        let levels = with_filaments(&[first], &library, &mut set).unwrap();
+        let levels = with_filaments(std::slice::from_ref(&first), &library, &mut set).unwrap();
         assert_eq!(levels[0].filaments.as_ref().map(|own| own.base), Some(3));
+        // Kept with a print, they are named whole, the base among them,
+        // whatever part of a name each was asked for by.
+        let kept = with_labels(std::slice::from_ref(&first), &levels, &set);
+        let whole = SavedSet { filaments: vec!["Acme Red".into(), "Acme White".into()], base: Some("Acme Red".into()), cover: Vec::new() };
+        assert_eq!((kept.len(), &kept[0].filaments, &kept[0].name), (1, &Some(whole), &leaf.name));
+        assert!(kept[0].mask == leaf.mask);
+        assert_eq!(with_filaments(&kept, &library, &mut set).unwrap(), levels);
         // A name the library does not have, or a base outside the set, is
         // refused with the level's name.
         let refused = |own: SavedSet| {

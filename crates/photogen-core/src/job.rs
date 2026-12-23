@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::Error;
 use crate::color::{Lab, as_viewed, linear_to_oklab};
 use crate::cutout::{self, BorderHeight, Hang, Hanging, Part, SubjectMask};
-use crate::export::{CornerShift, PartSpec, PrintVolume, write_3mf_parts, write_3mf_with};
+use crate::export::{CornerShift, DESCRIPTION_PATH, Extra, PartSpec, PrintVolume, whole_parts, write_3mf_parts};
 use crate::filament::Filament;
 use crate::frame::{FrameConfig, FrameFilaments, PrintFile, frame, neutral_extremes};
 use crate::levels::{self, Level, LevelMap, LevelRules, OwnSet};
@@ -1072,22 +1072,30 @@ impl Planned {
         }
         let labels: Vec<String> = filaments.iter().map(Filament::label).collect();
         let mut sheet = None;
-        let threemf = match &schedule {
-            // Loaded once, each filament in the tool of its number: one
-            // part a filament, as every print without a pause is written.
+        let mut extras: Vec<Extra> = Vec::new();
+        let pauses;
+        let parts = match &schedule {
             Some(schedule) if !schedule.as_given() => {
-                let parts = self.parts(schedule, &volume, &labels);
                 let made = Sheet::of(schedule, &volume, &labels, &self.printer, self.first_layer_mm);
                 // The pauses go in the file, for the slicers that read them.
-                let pauses = made.pauses_xml();
-                let extras: &[(&str, &str)] = if made.pauses.is_empty() { &[] } else { &[(swaps::PAUSES_PATH, &pauses)] };
-                let threemf = write_3mf_parts(&volume, &parts, title, outline.as_ref(), extras)?;
+                pauses = made.pauses_xml();
+                if !made.pauses.is_empty() {
+                    extras.push((swaps::PAUSES_PATH, pauses.as_bytes()));
+                }
+                let parts = self.parts(schedule, &volume, &labels);
                 sheet = Some(made);
-                threemf
+                parts
             }
-            _ => write_3mf_with(&volume, &labels, title, outline.as_ref())?,
+            // Loaded once, each filament in the tool of its number: one
+            // part a filament, as every print without a pause is written.
+            _ => whole_parts(&volume, &labels),
         };
+        // What was planned goes in the file with the model, so that the
+        // file alone says, later, what a photo of the print should show.
         let description = PrintFile::new(labels, &volume, base_layers, self.base, image_px, swatches_px);
+        let described = description.to_json();
+        extras.push((DESCRIPTION_PATH, described.as_bytes()));
+        let threemf = write_3mf_parts(&volume, &parts, title, outline.as_ref(), &extras)?;
         let optics: Vec<Optics> = filaments.iter().map(|f| f.optics(&EstimateParams::default())).collect();
         let preview = proof::preview(&description, &optics);
         Ok(Exported { volume, threemf, description, preview, schedule, sheet })
@@ -2053,6 +2061,22 @@ fn pad<T: Clone>(values: &[T], width: usize, height: usize, chunk: usize, [left,
 mod tests {
     use super::*;
     use crate::color::srgb8_to_linear;
+    use crate::export::write_3mf_with;
+
+    /// The text of one file inside a 3MF.
+    fn entry(threemf: &[u8], path: &str) -> String {
+        use std::io::Read;
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(threemf)).unwrap();
+        let mut text = String::new();
+        archive.by_name(path).unwrap().read_to_string(&mut text).unwrap();
+        text
+    }
+
+    /// What a slicer prints a 3MF from: its model, and which tool prints
+    /// each part of it.
+    fn printed(threemf: &[u8]) -> [String; 2] {
+        ["3D/3dmodel.model", "Metadata/model_settings.config"].map(|path| entry(threemf, path))
+    }
     use crate::export::write_3mf;
     use crate::printer::SNAPMAKER_U1;
 
@@ -2690,15 +2714,15 @@ mod tests {
         let outline = smooth.outline.as_ref().expect("smooth by default");
         assert!(outline.shift.iter().any(|&s| s != [0.0; 2]));
         let exported = smooth.export(&filaments, "test", false).unwrap();
-        assert_eq!(exported.threemf, write_3mf_with(&exported.volume, &names, "test", Some(outline)).unwrap());
-        assert_ne!(exported.threemf, write_3mf(&exported.volume, &names, "test").unwrap());
+        assert_eq!(printed(&exported.threemf), printed(&write_3mf_with(&exported.volume, &names, "test", Some(outline)).unwrap()));
+        assert_ne!(printed(&exported.threemf), printed(&write_3mf(&exported.volume, &names, "test").unwrap()));
         // The plan, its pictures and its description stay pixel by pixel.
         let stepped = Settings { smooth_outline: false, ..settings };
         let stepped = run(&image, &with_subject(Maps::default()), &filaments, &stepped).unwrap();
         assert!(stepped.outline.is_none());
         assert_eq!((&stepped.plan, &stepped.cutout), (&smooth.plan, &smooth.cutout));
         let plain = stepped.export(&filaments, "test", false).unwrap();
-        assert_eq!((&plain.threemf, &plain.description), (&write_3mf(&plain.volume, &names, "test").unwrap(), &exported.description));
+        assert_eq!((printed(&plain.threemf), &plain.description), (printed(&write_3mf(&plain.volume, &names, "test").unwrap()), &exported.description));
         // A print that is not cut has no outline to smooth.
         assert!(run(&image, &Maps::default(), &filaments, &small()).unwrap().outline.is_none());
     }
@@ -2732,19 +2756,19 @@ mod tests {
         }
         assert!(moved > 100, "{moved}");
         let exported = smooth.export(&filaments, "test", false).unwrap();
-        assert_eq!(exported.threemf, write_3mf_with(&exported.volume, &names, "test", Some(outline)).unwrap());
-        assert_ne!(exported.threemf, write_3mf(&exported.volume, &names, "test").unwrap());
+        assert_eq!(printed(&exported.threemf), printed(&write_3mf_with(&exported.volume, &names, "test", Some(outline)).unwrap()));
+        assert_ne!(printed(&exported.threemf), printed(&write_3mf(&exported.volume, &names, "test").unwrap()));
         // In a frame the cliff is smooth too, the frame as it was.
         let framed = smooth.export(&filaments, "test", true).unwrap();
         let [left, top, ..] = framed.description.image_px;
         let within = outline.set_in(framed.volume.width, framed.volume.height, left, top);
-        assert_eq!(framed.threemf, write_3mf_with(&framed.volume, &names, "test", Some(&within)).unwrap());
+        assert_eq!(printed(&framed.threemf), printed(&write_3mf_with(&framed.volume, &names, "test", Some(&within)).unwrap()));
         // The plan and its description stay pixel by pixel.
         let stepped = run(&image, &maps, &filaments, &Settings { smooth_outline: false, ..settings }).unwrap();
         assert!(stepped.outline.is_none());
         assert_eq!((&stepped.plan, &stepped.levels), (&smooth.plan, &smooth.levels));
         let plain = stepped.export(&filaments, "test", false).unwrap();
-        assert_eq!((&plain.threemf, &plain.description), (&write_3mf(&plain.volume, &names, "test").unwrap(), &exported.description));
+        assert_eq!((printed(&plain.threemf), &plain.description), (printed(&write_3mf(&plain.volume, &names, "test").unwrap()), &exported.description));
     }
 
     /// The cutout of [`subject`] at 32 mm: 80 x 60 print pixels, the
@@ -3235,8 +3259,10 @@ mod tests {
 
         let bare = planned.export(&filaments, "test", false).unwrap();
         assert_eq!(bare.volume, planned.volume());
-        assert_eq!(bare.threemf, write_3mf(&bare.volume, &["Test Black".into(), "Test White".into(), "Test Yellow".into(), "Test Cyan".into()], "test").unwrap());
+        assert_eq!(printed(&bare.threemf), printed(&write_3mf(&bare.volume, &["Test Black".into(), "Test White".into(), "Test Yellow".into(), "Test Cyan".into()], "test").unwrap()));
         assert_eq!((bare.description.width, bare.description.height), (40, 30));
+        // The file carries its own description, as planned.
+        assert_eq!(PrintFile::from_json(&entry(&bare.threemf, crate::export::DESCRIPTION_PATH)).unwrap(), bare.description);
         // The description holds the plan: each pixel's column is its stack.
         assert_eq!(bare.description.column(7, 9), &planned.plan.stacks[(9 * 40 + 7) * 5..(9 * 40 + 8) * 5]);
         // Its picture is the predicted print, seen as the description alone tells it.
@@ -3680,7 +3706,7 @@ mod tests {
         let schedule = four.schedule.as_ref().unwrap();
         assert!(schedule.as_given() && schedule.pauses() == 0);
         let labels: Vec<String> = filaments[..4].iter().map(Filament::label).collect();
-        assert_eq!(four.export(&filaments[..4], "plain", false).unwrap().threemf, write_3mf(&four.volume(), &labels, "plain").unwrap());
+        assert_eq!(printed(&four.export(&filaments[..4], "plain", false).unwrap().threemf), printed(&write_3mf(&four.volume(), &labels, "plain").unwrap()));
         // Six at once on four tools: planned to be looked at, with no
         // loading that prints it.
         let crowded = run(&image, &Maps::default(), &filaments, &small()).unwrap();

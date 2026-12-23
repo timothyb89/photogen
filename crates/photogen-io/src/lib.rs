@@ -6,7 +6,7 @@ use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use image::{DynamicImage, GrayImage, ImageBuffer, ImageDecoder, ImageFormat, ImageReader, Luma, RgbImage};
+use image::{DynamicImage, GrayImage, ImageBuffer, ImageDecoder, ImageFormat, ImageReader, Luma, Rgb, RgbImage};
 use photogen_core::cutout::SubjectMask;
 use photogen_core::filament::{Imported, Library};
 use photogen_core::frame::PrintFile;
@@ -15,6 +15,7 @@ use photogen_core::raster::LinearImage;
 use photogen_core::texture::DepthMap;
 
 pub mod levels;
+pub mod project;
 pub mod start;
 
 /// Where HueForge keeps the user's own filament library.
@@ -314,6 +315,22 @@ pub fn mask_png(mask: &SubjectMask) -> Vec<u8> {
 /// is, the form [`load_mask`] reads.
 pub fn save_mask(mask: &SubjectMask, path: &Path) -> Result<()> {
     write_bytes(&mask_png(mask), path)
+}
+
+/// A picture as the bytes of a 16-bit PNG, which [`image_from_bytes`]
+/// reads back as [`picture_as_saved`] gives it: how a shading map, or a
+/// photo whose own file is not at hand, is kept.
+pub fn picture_png(image: &LinearImage) -> Vec<u8> {
+    let rgb = ImageBuffer::<Rgb<u16>, Vec<u16>>::from_raw(image.width as u32, image.height as u32, image.to_srgb16())
+        .expect("buffer matches dimensions");
+    png(DynamicImage::ImageRgb16(rgb))
+}
+
+/// A picture as [`picture_png`] stores it and [`image_from_bytes`] reads it
+/// back, value for value: a shading map planned with this way gives the
+/// same plan as the file kept of it.
+pub fn picture_as_saved(image: &LinearImage) -> LinearImage {
+    LinearImage::from_srgb16(image.width, image.height, &image.to_srgb16())
 }
 
 /// A depth map as [`save_depth`] stores it and [`load_depth`] reads it

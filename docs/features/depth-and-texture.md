@@ -1098,8 +1098,10 @@ Models in use:
   these tests, and with the other models' largest guess it did not remove
   the bird from the ground. Edges at photo size were not examined
   closely, and no model keeps fine parts such as toes or feathers.
-- **Picking in the screen is untried with a mouse**, for the subject and
-  for levels; see [UI](ui.md) for its limits.
+- **Picking in the screen** has been tried with a mouse for the subject
+  and judged much improved once clicks were answered in turn
+  ([findings](../findings.md), 2026-12-23); for levels it is untried.
+  See [UI](ui.md) for its limits.
 - **The click model's mask is a 256 x 256 answer enlarged**, so its edge
   is soft over several pixels of a large photo: each of its pixels spans
   four of the encoder's, about 20 of the frog's across.

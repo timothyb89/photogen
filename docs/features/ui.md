@@ -18,7 +18,12 @@ found it hard on a photo that takes many clicks; since then each click is
 answered from the mask answered before, what the mask would keep is
 shown by dimming the rest and lining its edge, a brush paints parts in
 and out, and a mask can be taken up again or touched up (seen in tests
-and the screenshot harness, pointer drags among them; untried by hand).
+and the screenshot harness, pointer drags among them). The user tried
+that too and found it much improved: clicks on and off the object work
+as expected, and the dimming, the outline and the brush are right
+([findings](../findings.md), 2026-12-23). A print exported here keeps
+its photo, maps, levels, filaments and settings in its 3MF and opens
+again from it as it was (seen in tests and the screenshot harness).
 It stands
 objects on levels of their own, each made by clicking objects, named and
 given a height in a list that says what the heights cost in tool
@@ -53,7 +58,9 @@ for files, read from paths or from bytes; `photogen-models` for the maps;
 `pick.rs` (one picking's state: clicks and brush strokes, undo, the
 model's answers in turn and the guess in use, and what is kept of it
 beside the mask) and `app/picking.rs` (its view) for picking by clicking;
-`app/levels.rs` for objects on levels and their own filaments; `report.rs`
+`app/levels.rs` for objects on levels and their own filaments;
+`app/project.rs` for what an export keeps and the opening of it again
+(`photogen_io::project` holds the file's layout); `report.rs`
 for what the statistics say, pauses included.
 
 ## How it works
@@ -752,6 +759,33 @@ In the page, `web.rs` answers what `native.rs` answers on the desktop:
   downloads it as a second file, `NAME.swaps.txt`, and shows it the same
   way. An export with no pause is shown as before, its filaments in tool
   order.
+- **A print keeps its project, and opens again.** An export puts what the
+  plan on screen was made from in the 3MF with the model ([export](export.md)):
+  the photo's own file where the host had it (`Event::Image::source`; a
+  16-bit PNG of the picture otherwise), the maps, the levels, the
+  filaments as planned with and the settings the job was given
+  (`App::project`, taken only from a plan made from the inputs as they
+  are). The export's window says the file holds them, and that whoever
+  is given the file is given the photo. "Open…" and "Open image…" take
+  such a 3MF as they take a photo, as does a file dropped on the window
+  and the command line: the host tells a 3MF from a picture by its first
+  bytes (`host::opened`) and the screen puts the project in place of
+  what is there (`App::open_project`): photo, maps (their rows name the
+  3MF), levels with their own filaments, the print's filaments by label
+  with the base and the never-on-top marks, every setting, the printer
+  (said in the status line when it changes) and the frame box. The
+  status line says "Opened NAME.3mf as it was exported".
+  - **The same plan.** What is opened is planned as it was exported: the
+    job's settings, filaments, picture and maps are equal, value for
+    value. A shading map is kept at the size and in the 16-bit values a
+    file of it holds (`photogen_io::picture_as_saved`), as depth maps and
+    masks already were, so the map planned with is the map kept.
+  - **The library as it is now.** The filaments are found in the library
+    by label and planned with its values. Where those are not the values
+    kept in the file, a note names each filament and what changed: its
+    TD, its color, its measured optics, or that it is no longer there
+    (`project::changed_since`).
+  - A 3MF with no project is refused in the status line with why.
 - **Between runs** it remembers the library, calibration, filaments,
   settings with the printer among them, the user's own printer, whether
   the statistics are open, the left column's width and the heights of
@@ -784,7 +818,11 @@ against its saved PNG's (`pick-*.png`). `mending` needs a photo and
 clicks on it (`PHOTOGEN_APP_MARKS`): it makes each click in turn and
 prints the model's confidence after it, drags the brush with the left and
 the right button through the pointer itself, uses the mask, opens it
-again and touches it up (`mend-*.png`). `levels` needs the same as
+again and touches it up (`mend-*.png`). `project` needs a photo, and
+takes its depth map and subject mask if given: it crops, changes
+settings, puts the subject on a level, exports, opens a second screen
+given only that 3MF, exports again and requires the two files to be the
+same, byte for byte (`out/app/project/`). `levels` needs the same as
 `picking`: it makes
 a "leaf" level from two picks and a "frog" level over it, writes the
 list, the tints while picking, the levels picture and the 3D view
@@ -845,7 +883,17 @@ From [findings](../findings.md), 2026-12-09:
   0.90 at the second to 0.99 at the last, and the mask is the child
   without the pushchair in one piece. Drags with the left and right
   buttons made strokes painting in and out; the mask used opened again
-  with its clicks, stroke and answer, nothing asked of the model.
+  with its clicks, stroke and answer, nothing asked of the model. Tried
+  by the user with a mouse the same day: "much improved"; the model's
+  uncertainty is gone, so clicks on and off the object work as expected,
+  the dimming is better, the white outline is unambiguous and the brush
+  works well for touch-ups.
+- A print opened again from its file ([findings](../findings.md),
+  2026-12-23, the screenshot harness with the desktop's own host): the
+  frog with its depth map, its subject on a level, a crop and changed
+  settings, exported at 100 mm (27.4 MB); a second screen given only
+  that 3MF planned it again in 1.9 s and exported the same file, byte
+  for byte.
 - Picking the frog's subject by clicking it (2026-12-10, measured with
   other work running on this desktop): the photo is seen 1.0 s after the
   view opens, the model read first; the first click's tint follows 0.16 to
@@ -1188,13 +1236,18 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
   rendered pictures and the stand-in tests, not by hand; nothing was
   fetched in those runs (the models were already in the cache), so the
   download's progress has been seen only in tests of the step words.
-- **Picking by clicking.** The user has picked with a mouse, and
-  reported what is now changed ([findings](../findings.md), 2026-12-23);
-  answering in turn, the picture of what is kept, the brush, taking a
-  mask up again and touching one up have been driven only through tests
-  and the screenshot harness, with pointer drags for the brush, so
-  Shift-drag, the ring under a real pointer, the slider and how the brush
-  feels are untried, as is all of it in a browser. The view fits the
+- **Opening a print again** has been driven only through tests and the
+  screenshot harness: not by hand, and not in a browser. It is planned
+  with the library's values as they are now; the values kept in the file
+  are only compared with them. Nothing is kept of work that has not been
+  exported, and a mask opened this way is a mask alone, without the
+  clicks and strokes it was picked with.
+- **Picking by clicking.** The user has picked with a mouse, reported
+  what was then changed, and tried the changes: answering in turn, the
+  picture of what is kept and the brush work as wanted on the desktop
+  ([findings](../findings.md), 2026-12-23). Whether they tried
+  Shift-drag, taking a mask up again and "Touch up…" is not known, and
+  none of it has been tried in a browser. The view fits the
   photo within the crop and cannot zoom, so a small object is picked and
   painted at the size it is shown; cropping close first is the way to a
   larger view. The model's mask is 256 x 256 enlarged, so its edge is
@@ -1332,7 +1385,10 @@ Toolkits under licenses other than MIT or Apache-2.0 were not considered.
 - [x] What the mask would keep shown as it will be: the rest of the photo dimmed, a light and dark line along its edge
 - [x] A brush that paints parts of the photo into the mask or out of it, over whatever the model answers
 - [x] A picked mask opened again with its clicks and strokes, for the subject and for a level, and any mask touched up
-- [ ] The reworked picking (many clicks, the brush, a mask taken up again and touched up) tried by hand, on the desktop and in a browser
+- [x] The reworked picking (many clicks, the dimmed picture and its outline, the brush) tried by hand on the desktop (2026-12-23: "much improved")
+- [ ] The reworked picking tried in a browser
+- [x] An exported print opened again from its 3MF as it was exported: photo, maps, levels, filaments and settings, with a note of filament values that have changed since
+- [ ] Opening an exported print tried by hand, on the desktop and in a browser
 - [ ] A larger view while picking and painting (zoom), for small objects
 - [x] Objects on levels made in the screen by clicking them: a list with names, heights, order, colors and their cost in tool changes, tinted over the picture, planned and exported as `simulate --level` plans them, saved and opened as one levels file
 - [ ] Objects on levels made by hand with a mouse, on the desktop and in a real browser (the levels file downloaded and uploaded there)

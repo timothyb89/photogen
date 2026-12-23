@@ -99,7 +99,7 @@ See [features/validation.md](features/validation.md).
 | Path | What it holds |
 |---|---|
 | `crates/photogen-core` | The library: model, planners, charts, photo reading, export. No I/O. |
-| `crates/photogen-io` | The files the front ends share: reading libraries, images, depth maps, shading maps and levels files, writing exported prints. |
+| `crates/photogen-io` | The files the front ends share: reading libraries, images, depth maps, shading maps and levels files, writing exported prints, and the project an exported 3MF keeps of what it was planned from (`project`). |
 | `crates/photogen-models` | Depth maps, subject masks and the masks of clicked objects from image models run on this machine (tract), and fetching and checking their files. |
 | `crates/photogen-model-worker` | The image models in a browser: a worker program of their own beside the page, loaded only when a model is asked for, built twice (on a pool of threads, with a pinned nightly Rust, for a page served cross-origin isolated by its `_headers`; on one thread otherwise), with its loader `web/models.js` (fetching, checking and keeping the model files), and what it says to the page. |
 | `crates/photogen-td1s` | Reading a BIQU AJAX TD1S filament meter: what it sends, parsed with no I/O (builds for the browser), and its serial port, found by its USB ids, behind the default `serial` feature. |
@@ -168,6 +168,7 @@ See [features/validation.md](features/validation.md).
 | `fit` | Fits optics to the saved readings of several charts at once. |
 | `sheet` | Lays several exported prints out as one framed print, to try several plans in one run. |
 | `compare` | Compares a photo of a framed print or sheet with what was planned. |
+| `project` | Says what an exported print was planned from, which its 3MF keeps (photo, maps, levels, filaments, settings), and unpacks it. |
 | `depth` | Makes a photo's depth map with a model run on this machine, fetching the model the first time. |
 | `mask` | Makes a mask of a photo's subject the same way. |
 | `printers` | Lists the printer templates `--printer` names, with their numbers and sources. |

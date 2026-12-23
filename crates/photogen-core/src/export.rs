@@ -303,6 +303,13 @@ const CONTENT_TYPES: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
  <Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>
+ <Default Extension="config" ContentType="application/xml"/>
+ <Default Extension="xml" ContentType="application/xml"/>
+ <Default Extension="json" ContentType="application/json"/>
+ <Default Extension="png" ContentType="image/png"/>
+ <Default Extension="jpg" ContentType="image/jpeg"/>
+ <Default Extension="jpeg" ContentType="image/jpeg"/>
+ <Default Extension="webp" ContentType="image/webp"/>
 </Types>
 "#;
 
@@ -325,12 +332,17 @@ pub fn write_3mf(volume: &PrintVolume, names: &[String], title: &str) -> Result<
 /// As [`write_3mf`], with the corners of the pixel grid moved by `shift`
 /// (see [`PrintVolume::mesh_with`]).
 pub fn write_3mf_with(volume: &PrintVolume, names: &[String], title: &str, shift: Option<&CornerShift>) -> Result<Vec<u8>, Error> {
-    let parts: Vec<PartSpec> = names
+    write_3mf_parts(volume, &whole_parts(volume, names), title, shift, &[])
+}
+
+/// The parts of a print loaded once: one for each filament, through every
+/// layer, in the tool of its number.
+pub fn whole_parts(volume: &PrintVolume, names: &[String]) -> Vec<PartSpec> {
+    names
         .iter()
         .enumerate()
         .map(|(filament, name)| PartSpec { filament: filament as u8, layers: 0..volume.layers.len(), name: name.clone(), extruder: filament + 1 })
-        .collect();
-    write_3mf_parts(volume, &parts, title, shift, &[])
+        .collect()
 }
 
 /// One part of an exported print: what one tool prints of one filament.
@@ -349,7 +361,17 @@ pub struct PartSpec {
 
 /// A file to put in the 3MF beside the model: its path in the archive and
 /// what it holds.
-pub type Extra<'a> = (&'a str, &'a str);
+pub type Extra<'a> = (&'a str, &'a [u8]);
+
+/// The folder of a 3MF that holds what photogen keeps of a print for
+/// itself: what was planned, and what it was planned from. A slicer reads
+/// the model and passes these by.
+pub const OWN_FOLDER: &str = "photogen/";
+
+/// Where a 3MF holds the description of the print in it
+/// ([`crate::frame::PrintFile`]): each pixel's column of filaments, as it
+/// was planned, which a photo of the print is later compared with.
+pub const DESCRIPTION_PATH: &str = "photogen/print.json";
 
 /// Writes a 3MF holding one object made of `parts`, each assigned to its
 /// extruder as [`write_3mf`] says, with `extras` beside the model. Parts
@@ -416,14 +438,14 @@ pub fn write_3mf_parts(
     // same print gives the same file from Windows, elsewhere or a browser.
     let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated).system(zip::System::Unix);
     let files = [
-        ("[Content_Types].xml", CONTENT_TYPES),
-        ("_rels/.rels", RELATIONSHIPS),
-        ("3D/3dmodel.model", model.as_str()),
-        ("Metadata/model_settings.config", settings.as_str()),
+        ("[Content_Types].xml", CONTENT_TYPES.as_bytes()),
+        ("_rels/.rels", RELATIONSHIPS.as_bytes()),
+        ("3D/3dmodel.model", model.as_bytes()),
+        ("Metadata/model_settings.config", settings.as_bytes()),
     ];
     for (path, content) in files.into_iter().chain(extras.iter().copied()) {
         zip.start_file(path, options).map_err(|e| failed(&e))?;
-        zip.write_all(content.as_bytes()).map_err(|e| failed(&e))?;
+        zip.write_all(content).map_err(|e| failed(&e))?;
     }
     Ok(zip.finish().map_err(|e| failed(&e))?.into_inner())
 }

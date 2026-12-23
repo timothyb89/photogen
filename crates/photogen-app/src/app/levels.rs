@@ -372,17 +372,8 @@ impl App {
             Event::Levels { path, levels } => {
                 // A levels file is the whole set; a mask alone is one more.
                 let whole = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("json"));
-                if whole {
-                    self.levels.rows.clear();
-                }
                 let count = levels.len();
-                for level in levels {
-                    let own = level.filaments.map(|set| self.own_choice(set)).unwrap_or_default();
-                    self.levels.push(level.name, level.height_mm, level.mask, None, Some(path.clone()));
-                    if let Some(row) = self.levels.rows.last_mut() {
-                        row.own = own;
-                    }
-                }
+                self.take_levels(levels, &path, whole);
                 let what = if count == 1 { "1 level".to_string() } else { format!("{count} levels") };
                 self.levels.said = Some((false, format!("Opened {what} from {}", file_name(&path))));
                 self.levels.show_when_planned = true;
@@ -393,6 +384,23 @@ impl App {
                 Err(e) => self.levels.said = Some((true, capitalize(&e))),
             },
             _ => {}
+        }
+    }
+
+    /// Takes `levels` as read from the file at `path`, bottom first, in
+    /// place of those on screen when they are the `whole` set, and after
+    /// them otherwise.
+    pub(super) fn take_levels(&mut self, levels: Vec<SavedLevel>, path: &Path, whole: bool) {
+        if whole {
+            self.levels.rows.clear();
+            self.levels.said = None;
+        }
+        for level in levels {
+            let own = level.filaments.map(|set| self.own_choice(set)).unwrap_or_default();
+            self.levels.push(level.name, level.height_mm, level.mask, None, Some(path.to_path_buf()));
+            if let Some(row) = self.levels.rows.last_mut() {
+                row.own = own;
+            }
         }
     }
 
