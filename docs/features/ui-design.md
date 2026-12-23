@@ -7,10 +7,12 @@ described in [ui.md](ui.md); this plan changes how it is laid out, drawn
 and worded, not what it plans.
 
 **Status:** planned on 2026-12-23 from the user's review of the screen and
-an audit of the code and screenshots. Nothing is built.
-**Code:** none yet. The work lands in the `photogen-app` crate: a new
-`ui/` module of shared components, and the panels in `app.rs` moved into
-files of their own.
+an audit of the code and screenshots. Of stage 0, the panels have files of
+their own and the gallery is made; nothing else is built.
+**Code:** the `photogen-app` crate: the panels in `app/chrome.rs`,
+`app/image.rs`, `app/filaments.rs`, `app/settings.rs`, `app/statistics.rs`
+and `app/views.rs`, beside `app.rs`; the gallery is the `gallery` test in
+`tests/screenshots.rs`. A new `ui/` module of shared components is to come.
 
 ## Idea
 
@@ -261,8 +263,8 @@ Foundation
 - [ ] One notice style for notes, warnings and errors
 - [ ] A divider between two panes can be dragged
 - [ ] One frame for floating windows, and a table whose headings stay put
-- [ ] `app.rs` is split into one file per panel, with the tests passing unchanged
-- [ ] The gallery saves every surface at 1024 x 700, 1280 x 800 and 1600 x 1000
+- [x] `app.rs` is split into one file per panel, with the tests passing unchanged
+- [x] The gallery saves every surface at 1024 x 700, 1280 x 800 and 1600 x 1000
 
 Panels
 

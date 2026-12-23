@@ -64,7 +64,11 @@ beside the mask) and `app/picking.rs` (its view) for picking by clicking;
 `app/levels.rs` for objects on levels and their own filaments;
 `app/project.rs` for what an export keeps and the opening of it again
 (`photogen_io::project` holds the file's layout); `report.rs`
-for what the statistics say, pauses included.
+for what the statistics say, pauses included. The screen's panels each
+have a file of their own beside `app.rs` (which holds the state, the
+planning and the layout): `app/chrome.rs` (toolbar, status line, Export
+window), `app/image.rs`, `app/filaments.rs`, `app/settings.rs`,
+`app/statistics.rs` and `app/views.rs` (the middle of the screen).
 
 ## How it works
 
@@ -863,6 +867,24 @@ mm, times the solid's building and a frame, and writes the 3D pane alone,
 whole and close on the tab and the nose (`solid-<view>-<tag>.png`, the tag
 from `PHOTOGEN_APP_TAG`); with `PHOTOGEN_APP_SUPERSAMPLE=2` it draws at
 twice the pixels and averages them back, standing in for multisampling.
+
+`gallery` saves the same surfaces at 1024 x 700, 1280 x 800 and 1600 x
+1000 points to `out/ui/gallery/<width>x<height>/<surface>.png`, for a
+change to the layout to be compared before and after: `start` (nothing
+opened), `flat` (the frog planned with four filaments), `views-3d-layers`,
+`picking` (the click-to-pick view, once the click model has seen the
+photo), one `window-*` per floating window over the flat plan (export,
+suggestions, library, printer, the set-up guide's first step), then
+`maps-level` (the frog with its depth map, its subject mask and the subject
+as a level), `statistics` and `window-level-filaments` over that. It
+drives the screen by its own calls, never by finding a control by its
+label, so it keeps working as the controls change, and does not check
+the pictures for unnamed controls. The frog is `PHOTOGEN_APP_IMAGE` or
+the one in `test-images/`; its maps `PHOTOGEN_APP_DEPTH` and
+`PHOTOGEN_APP_MASK`, or by default the ones made in the main checkout's
+`out/`. The library is the one the desktop reads, which the harness's host
+never writes. A surface that cannot be made is skipped and said, and the
+others are still made.
 
 ## Results
 

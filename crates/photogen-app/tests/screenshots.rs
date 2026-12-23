@@ -10,7 +10,9 @@
 //! `picking` needs only the photo, the click model and HueForge's library;
 //! its clicks are on the frog photo unless PHOTOGEN_APP_PICK gives others.
 //! The pictures are written to `out/app/`. Every one is also checked for
-//! controls a screen reader could not name.
+//! controls a screen reader could not name. `gallery` is apart: it writes
+//! the same surfaces at three window sizes to `out/ui/gallery/`, for
+//! comparing a change to the layout, and finds no control by its label.
 
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -1781,4 +1783,271 @@ fn time_solid(harness: &mut Harness<'_, App>) {
         harness.step();
     }
     println!("screen with the solid turning: {:.2} ms a frame, drawing to the graphics card left out", (started.elapsed() / frames).as_secs_f64() * 1e3);
+}
+
+/// The window sizes the gallery draws the screen at, in points.
+const GALLERY_SIZES: [[f32; 2]; 3] = [[1024.0, 700.0], [1280.0, 800.0], [1600.0, 1000.0]];
+
+/// Where the gallery looks for the frog photo and its maps when nothing
+/// names them: the main checkout, which a worktree's out/ and
+/// test-images/ do not hold. They are only read.
+const MAIN_CHECKOUT: &str = "C:/Users/Tim Buckley/projects/photogen";
+
+/// The frog photo: PHOTOGEN_APP_IMAGE, or the one in the test images.
+fn gallery_frog() -> Option<PathBuf> {
+    if let Ok(image) = std::env::var("PHOTOGEN_APP_IMAGE") {
+        return Some(image.into());
+    }
+    [repository().join("test-images"), PathBuf::from(MAIN_CHECKOUT).join("test-images")].into_iter().find_map(|dir| {
+        let entries = std::fs::read_dir(dir).ok()?;
+        entries
+            .flatten()
+            .map(|entry| entry.path())
+            .find(|path| path.file_name().is_some_and(|name| name.to_string_lossy().starts_with("White-lipped_tree_frog_")))
+    })
+}
+
+/// A map of the frog named by `variable`, or at `default`, if it is there.
+fn gallery_map(variable: &str, default: &str) -> Option<PathBuf> {
+    let path = std::env::var(variable).map_or_else(|_| PathBuf::from(MAIN_CHECKOUT).join(default), PathBuf::from);
+    path.is_file().then_some(path)
+}
+
+/// Steps the screen until `done`, for at most `limit`; whether it came.
+/// Unlike [`step_until`] it gives up quietly, so that one surface that
+/// cannot be made leaves the others to be.
+fn came(harness: &mut Harness<'_, App>, limit: Duration, done: impl Fn(&App) -> bool) -> bool {
+    let started = Instant::now();
+    harness.run_steps(3);
+    while !done(harness.state()) {
+        if started.elapsed() > limit {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        harness.step();
+    }
+    harness.run_steps(3);
+    true
+}
+
+/// Steps the screen until the plan of its current inputs is on it; why
+/// not, if it does not come.
+fn planned_in_gallery(harness: &mut Harness<'_, App>) -> Result<(), String> {
+    let done = |app: &App| app.planned_and_current() || app.plan_error().is_some();
+    if !came(harness, Duration::from_secs(300), done) {
+        return Err("no plan after 300 s".into());
+    }
+    match harness.state().plan_error() {
+        Some(error) => Err(format!("planning failed: {error}")),
+        None => Ok(()),
+    }
+}
+
+/// The pictures of one window size, and what could not be made.
+struct Gallery {
+    dir: PathBuf,
+    size: String,
+    made: usize,
+    skipped: Vec<String>,
+}
+
+impl Gallery {
+    fn save(&mut self, harness: &mut Harness<'_, App>, surface: &str) {
+        let path = self.dir.join(format!("{surface}.png"));
+        match harness.render().map_err(|e| e.to_string()).and_then(|image| image.save(&path).map_err(|e| e.to_string())) {
+            Ok(()) => {
+                self.made += 1;
+                println!("wrote {}", path.display());
+            }
+            Err(e) => self.skip(surface, &format!("not drawn: {e}")),
+        }
+    }
+
+    fn skip(&mut self, surface: &str, why: &str) {
+        println!("skipped {surface} at {}: {why}", self.size);
+        self.skipped.push(format!("{}/{surface}: {why}", self.size));
+    }
+}
+
+/// The same surfaces of the screen at 1024 x 700, 1280 x 800 and 1600 x
+/// 1000, to `out/ui/gallery/<width>x<height>/<surface>.png`, for comparing
+/// a change to the layout before and after: nothing opened; the frog
+/// planned flat; with the views showing 3D and a printed layer; the
+/// click-to-pick view; each floating window over the flat plan; the frog
+/// with its depth map, its subject mask and the subject as a level; and
+/// that with the statistics, and with the level's own filaments' window.
+/// The screen is driven by its own calls, not by finding controls, so
+/// that it keeps working as the controls change, and the pictures are not
+/// checked for unnamed controls. The frog is PHOTOGEN_APP_IMAGE or the one
+/// in the test images; its maps PHOTOGEN_APP_DEPTH and PHOTOGEN_APP_MASK,
+/// or the ones made in the main checkout's out/. The library is the one
+/// the desktop reads, which the screen's host here never writes. What
+/// cannot be made is skipped and said.
+#[test]
+#[ignore = "needs the frog photo, its maps and a library; run with --ignored"]
+fn gallery() {
+    let started = Instant::now();
+    let root = repository().join("out/ui/gallery");
+    let _ = std::fs::remove_dir_all(&root);
+    let frog = gallery_frog();
+    let depth = gallery_map("PHOTOGEN_APP_DEPTH", "out/next/frog-depth.png");
+    let mask = gallery_map("PHOTOGEN_APP_MASK", "out/cutouts/frog-mask.png");
+    println!("frog {frog:?}, depth map {depth:?}, subject mask {mask:?}");
+    let (mut made, mut skipped) = (0, Vec::new());
+    for [width, height] in GALLERY_SIZES {
+        let size = format!("{width}x{height}");
+        let dir = root.join(&size);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut g = Gallery { dir, size, made: 0, skipped: Vec::new() };
+        let at = Instant::now();
+        gallery_at(&mut g, [width, height], frog.clone(), depth.clone(), mask.clone());
+        println!("{}: {} pictures in {:.0} s", g.size, g.made, at.elapsed().as_secs_f64());
+        made += g.made;
+        skipped.append(&mut g.skipped);
+    }
+    println!("gallery: {made} pictures in {:.0} s, under {}", started.elapsed().as_secs_f64(), root.display());
+    for line in &skipped {
+        println!("  skipped {line}");
+    }
+}
+
+/// The gallery's surfaces at one window size.
+fn gallery_at(g: &mut Gallery, size: [f32; 2], frog: Option<PathBuf>, depth: Option<PathBuf>, mask: Option<PathBuf>) {
+    const FLAT: [&str; 8] = [
+        "flat",
+        "views-3d-layers",
+        "picking",
+        "window-export",
+        "window-suggestions",
+        "window-library",
+        "window-printer",
+        "window-guide",
+    ];
+    const MAPS: [&str; 3] = ["maps-level", "statistics", "window-level-filaments"];
+    let startup = Startup {
+        calibration: Some(repository().join("calibration.json")),
+        filaments: FILAMENTS.split(',').map(String::from).collect(),
+        ..Startup::default()
+    };
+    let Screen { mut harness, told, .. } = screen_sized(startup, size);
+    came(&mut harness, Duration::from_secs(20), |app| app.library().is_some());
+    harness.run_steps(6);
+    g.save(&mut harness, "start");
+
+    // The frog, opened as the file dialog would hand it over, planned flat.
+    let Some(frog) = frog else {
+        for surface in FLAT.iter().chain(&MAPS) {
+            g.skip(surface, "no frog photo: set PHOTOGEN_APP_IMAGE");
+        }
+        return;
+    };
+    told.borrow_mut().push(Event::Picked(FileKind::Image, frog));
+    if let Err(why) = planned_in_gallery(&mut harness) {
+        for surface in FLAT.iter().chain(&MAPS) {
+            g.skip(surface, &why);
+        }
+        return;
+    }
+    g.save(&mut harness, "flat");
+
+    harness.state_mut().show_pictures(Picture::Solid, Picture::Layer);
+    let depth_in_layers = harness.state().outcome().map_or(0, |o| o.summary.cells.depth);
+    harness.state_mut().show_layer(depth_in_layers / 2);
+    harness.run_steps(4);
+    g.save(&mut harness, "views-3d-layers");
+    harness.state_mut().show_pictures(Picture::Source, Picture::Predicted);
+    harness.run_steps(2);
+
+    // The click-to-pick view, once the model has seen the photo.
+    harness.state_mut().pick(Target::Subject);
+    harness.run_steps(2);
+    if harness.state().asking_fetch().is_some() {
+        harness.state_mut().answer_fetch(false);
+        g.skip("picking", "the click model is not on this machine; `photogen object` fetches it");
+    } else if harness.state().picking().is_none() {
+        g.skip("picking", "the click-to-pick view did not open");
+    } else {
+        let ready = |app: &App| matches!(app.picking().map(|p| &p.sight), Some(Sight::Ready(_)));
+        if !came(&mut harness, Duration::from_secs(120), ready) {
+            println!("picking at {}: the model had not seen the photo after 120 s; drawn as it was", g.size);
+        }
+        g.save(&mut harness, "picking");
+        harness.state_mut().cancel_picking();
+        harness.run_steps(3);
+    }
+
+    // Each floating window over the flat plan.
+    let tmp = repository().join("out/ui/gallery/tmp");
+    std::fs::create_dir_all(&tmp).unwrap();
+    harness.state_mut().export(Some(tmp.join("frog.3mf")));
+    if !came(&mut harness, Duration::from_secs(120), |app| app.export_result().is_some()) {
+        g.skip("window-export", "the export did not finish in 120 s");
+    } else if let Some(Err(e)) = harness.state().export_result() {
+        let why = format!("the export failed: {e}");
+        g.skip("window-export", &why);
+    } else {
+        g.save(&mut harness, "window-export");
+    }
+    harness.state_mut().close_export_report();
+
+    harness.state_mut().open_suggestions();
+    if came(&mut harness, Duration::from_secs(300), |app| app.suggestion_seconds().is_some()) {
+        g.save(&mut harness, "window-suggestions");
+    } else {
+        g.skip("window-suggestions", "no suggestions after 300 s");
+    }
+    harness.state_mut().close_windows();
+
+    harness.state_mut().open_library_window(false);
+    harness.run_steps(4);
+    g.save(&mut harness, "window-library");
+    harness.state_mut().close_windows();
+
+    harness.state_mut().set_printer_window(true);
+    harness.run_steps(6);
+    g.save(&mut harness, "window-printer");
+    harness.state_mut().set_printer_window(false);
+
+    // The set-up guide at its first step; it takes a few frames to size.
+    harness.state_mut().open_wizard();
+    harness.state_mut().wizard_go(GuideStep::Printer);
+    harness.run_steps(12);
+    g.save(&mut harness, "window-guide");
+    harness.state_mut().close_wizard();
+    harness.run_steps(2);
+
+    // The frog with its depth map and subject mask, the subject a level.
+    let (Some(depth), Some(mask)) = (depth, mask) else {
+        for surface in MAPS {
+            g.skip(surface, "no depth map or subject mask: set PHOTOGEN_APP_DEPTH and PHOTOGEN_APP_MASK");
+        }
+        return;
+    };
+    harness.state_mut().open_depth(depth);
+    harness.state_mut().open_mask(mask);
+    if !came(&mut harness, Duration::from_secs(60), |app| app.maps_loaded() == (true, true)) {
+        for surface in MAPS {
+            g.skip(surface, "the depth map and subject mask were not read in 60 s");
+        }
+        return;
+    }
+    harness.state_mut().subject_as_level();
+    if let Err(why) = planned_in_gallery(&mut harness) {
+        for surface in MAPS {
+            g.skip(surface, &why);
+        }
+        return;
+    }
+    g.save(&mut harness, "maps-level");
+
+    harness.state_mut().set_statistics_open(true);
+    harness.run_steps(20);
+    g.save(&mut harness, "statistics");
+    harness.state_mut().set_statistics_open(false);
+    harness.run_steps(20);
+
+    harness.state_mut().choose_level_filaments(0);
+    harness.run_steps(6);
+    g.save(&mut harness, "window-level-filaments");
+    harness.state_mut().close_level_filaments();
 }
