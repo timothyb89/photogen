@@ -299,10 +299,10 @@ Panels
 Levels
 
 - [x] Levels has a panel of its own in a right dock, in a tab beside Statistics, and a level made opens it
-- [ ] A level is one row; the selected level's details and actions are under the list
-- [ ] A level's own filaments are chosen in the dock, not in a floating window
-- [ ] Levels are reordered by dragging, or by buttons on the selected level
-- [ ] The cost of the heights and any refusal are notices in the panel
+- [x] A level is one row; the selected level's details and actions are under the list
+- [x] A level's own filaments are chosen in the dock, not in a floating window
+- [x] Levels are reordered by dragging, or by buttons on the selected level
+- [x] The cost of the heights and any refusal are notices in the panel
 
 Views
 
