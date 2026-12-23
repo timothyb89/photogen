@@ -852,7 +852,7 @@ fn pauses(planned: &Planned, set: &[Filament], settings: &Settings) -> (Vec<Stri
             Vec::new(),
             Some(format!(
                 "No loading prints this: some layer needs more filaments at once than the {} holds. Choose no more for the print \
-                 than it holds, and give a level filaments of its own (\"Its own…\" on its row of the levels) to change them at a pause.",
+                 than it holds, and give a level filaments of its own (\"Its own\" under its Filaments, in Levels) to change them at a pause.",
                 settings.printer.name
             )),
         ),

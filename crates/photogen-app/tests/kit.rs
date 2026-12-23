@@ -210,6 +210,19 @@ fn a_folded_panel_and_a_switched_off_section_show_their_headings_alone() {
 }
 
 #[test]
+fn a_section_opens_and_shuts_at_a_click_on_its_heading() {
+    let mut harness = harness([1000.0, 900.0], Sample::default());
+    harness.run();
+    assert!(harness.query_by_label("folded away").is_none(), "it starts shut");
+    harness.get_by_label("Texture section").click();
+    harness.run();
+    assert!(harness.query_by_label("folded away").is_some(), "a click opens it");
+    harness.get_by_label("Texture section").click();
+    harness.run();
+    assert!(harness.query_by_label("folded away").is_none(), "and another shuts it");
+}
+
+#[test]
 fn a_number_field_is_dragged_typed_and_handed_back_to_the_planner() {
     let mut harness = harness([1000.0, 900.0], Sample::default());
     harness.run();
